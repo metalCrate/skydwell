@@ -70,7 +70,9 @@ T:System.TimeProvider;Use SimWorld time.
 
 ## Syntax-level enforcement
 
-The banned-symbol analyzer checks references to the listed APIs. Add a SimCore Roslyn syntax rule for interpolated-string expressions and string concatenation with `+` or `+=`, including constant-folded expressions. The compiler can lower these forms without an explicit forbidden call in source. Treat violations as errors. Cover interpolation, string operators, explicit `String.Concat` and wall-clock access with analyzer fixtures. Keep formatters and profiling clocks on the client and CLI side.
+The banned-symbol analyzer checks references to the listed APIs. Add a SimCore Roslyn syntax rule for interpolated-string expressions and string concatenation with `+` or `+=`, including constant-folded expressions. The compiler can lower these forms without an explicit forbidden call in source. Treat violations as errors. Put the custom analyzer in `SimCore.Analyzers/` targeting `netstandard2.0`. Use a project reference from SimCore with `OutputItemType="Analyzer"` and `ReferenceOutputAssembly="false"`. Keep it out of runtime references. Use error ID `SKY001` for interpolation and `SKY002` for string concatenation.
+
+Put one standalone project per case under `SimTests/AnalyzerFixtures/`, outside the solution and excluded from SimTests compile globs. Each fixture uses the same analyzer reference and banned-symbol inputs as SimCore. Run `dotnet build <fixture.csproj> -c Release` separately. LINQ Where, Random construction, wall-clock access and explicit String.Concat must each fail with `RS0030`. Interpolation must fail with `SKY001`. Cover + and += in separate fixtures expecting `SKY002`, including a constant-foldable + expression. A clean fixture must exit zero with no analyzer diagnostic. Cover interpolation, string operators, explicit `String.Concat` and wall-clock access with analyzer fixtures. Keep formatters and profiling clocks on the client and CLI side.
 
 ## .editorconfig
 

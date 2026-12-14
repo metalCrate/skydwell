@@ -133,7 +133,7 @@ The rigid-body solver above is **identical across Realistic and Simulator modes*
 
 With damage eliminated, one physics step of the intact model executes in a single flat pass:
 
-0. **Sample the shared atmosphere.** `Sample Atmosphere(x, t) -> (rho, temp, speed_of_sound, v_wind)` at the CG and station positions for this tick. Use local density, sound speed, and wind for station aerodynamics. Cockpit prediction and ordnance use the same atmosphere service.
+0. **Sample the shared atmosphere.** `Sample Atmosphere(x, t) -> (density_kg_m3, temperature_k, speed_of_sound_mps, wind_mps)` at the CG and station positions for this tick. Use local density, sound speed, and wind for station aerodynamics. Cockpit prediction and ordnance use the same atmosphere service.
 1. **Update mass state:** Compute $m$, $\mathbf{I}$, and CG offset from fuel/ammo remaining.
 2. **Compute control deflections:** Run Instructor (if active) $\rightarrow$ apply speed compression $g(v_{\text{IAS}})$ to $(\delta_e, \delta_a, \delta_r)$.
 3. **Evaluate propulsion:** Update spool/RPM state $\rightarrow$ output $\vec{T}$ and reactive torque $\vec{\tau}_{\text{eng}}$.

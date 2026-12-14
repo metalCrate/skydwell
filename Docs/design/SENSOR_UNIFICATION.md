@@ -24,7 +24,7 @@ Do not force incompatible propagation physics into one generic sensor solver. Sp
 
 RWR/ESM receivers derive a **`PulseDescriptorWord`** from an intercepted `RfEmission` after applying band filtering, sensitivity limits, and angle-of-arrival noise. The observation can carry measured frequency, pulse width, PRI, arrival time, received power, and bearing. It stays on the receiver side.
 
-All three media output the exact same standardized **`DetectionMeasurement`** struct (`range`, `az`, `el`, `doppler`, error covariance, confidence, source ID—with valid axes marked by `MeasurementMask`) into a single shared tracking and fusion layer. Unmeasured slots carry finite zero values and are excluded from the innovation. See the [canonical contracts](../CONTRACTS.md).
+All three media output the exact same standardized **`DetectionMeasurement`** struct (`range`, `az`, `el`, `doppler`, error covariance—with valid axes marked by `MeasurementMask`) into a single shared tracking and fusion layer. Unmeasured slots carry finite zero values and are excluded from the innovation. See the [canonical contracts](../CONTRACTS.md).
 
 ---
 

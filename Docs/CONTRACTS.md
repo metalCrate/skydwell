@@ -222,7 +222,7 @@ public readonly struct SimSnapshotHeader
     public uint SchemaVersion { get; init; }
     public uint BuildId { get; init; }
     public ulong Tick { get; init; }
-    public ulong ConfigSetHash { get; init; } // SHA-256 folded hash of baked *.simdef blobs
+    public ulong ConfigSetHash { get; init; } // SHA-256 folded hash of the complete versioned config set
     public ulong RngStateHash { get; init; }
 }
 
@@ -266,6 +266,18 @@ double RfMath.QueryRcsM2(in SimWorld world, EntityHandle target, Vec3d txDirLoca
 double RfMath.ComputePathLossLin(Vec3d txPosM, Vec3d targetPosM, Vec3d rxPosM, double wavelengthM)
 ```
 
+## Phase 0B scaffold contract
+
+Implement only these core surfaces in 0B. Keep storage world-owned and preallocated. Use synthetic state and no-op domain phases. The domain-specific types elsewhere on this page enter with their roadmap phases.
+
+| Surface | Required API and behavior |
+| --- | --- |
+| Handles | Reuse the canonical packed `EntityHandle`. Provide `TryAllocate(out EntityHandle handle)`, `IsAlive(EntityHandle handle)` and `TryRelease(EntityHandle handle)` on a fixed-capacity pool. Set capacity at construction. Return false on exhaustion or invalid release. Allocate in a deterministic order, increment the generation on release and retire a slot on generation exhaustion. |
+| RNG | A value-type stream exposes `FromSeed(ulong seed)` and mutating `NextUInt64()` using the Conventions vectors. Store a fixed ordered set of streams in the world. Seed them before ticking and preserve both state words per stream in snapshots. |
+| Events | Store canonical `CausalEvent` values in a ring with positive capacity set at world construction. Expose `TryAppend(in CausalEvent entry)` and an out-of-tick FIFO drain. On full storage return false and increment the world-owned drop counter. Preserve FIFO order and all future-behavior state in snapshots. |
+| Tick | Provide `AdvanceSteps(ref SimWorld world, in InputFrame input, int steps, double dt)` with the six phases in the C# rules, a fixed positive finite timestep per world, and a synthetic position to exercise state and invariants. Require nonnegative steps and reject a mismatched timestep before mutation. |
+| Math, snapshot and scratch | Implement the guarded helpers and the hashing and cloning signatures below. Provide `SimSnapshot CaptureSnapshot(in SimWorld world)` and `bool TryRestoreSnapshot(in SimSnapshot snapshot, ref SimWorld world)`. Capture owns its data. Reject incompatible headers or incompatible capacities before mutation. Use a single synthetic config identity in tests. No production pack reader is required. |
+
 ## Batch and math boundaries
 
 Use `EntityHandle` for sensor queries and validate that the resolved entity is a sensor. `DiagnosticBuffer.TrueEntityHandle` is an optional diagnostic-only reference. It is an `EntityHandle` field, not a separate identity type. Prepare diagnostic storage outside the tick. Player stick axes are normalized to [-1, 1] and throttle to [0, 1]. Mode IDs resolve against the active asset. Render poses use camera-relative meters and a normalized XYZW quaternion in the client frame.
@@ -278,7 +290,7 @@ Use `EntityHandle` for sensor queries and validate that the resolved entity is a
 
 `SimWorld.ComputeStateHash(in SimWorld world, Span<byte> destination)` writes the full 32-byte SHA-256 digest of canonical serialized state. Require a destination of at least 32 bytes. Include all mutable simulation state, including RNG and the event ring, in fixed order without native padding. Exclude inspector buffers. Run the hash outside the live tick.
 
-Reject a snapshot before replacing world state if `SchemaVersion`, `BuildId` or `ConfigSetHash` differs from the active run, or if `RngStateHash` differs from the hash recomputed from its stored RNG state. Compute `ConfigSetHash` by XOR-folding the four big-endian words of the SHA-256 digest of the complete versioned pack. Pin the runtime and CPU feature configuration alongside the binary, OS and ISA for bit-exact replay verification.
+Reject a snapshot before replacing world state if `SchemaVersion`, `BuildId` or `ConfigSetHash` differs from the active run, or if `RngStateHash` differs from the hash recomputed from its stored RNG state. Compute `ConfigSetHash` by XOR-folding the four big-endian words of the SHA-256 digest of the complete versioned config set. For multiple packs, feed one hash with the pack count (unsigned 32-bit big-endian), then each pack length (unsigned 64-bit big-endian) and complete file bytes. Order packs by ordinal comparison of unique, case-sensitive, slash-normalized relative paths. Apply the same framing to a single pack. Pin the runtime and CPU feature configuration alongside the binary, OS and ISA for bit-exact replay verification.
 
 `SimWorld.CloneForScratch(in SimWorld src, ref SimWorld dst)` deep-copies mutable value arrays into a reusable, UI-owned world prepared outside `AdvanceSteps`. It may share immutable definitions. Restore the selected frame's pre-tick state into scratch and pass `ScratchOptions` to the scratch evaluator. Post-v1 multipath suppression prevents the producer from adding that path. The receiver continues to ignore diagnostic tags.
 

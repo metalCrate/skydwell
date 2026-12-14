@@ -17,8 +17,11 @@ Assign one implementation agent after [Ticket 0A](PHASE_0A_DOC_REVIEW.md) closes
 ## Deliverables
 
 - Scaffold `SimCore`, `SimCli` and `SimTests` on C# 12 and `net8.0`. Install the shared build settings, analyzer rules and style configuration from the [build enforcement templates](../BUILD_ENFORCEMENT.md).
-- Implement the [core contracts](../CONTRACTS.md), guarded math, the generational handle pool, deterministic random streams, the fixed-capacity causal-event ring, and state hashing and snapshot compatibility checks.
-- Add the six-phase `AdvanceSteps` shell, invariants build and synthetic fixtures for replay, scratch isolation and allocation measurement.
+- Implement the [0B scaffold contract](../CONTRACTS.md#phase-0b-scaffold-contract).
+- Add the six-phase tick shell and the invariant-enabled build.
+- In `SimTests`, cover the coordinate fixtures in Conventions, published RNG vectors, identical seeded runs, save/restore continuation, incompatible snapshot headers, scratch isolation, and warmed per-step allocation with an allocating control. In the invariant build, advance a finite synthetic world successfully, then inject NaN into one stored position component of an otherwise identical world and assert that the sweep rejects it.
+- Run the isolated analyzer fixtures in [Build Enforcement](../BUILD_ENFORCEMENT.md#syntax-level-enforcement). Record build/test/format commands, per-fixture diagnostics and allocation counters as required by AGENTS.
+- Leave `verify-configs` and its fixtures to Phase 1, when the YAML schema and baker are available.
 
 ## Scope boundary
 

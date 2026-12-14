@@ -42,9 +42,9 @@ Keep renderer-specific axis and handedness conversion at the client boundary.
 
 ## Units and field names
 
-Authoring YAML requires a unit suffix on each numeric physical quantity. Supported authoring suffixes include `_deg`, `_kw`, `_ms`, `_nm`, `_m`, `_mps`, `_m2`, `_rad`, `_kg`, `_n`, `_w`, `_s`, `_hz`, `_mhz`, `_ghz`, `_db`, `_dbw` and `_dbm`. Counts, IDs and version numbers are dimensionless. Validate before conversion and reject keys absent from the schema.
+Authoring YAML requires a unit suffix on each numeric physical quantity. Supported authoring suffixes include `_deg`, `_kw`, `_ms`, `_nm`, `_m`, `_mps`, `_m2`, `_rad`, `_kg`, `_n`, `_w`, `_s`, `_hz`, `_mhz`, `_ghz`, `_db`, `_dbw` and `_dbm`. Use `_k` for kelvin and `_kg_m3` for kilograms per cubic meter in authoring and runtime fields. Counts, IDs and version numbers are dimensionless. Validate before conversion and reject keys absent from the schema.
 
-The asset compiler converts degrees to radians, kW to W, ms to s and NM to m. Convert MHz/GHz to Hz and logarithmic authoring values to linear SI values using the field's quantity and reference. Power ratios use 10 log10 and field-amplitude ratios use 20 log10. dBW is relative to 1 W and dBm is relative to 1 mW. Bake and store physical quantities in linear SI. Use explicit unit suffixes in runtime names and SoA columns (`_m`, `_mps`, `_rad`, `_kg`, `_n`, `_w`, `_hz`, `_s`, `_lin` and compound units such as `_m2`). C# public members use PascalCase suffixes such as `RangeM`.
+The asset compiler converts degrees to radians, kW to W, ms to s and nautical miles (`_nm`, exactly 1852 m per nautical mile) to m. Convert MHz/GHz to Hz and logarithmic authoring values to linear SI values using the field's quantity and reference. Power ratios use 10 log10 and field-amplitude ratios use 20 log10. dBW is relative to 1 W and dBm is relative to 1 mW. Bake and store physical quantities in linear SI. Use explicit unit suffixes in runtime names and SoA columns (`_m`, `_mps`, `_rad`, `_kg`, `_n`, `_w`, `_hz`, `_s`, `_lin` and compound units such as `_m2`). C# public members use PascalCase suffixes such as `RangeM`.
 
 ## Random streams
 

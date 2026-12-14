@@ -16,7 +16,7 @@ This index takes precedence over [CONTRACTS.md](CONTRACTS.md), followed by the [
 
 ## Simulator repository
 
-Use C# 12 and `net8.0`. The simulator repository contains `SimCore/`, `SimCli/`, `SimTests/`, `configs/`, `Docs/` and `Client/`. `SimCli` validates YAML, converts units, and bakes versioned `.simdef` packs. `SimCore` consumes the baked packs with zero runtime NuGet dependencies. The [simulator checklist](../AGENTS.md) defines completion.
+Use C# 12 and `net8.0`. The build-only analyzer lives in `SimCore.Analyzers/` and isolated analyzer fixtures live under `SimTests/AnalyzerFixtures/`. The simulator repository contains `SimCore/`, `SimCli/`, `SimTests/`, `configs/`, `Docs/` and `Client/`. `SimCli` validates YAML, converts units, and bakes versioned `.simdef` packs. `SimCore` consumes the baked packs with zero runtime NuGet dependencies. The [simulator checklist](../AGENTS.md) defines completion.
 
 ## Roadmap
 

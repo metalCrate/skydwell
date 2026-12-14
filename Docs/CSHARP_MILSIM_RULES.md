@@ -81,9 +81,9 @@ Agents implementing physics, sensors, or AI must preserve every invariant below:
 1. **Units.** Require explicit unit suffixes for numeric physical quantities in YAML. Validate and convert to strict linear SI before baking. See [unit conventions](CONVENTIONS.md#units-and-field-names).
 2. **`double` (`f64`) core math:** Use `double` for world coordinates, velocities, timestamps, swept CPA segments, and RF path-length differences (use cancellation-safe forms such as `4.0 * h1 * h2 / (d1 + d2)`). Downcast to `float` only for camera-relative render snapshots or compact 32×32/64×64 thermal pixel values.
 3. **Single source of truth for environment:**
-* One `IAtmosphereService.Sample(Vec3d pos, double time)` returning `(rho, temp_k, speed_of_sound_mps, wind_mps)` called identically by aircraft, missiles, bullets, and CCIP/CCRP calculators.
+* One `IAtmosphereService.Sample(Vec3d pos, double time)` returning `(density_kg_m3, temperature_k, speed_of_sound_mps, wind_mps)` called identically by aircraft, missiles, bullets, and CCIP/CCRP calculators.
 * Aircraft 5-station local velocity must use air-mass-relative velocity: `v_i = (v_cg - v_wind) + Cross(omega, r_i)`.
-* Apply the $4/3$-Earth effective horizon drop (`R_eff = 8_495_000.0` m) inside `ITerrainService.RaycastLos` and elevation-angle queries.
+* Apply the $4/3$-Earth effective horizon drop (`R_eff = 8_495_000.0` m) inside `ITerrainService.RaycastLos` including internal elevation-angle calculations.
 
 
 4. **Fixed timestep and multi-rate clocking.** Use the [canonical clock table](CONTRACTS.md#simulation-clocks).
@@ -98,7 +98,7 @@ Agents implementing physics, sensors, or AI must preserve every invariant below:
 
 ## 5. Canonical Sensor Schema & v1 Forward Hooks
 
-Do not invent alternative names for bus structs or pipeline stages. Use these exact contracts:
+Do not invent alternative names for bus structs or pipeline stages. Use the names below. Phase 3 owns the field contracts for RfEmission and PulseDescriptorWord, Phase 4 owns ThermalSource, and the post-v1 acoustic work owns AcousticWave. Freeze their fields in CONTRACTS before implementing the respective producer or consumer. Design-note sketches are inputs to that decision.
 
 * **Medium Buses:** `RfEmission` (RF), `ThermalSource` (EO/IR), `AcousticWave` (WWI acoustic).
 * **Receiver Intercept:** `PulseDescriptorWord` (derived by RWR/ESM from `RfEmission`).

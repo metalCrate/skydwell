@@ -24,8 +24,8 @@ This checklist applies to the MilSim simulator checkout. The [specification inde
 
 ## Phase 0B acceptance checks
 
-- Close [Ticket 0A](Docs/Tasks/PHASE_0A_DOC_REVIEW.md) before starting [Ticket 0B](Docs/Tasks/PHASE_0B_BOOTSTRAP.md). Run the Release build and tests, format verification and clean `SIM_INVARIANTS` job listed above. Apply the config verification command to the scaffold fixtures once the verifier is available. Production asset baking belongs to Phase 1.
-- Compile each negative analyzer fixture in isolation. Verify that LINQ `.Where()`, `new System.Random()`, wall-clock access, an interpolated string expression and string concatenation fail for their expected diagnostics. Verify that the clean control compiles.
+- Close [Ticket 0A](Docs/Tasks/PHASE_0A_DOC_REVIEW.md) before starting [Ticket 0B](Docs/Tasks/PHASE_0B_BOOTSTRAP.md). Run the Release build and tests, format verification and clean `SIM_INVARIANTS` job listed above. The config verification command and production asset baking become mandatory in Phase 1.
+- Compile each negative analyzer fixture in isolation. Verify that LINQ `.Where()`, `new System.Random()`, wall-clock access, an interpolated string expression, string concatenation, and explicit String.Concat fail for the diagnostic IDs specified in the build enforcement guide. Verify that the clean control compiles.
 - Warm the allocation fixture before measuring each simulation substep. The clean fixture must report zero allocated bytes per substep and zero Gen 0 collections during measurement. A deliberately allocating control must register nonzero bytes.
 - Verify the Xoroshiro128Plus and SplitMix64 reference vectors. On a pinned runner, compare full-state SHA-256 digests for repeated runs and a snapshot save/restore continuation. Assert that scratch evaluation leaves the live-world digest identical.
 - Run the [coordinate-frame tests](Docs/CONVENTIONS.md#coordinate-frame-tests). Demonstrate that the dedicated invariant build accepts the finite fixture and catches a deliberately injected nonfinite value.
