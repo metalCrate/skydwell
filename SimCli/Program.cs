@@ -94,13 +94,16 @@ internal static class Program
     {
         var solver = PerformanceSolver.ForGrossMass(LoadAirframe(directory, airframe), Number(mass));
         double altitudeM = Number(altitude);
+        // Table airframes get one more column naming the edges each row held.
+        bool flagged = solver.FliesOnTables;
         if (trace)
         {
-            Console.WriteLine("time-s,angle-deg,rate-deg-s,accel-deg-s2,alpha-deg,sideslip-deg,left-wing-deg,right-wing-deg,roll-nm,pitch-nm,yaw-nm,aileron-pct,elevator-pct,load-g");
+            Console.WriteLine("time-s,angle-deg,rate-deg-s,accel-deg-s2,alpha-deg,sideslip-deg,left-wing-deg,right-wing-deg,roll-nm,pitch-nm,yaw-nm,aileron-pct,elevator-pct,load-g" +
+                (flagged ? ",out-of-range" : ""));
         }
 
         PerformanceSolver.Roll? roll = solver.FlyRoll(altitudeM, solver.TasFromCas(altitudeM, Number(cas)), Number(load),
-            Number(angle) * Math.PI / 180, trace ? PrintSample : null);
+            Number(angle) * Math.PI / 180, trace ? sample => PrintSample(sample, flagged) : null);
         Console.WriteLine(roll is { } found
             ? FormattableString.Invariant(
                 $"average-roll-deg-per-s={Degrees(found.AverageRadps):F1} peak-roll-deg-per-s={Degrees(found.PeakRadps):F1} time-s={found.TimeS:F2}") +
@@ -108,8 +111,8 @@ internal static class Program
             : "average-roll-deg-per-s=none");
     }
 
-    private static void PrintSample(PerformanceSolver.RollSample s) => Console.WriteLine(FormattableString.Invariant(
-        $"{s.TimeS:F2},{Degrees(s.AngleRad):F1},{Degrees(s.RateRadps):F1},{Degrees(s.AccelerationRadps2):F0},{Degrees(s.AlphaRad):F2},{Degrees(s.SideslipRad):F2},{Degrees(s.LeftIncidenceRad):F2},{Degrees(s.RightIncidenceRad):F2},{s.RollMomentNm:F0},{s.PitchMomentNm:F0},{s.YawMomentNm:F0},{100 * s.AileronLin:F0},{100 * s.ElevatorLin:F0},{s.LoadFactorLin:F2}"));
+    private static void PrintSample(PerformanceSolver.RollSample s, bool flagged) => Console.WriteLine(FormattableString.Invariant(
+        $"{s.TimeS:F2},{Degrees(s.AngleRad):F1},{Degrees(s.RateRadps):F1},{Degrees(s.AccelerationRadps2):F0},{Degrees(s.AlphaRad):F2},{Degrees(s.SideslipRad):F2},{Degrees(s.LeftIncidenceRad):F2},{Degrees(s.RightIncidenceRad):F2},{s.RollMomentNm:F0},{s.PitchMomentNm:F0},{s.YawMomentNm:F0},{100 * s.AileronLin:F0},{100 * s.ElevatorLin:F0},{s.LoadFactorLin:F2}") + (flagged ? "," + s.OutOfRange.ToString().Replace(", ", "|", StringComparison.Ordinal) : ""));
 
     private static void PrintPerformance(string directory, string airframe, string mass, string[] points)
     {
@@ -195,6 +198,7 @@ internal static class Program
                     $" stall-cas-mps={solver.Cas(altitude, stall.Point.SpeedMps):F1} stall-alpha-deg={Degrees(stall.Point.AlphaRad):F1} stall-elevator-pct={100 * stall.ElevatorFraction:F0}"));
                 if (stall.Trimmable is { } trimmed)
                 {
+                    outside |= stall.TrimmableOutOfRange;
                     line.Append(FormattableString.Invariant(
                         $" min-trim-cas-mps={solver.Cas(altitude, trimmed.SpeedMps):F1} elevator-limited={(stall.ElevatorLimited ? "yes" : "no")}"));
                 }

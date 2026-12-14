@@ -173,12 +173,44 @@ public sealed class TableFlightTests
         Assert.Equal(AeroRanges.Aileron, steady);
         Assert.Equal(AeroRanges.Aileron, solver.FlyRoll(0, 80, 1, Math.PI / 2)!.Value.OutOfRange);
 
+        string[] lines = Run(source, ["performance", "0"], ["roll", "0", "80", "1", "90"]);
+        Assert.Contains("out-of-range=Aileron", lines[1], StringComparison.Ordinal);
+        Assert.Contains("out-of-range=Aileron", lines[^1], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void EveryReportedLineAndTraceRowCarriesItsEdges()
+    {
+        // A zero side force over a narrow alpha axis raises the flag without changing the flight.
+        string narrow = Source("x_m: 0, y_m: 0, z_m: 0").Replace("- { coefficient: cx, values: [-0.03] }",
+            "- { coefficient: cx, values: [-0.03] }\n    - { coefficient: cy, axes: [ { variable: alpha, breakpoints_deg: [2, 5] } ], values: [0, 0] }",
+            StringComparison.Ordinal);
+        var solver = PerformanceSolver.ForGrossMass(Load(narrow), 1000);
+        PerformanceSolver.Stall slowest = solver.MinimumSpeed(0)!.Value;
+        Assert.True(slowest.NotFound);
+        Assert.Equal(AeroRanges.Alpha, slowest.OutOfRange);
+        Assert.NotNull(slowest.Trimmable);
+        Assert.Equal(AeroRanges.Alpha, slowest.TrimmableOutOfRange);
+        Assert.Equal(AeroRanges.Alpha, slowest.LiftToDragOutOfRange);
+
+        string[] lines = Run(narrow, ["performance", "0"], ["roll", "0", "80", "1", "90", "trace"]);
+        Assert.Contains("out-of-range=Alpha", lines[0], StringComparison.Ordinal);
+        Assert.Contains("stall=not-found-within-alpha-range", lines[1], StringComparison.Ordinal);
+        Assert.Contains("out-of-range=Alpha", lines[1], StringComparison.Ordinal);
+        Assert.EndsWith(",out-of-range", lines[2].TrimEnd(), StringComparison.Ordinal);
+        Assert.All(lines[3..^1], row => Assert.Equal(15, row.Split(',').Length));
+        Assert.Contains(lines[3..^1], row => row.TrimEnd().EndsWith(",Alpha", StringComparison.Ordinal));
+    }
+
+    // Runs SimCli commands against the airframe at 1000 kg and returns the printed lines.
+    private static string[] Run(string airframe, params string[][] commands)
+    {
         string folder = Path.Combine(Path.GetTempPath(), "skydwell-table-" + Guid.NewGuid().ToString("N"));
         TextWriter console = Console.Out;
         try
         {
             string sources = Directory.CreateDirectory(Path.Combine(folder, "yaml")).FullName;
-            File.WriteAllText(Path.Combine(sources, "a.yaml"), source);
+            File.WriteAllText(Path.Combine(sources, "a.yaml"), airframe);
             File.Copy(Path.Combine(AppContext.BaseDirectory, "FlightFixtures", "air.yaml"), Path.Combine(sources, "air.yaml"));
             string packs = Path.Combine(folder, "packs");
             ConfigBaker.PublishDirectory(sources, packs);
@@ -186,11 +218,13 @@ public sealed class TableFlightTests
             using var output = new StringWriter();
             Console.SetOut(output);
             var main = typeof(ConfigBaker).Assembly.EntryPoint!;
-            Assert.Equal(0, main.Invoke(null, [new[] { "performance", packs, "a.simdef", "1000", "0" }]));
-            Assert.Equal(0, main.Invoke(null, [new[] { "roll", packs, "a.simdef", "1000", "0", "80", "1", "90" }]));
-            string[] lines = output.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries);
-            Assert.Contains("out-of-range=Aileron", lines[1], StringComparison.Ordinal);
-            Assert.Contains("out-of-range=Aileron", lines[^1], StringComparison.Ordinal);
+            foreach (string[] command in commands)
+            {
+                string[] arguments = [command[0], packs, "a.simdef", "1000", .. command[1..]];
+                Assert.Equal(0, main.Invoke(null, [arguments]));
+            }
+
+            return output.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries);
         }
         finally
         {

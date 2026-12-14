@@ -80,6 +80,7 @@ internal sealed class PerformanceSolver
         // Table variables held at an edge at the slowest glide and at the best-glide point.
         internal AeroRanges OutOfRange { get; init; }
         internal AeroRanges LiftToDragOutOfRange { get; init; }
+        internal AeroRanges TrimmableOutOfRange { get; init; }
     }
 
     private const double SeaLevelPressurePa = 101_325;
@@ -309,6 +310,8 @@ internal sealed class PerformanceSolver
     private bool WithinAlpha(double alphaRad) =>
         alphaRad >= definition.MinimumAlphaRad - 1e-9 && alphaRad <= definition.MaximumAlphaRad + 1e-9;
 
+    internal bool FliesOnTables => definition.Aerodynamics is not null;
+
     internal bool Flyable(in Point p) =>
         WithinAlpha(p.AlphaRad) && Math.Abs(p.PitchLin) <= 1 &&
         Math.Abs(p.RollLin) <= 1 && Math.Abs(p.YawLin) <= 1;
@@ -392,6 +395,7 @@ internal sealed class PerformanceSolver
         double first = Math.Max(0, definition.MinimumAlphaRad);
         AeroRanges slowestRanges = AeroRanges.None;
         AeroRanges bestRatioRanges = AeroRanges.None;
+        AeroRanges trimmableRanges = AeroRanges.None;
         int steps = (int)Math.Ceiling((limit - first) / (0.1 * Degree));
         for (int i = 0; i <= steps; i++)
         {
@@ -429,6 +433,7 @@ internal sealed class PerformanceSolver
             if (trimmable is not { } held || point.SpeedMps < held.SpeedMps)
             {
                 trimmable = real;
+                trimmableRanges = free.OutOfRange(altitudeM, point);
             }
 
             double ratio = point.PathRad < 0 ? -1 / Math.Tan(point.PathRad) : 0;
@@ -447,6 +452,7 @@ internal sealed class PerformanceSolver
                 NotFound = definition.Aerodynamics is not null && found.AlphaRad >= highestAlpha,
                 OutOfRange = slowestRanges,
                 LiftToDragOutOfRange = bestRatioRanges,
+                TrimmableOutOfRange = trimmableRanges,
             }
             : null;
     }
