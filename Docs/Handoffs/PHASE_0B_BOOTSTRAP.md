@@ -96,3 +96,20 @@ Selected lines from the hosted job log follow.
 2026-12-14T12:06:34.9003913Z Add failed as expected with SKY002.
 2026-12-14T12:06:35.9904663Z AddAssign failed as expected with SKY002.
 ```
+
+## Evidence for independent disposition of the remaining review #15 findings
+
+Recheck #24 accepted the header normalization and the hosted fixture result. This section brings the unchanged contract and source evidence into the review diff for the findings that predate that narrower recheck.
+
+- **0B-002.** The analyzer project sets EnforceExtendedAnalyzerRules and includes both release-tracking files. The MSBuild probe below shows both analyzer assemblies under the transitive Microsoft.CodeAnalysis.Analyzers package, version 3.3.4. The present enforcement claim does not depend on a direct package reference. Transitive dependency fragility can remain a separate maintenance observation.
+- **0B-004 and 0B-007.** Docs/CONTRACTS.md, Phase 0B scaffold contract, Handles row explicitly requires the pool to “retire a slot on generation exhaustion.” SimCore/EntityPool.cs declares the backing storage as `internal uint[] Generations { get; }`. SimCore/SimCore.csproj exposes internals to SimTests through `<InternalsVisibleTo Include="SimTests" />`. The exhaustion regression test checks that allocation skips the retired slot and stale handles stay dead.
+- **0B-005 and 0B-008.** Docs/CONTRACTS.md specifies finite inputs for SafeAcos and SafeAsin, zero-length handling for SafeNormalize, the explicit finite fallback for SafeDiv, and that “Invalid input state remains visible to the invariant sweep.” The Release regression test covers these boundaries, including non-finite normalization. The invariant build separately rejects non-finite simulation state.
+- **0B-006 and 0B-009.** The hosted run is green on the Windows runner with the configured 8.0.x setup step. PowerShell's minimum-version wording remains a non-blocking maintenance observation from recheck #24.
+
+MSBuild probe (assembly filenames from ResolvedAnalyzers; machine-specific paths omitted):
+
+```text
+dotnet msbuild SimCore.Analyzers/SimCore.Analyzers.csproj -target:ResolvePackageAssets -getItem:ResolvedAnalyzers
+Microsoft.CodeAnalysis.Analyzers.dll
+Microsoft.CodeAnalysis.CSharp.Analyzers.dll
+```
