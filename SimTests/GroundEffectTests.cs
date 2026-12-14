@@ -87,10 +87,12 @@ public sealed class GroundEffectTests
     [Fact]
     public void OnlyTheWingsFeelTheGround()
     {
-        string bigger = Source().Replace("area_m2: 2\n", "area_m2: 4\n", StringComparison.Ordinal)
+        // The checkout may use either line ending.
+        string source = Source().ReplaceLineEndings("\n");
+        string bigger = source.Replace("area_m2: 2\n", "area_m2: 4\n", StringComparison.Ordinal)
             .Replace("area_m2: 1.5\n", "area_m2: 3\n", StringComparison.Ordinal)
             .Replace("area_m2: 1\n", "area_m2: 2\n", StringComparison.Ordinal);
-        Assert.NotEqual(Source(), bigger);
+        Assert.NotEqual(source, bigger);
 
         FlightLoads small = Gain(Source() + Effect, "ground.simdef", Level(1));
         FlightLoads large = Gain(bigger + Effect, "ground.simdef", Level(1));
