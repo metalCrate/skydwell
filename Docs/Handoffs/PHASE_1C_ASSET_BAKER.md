@@ -69,3 +69,27 @@ The [macOS job](https://github.com/metalCrate/skydwell/actions/runs/49321109989/
 For a future restoration, first run a narrowly scoped native smoke test on Apple Silicon, and on Intel if it is in scope. Log architecture and the result of each native operation. Verify a normal file under the root, linked directories, hard-linked aliases, and FIFO rejection with a short timeout. Then run the existing asset test suite, verify the expected config hash, and restore the macOS CI job once those checks pass. Preserve the opened-handle checks used by Windows and Linux.
 
 Darwin flag definitions are documented in the [XNU fcntl header](https://github.com/apple/darwin-xnu/blob/main/bsd/sys/fcntl.h).
+
+## Hosted verification of the revised platform scope
+
+GitHub Actions tested `b1513766383c46740f3dbc9928c498b903c49f0e` and returned **success** for the [Asset pipeline workflow](https://github.com/metalCrate/skydwell/actions/runs/49323906735) and [Analyzer fixtures workflow](https://github.com/metalCrate/skydwell/actions/runs/49323906300). Both supported-platform jobs passed the asset test suite, config verification and the file-handling fixture. This supersedes the pending hosted verification above. The evidence below is from the completed workflow job logs.
+
+[Windows job 151774370461](https://github.com/metalCrate/skydwell/actions/runs/49323906735/job/151774370461)
+
+```text
+2026-12-14T15:37:41.6903664Z Passed!  - Failed:     0, Passed:    11, Skipped:     0, Total:    11, Duration: 157 ms - SimTests.dll (net8.0)
+2026-12-14T15:37:45.9524064Z atmospheres=1 terrains=1 config-set-hash=0x1bae951b230c7454
+2026-12-14T15:37:48.0766116Z atmospheres=1 terrains=1 config-set-hash=0x1bae951b230c7454
+2026-12-14T15:37:49.9846459Z Verified trailing slash publication, linked source rejection, and regular pack file policy.
+```
+
+[Ubuntu job 151774370923](https://github.com/metalCrate/skydwell/actions/runs/49323906735/job/151774370923)
+
+```text
+2026-12-14T15:37:10.6844227Z Passed!  - Failed:     0, Passed:    11, Skipped:     0, Total:    11, Duration: 130 ms - SimTests.dll (net8.0)
+2026-12-14T15:37:14.2458913Z atmospheres=1 terrains=1 config-set-hash=0x1bae951b230c7454
+2026-12-14T15:37:19.1990503Z atmospheres=1 terrains=1 config-set-hash=0x1bae951b230c7454
+2026-12-14T15:37:21.7362463Z Verified trailing slash publication, linked source rejection, and regular pack file policy.
+```
+
+The same fixture verifies rejection of hard-link aliases, linked paths and authoring entries, and pack escape at the opened-handle check. On Ubuntu it also verifies FIFO rejection. The recheck candidate adds this evidence only.
