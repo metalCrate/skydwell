@@ -30,7 +30,7 @@ Read 2026-12-14. No data file is committed. All values come from research simula
 | --- | --- | --- | --- |
 | Mass | 637.26 slug = 9,300 kg | NESC | yes |
 | Ixx, Iyy, Izz | 9,496 / 55,814 / 63,100 slug·ft² = 12,874.8 / 75,673.6 / 85,552.1 kg·m² | NESC; UMN code agrees | yes |
-| Izx | 982 slug·ft² = 1,331 kg·m² | NESC; UMN code agrees | not expressible |
+| Izx | 982 slug·ft² = 1,331 kg·m² | NESC; UMN code agrees | yes |
 | Area, span, MAC | 300 ft², 30 ft, 11.32 ft = 27.87 m², 9.14 m, 3.45 m | NESC (the page prints the span unit as ft²) | no whole-aircraft key |
 | CG | 25% MAC | NESC | no MAC datum in the schema |
 | Surface limits | elevator ±25°, aileron ±21.5°, rudder ±30° | UMN. DAVE-ML elevator table spans ±24° | no: other configuration, needs stations |

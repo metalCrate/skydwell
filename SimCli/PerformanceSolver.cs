@@ -30,9 +30,9 @@ internal sealed class PerformanceSolver
         burnedKg = capacity - fuelKg;
     }
 
-    private PerformanceSolver(PerformanceSolver source, AeroStation horizontalTail)
+    private PerformanceSolver(PerformanceSolver source, double pitchLimitRad)
     {
-        definition = Copy(source.definition, source.definition.MassKg, horizontalTail);
+        definition = source.definition.WithPitchLimit(pitchLimitRad);
         burnedKg = source.burnedKg;
     }
 
@@ -48,15 +48,11 @@ internal sealed class PerformanceSolver
 
         double fuelKg = Math.Clamp(grossKg - definition.MassKg, 0, capacity);
         double emptyKg = grossKg - fuelKg;
-        return new PerformanceSolver(emptyKg == definition.MassKg ? definition : Copy(definition, emptyKg), fuelKg)
+        return new PerformanceSolver(emptyKg == definition.MassKg ? definition : definition.WithMass(emptyKg), fuelKg)
         {
             MassOnly = emptyKg < definition.MassKg,
         };
     }
-
-    private static AirframeDefinition Copy(AirframeDefinition a, double massKg, AeroStation? horizontalTail = null) =>
-        new(massKg, a.InertiaKgM2, a.MaximumThrustN, a.RightWing, horizontalTail ?? a.HorizontalTail, a.VerticalTail,
-            a.Fuselage, a.HorizontalTailLagS, a.VerticalTailLagS, a.ThrustLagS, a.Fuel, a.Control, a.ThrustTable);
 
     // Empty mass in use minus the mass the airframe declares.
     internal double BallastKg(AirframeDefinition declared) => definition.MassKg - declared.MassKg;
@@ -134,12 +130,13 @@ internal sealed class PerformanceSolver
         Vec3d w = state.BodyRatesRadps;
         Vec3d i = mass.InertiaKgM2;
         double weight = mass.MassKg * GravityMps2;
+        double j = mass.ProductXzKgM2;
         residual[0] = ((force.X / mass.MassKg) + (omega * v.Y)) / GravityMps2;
         residual[1] = ((force.Y / mass.MassKg) - (omega * v.X)) / GravityMps2;
         residual[2] = (force.Z / mass.MassKg / GravityMps2) - 1;
-        residual[3] = (loads.MomentBodyNm.X - (w.Y * w.Z * (i.Z - i.Y))) / weight;
-        residual[4] = (loads.MomentBodyNm.Y - (w.Z * w.X * (i.X - i.Z))) / weight;
-        residual[5] = (loads.MomentBodyNm.Z - (w.X * w.Y * (i.Y - i.X))) / weight;
+        residual[3] = (loads.MomentBodyNm.X - (w.Y * w.Z * (i.Z - i.Y)) + (j * w.X * w.Y)) / weight;
+        residual[4] = (loads.MomentBodyNm.Y - (w.Z * w.X * (i.X - i.Z)) - (j * ((w.X * w.X) - (w.Z * w.Z)))) / weight;
+        residual[5] = (loads.MomentBodyNm.Z - (w.X * w.Y * (i.Y - i.X)) - (j * w.Y * w.Z)) / weight;
     }
 
     private enum Variable { Speed, Alpha, Path, Bank, TurnRate, Pitch, Roll, Yaw }
@@ -297,7 +294,7 @@ internal sealed class PerformanceSolver
     }
 
     internal bool Flyable(in Point p) =>
-        Math.Abs(p.AlphaRad) <= definition.RightWing.IncidenceLimitRad + 1e-9 && Math.Abs(p.PitchLin) <= 1 &&
+        Math.Abs(p.AlphaRad) <= definition.MaximumAlphaRad + 1e-9 && Math.Abs(p.PitchLin) <= 1 &&
         Math.Abs(p.RollLin) <= 1 && Math.Abs(p.YawLin) <= 1;
 
     private static readonly int[] Longitudinal = [1, 2, 4];
@@ -353,9 +350,9 @@ internal sealed class PerformanceSolver
     {
         // Surfaces clamp at full travel, so trim on a copy with more elevator and compare against the real travel.
         const double widest = Math.PI / 2;
-        double travel = definition.HorizontalTail.ControlLimitRad;
-        var free = new PerformanceSolver(this, definition.HorizontalTail with { ControlLimitRad = widest });
-        double limit = definition.RightWing.IncidenceLimitRad;
+        double travel = definition.ControlLimits.PitchRad;
+        var free = new PerformanceSolver(this, widest);
+        double limit = definition.MaximumAlphaRad;
         Point? aerodynamic = null;
         Point? trimmable = null;
         double required = 0;
@@ -427,9 +424,8 @@ internal sealed class PerformanceSolver
         double turnRate = GravityMps2 * Math.Tan(bank) / speedMps;
         var mass = FlightDynamics.Mass(definition, burnedKg);
         double weight = mass.MassKg * GravityMps2;
-        double travel = definition.HorizontalTail.ControlLimitRad;
-        AirframeDefinition free = Copy(definition, definition.MassKg,
-            definition.HorizontalTail with { ControlLimitRad = Math.PI / 2 });
+        double travel = definition.ControlLimits.PitchRad;
+        AirframeDefinition free = definition.WithPitchLimit(Math.PI / 2);
         double alpha = 0.02;
         double elevator = 0;
         (double Load, double Moment) Error(double a, double e)
@@ -437,7 +433,8 @@ internal sealed class PerformanceSolver
             FlightState probe = State(altitudeM, new Point(speedMps, a, 0, bank, turnRate, 0, 0, 0));
             FlightLoads loads = FlightDynamics.Evaluate(free, atmosphere, probe, new PlayerInput { PitchLin = e }, 0);
             Vec3d w = probe.BodyRatesRadps;
-            double gyroscopic = w.Z * w.X * (mass.InertiaKgM2.X - mass.InertiaKgM2.Z);
+            double gyroscopic = (w.Z * w.X * (mass.InertiaKgM2.X - mass.InertiaKgM2.Z)) +
+                (mass.ProductXzKgM2 * ((w.X * w.X) - (w.Z * w.Z)));
             return ((-loads.ForceBodyN.Z / weight) - loadFactor, (loads.MomentBodyNm.Y - gyroscopic) / weight);
         }
 
@@ -464,7 +461,7 @@ internal sealed class PerformanceSolver
         }
 
         double deflection = elevator * Math.PI / 2;
-        if (!trimmed || Math.Abs(deflection) > travel + 1e-9 || Math.Abs(alpha) > definition.RightWing.IncidenceLimitRad)
+        if (!trimmed || Math.Abs(deflection) > travel + 1e-9 || Math.Abs(alpha) > definition.MaximumAlphaRad)
         {
             return null;
         }
@@ -500,10 +497,7 @@ internal sealed class PerformanceSolver
         (FlightState state, double pitch) = entry;
         // Stability and fly-by-wire laws are not applied, so only a direct actuator model is kept.
         AirframeDefinition flown = definition.Control is { Mode: not ControlMode.Direct }
-            ? new AirframeDefinition(definition.MassKg, definition.InertiaKgM2, definition.MaximumThrustN,
-                definition.RightWing, definition.HorizontalTail, definition.VerticalTail, definition.Fuselage,
-                definition.HorizontalTailLagS, definition.VerticalTailLagS, definition.ThrustLagS, definition.Fuel,
-                null, definition.ThrustTable)
+            ? definition.WithoutControlSystem()
             : definition;
         // Throttle holds speed along the flight path at the start, or is full where the load factor cannot be sustained.
         double AlongPath(double throttle)

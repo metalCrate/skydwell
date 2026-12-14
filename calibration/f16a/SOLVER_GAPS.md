@@ -15,7 +15,6 @@ Per-station area, position, lift at zero incidence, lift slope, zero and induced
 | Aileron and rudder power varying with alpha and beta, with cross effects | Constant incidence offset on a station |
 | Side force and moments from the body in sideslip | Vertical tail only; the fuselage station has drag only |
 | Aerodynamic reference CG (35% MAC) apart from the mass CG | Station offsets are from the CG |
-| Ixz | Principal inertia only |
 | Leading edge flap schedule (high fidelity only) | None |
 | Actuators as first-order lags with rate limits | Rate limits only |
 | Flight control law of the reference, not yet read | Own direct, SAS and FBW laws |

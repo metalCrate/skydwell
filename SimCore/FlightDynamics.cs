@@ -74,11 +74,7 @@ internal static class FlightDynamics
             control = control with { LoadFactorLin = -loads.ForceBodyN.Z / (mass.MassKg * gravityMps2) };
         }
 
-        Vec3d inertia = mass.InertiaKgM2;
-        Vec3d rates = state.BodyRatesRadps;
-        var momentum = new Vec3d(inertia.X * rates.X, inertia.Y * rates.Y, inertia.Z * rates.Z);
-        Vec3d torque = Subtract(loads.MomentBodyNm, Cross(rates, momentum));
-        rates = Add(rates, new Vec3d(dt * (torque.X / inertia.X), dt * (torque.Y / inertia.Y), dt * (torque.Z / inertia.Z)));
+        Vec3d rates = AdvanceRates(mass, state.BodyRatesRadps, loads.MomentBodyNm, dt);
         double rate = Length(rates);
         double halfAngle = rate * (dt * 0.5);
         var attitude = state.BodyToWorld;
@@ -104,6 +100,29 @@ internal static class FlightDynamics
         return next;
     }
 
+    // One explicit step of Euler's equations. A zero product of inertia keeps the principal-axis arithmetic, so
+    // existing replay digests stay bit-identical.
+    internal static Vec3d AdvanceRates(in MassProperties mass, Vec3d rates, Vec3d momentNm, double dt)
+    {
+        Vec3d inertia = mass.InertiaKgM2;
+        double product = mass.ProductXzKgM2;
+        var momentum = new Vec3d(inertia.X * rates.X, inertia.Y * rates.Y, inertia.Z * rates.Z);
+        if (product != 0)
+        {
+            momentum = new Vec3d(momentum.X - product * rates.Z, momentum.Y, momentum.Z - product * rates.X);
+        }
+
+        Vec3d torque = Subtract(momentNm, Cross(rates, momentum));
+        if (product == 0)
+        {
+            return Add(rates, new Vec3d(dt * (torque.X / inertia.X), dt * (torque.Y / inertia.Y), dt * (torque.Z / inertia.Z)));
+        }
+
+        double determinant = inertia.X * inertia.Z - product * product;
+        return Add(rates, new Vec3d(dt * ((inertia.Z * torque.X + product * torque.Z) / determinant),
+            dt * (torque.Y / inertia.Y), dt * ((product * torque.X + inertia.X * torque.Z) / determinant)));
+    }
+
     private static double TableMultiplier(ThrustTable table, IAtmosphereService atmosphere, in FlightState state,
         double timeS)
     {
@@ -112,14 +131,15 @@ internal static class FlightDynamics
         return table.Evaluate(atmosphere.GeometricAltitudeM(state.PositionM), mach);
     }
 
-    internal readonly record struct MassProperties(double MassKg, Vec3d InertiaKgM2, double CgXM, bool HasFuel);
+    internal readonly record struct MassProperties(double MassKg, Vec3d InertiaKgM2, double CgXM, bool HasFuel,
+        double ProductXzKgM2);
 
     // Quasi-static: mass, inertia and CG follow the remaining fuel. Their rates of change are neglected.
     internal static MassProperties Mass(AirframeDefinition definition, double burnedKg)
     {
         if (definition.Fuel is not { } tank)
         {
-            return new MassProperties(definition.MassKg, definition.InertiaKgM2, 0, true);
+            return new MassProperties(definition.MassKg, definition.InertiaKgM2, 0, true, definition.ProductXzKgM2);
         }
 
         double remainingKg = Math.Max(tank.CapacityKg - burnedKg, 0);
@@ -128,7 +148,8 @@ internal static class FlightDynamics
         Vec3d full = tank.FullInertiaKgM2;
         return new MassProperties(definition.MassKg + remainingKg, new Vec3d(double.Lerp(empty.X, full.X, fraction),
             double.Lerp(empty.Y, full.Y, fraction), double.Lerp(empty.Z, full.Z, fraction)),
-            tank.FullCgShiftXM * fraction, remainingKg > 0);
+            tank.FullCgShiftXM * fraction, remainingKg > 0,
+            double.Lerp(definition.ProductXzKgM2, definition.FullProductXzKgM2, fraction));
     }
 
     // Fuel flow is proportional to the throttle the engine is running at.

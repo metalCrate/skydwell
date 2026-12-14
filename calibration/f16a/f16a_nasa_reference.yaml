@@ -9,5 +9,5 @@ meta:
   estimates: []
 # Reference loading with center of gravity at 25% MAC, not an empty aircraft.
 mass_kg: 9300.0
-inertia: { x_kg_m2: 12874.8, y_kg_m2: 75673.6, z_kg_m2: 85552.1 }
+inertia: { x_kg_m2: 12874.8, y_kg_m2: 75673.6, z_kg_m2: 85552.1, xz_kg_m2: 1331.4 }
 # Absent: maximum_thrust_n, right_wing, horizontal_tail, vertical_tail, fuselage, thrust_table, control.

@@ -243,7 +243,7 @@ public static class SimDef
             ReadOnlySpan<byte> payload = body.Slice(SectionHeaderSize, (int)length);
             if (id == 1)
             {
-                if (flags != 1 || (version != 1 && (role != SimDefRole.Airframe || version is not (2 or 3 or 4 or 5 or 6 or 7 or 8))))
+                if (flags != 1 || (version != 1 && (role != SimDefRole.Airframe || version is not (2 or 3 or 4 or 5 or 6 or 7 or 8 or 9))))
                 {
                     throw new InvalidDataException("Incompatible definition section.");
                 }
@@ -389,7 +389,8 @@ public static class SimDef
 
         ControlSystem? control = null;
         ThrustTable? thrustTable = null;
-        if (schema is 6 or 7 or 8)
+        bool totalLift = schema == 8;
+        if (schema is 6 or 7 or 8 or 9)
         {
             const int prefixBytes = (3 * sizeof(double)) + 1;
             if (payload.Length < prefixBytes || payload[prefixBytes - 1] > 1)
@@ -413,10 +414,21 @@ public static class SimDef
             }
 
             bool hasControl = true;
-            if (schema is 7 or 8)
+            if (schema is 7 or 8 or 9)
             {
+                if (schema == 9)
+                {
+                    if (payload.IsEmpty || payload[0] > 1)
+                    {
+                        throw new InvalidDataException("Invalid airframe induced drag flag.");
+                    }
+
+                    totalLift = payload[0] == 1;
+                    payload = payload[1..];
+                }
+
                 bool hasTable = true;
-                if (schema == 8)
+                if (schema is 8 or 9)
                 {
                     if (payload.IsEmpty || payload[0] > 1)
                     {
@@ -447,12 +459,25 @@ public static class SimDef
             }
         }
 
+        double productXz = 0;
+        double fullProductXz = 0;
+        if (schema == 9)
+        {
+            if (payload.Length != 2 * sizeof(double))
+            {
+                throw new InvalidDataException("Invalid airframe product of inertia data length.");
+            }
+
+            productXz = ReadDouble(ref payload);
+            fullProductXz = ReadDouble(ref payload);
+        }
+
         if (!payload.IsEmpty)
         {
             throw new InvalidDataException("Trailing data in the airframe definition.");
         }
 
-        if (schema == 8)
+        if (totalLift)
         {
             wing = wing with { TotalLiftInducedDrag = true };
             horizontal = horizontal with { TotalLiftInducedDrag = true };
@@ -460,7 +485,7 @@ public static class SimDef
         }
 
         return new AirframeDefinition(mass, inertia, thrust, wing, horizontal, vertical, fuselage,
-            horizontalLagS, verticalLagS, thrustLagS, fuel, control, thrustTable);
+            horizontalLagS, verticalLagS, thrustLagS, fuel, control, thrustTable, productXz, fullProductXz);
     }
 
     private static FuelSystem ReadFuel(ref ReadOnlySpan<byte> bytes) =>

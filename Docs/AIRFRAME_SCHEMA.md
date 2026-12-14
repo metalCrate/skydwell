@@ -29,13 +29,14 @@ The keys `SimCli` accepts for `role: airframe`. [CONTRACTS.md](CONTRACTS.md) is 
 | `fuel` | Fixed mass; `mass_kg` and `inertia` are the whole aircraft |
 | `thrust_table` (at least two altitudes and two Mach breakpoints) | Multiplier 1 |
 | `induced_drag_basis` (`lift_increment` or `total_lift`) | `lift_increment` |
+| `inertia.xz_kg_m2` | No inertia coupling. ∫xz dm in body axes; with `fuel`, give it in `full_inertia` too |
 | `control` | Stick moves the surfaces directly, with no actuator limit |
 
 In `control`, `mode: direct` takes only `actuators`; `sas` adds `damping` and optional `gain_schedule`; `fbw` also requires `load_factor` and `angle_of_attack`.
 
 ## Not expressible yet
 
-`Ixz`, aerodynamic-center shift with Mach, more than one fuel tank, part-power thrust tables and fuel flow varying with flight condition.
+Aerodynamic-center shift with Mach, more than one fuel tank, part-power thrust tables and fuel flow varying with flight condition.
 
 ## Example
 

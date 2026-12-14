@@ -69,14 +69,16 @@ public sealed class P51dBaselineTests
     }
 
     [Theory]
-    [InlineData(200, 1, 360, 65.8)]
-    [InlineData(220, 3, 180, 66.1)]
-    public void AverageRollRateIsUnchanged(double iasKt, double loadFactor, double angleDeg, double degreesPerSecond)
+    [InlineData(200, 1, 360, 65.8, 71.9)]
+    [InlineData(220, 3, 180, 66.1, 72.9)]
+    public void RollRatesAreUnchanged(double iasKt, double loadFactor, double angleDeg, double averageDegPerS,
+        double peakDegPerS)
     {
         PerformanceSolver solver = Solver(4037);
         PerformanceSolver.Roll roll = solver.FlyRoll(3048, solver.TasFromCas(3048, iasKt * Knot), loadFactor,
             angleDeg * Math.PI / 180)!.Value;
-        Assert.Equal(degreesPerSecond, roll.AverageRadps * 180 / Math.PI, 0.2);
+        Assert.Equal(averageDegPerS, roll.AverageRadps * 180 / Math.PI, 0.2);
+        Assert.Equal(peakDegPerS, roll.PeakRadps * 180 / Math.PI, 0.2);
     }
 
     private static PerformanceSolver Solver(double massKg) => PerformanceSolver.ForGrossMass(Aircraft, massKg);

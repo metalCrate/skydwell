@@ -167,10 +167,11 @@ internal static class ControlLaws
             pitch = limited;
         }
 
+        SurfaceLimits limits = definition.ControlLimits;
         return new ControlState(true,
-            Slew(previous, previous.PitchLin, pitch, law.SlewRadPerS.X, definition.HorizontalTail.ControlLimitRad, dt),
-            Slew(previous, previous.RollLin, roll, law.SlewRadPerS.Y, definition.RightWing.ControlLimitRad, dt),
-            Slew(previous, previous.YawLin, yaw, law.SlewRadPerS.Z, definition.VerticalTail.ControlLimitRad, dt),
+            Slew(previous, previous.PitchLin, pitch, law.SlewRadPerS.X, limits.PitchRad, dt),
+            Slew(previous, previous.RollLin, roll, law.SlewRadPerS.Y, limits.RollRad, dt),
+            Slew(previous, previous.YawLin, yaw, law.SlewRadPerS.Z, limits.YawRad, dt),
             integral, previous.LoadFactorLin);
     }
 

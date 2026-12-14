@@ -493,6 +493,14 @@ Payload schema 7 is the schema 2 layout followed by the three lag constants of s
 
 Thrust is maximum thrust times the bilinearly interpolated multiplier times the running throttle (after any engine lag). Both axes hold their edge values outside the grid. Altitude is the geometric mean-sea-level altitude of the CG from `IAtmosphereService.GeometricAltitudeM`, and Mach is the CG air-relative speed over the local speed of sound. There is one table, for maximum power. Fuel flow follows the running throttle and not the multiplier. An airframe without a table has a multiplier of 1 and bakes as before. The table adds no replay state, so the snapshot schema is that of the airframe's other features.
 
+## Phase 2C product of inertia and surface limits
+
+An airframe may carry `inertia.xz_kg_m2`, I_xz = ∫xz dm in body axes, so the tensor element is −I_xz. With fuel, `fuel.full_inertia.xz_kg_m2` is also required and the value follows the fuel fraction. Each state needs I_x I_z > I_xz². Zero or absent keeps the principal-inertia arithmetic and the earlier payload schemas.
+
+A nonzero value bakes payload schema 9: the schema 2 layout, three lag constants, fuel flag and optional fuel values, a u8 total-lift induced drag flag, a u8 thrust table flag and optional table, a u8 control flag and optional block, then two f64 values, I_xz empty and full (the latter zero without fuel).
+
+Control laws and performance analysis read surface travel and the maximum angle of attack from the airframe definition rather than from stations.
+
 ## Aerodynamic representations
 
 [ADR 0003](adr/0003-aerodynamic-representations.md). The station-based representation is described in the airframe sections above and is unchanged. The table-based representation is **required behavior that is not yet implemented**.

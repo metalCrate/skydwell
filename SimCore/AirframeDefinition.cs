@@ -18,13 +18,16 @@ public readonly record struct AeroStation(Vec3d OffsetM, double AreaM2, double L
 public readonly record struct FuelSystem(double CapacityKg, double MaximumFlowKgPerS, Vec3d FullInertiaKgM2,
     double FullCgShiftXM);
 
+// Surface travel about each axis, in radians of incidence at the surface.
+public readonly record struct SurfaceLimits(double RollRad, double PitchRad, double YawRad);
+
 public sealed class AirframeDefinition
 {
     public AirframeDefinition(double massKg, Vec3d inertiaKgM2, double maximumThrustN, AeroStation rightWing,
         AeroStation horizontalTail, AeroStation verticalTail, AeroStation fuselage,
         double horizontalTailLagS = 0, double verticalTailLagS = 0, double thrustLagS = 0,
         FuelSystem? fuel = null, ControlSystem? control = null,
-        ThrustTable? thrustTable = null)
+        ThrustTable? thrustTable = null, double productXzKgM2 = 0, double fullProductXzKgM2 = 0)
     {
         if (!double.IsFinite(massKg) || massKg <= 0 ||
             !AtmosphereService.IsFinite(inertiaKgM2) || inertiaKgM2.X <= 0 ||
@@ -36,6 +39,13 @@ public sealed class AirframeDefinition
         if (!double.IsFinite(maximumThrustN) || maximumThrustN < 0)
         {
             throw new ArgumentOutOfRangeException(nameof(maximumThrustN));
+        }
+
+        if (!ValidProduct(inertiaKgM2, productXzKgM2) ||
+            (fuel is { } full ? !ValidProduct(full.FullInertiaKgM2, fullProductXzKgM2) : fullProductXzKgM2 != 0))
+        {
+            throw new ArgumentException("The product of inertia must be finite and leave the inertia positive definite.",
+                nameof(productXzKgM2));
         }
 
         ValidateStation(rightWing, nameof(rightWing));
@@ -74,6 +84,8 @@ public sealed class AirframeDefinition
             throw new ArgumentException("Fuel values must be finite and within their configured domains.", nameof(fuel));
         }
 
+        ProductXzKgM2 = productXzKgM2;
+        FullProductXzKgM2 = fullProductXzKgM2;
         ThrustTable = thrustTable;
         Control = control;
         Fuel = fuel;
@@ -105,6 +117,33 @@ public sealed class AirframeDefinition
     public FuelSystem? Fuel { get; }
     public ControlSystem? Control { get; }
     public ThrustTable? ThrustTable { get; }
+
+    // Integral of x*z over the mass in body axes. The inertia tensor element is its negative. The full-fuel value
+    // applies only with a fuel system.
+    public double ProductXzKgM2 { get; }
+    public double FullProductXzKgM2 { get; }
+
+    // What control laws and performance analysis may know about the aerodynamics, whatever their representation.
+    // Here they come from the stations.
+    public SurfaceLimits ControlLimits => new(RightWing.ControlLimitRad, HorizontalTail.ControlLimitRad,
+        VerticalTail.ControlLimitRad);
+    public double MaximumAlphaRad => RightWing.IncidenceLimitRad;
+
+    // The same airframe with another pitch surface travel, for trimming beyond the real one.
+    internal AirframeDefinition WithPitchLimit(double limitRad) =>
+        With(MassKg, HorizontalTail with { ControlLimitRad = limitRad }, Control);
+
+    internal AirframeDefinition WithMass(double massKg) => With(massKg, HorizontalTail, Control);
+
+    internal AirframeDefinition WithoutControlSystem() => With(MassKg, HorizontalTail, null);
+
+    private AirframeDefinition With(double massKg, AeroStation horizontalTail, ControlSystem? control) =>
+        new(massKg, InertiaKgM2, MaximumThrustN, RightWing, horizontalTail, VerticalTail, Fuselage,
+            HorizontalTailLagS, VerticalTailLagS, ThrustLagS, Fuel, control, ThrustTable, ProductXzKgM2,
+            FullProductXzKgM2);
+
+    private static bool ValidProduct(Vec3d inertia, double product) =>
+        double.IsFinite(product) && (product == 0 || inertia.X * inertia.Z > product * product);
     internal bool HasTailFlowLag => HorizontalTailLagS > 0 || VerticalTailLagS > 0;
 
     private static void ValidateStation(AeroStation station, string name)

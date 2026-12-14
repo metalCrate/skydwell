@@ -316,7 +316,9 @@ public static class ConfigBaker
         writer.Write(inertia.Number("x_kg_m2"));
         writer.Write(inertia.Number("y_kg_m2"));
         writer.Write(inertia.Number("z_kg_m2"));
+        double? productXz = inertia.OptionalNumber("xz_kg_m2");
         inertia.Finish();
+        double? fullProductXz = null;
         writer.Write(fields.Number("maximum_thrust_n"));
         double thrustLag = fields.OptionalTimeS("thrust_lag");
         if (thrustLag < 0)
@@ -334,6 +336,17 @@ public static class ConfigBaker
         }
 
         bool totalLift = basis == "total_lift";
+        if (fuel is not null)
+        {
+            // Read here so that the product of inertia is stated for both fuel states or for neither.
+            fullProductXz = fuel.PeekMapping("full_inertia").OptionalNumber("xz_kg_m2");
+            if (productXz.HasValue != fullProductXz.HasValue)
+            {
+                throw new InvalidDataException("Give xz_kg_m2 in both inertia and fuel.full_inertia, or in neither.");
+            }
+        }
+
+        bool coupled = (productXz ?? 0) != 0 || (fullProductXz ?? 0) != 0;
         using var extensions = new MemoryStream();
         using var extensionWriter = new BinaryWriter(extensions);
         Fields horizontal = fields.Mapping("horizontal_tail");
@@ -351,12 +364,12 @@ public static class ConfigBaker
         hasExtensions |= WriteStation(writer, extensionWriter, vertical, canLift: true);
         hasExtensions |= WriteStation(writer, extensionWriter, fields.Mapping("fuselage"), canLift: false);
         if (hasExtensions || hasLag || thrustLag > 0 || fuel is not null || control is not null ||
-            thrustTable is not null || totalLift)
+            thrustTable is not null || totalLift || coupled)
         {
             writer.Write(extensions.GetBuffer().AsSpan(0, (int)extensions.Length));
         }
 
-        if (thrustTable is not null || totalLift)
+        if (thrustTable is not null || totalLift || coupled)
         {
             writer.Write(horizontalLag);
             writer.Write(verticalLag);
@@ -367,7 +380,12 @@ public static class ConfigBaker
                 WriteFuel(writer, fuel);
             }
 
-            if (totalLift)
+            if (coupled)
+            {
+                writer.Write((byte)(totalLift ? 1 : 0));
+            }
+
+            if (totalLift || coupled)
             {
                 writer.Write((byte)(thrustTable is null ? 0 : 1));
             }
@@ -381,6 +399,13 @@ public static class ConfigBaker
             if (control is not null)
             {
                 WriteControl(writer, control);
+            }
+
+            if (coupled)
+            {
+                writer.Write(productXz ?? 0);
+                writer.Write(fullProductXz ?? 0);
+                return 9;
             }
 
             return totalLift ? (ushort)8 : (ushort)7;
@@ -436,6 +461,7 @@ public static class ConfigBaker
         writer.Write(full.Number("x_kg_m2"));
         writer.Write(full.Number("y_kg_m2"));
         writer.Write(full.Number("z_kg_m2"));
+        full.OptionalNumber("xz_kg_m2");
         full.Finish();
         writer.Write(fuel.LengthM("full_cg_shift_x"));
         fuel.Finish();
@@ -602,6 +628,16 @@ public static class ConfigBaker
 
         public double Number(string name) => ParseNumber(Text(name), name);
 
+        public double? OptionalNumber(string name)
+        {
+            if (!values.ContainsKey(name))
+            {
+                return null;
+            }
+
+            return Number(name);
+        }
+
         public double LengthM(string name) => Quantity(name, "m", "nm", 1852);
 
         public double TimeS(string name) => Quantity(name, "s", "ms", 0.001);
@@ -634,6 +670,11 @@ public static class ConfigBaker
         }
 
         public Fields Mapping(string name) => new(Take(name));
+
+        // Reads a mapping and leaves it to be consumed later.
+        public Fields PeekMapping(string name) => values.TryGetValue(name, out var node)
+            ? new Fields(node)
+            : throw new InvalidDataException($"Missing key '{name}'.");
 
         public Fields? OptionalMapping(string name) => values.Remove(name, out var node) ? new Fields(node) : null;
 
