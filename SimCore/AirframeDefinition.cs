@@ -1,0 +1,77 @@
+using System;
+using SimCore.Contracts;
+
+namespace SimCore;
+
+public readonly record struct AeroStation(Vec3d OffsetM, double AreaM2, double LiftZeroLin,
+    double LiftSlopePerRad, double DragZeroLin, double InducedDragLin, double IncidenceLimitRad,
+    double ControlLimitRad);
+
+public sealed class AirframeDefinition
+{
+    public AirframeDefinition(double massKg, Vec3d inertiaKgM2, double maximumThrustN, AeroStation rightWing,
+        AeroStation horizontalTail, AeroStation verticalTail, AeroStation fuselage)
+    {
+        if (!double.IsFinite(massKg) || massKg <= 0 ||
+            !AtmosphereService.IsFinite(inertiaKgM2) || inertiaKgM2.X <= 0 ||
+            inertiaKgM2.Y <= 0 || inertiaKgM2.Z <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(massKg), "Mass and each principal inertia must be finite and positive.");
+        }
+
+        if (!double.IsFinite(maximumThrustN) || maximumThrustN < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(maximumThrustN));
+        }
+
+        ValidateStation(rightWing, nameof(rightWing));
+        ValidateStation(horizontalTail, nameof(horizontalTail));
+        ValidateStation(verticalTail, nameof(verticalTail));
+        ValidateStation(fuselage, nameof(fuselage));
+        if (rightWing.OffsetM.Y <= 0 || horizontalTail.OffsetM.Y != 0 ||
+            verticalTail.OffsetM.Y != 0 || fuselage.OffsetM.Y != 0)
+        {
+            throw new ArgumentException("The right wing must have positive Y and the other definitions must lie on the centerline.");
+        }
+
+        if (fuselage.LiftZeroLin != 0 || fuselage.LiftSlopePerRad != 0 || fuselage.InducedDragLin != 0 ||
+            fuselage.IncidenceLimitRad != 0 || fuselage.ControlLimitRad != 0)
+        {
+            throw new ArgumentException("The fuselage station supports parasitic drag only.", nameof(fuselage));
+        }
+
+        MassKg = massKg;
+        InertiaKgM2 = inertiaKgM2;
+        MaximumThrustN = maximumThrustN;
+        RightWing = rightWing;
+        Vec3d rightOffset = rightWing.OffsetM;
+        LeftWing = rightWing with { OffsetM = new Vec3d(rightOffset.X, -rightOffset.Y, rightOffset.Z) };
+        HorizontalTail = horizontalTail;
+        VerticalTail = verticalTail;
+        Fuselage = fuselage;
+    }
+
+    public double MassKg { get; }
+    public Vec3d InertiaKgM2 { get; }
+    public double MaximumThrustN { get; }
+    public AeroStation RightWing { get; }
+    public AeroStation LeftWing { get; }
+    public AeroStation HorizontalTail { get; }
+    public AeroStation VerticalTail { get; }
+    public AeroStation Fuselage { get; }
+
+    private static void ValidateStation(AeroStation station, string name)
+    {
+        if (!AtmosphereService.IsFinite(station.OffsetM) || !double.IsFinite(station.AreaM2) || station.AreaM2 <= 0 ||
+            !double.IsFinite(station.LiftZeroLin) || !double.IsFinite(station.LiftSlopePerRad) ||
+            !double.IsFinite(station.DragZeroLin) || !double.IsFinite(station.InducedDragLin) ||
+            !(station.IncidenceLimitRad >= 0 && station.IncidenceLimitRad <= Math.PI / 2) ||
+            !(station.ControlLimitRad >= 0 && station.ControlLimitRad <= Math.PI / 2) ||
+            station.LiftSlopePerRad < 0 || station.DragZeroLin < 0 || station.InducedDragLin < 0)
+        {
+            throw new ArgumentException("Station values must be finite and within their configured domains.", name);
+        }
+    }
+}
+
+public readonly record struct FlightState(Vec3d PositionM, Vec3d VelocityMps, Quatd BodyToWorld, Vec3d BodyRatesRadps);

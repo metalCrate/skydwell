@@ -354,7 +354,7 @@ The earliest parameter with clearance at or below zero is occluded, including ta
 
 ## Phase 1A baked asset format
 
-`SimCli` validates role-discriminated YAML and converts physical values to linear SI before baking. The pack role identifies the top-level asset kind. YAML variants inside an asset are validated against that kind's schema. Each role schema owns its payload field order, types, unit names and allowed values. Version 1 reserves production role IDs 1 for atmosphere, 2 for terrain and 3 for airframe. A loader enables a role only when its required payload schema is implemented. Role 65535 is a fixture role and is rejected by production loaders.
+`SimCli` validates role-discriminated YAML and converts physical values to linear SI before baking. The pack role identifies the top-level asset kind. YAML variants inside an asset are validated against that kind's schema. Each role schema owns its payload field order, types, unit names and allowed values. Version 1 assigns production role IDs 1 to atmosphere, 2 to terrain and 3 to airframe. A loader enables a role only when its required payload schema is implemented. Role 65535 is a fixture role and is rejected by production loaders.
 
 ### Version 1 envelope
 
@@ -395,3 +395,23 @@ Compare declared lengths against remaining bytes using checked or widened arithm
 The run configuration provides the complete, nonempty list of relative pack paths under a declared asset root. Resolve the list before loading. Replace backslashes with slashes, reject rooted paths, empty components, dot components and paths that escape the root, and reject duplicate normalized paths by ordinal comparison. Reject different entries that resolve to the same file on the active filesystem. Read each listed pack once for validation and hashing. Do not discover extra packs by directory enumeration. Use the existing [replay framing and XOR fold](#replay-and-scratch), including the exact file bytes of skipped optional sections. Sort normalized relative paths using ordinal, case-sensitive comparison before hashing, regardless of run-configuration list order. Use the paths only to determine sequence. Hash the framed pack bytes without path bytes. The pack envelope is little-endian; the replay hash's count and length prefixes remain big-endian.
 
 The baker ticket implements `SimCli verify-configs` over the authoring set. It must report schema and unit errors, reject unsupported role/schema combinations and invalid cross-references, and verify deterministic pack bytes and config identity after baking and reading back the complete set.
+
+## Phase 1D headless airframe
+
+The airframe role is enabled with required section 1, payload schema 1. The initial implementation is an intact synthetic reference fixture in the forward, pre-stall envelope. It uses fixed mass and geometry, diagonal principal inertia at the center of gravity, steady thrust along body +X, and direct control deflection. Calibration, post-stall behavior, Mach curves, actuator or propulsion lag, fuel changes, ground contact and client integration are separate slices.
+
+The payload is exactly 360 bytes. All fields are little-endian f64 with no padding. Its first five values are mass in kg, principal inertia about body X/Y/Z in kg·m², and maximum thrust in N. Four station records follow in right wing, horizontal stabilizer, vertical stabilizer and fuselage order. Each record contains ten values:
+
+| Field order | Unit and meaning |
+| --- | --- |
+| Offset X, Y, Z | FRD meters from the center of gravity. The right-wing Y is positive. Other station Y values are zero. Derive the left wing by negating right-wing Y. |
+| Area | Positive square meters. |
+| Lift zero, lift slope | Dimensionless zero-incidence coefficient and nonnegative slope per radian. |
+| Drag zero, induced drag | Nonnegative dimensionless drag coefficients. |
+| Incidence limit, control limit | Radians, inclusive range from zero to π/2. |
+
+Mass and principal inertias are positive. Maximum thrust is nonnegative. Values are finite. The fuselage uses only area, offset and zero-incidence drag; its lift, induced drag and limits are zero in the pack. The YAML role is `airframe`, with `mass_kg`, `inertia` (keys `x_kg_m2`, `y_kg_m2`, `z_kg_m2`), `maximum_thrust_n`, and mappings `right_wing`, `horizontal_tail`, `vertical_tail` and `fuselage`. Each mapping supplies an `offset` vector, `area_m2` and `drag_zero_lin`. Lifting stations also require `lift_zero_lin`, `lift_slope_per_rad`, `induced_drag_lin`, and `incidence_limit_rad` and `control_limit_rad` or their degree alternatives.
+
+A configured `SimWorld` stores CG position and velocity in ENU, attitude as a normalized scalar-last FRD-to-ENU quaternion, and body rates as FRD radians per second. During the normal atmosphere and kinematics phase, sample the shared atmosphere at each world-transformed station at time `Tick * Dt`. Use the CG velocity minus local wind, rotated into FRD, plus body rate crossed with the station offset. Drag opposes that velocity. At positive incidence the wing and horizontal tail lift perpendicular to the local flow toward body up, and the vertical tail side force acts toward body left at positive sideslip. Multiply by local dynamic pressure and station area. Sum forces and offset-cross-force moments in fixed station order. Positive roll increases left-wing incidence and reduces right-wing incidence; positive pitch reduces horizontal-tail incidence; positive yaw increases the vertical-tail input. Zero flow contributes zero aerodynamic load.
+
+Integrate world acceleration using body force rotated into ENU plus gravity, `g = 9.80665 m/s²` downward. Integrate body rates using diagonal inertia and the gyroscopic term `ω × (Iω)`. Advance position and attitude using the updated velocity and rates. A zero angular rate preserves attitude. The airframe mode uses snapshot schema 2; retain all previous snapshot checks and include selected pack paths, velocity, quaternion and rates in its state hash. The existing synthetic scaffold keeps snapshot schema 1 and its previous serialization. Maintain identical snapshot and scratch compatibility checks for repeated runs of the same selected packs.

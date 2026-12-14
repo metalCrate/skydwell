@@ -20,22 +20,33 @@ public sealed class SimSnapshot
 
 public sealed class SimWorld
 {
-    private const uint SchemaVersion = 1;
+    private const uint ScaffoldSchemaVersion = 1;
+    private const uint FlightSchemaVersion = 2;
 #if SIM_INVARIANTS
     private const uint BuildId = 2;
 #else
     private const uint BuildId = 1;
 #endif
     private readonly Xoroshiro128Plus[] random = new Xoroshiro128Plus[2];
+    private readonly FlightSetup? flight;
     private PlayerInput input;
+    private FlightState state;
 
     public SimWorld(double dt, ulong seed, int entityCapacity, int eventCapacity, ulong configSetHash)
+        : this(dt, seed, entityCapacity, eventCapacity, configSetHash, null, default)
+    {
+    }
+
+    internal SimWorld(double dt, ulong seed, int entityCapacity, int eventCapacity, ulong configSetHash,
+        FlightSetup? flight, in FlightState initial)
     {
         if (!double.IsFinite(dt) || dt <= 0)
         {
             throw new ArgumentOutOfRangeException(nameof(dt));
         }
 
+        this.flight = flight;
+        state = flight is null ? default : FlightDynamics.Prepare(initial);
         Dt = dt;
         ConfigSetHash = configSetHash;
         Entities = new EntityPool(entityCapacity);
@@ -52,12 +63,44 @@ public sealed class SimWorld
     public EntityPool Entities { get; }
     public CausalEventRing Events { get; }
     public ulong Tick { get; private set; }
-    public Vec3d Position { get; set; }
+    public Vec3d Position
+    {
+        get => state.PositionM;
+        set => state = state with { PositionM = value };
+    }
+
+    public FlightState AirframeState => flight is null
+        ? throw new InvalidOperationException("The world has no configured airframe.")
+        : state;
+
+    private uint SnapshotSchemaVersion => flight is null ? ScaffoldSchemaVersion : FlightSchemaVersion;
+
+    public static SimWorld CreateFlight(double dt, ulong seed, int entityCapacity, int eventCapacity,
+        SimDefSet assets, string airframePath, string atmospherePath, in FlightState initial)
+    {
+        ArgumentNullException.ThrowIfNull(assets);
+        string frameKey = SimDef.NormalizePackPath(airframePath);
+        string airKey = SimDef.NormalizePackPath(atmospherePath);
+        if (!assets.Airframes.TryGetValue(frameKey, out var airframe) || !assets.Atmospheres.TryGetValue(airKey, out var atmosphere))
+        {
+            throw new ArgumentException("The specified airframe and atmosphere must be present in the loaded pack set.");
+        }
+
+        return new SimWorld(dt, seed, entityCapacity, eventCapacity, assets.ConfigSetHash,
+            new FlightSetup(airframe, atmosphere, frameKey, airKey), in initial);
+    }
 
     public static void AdvanceSteps(ref SimWorld world, in PlayerInput input, int steps, double dt)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(steps);
         ArgumentOutOfRangeException.ThrowIfNotEqual(dt, world.Dt);
+
+        if (steps > 0 && world.flight is not null &&
+            (!double.IsFinite(input.ThrottleLin) || !double.IsFinite(input.PitchLin) ||
+            !double.IsFinite(input.RollLin) || !double.IsFinite(input.YawLin)))
+        {
+            throw new ArgumentOutOfRangeException(nameof(input));
+        }
 
         for (int index = 0; index < steps; index++)
         {
@@ -74,6 +117,12 @@ public sealed class SimWorld
 
     private void StepAtmosphereAndKinematics()
     {
+        if (flight is not null)
+        {
+            state = FlightDynamics.Step(flight, state, input, Tick * Dt, Dt);
+            return;
+        }
+
         double sample = (random[0].NextUInt64() >> 11) * (1.0 / (1UL << 53));
         Position = new Vec3d(Position.X + (input.ThrottleLin + sample) * Dt, Position.Y, Position.Z);
     }
@@ -95,11 +144,12 @@ public sealed class SimWorld
 
     public static SimSnapshot CaptureSnapshot(in SimWorld world)
     {
-        var copy = new SimWorld(world.Dt, 0, world.Entities.Generations.Length, world.Events.Entries.Length, world.ConfigSetHash);
+        var copy = new SimWorld(world.Dt, 0, world.Entities.Generations.Length, world.Events.Entries.Length,
+            world.ConfigSetHash, world.flight, world.state);
         world.CopyTo(copy);
         return new SimSnapshot(new SimSnapshotHeader
         {
-            SchemaVersion = SchemaVersion,
+            SchemaVersion = world.SnapshotSchemaVersion,
             BuildId = BuildId,
             Tick = world.Tick,
             ConfigSetHash = world.ConfigSetHash,
@@ -110,7 +160,7 @@ public sealed class SimWorld
     public static bool TryRestoreSnapshot(in SimSnapshot snapshot, ref SimWorld world)
     {
         SimSnapshotHeader header = snapshot.Header;
-        if (header.SchemaVersion != SchemaVersion || header.BuildId != BuildId ||
+        if (header.SchemaVersion != world.SnapshotSchemaVersion || header.BuildId != BuildId ||
             header.ConfigSetHash != world.ConfigSetHash || header.Tick != snapshot.State.Tick ||
             header.RngStateHash != snapshot.State.ComputeRngStateHash() || !snapshot.State.IsCompatible(world))
         {
@@ -134,12 +184,14 @@ public sealed class SimWorld
     private bool IsCompatible(SimWorld other) =>
         Dt == other.Dt && ConfigSetHash == other.ConfigSetHash &&
         Entities.Generations.Length == other.Entities.Generations.Length &&
-        Events.Entries.Length == other.Events.Entries.Length;
+        Events.Entries.Length == other.Events.Entries.Length &&
+        string.Equals(flight?.AirframePath, other.flight?.AirframePath, StringComparison.Ordinal) &&
+        string.Equals(flight?.AtmospherePath, other.flight?.AtmospherePath, StringComparison.Ordinal);
 
     private void CopyTo(SimWorld destination)
     {
         destination.Tick = Tick;
-        destination.Position = Position;
+        destination.state = state;
         destination.input = input;
         random.CopyTo(destination.random, 0);
         Entities.Generations.CopyTo(destination.Entities.Generations, 0);
@@ -212,6 +264,28 @@ public sealed class SimWorld
             writer.Write(entry.Target.Raw);
         }
 
+        if (world.flight is not null)
+        {
+            writer.Write(FlightSchemaVersion);
+            writer.Write(world.flight.AirframePath);
+            writer.Write(world.flight.AtmospherePath);
+            WriteVector(writer, world.state.VelocityMps);
+            Quatd attitude = world.state.BodyToWorld;
+            writer.Write(attitude.X);
+            writer.Write(attitude.Y);
+            writer.Write(attitude.Z);
+            writer.Write(attitude.W);
+            WriteVector(writer, world.state.BodyRatesRadps);
+        }
+
         SHA256.HashData(buffer.GetBuffer().AsSpan(0, (int)buffer.Length), destination);
+    }
+
+
+    private static void WriteVector(BinaryWriter writer, Vec3d value)
+    {
+        writer.Write(value.X);
+        writer.Write(value.Y);
+        writer.Write(value.Z);
     }
 }

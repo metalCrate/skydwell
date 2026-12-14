@@ -24,7 +24,7 @@ public static class FrameRotation
         return new Quatd(x * sine, y * sine, z * sine, cosine);
     }
 
-    private static Quatd Multiply(Quatd a, Quatd b) => new(
+    internal static Quatd Multiply(Quatd a, Quatd b) => new(
         a.W * b.X + a.X * b.W + a.Y * b.Z - a.Z * b.Y,
         a.W * b.Y - a.X * b.Z + a.Y * b.W + a.Z * b.X,
         a.W * b.Z + a.X * b.Y - a.Y * b.X + a.Z * b.W,

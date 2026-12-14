@@ -78,6 +78,7 @@ public static class ConfigBaker
         {
             "atmosphere" => (ushort)SimDefRole.Atmosphere,
             "terrain" => (ushort)SimDefRole.Terrain,
+            "airframe" => (ushort)SimDefRole.Airframe,
             _ => throw new InvalidDataException($"Unsupported asset role '{role}'.")
         });
         encoding.Write((ushort)1);
@@ -88,13 +89,17 @@ public static class ConfigBaker
         encoding.Write((ushort)0);
         encoding.Write(0u);
 
-        if (role == "atmosphere")
+        switch (role)
         {
-            WriteAtmosphere(encoding, fields);
-        }
-        else
-        {
-            WriteTerrain(encoding, fields);
+            case "atmosphere":
+                WriteAtmosphere(encoding, fields);
+                break;
+            case "terrain":
+                WriteTerrain(encoding, fields);
+                break;
+            case "airframe":
+                WriteAirframe(encoding, fields);
+                break;
         }
 
         fields.Finish();
@@ -275,6 +280,34 @@ public static class ConfigBaker
         writer.Write((byte)id);
     }
 
+    private static void WriteAirframe(BinaryWriter writer, Fields fields)
+    {
+        writer.Write(fields.Number("mass_kg"));
+        Fields inertia = fields.Mapping("inertia");
+        writer.Write(inertia.Number("x_kg_m2"));
+        writer.Write(inertia.Number("y_kg_m2"));
+        writer.Write(inertia.Number("z_kg_m2"));
+        inertia.Finish();
+        writer.Write(fields.Number("maximum_thrust_n"));
+        WriteStation(writer, fields.Mapping("right_wing"), canLift: true);
+        WriteStation(writer, fields.Mapping("horizontal_tail"), canLift: true);
+        WriteStation(writer, fields.Mapping("vertical_tail"), canLift: true);
+        WriteStation(writer, fields.Mapping("fuselage"), canLift: false);
+    }
+
+    private static void WriteStation(BinaryWriter writer, Fields fields, bool canLift)
+    {
+        WriteVector(writer, fields.Mapping("offset"), "m");
+        writer.Write(fields.Number("area_m2"));
+        writer.Write(canLift ? fields.Number("lift_zero_lin") : 0);
+        writer.Write(canLift ? fields.Number("lift_slope_per_rad") : 0);
+        writer.Write(fields.Number("drag_zero_lin"));
+        writer.Write(canLift ? fields.Number("induced_drag_lin") : 0);
+        writer.Write(canLift ? fields.AngleRad("incidence_limit") : 0);
+        writer.Write(canLift ? fields.AngleRad("control_limit") : 0);
+        fields.Finish();
+    }
+
     private static void WriteVector(BinaryWriter writer, Fields fields, string unit)
     {
         foreach (string axis in new[] { "x", "y", "z" })
@@ -313,6 +346,8 @@ public static class ConfigBaker
         public double LengthM(string name) => Quantity(name, "m", "nm", 1852);
 
         public double TimeS(string name) => Quantity(name, "s", "ms", 0.001);
+
+        public double AngleRad(string name) => Quantity(name, "rad", "deg", Math.PI / 180);
 
         public double Slope(string name)
         {

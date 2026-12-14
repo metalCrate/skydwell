@@ -104,3 +104,5 @@ Local Windows verification passed 29 Release tests, the file-handling fixture in
 ## Independent approval
 
 Moldarium recheck #50 approved `fb79b443c7da0d9a79b2617a7123190a794861ba`. The [independent report](review-50-e4a86ecb838545aa8709d87c6f461221.md) accepted the Windows case-compatibility and opened-root checks and the corrected platform documentation. Legacy Windows 8.3 short-name aliases remain a non-blocking compatibility observation. The reviewer used static inspection. The revised Windows case tests and file checks passed locally, while the hosted evidence above applies to the preceding public revision.
+
+Phase 1D subsequently enabled role 3 with a [synthetic airframe schema](../CONTRACTS.md#phase-1d-headless-airframe). The original Phase 1C approval scope remains atmosphere and terrain.

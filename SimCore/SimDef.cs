@@ -18,15 +18,17 @@ public enum SimDefRole : ushort
 public sealed class SimDefSet
 {
     internal SimDefSet(Dictionary<string, AtmosphereService> atmospheres,
-        Dictionary<string, PlanarTerrainService> terrains, ulong configSetHash)
+        Dictionary<string, PlanarTerrainService> terrains, Dictionary<string, AirframeDefinition> airframes, ulong configSetHash)
     {
         Atmospheres = new ReadOnlyDictionary<string, AtmosphereService>(atmospheres);
         Terrains = new ReadOnlyDictionary<string, PlanarTerrainService>(terrains);
+        Airframes = new ReadOnlyDictionary<string, AirframeDefinition>(airframes);
         ConfigSetHash = configSetHash;
     }
 
     public IReadOnlyDictionary<string, AtmosphereService> Atmospheres { get; }
     public IReadOnlyDictionary<string, PlanarTerrainService> Terrains { get; }
+    public IReadOnlyDictionary<string, AirframeDefinition> Airframes { get; }
     public ulong ConfigSetHash { get; }
 }
 
@@ -129,6 +131,7 @@ public static class SimDef
     {
         var atmospheres = new Dictionary<string, AtmosphereService>(StringComparer.Ordinal);
         var terrains = new Dictionary<string, PlanarTerrainService>(StringComparer.Ordinal);
+        var airframes = new Dictionary<string, AirframeDefinition>(StringComparer.Ordinal);
         foreach (var pack in ordered)
         {
             ReadOnlySpan<byte> payload = DefinitionPayload(pack.Value.Span, out SimDefRole role);
@@ -141,6 +144,9 @@ public static class SimDef
                         break;
                     case SimDefRole.Terrain:
                         terrains.Add(pack.Key, ReadTerrain(payload));
+                        break;
+                    case SimDefRole.Airframe:
+                        airframes.Add(pack.Key, ReadAirframe(payload));
                         break;
                     default:
                         throw new InvalidDataException("Unsupported production pack role.");
@@ -157,7 +163,7 @@ public static class SimDef
             BinaryPrimitives.ReadUInt64BigEndian(digest.AsSpan(8)) ^
             BinaryPrimitives.ReadUInt64BigEndian(digest.AsSpan(16)) ^
             BinaryPrimitives.ReadUInt64BigEndian(digest.AsSpan(24));
-        return new SimDefSet(atmospheres, terrains, folded);
+        return new SimDefSet(atmospheres, terrains, airframes, folded);
     }
 
     public static byte[] ComputeConfigSetDigest(IReadOnlyDictionary<string, ReadOnlyMemory<byte>> packs) => Hash(Order(packs));
@@ -207,7 +213,7 @@ public static class SimDef
         }
 
         role = (SimDefRole)BinaryPrimitives.ReadUInt16LittleEndian(pack[12..]);
-        if (role is not (SimDefRole.Atmosphere or SimDefRole.Terrain))
+        if (role is not (SimDefRole.Atmosphere or SimDefRole.Terrain or SimDefRole.Airframe))
         {
             throw new InvalidDataException("Unsupported production pack role.");
         }
@@ -305,6 +311,23 @@ public static class SimDef
         double roughness = ReadDouble(ref payload);
         return new PlanarTerrainService(bounds, height, slopeX, slopeY, (Contracts.SurfaceMaterialId)payload[0], roughness);
     }
+
+    private static AirframeDefinition ReadAirframe(ReadOnlySpan<byte> payload)
+    {
+        const int massAndThrustBytes = 5 * sizeof(double);
+        const int stationBytes = 10 * sizeof(double);
+        if (payload.Length != massAndThrustBytes + 4 * stationBytes)
+        {
+            throw new InvalidDataException("Invalid airframe payload length.");
+        }
+
+        return new AirframeDefinition(ReadDouble(ref payload), ReadVector(ref payload), ReadDouble(ref payload),
+            ReadStation(ref payload), ReadStation(ref payload), ReadStation(ref payload), ReadStation(ref payload));
+    }
+
+    private static AeroStation ReadStation(ref ReadOnlySpan<byte> bytes) =>
+        new(ReadVector(ref bytes), ReadDouble(ref bytes), ReadDouble(ref bytes), ReadDouble(ref bytes),
+            ReadDouble(ref bytes), ReadDouble(ref bytes), ReadDouble(ref bytes), ReadDouble(ref bytes));
 
     private static Contracts.Vec3d ReadVector(ref ReadOnlySpan<byte> bytes) =>
         new(ReadDouble(ref bytes), ReadDouble(ref bytes), ReadDouble(ref bytes));
