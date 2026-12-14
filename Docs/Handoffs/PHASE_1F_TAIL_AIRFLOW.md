@@ -30,6 +30,6 @@ CLI `run-airframe`, 240 ticks, standard atmosphere and flat grass:
 
 The extended config set identity is also unchanged at `0xab72b849b8f1ee80`.
 
-## Independent review
+## Independent approval
 
-Pending.
+Moldarium review #62 approved `a44ffddc47a6c059d1f21c6e2f189144e327e216` with no open findings. [Round 1](review-62-72e9d294a2ec47ff8baa44b900667bb8.md) requested changes: 1F-001 (High, snapshot filter state) and 1F-002 (Low, loader validation of time constants). The author disputed both with code excerpts, without changing the code, and the [recheck](review-62-5c1c5dc480634747b826718ac0f5a8e9.md) by the same model dismissed them. The reviewer used static inspection; the results above were verified locally. A crafted schema 3 pack with a negative time constant has no dedicated loader test.
