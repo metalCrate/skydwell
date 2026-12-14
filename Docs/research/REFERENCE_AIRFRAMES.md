@@ -87,6 +87,8 @@ The summary assumes features the solver does not have. Current behavior is speci
 
 ## Decisions (user, 2026-12-14)
 
+The user gave these in chat when approving the control-law slice. The matching Moldarium record, `skydwell.flight.calibration-prerequisites`, awaits the user's acceptance.
+
 - F-16A: Block 10, matching NASA TP-1538.
 - Build on synthetic fixtures first: the altitude and Mach thrust table before P-51D calibration; `Ixz` and the Mach-dependent aerodynamic-center shift before F-16A calibration.
 - Multi-tank CG is outside Phase 1. Interpolate on one fuel fraction and calibrate the P-51D at combat fuel.

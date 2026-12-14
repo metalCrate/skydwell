@@ -142,6 +142,7 @@ public sealed class ControlLawTests
             ("pitch_slew_rad_per_s: 1", "pitch_slew_rad_per_s: 0"),
             ("mode: fbw", "mode: autopilot"),
             ("knee_lin: 0.5", "knee_lin: 9"),
+            ("knee_lin: 0.2, gain_per_rad", "knee_lin: 1, gain_per_rad"),
             ("maximum_deg: 8", "maximum_deg: -20"),
             ("dynamic_pressure_pa: 5000", "dynamic_pressure_pa: 500"),
             ("  angle_of_attack:", "  unknown_key:")

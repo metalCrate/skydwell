@@ -62,9 +62,10 @@ public sealed class ControlSystem
         }
 
         if (alpha is { } a && !(a.MaximumRad > a.MinimumRad && a.MaximumRad <= Math.PI / 2 && a.MinimumRad >= -Math.PI / 2 &&
-            Positive(a.KneeLin) && Positive(a.GainPerRad)))
+            Positive(a.KneeLin) && Positive(a.GainPerRad) &&
+            2 * a.KneeLin <= a.GainPerRad * (a.MaximumRad - a.MinimumRad)))
         {
-            throw new ArgumentException("Angle-of-attack limits are ordered, bounded and have a positive gain.", nameof(alpha));
+            throw new ArgumentException("Angle-of-attack limits are ordered and bounded, and their two knees must not overlap.", nameof(alpha));
         }
 
         Mode = mode;
