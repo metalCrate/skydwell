@@ -19,3 +19,17 @@ Each analyzer case ran dotnet build SimTests/AnalyzerFixtures/<case>/<case>.cspr
 Both allocation runs measured 1,000 warmed steps at 0 bytes per step with 0 Gen 0 collections. The allocating control measured 152 bytes in each run.
 
 No calibration assets changed. Domain phases are no-op scaffold hooks. The namespace ban alone did not catch the Where fixture, so the active ban list includes explicit Enumerable.Where entries. Vector, quaternion and handle accessors use read-only properties to satisfy CA1051 while preserving documented names and values.
+
+## Author response to independent review #15
+
+The reviewed implementation was `073fa59852f0fbc4e6333f1991944480f0eeb51e`. All five findings remain open pending independent recheck of this response.
+
+| Finding | Author response and evidence |
+| --- | --- |
+| 0B-001 | The proposed solution parser failure did not reproduce on Windows x64 with SDK 9.0.302 and runtime 8.0.25. Explicit solution-level Release build and test commands succeeded before and after the changes. The solution file is unchanged. |
+| 0B-002 | `dotnet msbuild SimCore.Analyzers/SimCore.Analyzers.csproj -target:ResolvePackageAssets -getItem:ResolvedAnalyzers` returned both the common and C# authoring analyzers from the transitive `Microsoft.CodeAnalysis.Analyzers/3.3.4` package. The project already sets `EnforceExtendedAnalyzerRules` and supplies both release files. The package references are unchanged. |
+| 0B-003 | Added a PowerShell verifier and a GitHub Actions job that run each fixture as an isolated Release build. The clean control passed without analyzer diagnostics. Linq, Random, Clock and ExplicitConcat failed with RS0030, Interpolation failed with SKY001, and Add and AddAssign failed with SKY002. Hosted execution remains unverified. |
+| 0B-004 | Slot retirement is explicit in the Phase 0B handle contract and prevents stale handles from becoming valid again. A new test forces generation exhaustion, checks stale handles, and verifies that allocation skips the retired slot. Pool behavior is unchanged. |
+| 0B-005 | Contracts require finite inverse-trig inputs and keep invalid state visible to invariant checks. A new test covers roundoff clamping, zero-length normalization, the division fallback and non-finite normalization input. Math helper behavior is unchanged. |
+
+`dotnet build Skydwell.sln -c Release --no-restore` succeeded with zero warnings and errors. `dotnet test Skydwell.sln -c Release --no-build --no-restore` passed 11 tests. `dotnet format Skydwell.sln --verify-no-changes --no-restore` exited zero with a workspace-loading warning. `pwsh -NoProfile -File SimTests/AnalyzerFixtures/Verify.ps1` passed all eight cases. `dotnet test Skydwell.sln -c Release -p:SimInvariants=true --artifacts-path artifacts/phase-0b-review-15-invariants -p:NuGetAudit=false` used fresh artifacts and passed 12 tests, including non-finite state rejection. Both test runs measured 0 bytes per step and 0 Gen 0 collections, with a 152-byte allocating control.

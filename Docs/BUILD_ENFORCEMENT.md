@@ -74,6 +74,8 @@ The banned-symbol analyzer checks references to the listed APIs. Add a SimCore R
 
 Put one standalone project per case under `SimTests/AnalyzerFixtures/`, outside the solution and excluded from SimTests compile globs. Each fixture uses the same analyzer reference and banned-symbol inputs as SimCore. Run `dotnet build <fixture.csproj> -c Release` separately. LINQ Where, Random construction, wall-clock access and explicit String.Concat must each fail with `RS0030`. Interpolation must fail with `SKY001`. Cover + and += in separate fixtures expecting `SKY002`, including a constant-foldable + expression. A clean fixture must exit zero with no analyzer diagnostic. Cover interpolation, string operators, explicit `String.Concat` and wall-clock access with analyzer fixtures. Keep formatters and profiling clocks on the client and CLI side.
 
+Run all isolated cases with `pwsh -File SimTests/AnalyzerFixtures/Verify.ps1`. The Analyzer fixtures workflow runs the same check on pushes and pull requests.
+
 ## .editorconfig
 
 ```ini

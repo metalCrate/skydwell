@@ -104,6 +104,35 @@ public sealed class ScaffoldTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void GenerationExhaustionRetiresSlot()
+    {
+        var pool = new EntityPool(2);
+        pool.Generations[0] = uint.MaxValue;
+        Assert.True(pool.TryAllocate(out EntityHandle last));
+        Assert.Equal(uint.MaxValue, last.Generation);
+        Assert.True(pool.TryRelease(last));
+        Assert.False(pool.IsAlive(last));
+        Assert.False(pool.IsAlive(EntityHandle.Create(last.Index, 1)));
+
+        Assert.True(pool.TryAllocate(out EntityHandle next));
+        Assert.Equal(1U, next.Index);
+        Assert.False(pool.TryAllocate(out _));
+    }
+
+    [Fact]
+    public void SafeMathHonorsItsInputAndFallbackContracts()
+    {
+        Assert.Equal(0, SimMath.SafeAcos(1.0000000000000002));
+        Assert.Equal(-Math.PI / 2, SimMath.SafeAsin(-1.0000000000000002));
+        Near(default, SimMath.SafeNormalize(default));
+        Assert.Equal(7, SimMath.SafeDiv(1, 0, 7));
+
+        // Invalid normalization input stays visible to the invariant sweep.
+        Assert.False(double.IsFinite(SimMath.SafeNormalize(new Vec3d(double.NaN, 0, 0)).X));
+        Assert.False(double.IsFinite(SimMath.SafeNormalize(new Vec3d(double.PositiveInfinity, 0, 0)).X));
+    }
+
+    [Fact]
     public void WarmedTickAllocatesNothing()
     {
         SimWorld world = NewWorld();
