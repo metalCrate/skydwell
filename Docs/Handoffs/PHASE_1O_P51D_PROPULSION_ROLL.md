@@ -19,3 +19,7 @@ Moldarium review #129 requested changes on `ced9e8817b2feae8cc7aa35fca1f845db6a6
 | 1O-001 | High | The 3 g roll did not start from a steady turn | The start state takes its rates from the level left turn; a test checks that the turn rate is vertical. The 3 g average moved from 66.4 to 66.1°/s. |
 | 1O-002 | Low | `roll` below zero-fuel mass crashed with a stack trace | Reports the usual one-line error. |
 | 1O-003 | Low | The stated 8.2° wing incidence was not in the trace | It came from a run at another mass. The trace shows 7.5°. |
+
+## Independent approval
+
+Moldarium review #133 approved `d7b6f906f0953c4721cd3ecf4ca8913f443db34c` ([report](review-133-8d4104a6c7b04f85b58c3945c7b5a39a.md)). 1O-001 to 1O-003, 1N-001 and 1N-002 are closed; no findings remain open for this phase. The recheck ran the Release tests (124/124) and both rolls, not the invariant build or analyzer fixtures.
