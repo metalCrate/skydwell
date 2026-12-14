@@ -120,7 +120,7 @@ public sealed class AssetPipelineTests
         string destination = Path.Combine(root.Path, "packs");
         File.WriteAllText(Path.Combine(source, "terrain.yml"), TerrainYaml);
         ulong expected = ConfigBaker.VerifyDirectory(source).ConfigSetHash;
-        Assert.Equal(expected, ConfigBaker.PublishDirectory(source, destination).ConfigSetHash);
+        Assert.Equal(expected, ConfigBaker.PublishDirectory(source, destination + Path.DirectorySeparatorChar).ConfigSetHash);
         Assert.Equal(expected, SimDef.LoadDirectory(destination,
             File.ReadAllLines(Path.Combine(destination, "packs.txt"))).ConfigSetHash);
         Assert.Throws<IOException>(() => ConfigBaker.PublishDirectory(source, destination));

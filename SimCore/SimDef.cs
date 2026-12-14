@@ -66,6 +66,7 @@ public static class SimDef
     public static SimDefSet LoadDirectory(string assetRoot, IEnumerable<string> packPaths)
     {
         string root = Path.GetFullPath(assetRoot);
+        using var rootHandle = PackFileIdentity.OpenRoot(root);
         var packs = new Dictionary<string, ReadOnlyMemory<byte>>(StringComparer.Ordinal);
         var paths = new HashSet<string>(StringComparer.Ordinal);
         var identities = new HashSet<PackFileIdentity>();
@@ -90,8 +91,8 @@ public static class SimDef
                 throw new InvalidDataException("Multiple entries identify the same pack path.");
             }
 
-            using var stream = File.OpenRead(fullPath);
-            if (!identities.Add(PackFileIdentity.Read(stream.SafeFileHandle)))
+            using var stream = PackFileIdentity.OpenPack(rootHandle, normalized, out PackFileIdentity identity);
+            if (!identities.Add(identity))
             {
                 throw new InvalidDataException("Multiple entries identify the same pack file.");
             }

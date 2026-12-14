@@ -1,0 +1,23 @@
+name: Asset pipeline
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - run: dotnet test Skydwell.sln -c Release --filter FullyQualifiedName~AssetPipelineTests
+      - run: dotnet run --project SimCli -c Release -- verify-configs configs/
+      - name: Check linked inputs and regular-file loading
+        shell: pwsh
+        run: ./SimTests/VerifyAssetFileHandling.ps1

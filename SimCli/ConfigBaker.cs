@@ -19,13 +19,7 @@ public static class ConfigBaker
     {
         string root = Path.GetFullPath(sourceRoot);
         var packs = new SortedDictionary<string, ReadOnlyMemory<byte>>(StringComparer.Ordinal);
-        var options = new EnumerationOptions
-        {
-            RecurseSubdirectories = true,
-            IgnoreInaccessible = false,
-            AttributesToSkip = FileAttributes.ReparsePoint
-        };
-        foreach (string file in Directory.EnumerateFiles(root, "*", options))
+        foreach (string file in EnumerateAuthoringFiles(root))
         {
             if (Path.GetExtension(file) is not (".yaml" or ".yml"))
             {
@@ -127,7 +121,7 @@ public static class ConfigBaker
 
     public static SimDefSet PublishDirectory(string sourceRoot, string destination)
     {
-        string fullDestination = Path.GetFullPath(destination);
+        string fullDestination = Path.TrimEndingDirectorySeparator(Path.GetFullPath(destination));
         string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(sourceRoot));
         string relative = Path.GetRelativePath(root, fullDestination);
         if (!Path.IsPathRooted(relative) && relative != ".." &&
@@ -170,6 +164,38 @@ public static class ConfigBaker
             if (Directory.Exists(temporary))
             {
                 Directory.Delete(temporary, recursive: true);
+            }
+        }
+    }
+
+    private static IEnumerable<string> EnumerateAuthoringFiles(string root)
+    {
+        var pending = new Stack<string>();
+        pending.Push(root);
+        while (pending.TryPop(out string? directory))
+        {
+            foreach (string entry in Directory.EnumerateFileSystemEntries(directory))
+            {
+                FileAttributes attributes = File.GetAttributes(entry);
+                if ((attributes & FileAttributes.ReparsePoint) != 0)
+                {
+                    if ((attributes & FileAttributes.Directory) != 0 ||
+                        Path.GetExtension(entry) is ".yaml" or ".yml")
+                    {
+                        throw new InvalidDataException($"Linked authoring input '{Path.GetRelativePath(root, entry)}'.");
+                    }
+
+                    continue;
+                }
+
+                if ((attributes & FileAttributes.Directory) != 0)
+                {
+                    pending.Push(entry);
+                }
+                else
+                {
+                    yield return entry;
+                }
             }
         }
     }

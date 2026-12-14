@@ -38,3 +38,14 @@ Independent review is pending.
 The Release build completed with zero warnings or errors. Release tests passed 28/28 and a fresh invariant artifact build passed 29/29. The suite recomputed the approved config digests and folds, round-tripped both role payloads, and rejected unsupported versions, malformed packs and invalid YAML. Format verification exited successfully with a workspace-loading warning. The eight isolated analyzer fixtures passed.
 
 Both documented CLI commands printed one atmosphere, one terrain, and config identity 0x1bae951b230c7454 on Windows. The runtime loader rejected two different paths hard-linked to the same baked file. Linux and macOS file-identity implementations were not exercised in this checkout.
+
+## Response to independent review #40
+
+- 1C-001. Normalize a trailing separator before the destination existence check and staging directory calculation. The publish/readback fixture now supplies a trailing separator.
+- 1C-002. Validate regular-file type, identity and final path on the opened handle before reading a pack. The Unix open stays relative to the opened root with no-follow flags across each component and uses nonblocking open for the final file. The Windows open rejects a reparse point on the file handle and compares the handle's normalized location with the path under the opened root. The fixture checks the handle gate separately from the earlier path screening.
+- 1C-003. The Windows file-handling fixture passed, including regular-file load, hard-link alias rejection, linked path rejection and the direct opened-handle check. The new GitHub Actions workflow runs the asset tests, config verification and file-handling fixture on Windows, Ubuntu and macOS. Linux FIFO and macOS ARM64 file identity require hosted confirmation.
+- 1C-004. Reject linked YAML inputs and linked authoring directories explicitly. The fixture checks the CLI's exit code and diagnostic for a linked directory.
+
+Windows verification passed 28 Release tests, 29 tests in a fresh invariant build, and the file-handling fixture. Format verification passed with the existing workspace-loading warning. Hosted verification and independent recheck remain pending.
+
+Platform reference points: [Windows final-path API](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getfinalpathnamebyhandlea), [Linux open flags](https://man7.org/linux/man-pages/man2/open.2.html), and [Darwin open flags](https://github.com/apple/darwin-xnu/blob/main/bsd/sys/fcntl.h).
