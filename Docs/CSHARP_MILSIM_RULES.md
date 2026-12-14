@@ -25,8 +25,10 @@ Enforce strict one-way dependencies across projects. Never reference Godot, Unit
 ```text
 /
 ├── SimCore/           # Pure C# class library: f64 physics, atmosphere, terrain/cloud queries, RF/EO/IR bus, AI
+├── SimCore.Analyzers/ # Build-only Roslyn analyzer
 ├── SimCli/            # Headless CLI: EM-diagram sweeps, DLZ bakers, Monte Carlo EW, replay dumper
 ├── SimTests/          # xUnit/NUnit suite: invariants, zero-alloc gate, determinism hash, config regressions
+│   └── AnalyzerFixtures/ # Isolated analyzer build cases
 ├── configs/           # Schema-validated .yaml assets (airframes, weapons, radars, surface materials)
 ├── Docs/              # Architecture specs (canonical names, stage enums, v1 vs. [post-v1] scope)
 └── Client/            # Thin engine shell (Godot .NET / Unity): camera-relative f32 visuals, HUD, audio, input
