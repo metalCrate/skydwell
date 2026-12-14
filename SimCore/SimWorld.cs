@@ -22,6 +22,7 @@ public sealed class SimWorld
 {
     private const uint ScaffoldSchemaVersion = 1;
     private const uint FlightSchemaVersion = 2;
+    private const uint LaggedFlightSchemaVersion = 3;
 #if SIM_INVARIANTS
     private const uint BuildId = 2;
 #else
@@ -73,7 +74,8 @@ public sealed class SimWorld
         ? throw new InvalidOperationException("The world has no configured airframe.")
         : state;
 
-    private uint SnapshotSchemaVersion => flight is null ? ScaffoldSchemaVersion : FlightSchemaVersion;
+    private uint SnapshotSchemaVersion => flight is null ? ScaffoldSchemaVersion
+        : flight.Definition.HasTailFlowLag ? LaggedFlightSchemaVersion : FlightSchemaVersion;
 
     public static SimWorld CreateFlight(double dt, ulong seed, int entityCapacity, int eventCapacity,
         SimDefSet assets, string airframePath, string atmospherePath, in FlightState initial)
@@ -183,7 +185,7 @@ public sealed class SimWorld
     }
 
     private bool IsCompatible(SimWorld other) =>
-        Dt == other.Dt && ConfigSetHash == other.ConfigSetHash &&
+        Dt == other.Dt && ConfigSetHash == other.ConfigSetHash && SnapshotSchemaVersion == other.SnapshotSchemaVersion &&
         Entities.Generations.Length == other.Entities.Generations.Length &&
         Events.Entries.Length == other.Events.Entries.Length &&
         string.Equals(flight?.AirframePath, other.flight?.AirframePath, StringComparison.Ordinal) &&
@@ -267,7 +269,7 @@ public sealed class SimWorld
 
         if (world.flight is not null)
         {
-            writer.Write(FlightSchemaVersion);
+            writer.Write(world.SnapshotSchemaVersion);
             writer.Write(world.flight.AirframePath);
             writer.Write(world.flight.AtmospherePath);
             WriteVector(writer, world.state.VelocityMps);
@@ -277,11 +279,22 @@ public sealed class SimWorld
             writer.Write(attitude.Z);
             writer.Write(attitude.W);
             WriteVector(writer, world.state.BodyRatesRadps);
+            if (world.flight.Definition.HasTailFlowLag)
+            {
+                WriteTailFlow(writer, world.state.TailFlow.Horizontal);
+                WriteTailFlow(writer, world.state.TailFlow.Vertical);
+            }
         }
 
         SHA256.HashData(buffer.GetBuffer().AsSpan(0, (int)buffer.Length), destination);
     }
 
+
+    private static void WriteTailFlow(BinaryWriter writer, TailFlowSample tail)
+    {
+        writer.Write(tail.Initialized);
+        writer.Write(tail.IncidenceRad);
+    }
 
     private static void WriteVector(BinaryWriter writer, Vec3d value)
     {

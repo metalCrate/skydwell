@@ -294,13 +294,30 @@ public static class ConfigBaker
         writer.Write(fields.Number("maximum_thrust_n"));
         using var extensions = new MemoryStream();
         using var extensionWriter = new BinaryWriter(extensions);
+        Fields horizontal = fields.Mapping("horizontal_tail");
+        Fields vertical = fields.Mapping("vertical_tail");
+        double horizontalLag = horizontal.OptionalTimeS("flow_lag");
+        double verticalLag = vertical.OptionalTimeS("flow_lag");
+        if (horizontalLag < 0 || verticalLag < 0)
+        {
+            throw new InvalidDataException("Tail airflow time constants must be nonnegative.");
+        }
+
+        bool hasLag = horizontalLag > 0 || verticalLag > 0;
         bool hasExtensions = WriteStation(writer, extensionWriter, fields.Mapping("right_wing"), canLift: true);
-        hasExtensions |= WriteStation(writer, extensionWriter, fields.Mapping("horizontal_tail"), canLift: true);
-        hasExtensions |= WriteStation(writer, extensionWriter, fields.Mapping("vertical_tail"), canLift: true);
+        hasExtensions |= WriteStation(writer, extensionWriter, horizontal, canLift: true);
+        hasExtensions |= WriteStation(writer, extensionWriter, vertical, canLift: true);
         hasExtensions |= WriteStation(writer, extensionWriter, fields.Mapping("fuselage"), canLift: false);
-        if (hasExtensions)
+        if (hasExtensions || hasLag)
         {
             writer.Write(extensions.GetBuffer().AsSpan(0, (int)extensions.Length));
+        }
+
+        if (hasLag)
+        {
+            writer.Write(horizontalLag);
+            writer.Write(verticalLag);
+            return 3;
         }
 
         return hasExtensions ? (ushort)2 : (ushort)1;
@@ -387,6 +404,9 @@ public static class ConfigBaker
         public double LengthM(string name) => Quantity(name, "m", "nm", 1852);
 
         public double TimeS(string name) => Quantity(name, "s", "ms", 0.001);
+
+        public double OptionalTimeS(string name) =>
+            values.ContainsKey($"{name}_s") || values.ContainsKey($"{name}_ms") ? TimeS(name) : 0;
 
         public double AngleRad(string name) => Quantity(name, "rad", "deg", Math.PI / 180);
 

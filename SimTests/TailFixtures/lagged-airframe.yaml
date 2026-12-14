@@ -1,0 +1,48 @@
+role: airframe
+mass_kg: 1000
+inertia: { x_kg_m2: 1600, y_kg_m2: 2100, z_kg_m2: 3200 }
+maximum_thrust_n: 1800
+right_wing:
+  offset: { x_m: 0, y_m: 3, z_m: 0 }
+  area_m2: 8
+  lift_zero_lin: 0.25
+  lift_slope_per_rad: 4.5
+  drag_zero_lin: 0.03
+  induced_drag_lin: 0.05
+  incidence_limit_deg: 15
+  control_limit_rad: 0.2
+  post_stall:
+    plateau_incidence_deg: 40
+    residual_lift_lin: 0.35
+    drag_rise_lin: 0.45
+  mach_curve:
+    - { mach: 0.75, lift_multiplier_lin: 1.0, wave_drag_lin: 0 }
+    - { mach: 1.05, lift_multiplier_lin: 0.8, wave_drag_lin: 0.12 }
+    - { mach: 1.6, lift_multiplier_lin: 0.65, wave_drag_lin: 0.08 }
+horizontal_tail:
+  flow_lag_ms: 120
+  offset: { x_m: -4, y_m: 0, z_m: 0 }
+  area_m2: 2
+  lift_zero_lin: 0
+  lift_slope_per_rad: 2.8
+  drag_zero_lin: 0.02
+  induced_drag_lin: 0.05
+  incidence_limit_rad: 0.25
+  control_limit_rad: 0.25
+vertical_tail:
+  flow_lag_s: 0.22
+  offset: { x_m: -4, y_m: 0, z_m: -0.5 }
+  area_m2: 1.5
+  lift_zero_lin: 0
+  lift_slope_per_rad: 2.8
+  drag_zero_lin: 0.02
+  induced_drag_lin: 0.05
+  incidence_limit_rad: 0.25
+  control_limit_rad: 0.2
+fuselage:
+  offset: { x_m: 0, y_m: 0, z_m: 0 }
+  area_m2: 1
+  drag_zero_lin: 0.3
+  mach_curve:
+    - { mach: 0.75, lift_multiplier_lin: 1.0, wave_drag_lin: 0 }
+    - { mach: 1.1, lift_multiplier_lin: 1.0, wave_drag_lin: 0.14 }

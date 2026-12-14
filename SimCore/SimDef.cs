@@ -243,7 +243,7 @@ public static class SimDef
             ReadOnlySpan<byte> payload = body.Slice(SectionHeaderSize, (int)length);
             if (id == 1)
             {
-                if (flags != 1 || (version != 1 && (role != SimDefRole.Airframe || version != 2)))
+                if (flags != 1 || (version != 1 && (role != SimDefRole.Airframe || version is not (2 or 3))))
                 {
                     throw new InvalidDataException("Incompatible definition section.");
                 }
@@ -331,19 +331,37 @@ public static class SimDef
         AeroStation horizontal = ReadStation(ref payload);
         AeroStation vertical = ReadStation(ref payload);
         AeroStation fuselage = ReadStation(ref payload);
-        if (schema == 2)
+        if (schema >= 2)
         {
             wing = ReadPolarExtension(ref payload, wing);
             horizontal = ReadPolarExtension(ref payload, horizontal);
             vertical = ReadPolarExtension(ref payload, vertical);
             fuselage = ReadPolarExtension(ref payload, fuselage);
-            if (!payload.IsEmpty)
+        }
+
+        double horizontalLagS = 0;
+        double verticalLagS = 0;
+        if (schema == 3)
+        {
+            if (payload.Length != 2 * sizeof(double))
             {
-                throw new InvalidDataException("Trailing data in the airframe polar extensions.");
+                throw new InvalidDataException("Invalid airframe tail airflow data length.");
+            }
+
+            horizontalLagS = ReadDouble(ref payload);
+            verticalLagS = ReadDouble(ref payload);
+            if (!(horizontalLagS > 0 || verticalLagS > 0))
+            {
+                throw new InvalidDataException("At least one tail airflow time constant must be positive in schema 3.");
             }
         }
 
-        return new AirframeDefinition(mass, inertia, thrust, wing, horizontal, vertical, fuselage);
+        if (!payload.IsEmpty)
+        {
+            throw new InvalidDataException("Trailing data in the airframe definition.");
+        }
+
+        return new AirframeDefinition(mass, inertia, thrust, wing, horizontal, vertical, fuselage, horizontalLagS, verticalLagS);
     }
 
     private static AeroStation ReadPolarExtension(ref ReadOnlySpan<byte> bytes, AeroStation station)

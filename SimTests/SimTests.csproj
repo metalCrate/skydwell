@@ -8,6 +8,7 @@
     <None Include="../configs/synthetic-airframe.yaml" Link="FlightFixtures/synthetic-airframe.yaml" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../configs/standard-atmosphere.yaml" Link="FlightFixtures/air.yaml" CopyToOutputDirectory="PreserveNewest" />
     <None Update="PolarFixtures/extended-airframe.yaml" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="TailFixtures/lagged-airframe.yaml" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="../SimCore/SimCore.csproj" />
     <ProjectReference Include="../SimCli/SimCli.csproj" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />

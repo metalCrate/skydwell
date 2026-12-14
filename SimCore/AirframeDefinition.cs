@@ -14,7 +14,8 @@ public readonly record struct AeroStation(Vec3d OffsetM, double AreaM2, double L
 public sealed class AirframeDefinition
 {
     public AirframeDefinition(double massKg, Vec3d inertiaKgM2, double maximumThrustN, AeroStation rightWing,
-        AeroStation horizontalTail, AeroStation verticalTail, AeroStation fuselage)
+        AeroStation horizontalTail, AeroStation verticalTail, AeroStation fuselage,
+        double horizontalTailLagS = 0, double verticalTailLagS = 0)
     {
         if (!double.IsFinite(massKg) || massKg <= 0 ||
             !AtmosphereService.IsFinite(inertiaKgM2) || inertiaKgM2.X <= 0 ||
@@ -44,6 +45,15 @@ public sealed class AirframeDefinition
             throw new ArgumentException("The fuselage station supports parasitic drag only.", nameof(fuselage));
         }
 
+        ArgumentOutOfRangeException.ThrowIfNegative(horizontalTailLagS);
+        ArgumentOutOfRangeException.ThrowIfNegative(verticalTailLagS);
+        if (!double.IsFinite(horizontalTailLagS) || !double.IsFinite(verticalTailLagS))
+        {
+            throw new ArgumentException("Tail airflow time constants must be finite.");
+        }
+
+        HorizontalTailLagS = horizontalTailLagS;
+        VerticalTailLagS = verticalTailLagS;
         MassKg = massKg;
         InertiaKgM2 = inertiaKgM2;
         MaximumThrustN = maximumThrustN;
@@ -63,6 +73,9 @@ public sealed class AirframeDefinition
     public AeroStation HorizontalTail { get; }
     public AeroStation VerticalTail { get; }
     public AeroStation Fuselage { get; }
+    public double HorizontalTailLagS { get; }
+    public double VerticalTailLagS { get; }
+    internal bool HasTailFlowLag => HorizontalTailLagS > 0 || VerticalTailLagS > 0;
 
     private static void ValidateStation(AeroStation station, string name)
     {
@@ -86,4 +99,11 @@ public sealed class AirframeDefinition
     }
 }
 
-public readonly record struct FlightState(Vec3d PositionM, Vec3d VelocityMps, Quatd BodyToWorld, Vec3d BodyRatesRadps);
+public readonly record struct FlightState(Vec3d PositionM, Vec3d VelocityMps, Quatd BodyToWorld, Vec3d BodyRatesRadps)
+{
+    internal TailFlowState TailFlow { get; init; }
+}
+
+internal readonly record struct TailFlowSample(bool Initialized, double IncidenceRad);
+
+internal readonly record struct TailFlowState(TailFlowSample Horizontal, TailFlowSample Vertical);

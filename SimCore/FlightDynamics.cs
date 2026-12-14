@@ -13,25 +13,36 @@ internal static class FlightDynamics
     internal static FlightLoads Evaluate(AirframeDefinition definition, IAtmosphereService atmosphere,
         in FlightState state, in PlayerInput input, double timeS)
     {
-        var force = new Vec3d(definition.MaximumThrustN * Math.Clamp(input.ThrottleLin, 0, 1), 0, 0);
-        Vec3d moment = default;
+        TailFlowState tail = state.TailFlow;
+        return Evaluate(definition, atmosphere, state, input, timeS, 0, ref tail);
+    }
+
+    internal static FlightLoads Evaluate(AirframeDefinition definition, IAtmosphereService atmosphere,
+        in FlightState state, in PlayerInput input, double timeS, double dt, ref TailFlowState tail)
+    {
+        var query = new StationQuery(atmosphere, state, timeS, dt);
+        var loads = new FlightLoads(new Vec3d(definition.MaximumThrustN * Math.Clamp(input.ThrottleLin, 0, 1), 0, 0), default);
         double roll = Math.Clamp(input.RollLin, -1, 1);
         double pitch = Math.Clamp(input.PitchLin, -1, 1);
         double yaw = Math.Clamp(input.YawLin, -1, 1);
 
-        AddStation(definition.LeftWing, roll, false, atmosphere, state, timeS, ref force, ref moment);
-        AddStation(definition.RightWing, -roll, false, atmosphere, state, timeS, ref force, ref moment);
-        AddStation(definition.HorizontalTail, -pitch, false, atmosphere, state, timeS, ref force, ref moment);
-        AddStation(definition.VerticalTail, yaw, true, atmosphere, state, timeS, ref force, ref moment);
-        AddStation(definition.Fuselage, 0, false, atmosphere, state, timeS, ref force, ref moment);
-        return new FlightLoads(force, moment);
+        AddStation(definition.LeftWing, roll, false, query, ref loads);
+        AddStation(definition.RightWing, -roll, false, query, ref loads);
+        TailFlowSample horizontal = AddStation(definition.HorizontalTail, -pitch, false, query, ref loads,
+            tail.Horizontal, definition.HorizontalTailLagS);
+        TailFlowSample vertical = AddStation(definition.VerticalTail, yaw, true, query, ref loads,
+            tail.Vertical, definition.VerticalTailLagS);
+        AddStation(definition.Fuselage, 0, false, query, ref loads);
+        tail = new TailFlowState(horizontal, vertical);
+        return loads;
     }
 
     internal static FlightState Step(FlightSetup setup, in FlightState state, in PlayerInput input, double timeS, double dt)
     {
         const double gravityMps2 = 9.80665;
         AirframeDefinition definition = setup.Definition;
-        FlightLoads loads = Evaluate(definition, setup.Atmosphere, state, input, timeS);
+        TailFlowState tail = state.TailFlow;
+        FlightLoads loads = Evaluate(definition, setup.Atmosphere, state, input, timeS, dt, ref tail);
         Vec3d accelerationMps2 = Add(Scale(FrameRotation.Rotate(state.BodyToWorld, loads.ForceBodyN), 1 / definition.MassKg),
             new Vec3d(0, 0, -gravityMps2));
         Vec3d velocity = Add(state.VelocityMps, Scale(accelerationMps2, dt));
@@ -51,7 +62,7 @@ internal static class FlightDynamics
             attitude = Normalize(FrameRotation.Multiply(attitude, delta));
         }
 
-        var next = new FlightState(Add(state.PositionM, Scale(velocity, dt)), velocity, attitude, rates);
+        var next = new FlightState(Add(state.PositionM, Scale(velocity, dt)), velocity, attitude, rates) { TailFlow = tail };
         if (!IsFinite(next) || !double.IsFinite(halfAngle))
         {
             throw new InvalidOperationException("The airframe tick produced a nonfinite state.");
@@ -70,21 +81,36 @@ internal static class FlightDynamics
         return state with { BodyToWorld = Normalize(state.BodyToWorld) };
     }
 
-    private static void AddStation(AeroStation station, double control, bool vertical,
-        IAtmosphereService atmosphere, in FlightState state, double timeS, ref Vec3d force, ref Vec3d moment)
+    private readonly record struct StationQuery(IAtmosphereService Atmosphere, FlightState State, double TimeS, double Dt);
+
+    private static TailFlowSample AddStation(AeroStation station, double control, bool vertical,
+        in StationQuery query, ref FlightLoads loads, TailFlowSample previous = default, double lagS = 0)
     {
+        FlightState state = query.State;
         Vec3d arm = station.OffsetM;
         Vec3d samplePosition = Add(state.PositionM, FrameRotation.Rotate(state.BodyToWorld, arm));
-        AtmosphereSample air = atmosphere.Sample(samplePosition, timeS);
+        AtmosphereSample air = query.Atmosphere.Sample(samplePosition, query.TimeS);
         Vec3d flow = Add(FrameRotation.Rotate(FrameRotation.Inverse(state.BodyToWorld),
             Subtract(state.VelocityMps, air.WindMps)), Cross(state.BodyRatesRadps, arm));
         double speed = Length(flow);
         if (speed == 0)
         {
-            return;
+            return lagS > 0 ? previous : default;
         }
 
         double incidence = vertical ? Math.Atan2(flow.Y, double.Hypot(flow.X, flow.Z)) : Math.Atan2(flow.Z, flow.X);
+        TailFlowSample filtered = default;
+        if (lagS > 0)
+        {
+            double weight = -double.ExpM1(-query.Dt / lagS);
+            if (previous.Initialized)
+            {
+                incidence = double.Lerp(previous.IncidenceRad, incidence, weight);
+            }
+
+            filtered = new TailFlowSample(true, incidence);
+        }
+
         double effectiveIncidence = incidence + control * station.ControlLimitRad;
         double mach = station.Mach is null ? 0 : speed / air.SpeedOfSoundMps;
         PolarCoefficients polar = StationPolar.Evaluate(station, effectiveIncidence, mach);
@@ -92,14 +118,15 @@ internal static class FlightDynamics
         var flowUnit = new Vec3d(flow.X / speed, flow.Y / speed, flow.Z / speed);
         Vec3d liftDirection = vertical ? new Vec3d(flowUnit.Y, -flowUnit.X, 0) : new Vec3d(flowUnit.Z, 0, -flowUnit.X);
         Vec3d load = Add(Scale(flowUnit, -pressureArea * polar.Drag), Scale(SimMath.SafeNormalize(liftDirection), pressureArea * polar.Lift));
-        force = Add(force, load);
-        moment = Add(moment, Cross(arm, load));
+        loads = new FlightLoads(Add(loads.ForceBodyN, load), Add(loads.MomentBodyNm, Cross(arm, load)));
+        return filtered;
     }
 
     private static bool IsFinite(in FlightState state) =>
         AtmosphereService.IsFinite(state.PositionM) && AtmosphereService.IsFinite(state.VelocityMps) &&
         AtmosphereService.IsFinite(state.BodyRatesRadps) && double.IsFinite(state.BodyToWorld.X) &&
-        double.IsFinite(state.BodyToWorld.Y) && double.IsFinite(state.BodyToWorld.Z) && double.IsFinite(state.BodyToWorld.W);
+        double.IsFinite(state.BodyToWorld.Y) && double.IsFinite(state.BodyToWorld.Z) && double.IsFinite(state.BodyToWorld.W) &&
+        double.IsFinite(state.TailFlow.Horizontal.IncidenceRad) && double.IsFinite(state.TailFlow.Vertical.IncidenceRad);
 
     private static Quatd Normalize(Quatd q)
     {
