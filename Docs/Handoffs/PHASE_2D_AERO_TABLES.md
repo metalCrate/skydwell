@@ -8,4 +8,10 @@ Windows x64, 2026-12-14, local only. `dotnet test -c Release` 190/190, fresh `SI
 
 ## Independent review
 
-Pending.
+Moldarium review #158 approved `471a46d0c9ada605a47f1f11c1fbe78423ed6a25` ([report](review-158-c153694e180d437eaadfa299ef9c8c23.md)). The reviewer ran the Release suite (190/190), not the invariant build or analyzer fixtures. Open test gaps, Low, owner Claude Code:
+
+| ID | Gap |
+| --- | --- |
+| 2D-001 | Declared alpha and beta ranges are not tested apart from axis limits |
+| 2D-002 | No aileron or rudder axis is tested |
+| 2D-003 | Binary corruption tests do not reach per-term fields |
