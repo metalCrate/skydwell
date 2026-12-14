@@ -173,6 +173,7 @@ public sealed class SimWorld
 
     public static void CloneForScratch(in SimWorld src, ref SimWorld dst)
     {
+        ArgumentNullException.ThrowIfNull(dst);
         if (ReferenceEquals(src, dst) || !src.IsCompatible(dst))
         {
             throw new ArgumentException("Scratch storage must be distinct and compatible.", nameof(dst));

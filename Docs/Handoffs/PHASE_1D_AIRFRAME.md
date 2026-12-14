@@ -27,3 +27,10 @@ ticks=240 position-m=(0.05130475211264039,118.34348740620686,997.0967892160331) 
 ```
 
 The no-argument scaffold CLI preserved its 120-tick digest `61FDF05D1D20D9A578A8F9C799C339380A41F6002088B557BF443561EAC5EFED`. The warmed flight fixture measured zero thread allocations over 1,000 additional normal ticks. Hosted CI has not run on this local candidate.
+
+## Response to independent review #53
+
+- **1D-001 · Induced drag.** The explicit polar is C_D = C_D0 + k × (C_L − C_L0)². This is the increment-based convention already described in the [flight-model design](../design/SIMPLIFIED_FM.md#2-analytical-polars-and-compressibility). C_D0 is the configured baseline drag at zero effective incidence and includes any baseline lift contribution. The contract now spells out that convention and the test checks the full expected axial force at zero incidence with nonzero wing lift. The flight force calculation is unchanged.
+- **1D-002 · Scratch compatibility.** The preallocated scratch API rejects incompatible worlds. It does not create worlds or attach a new configuration. The compatibility predicate already compares both selected pack paths together with timestep, config hash and capacities, so a scaffold destination cannot pass a flight copy. The contract now tells callers to provision a compatible flight world through the flight factory. The copy entry point explicitly rejects a null destination. Tests verify rejection of null, scaffold and differently configured flight destinations before mutation and retain the compatible copy test.
+
+On Windows, the revised Release suite passed 35/35 and the clean invariant artifact build passed 36/36. Format verification passed with the existing workspace-loading warning. The packed 240-tick replay again produced `ABB6C342268B12D99EC8B7B0515D1EC696343E02D61988ED15E2C497DE5EC04D`. The two findings await independent recheck.

@@ -101,6 +101,36 @@ public sealed class AirframeTests
         }));
     }
 
+    [Fact]
+    public void ZeroIncidenceDragUsesTheBaselineCoefficient()
+    {
+        FlightLoads loads = FlightDynamics.Evaluate(Define(), new ConstantAir(default), Initial(), default, 0);
+        const double pressurePa = 0.5 * 1.225 * 60 * 60;
+        const double areaTimesBaselineDrag = 2 * 8 * 0.03 + 2 * 0.02 + 1.5 * 0.02 + 0.3;
+        Assert.Equal(-pressurePa * areaTimesBaselineDrag, loads.ForceBodyN.X, 8);
+        Assert.True(loads.ForceBodyN.Z < 0);
+    }
+
+    [Fact]
+    public void FlightScratchRejectsMissingScaffoldAndDifferentlyConfiguredDestinations()
+    {
+        var setup = new FlightSetup(Define(), new ConstantAir(default), "airframe.simdef", "air.simdef");
+        var world = new SimWorld(Dt, 7, 4, 4, 23, setup, Initial());
+        var scaffold = new SimWorld(Dt, 7, 4, 4, 23);
+        var other = new SimWorld(Dt, 7, 4, 4, 23, setup with { AirframePath = "other.simdef" }, Initial());
+        SimWorld missing = null!;
+        byte[] sourceDigest = Digest(world);
+        byte[] scaffoldDigest = Digest(scaffold);
+        byte[] otherDigest = Digest(other);
+        Assert.Throws<ArgumentNullException>(() => SimWorld.CloneForScratch(in world, ref missing));
+        Assert.Throws<ArgumentException>(() => SimWorld.CloneForScratch(in world, ref scaffold));
+        Assert.Throws<ArgumentException>(() => SimWorld.CloneForScratch(in world, ref other));
+        Assert.Null(missing);
+        Assert.Equal(sourceDigest, Digest(world));
+        Assert.Equal(scaffoldDigest, Digest(scaffold));
+        Assert.Equal(otherDigest, Digest(other));
+    }
+
     private static double QuaternionLengthSquared(Quatd q) => q.X * q.X + q.Y * q.Y + q.Z * q.Z + q.W * q.W;
 
     private static byte[] Digest(SimWorld world)
