@@ -2,7 +2,7 @@
 
 The P-51D draft is frozen: `P51dBaselineTests` holds its level speeds, climb rates, stall speeds, ceilings, lift-to-drag and roll rates. The limitations are in [TARGETS.md](../../calibration/p51d/TARGETS.md).
 
-The F-16A reference holds the sourced NESC mass properties, a [source manifest](../../calibration/f16a/SOURCES.md), a [gap report](../../calibration/f16a/SOLVER_GAPS.md), [targets](../../calibration/f16a/TARGETS.md) and a small verification script. The draft does not bake. **The shared solver has not been compared with the reference**, and the suite checks constants only.
+The F-16A reference holds the sourced NESC mass properties, a [source manifest](../../calibration/f16a/SOURCES.md), a [gap report](../../calibration/f16a/SOLVER_GAPS.md), [targets](../../calibration/f16a/TARGETS.md) and a small verification script. The draft does not bake, which a test checks. The script checks constants and derives the trim point's coefficients. **The shared solver has not been compared with the reference.**
 
 No solver code changed.
 
@@ -19,3 +19,7 @@ Moldarium review #139 approved `107bfb58dbeeb1fe875596d8cd182510e89eca4e` ([repo
 | 2A-001 | Low | `SOLVER_GAPS.md` calls the reference one set of whole-aircraft tables while `SOURCES.md` marks the NESC aerodynamics unconfirmed. Reconcile after reading the package. |
 | 2A-002 | Low | This handoff says the suite checks constants only; it also derives the trim coefficients. |
 | 2A-003 | Low | The P-51D baseline does not freeze peak roll rates. |
+
+## Later dispositions
+
+2A-001 and 2A-002 are reworded, pending verification with Phase 2B. 2A-003 is kept as a recorded coverage gap in [TARGETS.md](../../calibration/p51d/TARGETS.md).

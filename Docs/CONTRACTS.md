@@ -492,3 +492,30 @@ The angle-of-attack and load factor limits shape the command; they do not guaran
 Payload schema 7 is the schema 2 layout followed by the three lag constants of schema 4, the u8 fuel flag and optional fuel values of schema 6, the thrust table, a u8 control flag (0 or 1) and, if set, the schema 6 control block. The table is a u32 altitude count and u32 Mach count (each at least two), the f64 Mach breakpoints, then for each altitude an f64 altitude in meters and one f64 multiplier per Mach breakpoint. Altitudes and Mach breakpoints are finite and strictly increasing, Mach is nonnegative, and multipliers are finite, nonnegative and may exceed 1. In YAML the airframe takes `thrust_table` with `mach`, a sequence of numbers, and `rows`, each with `altitude_m` or `_nm` and `multiplier_lin`, a sequence.
 
 Thrust is maximum thrust times the bilinearly interpolated multiplier times the running throttle (after any engine lag). Both axes hold their edge values outside the grid. Altitude is the geometric mean-sea-level altitude of the CG from `IAtmosphereService.GeometricAltitudeM`, and Mach is the CG air-relative speed over the local speed of sound. There is one table, for maximum power. Fuel flow follows the running throttle and not the multiplier. An airframe without a table has a multiplier of 1 and bakes as before. The table adds no replay state, so the snapshot schema is that of the airframe's other features.
+
+## Aerodynamic representations
+
+[ADR 0003](adr/0003-aerodynamic-representations.md). The station-based representation is described in the airframe sections above and is unchanged. The table-based representation is **required behavior that is not yet implemented**.
+
+An airframe selects exactly one representation. Pack validation rejects both, neither, or an incomplete or malformed dataset. No station force, moment or damping is added to aggregate coefficients.
+
+A table-based airframe supplies:
+
+| Item | Requirement |
+| --- | --- |
+| Reference geometry | Area, span and mean aerodynamic chord |
+| Coefficients | Body-axis force C_X, C_Y, C_Z and moment C_l, C_m, C_n, with FRD signs |
+| Dependence | Angle of attack, sideslip and control-surface deflections, interpolated multilinearly. A Mach axis is optional |
+| Damping | Derivatives in the nondimensional rates pb/2V, qc̄/2V and rb/2V |
+| Moment reference | A point relative to the center of gravity |
+| Limits | Surface travel per axis and the usable angle-of-attack and sideslip ranges |
+
+The solver moves moments to the center of gravity exactly once: M_cg = M_ref + (r_ref − r_cg) × F. Tables give moments about the declared reference and contain no center-of-gravity correction.
+
+A lookup outside a table's domain holds the edge value and raises a diagnostic flag. Flags are derived from each evaluation; they are not simulation state, are not serialized or hashed, and no physics, controller or AI branches on them. A result with a raised flag does not count as successful aerodynamic validation.
+
+Inertia may carry one product of inertia, I_xz = ∫xz dm. The tensor element is −I_xz; I_xy and I_yz stay zero. An airframe with I_xz = 0 uses the existing principal-inertia calculation, so legacy digests do not change.
+
+Control laws and performance diagnostics read surface travel and angle limits from the representation. A station-based airframe derives them from its station values, as before.
+
+Evaluation is deterministic and allocation-free. `SimCli` converts and bakes the tables; `SimCore` adds no dependency.

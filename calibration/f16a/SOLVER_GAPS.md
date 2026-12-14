@@ -1,6 +1,6 @@
 # F-16A reference: solver capability gaps
 
-`SimCore` builds forces from five stations: two wing halves, horizontal tail, vertical tail and a drag-only fuselage. The reference is one set of whole-aircraft coefficient tables. No solver change is proposed until the reference can be evaluated and compared.
+`SimCore` builds forces from five stations: two wing halves, horizontal tail, vertical tail and a drag-only fuselage. The DAVE-ML example and the UMN model describe the whole aircraft as coefficient tables; the source of the NESC aerodynamics is not confirmed. [ADR 0003](../../Docs/adr/0003-aerodynamic-representations.md) adds a table-based representation, which is not yet implemented. The tables below describe the solver as it is.
 
 ## Cannot be uniquely inferred from whole-aircraft data
 

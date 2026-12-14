@@ -12,7 +12,7 @@ sources:
 
 ## Authority
 
-This index takes precedence over [CONTRACTS.md](CONTRACTS.md), followed by the [C# MilSim rules](CSHARP_MILSIM_RULES.md), domain design notes and research notes. [Conventions](CONVENTIONS.md) and accepted ADRs for the [world frame](adr/0001-world-coordinate-frame.md) and [.NET 8, inline storage and asset baking](adr/0002-dotnet8-inlinearray-and-asset-baking.md) resolve unit, coordinate and tooling choices within that hierarchy.
+This index takes precedence over [CONTRACTS.md](CONTRACTS.md), followed by the [C# MilSim rules](CSHARP_MILSIM_RULES.md), domain design notes and research notes. [Conventions](CONVENTIONS.md) and accepted ADRs for the [world frame](adr/0001-world-coordinate-frame.md) [.NET 8, inline storage and asset baking](adr/0002-dotnet8-inlinearray-and-asset-baking.md) and [aerodynamic representations](adr/0003-aerodynamic-representations.md) resolve unit, coordinate, tooling and flight-model choices within that hierarchy.
 
 ## Simulator repository
 

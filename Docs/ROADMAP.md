@@ -20,11 +20,11 @@ Phase 0 begins with an independent documentation review, followed by a runnable 
 | --- | --- | --- | --- |
 | **0A. Documentation review** | Independent review of the current MilSim specification | No | No reproducible P0 or P1 contradiction remains open. |
 | **0B. Headless bootstrap** | C# scaffold, core primitives, tick shell and verification harness | No (CLI) | All Phase 0B checks in the implementation checklist pass. |
-| **1. World & 5-Station FM** | YAML→`.simdef` baker, `Atmosphere` + `ITerrainService` ($4/3$-Earth), intact 6-DOF airframe, FBW/Instructor, basic gear/WIGE. | No (CLI) | Headless EM ($P_s$) & turn-rate curves match targets; wind crabbing verified; zero tail-wobble in step-response tests. |
+| **1. World & Flight Model** | YAML→`.simdef` baker, `Atmosphere` + `ITerrainService` ($4/3$-Earth), intact 6-DOF airframe, FBW/Instructor, basic gear/WIGE. | No (CLI) | Headless EM ($P_s$) & turn-rate curves match targets; wind crabbing verified; zero tail-wobble in step-response tests. |
 | **2. Ordnance & Lethality** | 6-DOF missiles, 3-DOF bullets/chaff/flares, gain-scheduled TVC + PN/APN, swept CPA fuzing, frag-cone kills, DLZ baker. | No (CLI) | Mach 5 head-on CPA error `< 1e-3 m`; TVC sweep oscillation-free; baked DLZ tables generated headlessly. |
 | **3. RF & EW Pipeline (v1)** | `RfEmission` bus, 5-step culling funnel, 5-stage pipeline (Gen 1–6 radars), RWR/ESM, chaff, noise & DRFM jamming, Kalman TWS. | No (CLI) | Monte Carlo $P_k$ matrices show beaming/chaff/RGPO/burn-through emerging from math; `MeasurementMask` & `CausalEvent` ring pass `0L` alloc. |
 | **4. EO/IR & Sensor Fusion** | `ThermalSource` bus, CPU 3D cloud grid, Gen 1–3 IR seekers, deterministic 64×64 CPU `IIirRasterizer`, IRST/MAWS, flares, DIRCM, multi-sensor fusion. | No (CLI) | Spectral & kinematic flare rejection passes; cloud opacity attenuates EO/IR identically to config; passive tracks cue active radar. |
-| **5. Tactical AI, IADS & Replays** | Non-cheating AI autopilot & BVR/WVR brain, IADS EW→C2→EMCON SAM network, G-LOC, stores/LOAL, hybrid telemetry + keyframe replay engine. | No (CLI) | AI flies zero-CFIT defensive notches on 5-station FM; rewind-and-resume hash matches continuous run; `CloneForScratch` preserves live hash. |
+| **5. Tactical AI, IADS & Replays** | Non-cheating AI autopilot & BVR/WVR brain, IADS EW→C2→EMCON SAM network, G-LOC, stores/LOAL, hybrid telemetry + keyframe replay engine. | No (CLI) | AI flies zero-CFIT defensive notches on the flight model the human flies; rewind-and-resume hash matches continuous run; `CloneForScratch` preserves live hash. |
 | **6. Thin Client & Edu Labs** | Godot 4.7/4.8 `.NET` shell, camera-relative `f32` snapshot loop, procedural RWR/IR/buffet audio, 3D overlays, lazy sensor scopes, stage-bypass UI, guided labs. | **Yes (Godot)** | Fixed `120 Hz` accumulator stable across 30–240 FPS; HUD/CCIP aligned to `SimCore`; paused stage toggles update live scopes cleanly. |
 | **Post-v1 Extensions** | Activate locked hooks: Two-Ray RF Multipath & Terrain Bounce, Cross-Eye jamming, Bistatic/PCL, WWI Acoustics, optional GPU compute IIR. | Core first, then Client | All v1 bit-parity tests hold when post-v1 flags are off; multipath contrast (`SeawaterCalm` vs. `Forest`) passes automated tests. |
 
@@ -40,7 +40,7 @@ Assign one reviewer to [Ticket 0A](Tasks/PHASE_0A_DOC_REVIEW.md). Review the liv
 
 After 0A closes, assign [Ticket 0B](Tasks/PHASE_0B_BOOTSTRAP.md) to one implementation agent. Keep the scope to the scaffold, core primitives, tick shell and synthetic verification fixtures. Complete the [Phase 0B acceptance checks](../AGENTS.md#phase-0b-acceptance-checks) before opening Phase 1 feature work.
 
-### Phase 1: World Foundation, Asset Baking & 5-Station Flight Model
+### Phase 1: World Foundation, Asset Baking & Flight Model
 
 Deliver a flyable, calibrated aircraft physics engine with strict single-atmosphere parity.
 
@@ -49,12 +49,12 @@ Start Phase 1 only after both Phase 0 tickets have passed. First approve the atm
 * **Deliverables:**
 * **Asset pipeline (`SimCli`):** Role-discriminated YAML schema validator + authoring-unit-to-SI converter baking versioned binary `*.simdef` packs and `ConfigSetHash` (keeping `SimCore` zero-NuGet).
 * **World services:** `IAtmosphereService` (ISA lapse rate, density, speed of sound, winds aloft, gust model) and `ITerrainService` (`TerrainRayHit` + `SampleSurface` with analytical flat/sloped mocks and $4/3$-Earth horizon drop).
-* **5-Station intact 6-DOF airframe:** Left/right mirrored wing stations, H-stab, V-stab, fuselage; air-mass-relative station velocity $\vec{v}_i = (\vec{v}_{\text{CG}} - \vec{v}_{\text{wind}}) + \vec{\omega} \times \vec{r}_i$; piecewise polars, Mach curves `1`–`6`, tail `FlowInertia`, control compression, fuel-burn CG/inertia scaling, and jet/propulsion lag.
+* **Intact 6-DOF airframe:** One [aerodynamic representation](CONTRACTS.md#aerodynamic-representations) per aircraft, station-based or table-based. The station-based one has left/right mirrored wing stations, H-stab, V-stab, fuselage; air-mass-relative station velocity $\vec{v}_i = (\vec{v}_{\text{CG}} - \vec{v}_{\text{wind}}) + \vec{\omega} \times \vec{r}_i$; piecewise polars, Mach curves `1`–`6`, tail `FlowInertia`, control compression, fuel-burn CG/inertia scaling, and jet/propulsion lag.
 * **Control laws & ground ops:** Direct mechanical, SAS rate-damped, FBW G/AoA-command, and smoothly saturated Virtual Instructor (`tanh` barrier); substepped landing gear struts and simple WIGE ground-effect factor.
 * **Initial assets:** Two calibrated reference airframes (one WWII prop fighter + one 4th-gen supersonic jet) with `meta:` provenance blocks.
 
 
-* **Exit Gates:** `SimCli` generates EM ($P_s$) diagrams and level-speed/climb envelopes within target tolerances; steady crosswind produces exact geometric crab angle; pitch/roll step-response tests show zero limit-cycle wobble across Mach 0.25–2.0; `0L` allocation and bit-exact determinism hold.
+* **Exit Gates:** `SimCli` generates EM ($P_s$) diagrams and level-speed/climb envelopes within target tolerances; steady crosswind produces exact geometric crab angle; pitch/roll step-response tests show zero limit-cycle wobble across Mach 0.25–2.0; `0L` allocation and bit-exact determinism hold. The check up to Mach 2 needs supersonic aerodynamic data; the F-16 research reference cannot supply it.
 
 ### Phase 2: Ordnance, Ballistics & Terminal Lethality
 
@@ -106,7 +106,7 @@ Bring the EO/IR medium online with zero GPU dependencies and unify cross-domain 
 Turn the tested solvers into an autonomous combat environment with full diagnostic recording.
 
 * **Deliverables:**
-* **Non-cheating AI:** Flight autopilot (heading/alt/speed/energy hold, terrain avoidance) over the 5-station FM + utility/behavior-tree tactical brain (cranking, notching, chaff/flare programs, weapon employment using DLZ tables, reading only `TrackerAndFusion`).
+* **Non-cheating AI:** Flight autopilot (heading/alt/speed/energy hold, terrain avoidance) over the same flight model and control laws as the human pilot + utility/behavior-tree tactical brain (cranking, notching, chaff/flare programs, weapon employment using DLZ tables, reading only `TrackerAndFusion`).
 * **IADS C2:** Long-range VHF/UHF Early Warning radars feeding delayed tracks to a sector C2 node that cues silent EMCON Fire-Control radars and executes SEAD shutdowns.
 * **Pilot & weapon flow:** G-LOC/redout cardiovascular integrator, seeker cool-down/uncaging, LOAL vs. LOBL handoffs, and shooter-gimbal datalink drop rules.
 * **Hybrid replay & scratch engine:** Continuous delta-encoded telemetry + `CausalEvent` stream, periodic full `SimWorld` keyframe snapshots (`SimSnapshotHeader` with `ConfigSetHash` and `RngStateHash`), and `SimWorld.CloneForScratch` + `ScratchOptions` for isolated single-tick stage-bypass evaluation.

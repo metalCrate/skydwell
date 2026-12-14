@@ -10,6 +10,8 @@ sources:
 
 # Simplified Five-Station Flight Model
 
+This is one supported representation, not a requirement for every aircraft ([ADR 0003](../adr/0003-aerodynamic-representations.md)).
+
 Assuming an intact, non-deforming airframe reduces War Thunder's flight model to a **deterministic 6-DOF rigid-body solver** with time-invariant geometry. You can discard 3D mesh bindings, hitboxes, multi-panel wing segmentation, structural overload checks, and all damage-state degradation while targeting first-order intact flight behavior.
 
 Five fixed aerodynamic stations on one rigid body provide a minimal geometric layout for first-order intact equivalence in roll damping, yaw–roll coupling, and asymmetric spin onset. A single force at the center of gravity requires supplemental stability derivatives to produce these effects.

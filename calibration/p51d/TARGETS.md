@@ -67,6 +67,8 @@ Frozen 2026-12-14 on the user's decision, still `draft`. [P51dBaselineTests](../
 - Roll response under load is unresolved.
 - Several physical inputs lack verified historical provenance.
 
+The regressions cover average roll rates, not the peak rates of the traces.
+
 Revisit these when another aircraft or independent measurements give enough evidence of a shared solver deficiency.
 
 ## Citations

@@ -27,4 +27,13 @@ The trim point is from a different configuration than the NESC one (CG 30% again
 2. The NESC check-case time histories.
 3. A licence or distribution statement for both.
 4. TP-1538 and TM-2003-212145.
-5. A decision on how station parameters are to be obtained, or on adding a tabulated whole-aircraft aerodynamic model to the solver. Neither is made here.
+The numerical aerodynamic and propulsion datasets are the user's to supply. No station split is to be invented; the table representation of [ADR 0003](../../Docs/adr/0003-aerodynamic-representations.md) is not yet implemented.
+
+## Reference configuration and Case 11
+
+Supplied by the user on 2026-12-14 and not checked against the NESC datasets.
+
+- Aerodynamic moment reference 35% MAC, CG 25% MAC, no lateral or vertical CG offset.
+- I_xz = 1,331.4 kg·m², positive as ∫xz dm; the UMN equations of motion use the same sign.
+- Case 11: 3,051.96 m MSL, true airspeed 172.42 m/s, course 45°, US Standard Atmosphere 1976, no wind, zero angular rates, straight and level, 180 s, stability augmentation off, trimmed before integration.
+- NASA flies it on a rotating WGS-84 ellipsoid with J2 gravity. Any version here is a **flat-Earth adaptation** for internal verification, with no tolerance against the NASA trajectory.

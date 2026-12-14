@@ -84,14 +84,14 @@ Agents implementing physics, sensors, or AI must preserve every invariant below:
 2. **`double` (`f64`) core math:** Use `double` for world coordinates, velocities, timestamps, swept CPA segments, and RF path-length differences (use cancellation-safe forms such as `4.0 * h1 * h2 / (d1 + d2)`). Downcast to `float` only for camera-relative render snapshots or compact 32×32/64×64 thermal pixel values.
 3. **Single source of truth for environment:**
 * One `IAtmosphereService.Sample(Vec3d pos, double time)` returning `(density_kg_m3, temperature_k, speed_of_sound_mps, wind_mps)` called identically by aircraft, missiles, bullets, and CCIP/CCRP calculators.
-* Aircraft 5-station local velocity must use air-mass-relative velocity: `v_i = (v_cg - v_wind) + Cross(omega, r_i)`.
+* Aircraft aerodynamics use air-mass-relative velocity. A station-based airframe uses `v_i = (v_cg - v_wind) + Cross(omega, r_i)` at each station; a table-based airframe uses `v_cg - v_wind` and its rate derivatives.
 * Apply the $4/3$-Earth effective horizon drop (`R_eff = 8_495_000.0` m) inside `ITerrainService.RaycastLos` including internal elevation-angle calculations.
 
 
 4. **Fixed timestep and multi-rate clocking.** Use the [canonical clock table](CONTRACTS.md#simulation-clocks).
 
 5. **Random streams.** Use Xoroshiro128Plus with SplitMix64 seeding and exact [reference vector tests](CONVENTIONS.md#random-streams). Ban `System.Random`, including `Random.Shared`, because seeded sequences can change across .NET versions. Ban `Guid.NewGuid` in SimCore.
-6. **Zero dual-solver paths (AI parity):** AI flies the exact same 5-station rigid body and reads only its own `TrackerAndFusion` output. AI writes strictly to the human control boundary (`stick`, `throttle`, `radar_mode`, `ew_mode`, `weapon_release`).
+6. **Zero dual-solver paths (AI parity):** Human and AI pilots of an aircraft use the same configured [aerodynamic representation](CONTRACTS.md#aerodynamic-representations), rigid-body dynamics, actuator constraints and control laws. AI reads only its own `TrackerAndFusion` output. AI writes strictly to the human control boundary (`stick`, `throttle`, `radar_mode`, `ew_mode`, `weapon_release`).
 7. **Strict information firewall:** Diagnostic tags (`DebugKind` and `DiagnosticBuffer.TrueEntityHandle`) exist solely for `VISUALIZATION` and causal logs. Stages `3`–`5`, missile seekers, and AI **must never** branch on ground-truth fields.
 8. **Gain-scheduled, softly saturated controllers:** Scale FBW, Instructor, and TVC/autopilot gains inversely with dynamic pressure `q` (plus instantaneous thrust for TVC), wrap an inner rate-damping loop inside outer PN guidance, and replace hard binary AoA/G cutoffs with smooth saturation (`Math.Tanh`).
 9. **CPU-only deterministic sensors:** Keep Gen-4 IIR behind `IIirRasterizer` running deterministically on CPU (2D thermal blobs or 32×32/64×64 integer/fixed-point CPU rasterizer) so CLI tests require zero GPU context.
