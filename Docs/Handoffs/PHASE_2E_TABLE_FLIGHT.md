@@ -29,4 +29,6 @@ Windows x64, 2026-12-14, local only. `dotnet test -c Release` 205/205, fresh `SI
 
 ## Independent review
 
-Pending.
+Moldarium review #172 approved `ea8608d058a0e5afa08f67c06cb444571960cfd8` ([report](review-172-794e31dd1d5a4b328c2c149b90800d9b.md)), closing 2E-003 after reviews #162, #166 and #169. No open 2E findings. The last recheck also ran the invariant build (206/206) and format check.
+
+Open from earlier slices, Low, owner Claude Code: 2C-001 (no malformed binary schema 9 test) and 2D-003 (binary corruption tests do not reach per-term fields).
