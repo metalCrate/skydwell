@@ -129,6 +129,23 @@ public sealed class AssetPipelineTests
         Assert.Throws<InvalidDataException>(() => SimDef.LoadDirectory(destination, ["../terrain.simdef"]));
     }
 
+    [Fact]
+    public void FileBackedWindowsLookupAcceptsCaseVariantsAndRejectsDuplicateIdentity()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var root = new TemporaryDirectory();
+        string folder = Directory.CreateDirectory(Path.Combine(root.Path, "Nested")).FullName;
+        File.WriteAllBytes(Path.Combine(folder, "Terrain.simdef"), ConfigBaker.Bake(TerrainYaml));
+        SimDefSet set = SimDef.LoadDirectory(root.Path, ["nested/terrain.SIMDEF"]);
+        Assert.True(set.Terrains.ContainsKey("nested/terrain.SIMDEF"));
+        Assert.Throws<InvalidDataException>(() =>
+            SimDef.LoadDirectory(root.Path, ["Nested/Terrain.simdef", "nested/terrain.SIMDEF"]));
+    }
+
     private static SimDefSet Load(byte[] pack) =>
         SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>> { ["terrain.simdef"] = pack });
 

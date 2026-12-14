@@ -43,7 +43,7 @@ Both documented CLI commands printed one atmosphere, one terrain, and config ide
 
 - 1C-001. Normalize a trailing separator before the destination existence check and staging directory calculation. The publish/readback fixture now supplies a trailing separator.
 - 1C-002. Validate regular-file type, identity and final path on the opened handle before reading a pack. The Unix open stays relative to the opened root with no-follow flags across each component and uses nonblocking open for the final file. The Windows open rejects a reparse point on the file handle and compares the handle's normalized location with the path under the opened root. The fixture checks the handle gate separately from the earlier path screening.
-- 1C-003. The Windows file-handling fixture passed, including regular-file load, hard-link alias rejection, linked path rejection and the direct opened-handle check. The new GitHub Actions workflow runs the asset tests, config verification and file-handling fixture on Windows, Ubuntu and macOS. Linux FIFO and macOS ARM64 file identity require hosted confirmation.
+- 1C-003. The Windows file-handling fixture passed, including regular-file load, hard-link alias rejection, linked path rejection and the direct opened-handle check. The Asset pipeline workflow runs asset tests, config verification and file-handling fixtures on Windows and Ubuntu. The hosted results are recorded below.
 - 1C-004. Reject linked YAML inputs and linked authoring directories explicitly. The fixture checks the CLI's exit code and diagnostic for a linked directory.
 
 Windows verification passed 28 Release tests, 29 tests in a fresh invariant build, and the file-handling fixture. Format verification passed with the existing workspace-loading warning. Hosted verification and independent recheck remain pending.
@@ -93,3 +93,10 @@ GitHub Actions tested `b1513766383c46740f3dbc9928c498b903c49f0e` and returned **
 ```
 
 The same fixture verifies rejection of hard-link aliases, linked paths and authoring entries, and pack escape at the opened-handle check. On Ubuntu it also verifies FIFO rejection. The recheck candidate adds this evidence only.
+
+## Response to independent recheck #47
+
+- 1C-005. The opened root prefix, including its trailing separator, is compared ordinally on both platforms. This rejects a case-distinct sibling root and avoids treating a partial directory prefix as a match. The relative portion of a Windows file lookup permits case variants. Linux remains ordinal throughout. Manifest keys and the ConfigSetHash canonical ordering remain case-sensitive, and duplicate real files still fail the handle-identity check. The Windows regression test opens a nested pack through alternate directory and extension casing and checks rejection when exact and alternate spellings are listed together.
+- 1C-006. Corrected the stale workflow platform sentence in the response to review #40.
+
+Local Windows verification passed 29 Release tests, the file-handling fixture including the direct opened-handle check, and format verification with the existing workspace-loading warning. The earlier hosted Windows and Ubuntu pass is for `b1513766383c46740f3dbc9928c498b903c49f0e`; this follow-up has not been published or run in hosted CI.

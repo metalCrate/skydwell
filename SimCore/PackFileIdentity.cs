@@ -12,14 +12,23 @@ internal readonly record struct PackFileIdentity(ulong Device, ulong FileId)
 
     internal static FileStream OpenPack(SafeFileHandle root, string relative, out PackFileIdentity identity)
     {
-        string expected = Path.Combine(FinalPath(root), relative.Replace('/', Path.DirectorySeparatorChar));
+        string platformRelative = relative.Replace('/', Path.DirectorySeparatorChar);
+        string expected = Path.Combine(FinalPath(root), platformRelative);
         SafeFileHandle file = OperatingSystem.IsWindows()
             ? Open(expected, directory: false)
             : OpenRelativeUnix(root, relative);
         try
         {
             identity = ReadRegularFile(file);
-            if (!string.Equals(FinalPath(file), expected, StringComparison.Ordinal))
+            string actual = FinalPath(file);
+            // Keep the opened root prefix exact, including its trailing separator. Only the
+            // Windows path beneath that root uses case-insensitive lookup spelling.
+            int rootLength = expected.Length - platformRelative.Length;
+            bool confined = actual.AsSpan().StartsWith(expected.AsSpan(0, rootLength), StringComparison.Ordinal);
+            StringComparison relativeComparison = OperatingSystem.IsWindows()
+                ? StringComparison.OrdinalIgnoreCase
+                : StringComparison.Ordinal;
+            if (!confined || !actual.AsSpan(rootLength).Equals(platformRelative.AsSpan(), relativeComparison))
             {
                 throw new InvalidDataException("A pack resolved outside its declared path.");
             }
