@@ -34,3 +34,7 @@ The no-argument scaffold CLI preserved its 120-tick digest `61FDF05D1D20D9A578A8
 - **1D-002 · Scratch compatibility.** The preallocated scratch API rejects incompatible worlds. It does not create worlds or attach a new configuration. The compatibility predicate already compares both selected pack paths together with timestep, config hash and capacities, so a scaffold destination cannot pass a flight copy. The contract now tells callers to provision a compatible flight world through the flight factory. The copy entry point explicitly rejects a null destination. Tests verify rejection of null, scaffold and differently configured flight destinations before mutation and retain the compatible copy test.
 
 On Windows, the revised Release suite passed 35/35 and the clean invariant artifact build passed 36/36. Format verification passed with the existing workspace-loading warning. The packed 240-tick replay again produced `ABB6C342268B12D99EC8B7B0515D1EC696343E02D61988ED15E2C497DE5EC04D`. The two findings await independent recheck.
+
+## Independent approval
+
+Moldarium recheck #57 approved `7563a7786ff831b6c4a334ac88963ab84ba00eb1` and resolved 1D-001 and 1D-002. The [independent report](review-57-f2c5a15680d2471d91c21387cdf2bf3f.md) records the static verdict. The 35 Release tests, 36 invariant tests, and unchanged 240-tick digest were verified locally as recorded above.
