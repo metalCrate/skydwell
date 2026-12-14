@@ -101,6 +101,7 @@ public static class ConfigBaker
                 WriteTerrain(encoding, fields);
                 break;
             case "airframe":
+                ValidateProvenance(fields.Mapping("meta"));
                 schema = WriteAirframe(encoding, fields);
                 break;
         }
@@ -232,6 +233,29 @@ public static class ConfigBaker
                     depth--;
                     break;
             }
+        }
+    }
+
+    // Provenance is checked here and never written to the pack, so citation edits keep the config identity.
+    private static void ValidateProvenance(Fields meta)
+    {
+        if (meta.Text("schema_version") != "1")
+        {
+            throw new InvalidDataException("meta.schema_version must be 1.");
+        }
+
+        string status = meta.Text("status");
+        if (status is not ("draft" or "calibrated" or "locked"))
+        {
+            throw new InvalidDataException("meta.status must be draft, calibrated or locked.");
+        }
+
+        string[] sources = meta.Texts("sources");
+        _ = meta.Texts("estimates");
+        meta.Finish();
+        if (status != "draft" && sources.Length == 0)
+        {
+            throw new InvalidDataException("A calibrated or locked asset must cite at least one source.");
         }
     }
 
@@ -594,6 +618,12 @@ public static class ConfigBaker
         public Fields Mapping(string name) => new(Take(name));
 
         public Fields? OptionalMapping(string name) => values.Remove(name, out var node) ? new Fields(node) : null;
+
+        public string[] Texts(string name) =>
+            (OptionalSequence(name) ?? throw new InvalidDataException($"Expected sequence '{name}'."))
+            .Children.Select(node => node is YamlScalarNode { Value: string value } && !string.IsNullOrWhiteSpace(value)
+                ? value
+                : throw new InvalidDataException($"Expected non-empty text entries in '{name}'.")).ToArray();
 
         public double[] Numbers(string name) =>
             (OptionalSequence(name) ?? throw new InvalidDataException($"Expected sequence '{name}'."))

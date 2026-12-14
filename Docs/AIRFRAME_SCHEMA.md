@@ -12,7 +12,8 @@ The keys `SimCli` accepts for `role: airframe`. [CONTRACTS.md](CONTRACTS.md) is 
 
 ## Rules
 
-- Unknown keys are rejected. There is **no `meta` block yet**, although the [asset rules](CSHARP_MILSIM_RULES.md#9-asset-provenance-and-governance) require one for provenance. It must be added before a calibrated airframe can be authored.
+- Unknown keys are rejected.
+- `meta` is required ([asset rules](CSHARP_MILSIM_RULES.md#9-asset-provenance-and-governance)): `schema_version` (must be 1), `status` (`draft`, `calibrated` or `locked`), `sources` and `estimates` (lists of non-empty text; either may be `[]`, except that `calibrated` and `locked` need a source). Put citations in `sources`, and name each value without a primary source in `estimates`. `SimCli` checks the block and leaves it out of the pack, so editing it changes neither the config identity nor replays.
 - The unit is part of the key. Alternatives: `_ms` for `_s`, `_deg` for `_rad`, `_nm` (nautical miles) for `_m`. Give one of each pair. `_kg`, `_kg_m2`, `_n`, `_m2`, `_pa`, `_rad_per_s`, `_per_s`, `_per_rad` and `_kg_per_s` have no alternative.
 - Axes are body forward-right-down, with station offsets from the center of gravity (the empty CG when there is fuel).
 
@@ -38,6 +39,12 @@ In `control`, `mode: direct` takes only `actuators`; `sas` adds `damping` and op
 
 ```yaml
 role: airframe
+meta:
+  schema_version: 1
+  status: draft
+  sources: []
+  estimates:
+    - "Every value is synthetic test data and describes no real aircraft."
 mass_kg: 1000
 inertia: { x_kg_m2: 1600, y_kg_m2: 2100, z_kg_m2: 3200 }
 maximum_thrust_n: 1800

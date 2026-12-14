@@ -397,6 +397,10 @@ The run configuration provides the complete, nonempty list of relative pack path
 
 The baker ticket implements `SimCli verify-configs` over the authoring set. It must report schema and unit errors, reject unsupported role/schema combinations and invalid cross-references, and verify deterministic pack bytes and config identity after baking and reading back the complete set.
 
+## Airframe provenance
+
+An airframe YAML asset requires a `meta` mapping with exactly `schema_version` (1), `status` (`draft`, `calibrated` or `locked`), `sources` and `estimates`. The last two are sequences of non-blank strings; `calibrated` and `locked` require at least one source. The baker validates the block and does not encode it. Packs, `ConfigSetHash`, replay state and `SimCore` carry no provenance. Atmosphere and terrain assets do not take `meta` yet.
+
 ## Phase 1D headless airframe
 
 The airframe role is enabled with required section 1, payload schema 1. The initial implementation is an intact synthetic reference fixture in the forward, pre-stall envelope. It uses fixed mass and geometry, diagonal principal inertia at the center of gravity, steady thrust along body +X, and direct control deflection. Calibration, post-stall behavior, Mach curves, actuator or propulsion lag, fuel changes, ground contact and client integration are separate slices.

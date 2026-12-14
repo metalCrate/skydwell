@@ -1,4 +1,10 @@
 role: airframe
+meta:
+  schema_version: 1
+  status: draft
+  sources: []
+  estimates:
+    - "Every value is synthetic test data and describes no real aircraft."
 mass_kg: 1000
 inertia: { x_kg_m2: 1600, y_kg_m2: 2100, z_kg_m2: 3200 }
 maximum_thrust_n: 1800
