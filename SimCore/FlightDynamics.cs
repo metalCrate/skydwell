@@ -21,7 +21,10 @@ internal static class FlightDynamics
         in FlightState state, in PlayerInput input, double timeS, double dt, ref TailFlowState tail)
     {
         var query = new StationQuery(atmosphere, state, timeS, dt);
-        var loads = new FlightLoads(new Vec3d(definition.MaximumThrustN * Math.Clamp(input.ThrottleLin, 0, 1), 0, 0), default);
+        double throttle = definition.ThrustLagS > 0
+            ? Spool(definition, state.Thrust, input, dt).ThrottleLin
+            : Math.Clamp(input.ThrottleLin, 0, 1);
+        var loads = new FlightLoads(new Vec3d(definition.MaximumThrustN * throttle, 0, 0), default);
         double roll = Math.Clamp(input.RollLin, -1, 1);
         double pitch = Math.Clamp(input.PitchLin, -1, 1);
         double yaw = Math.Clamp(input.YawLin, -1, 1);
@@ -62,13 +65,26 @@ internal static class FlightDynamics
             attitude = Normalize(FrameRotation.Multiply(attitude, delta));
         }
 
-        var next = new FlightState(Add(state.PositionM, Scale(velocity, dt)), velocity, attitude, rates) { TailFlow = tail };
+        var next = new FlightState(Add(state.PositionM, Scale(velocity, dt)), velocity, attitude, rates)
+        {
+            TailFlow = tail,
+            Thrust = definition.ThrustLagS > 0 ? Spool(definition, state.Thrust, input, dt) : default,
+        };
         if (!IsFinite(next) || !double.IsFinite(halfAngle))
         {
             throw new InvalidOperationException("The airframe tick produced a nonfinite state.");
         }
 
         return next;
+    }
+
+    // First-order engine response. The first tick starts the engine at the commanded throttle.
+    private static ThrustSample Spool(AirframeDefinition definition, ThrustSample previous, in PlayerInput input, double dt)
+    {
+        double command = Math.Clamp(input.ThrottleLin, 0, 1);
+        return new ThrustSample(true, previous.Initialized
+            ? double.Lerp(previous.ThrottleLin, command, -double.ExpM1(-dt / definition.ThrustLagS))
+            : command);
     }
 
     internal static FlightState Prepare(in FlightState state)
@@ -126,7 +142,8 @@ internal static class FlightDynamics
         AtmosphereService.IsFinite(state.PositionM) && AtmosphereService.IsFinite(state.VelocityMps) &&
         AtmosphereService.IsFinite(state.BodyRatesRadps) && double.IsFinite(state.BodyToWorld.X) &&
         double.IsFinite(state.BodyToWorld.Y) && double.IsFinite(state.BodyToWorld.Z) && double.IsFinite(state.BodyToWorld.W) &&
-        double.IsFinite(state.TailFlow.Horizontal.IncidenceRad) && double.IsFinite(state.TailFlow.Vertical.IncidenceRad);
+        double.IsFinite(state.TailFlow.Horizontal.IncidenceRad) && double.IsFinite(state.TailFlow.Vertical.IncidenceRad) &&
+        double.IsFinite(state.Thrust.ThrottleLin);
 
     private static Quatd Normalize(Quatd q)
     {

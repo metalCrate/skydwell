@@ -292,6 +292,12 @@ public static class ConfigBaker
         writer.Write(inertia.Number("z_kg_m2"));
         inertia.Finish();
         writer.Write(fields.Number("maximum_thrust_n"));
+        double thrustLag = fields.OptionalTimeS("thrust_lag");
+        if (thrustLag < 0)
+        {
+            throw new InvalidDataException("The thrust time constant must be nonnegative.");
+        }
+
         using var extensions = new MemoryStream();
         using var extensionWriter = new BinaryWriter(extensions);
         Fields horizontal = fields.Mapping("horizontal_tail");
@@ -308,9 +314,17 @@ public static class ConfigBaker
         hasExtensions |= WriteStation(writer, extensionWriter, horizontal, canLift: true);
         hasExtensions |= WriteStation(writer, extensionWriter, vertical, canLift: true);
         hasExtensions |= WriteStation(writer, extensionWriter, fields.Mapping("fuselage"), canLift: false);
-        if (hasExtensions || hasLag)
+        if (hasExtensions || hasLag || thrustLag > 0)
         {
             writer.Write(extensions.GetBuffer().AsSpan(0, (int)extensions.Length));
+        }
+
+        if (thrustLag > 0)
+        {
+            writer.Write(horizontalLag);
+            writer.Write(verticalLag);
+            writer.Write(thrustLag);
+            return 4;
         }
 
         if (hasLag)

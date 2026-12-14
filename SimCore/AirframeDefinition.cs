@@ -15,7 +15,7 @@ public sealed class AirframeDefinition
 {
     public AirframeDefinition(double massKg, Vec3d inertiaKgM2, double maximumThrustN, AeroStation rightWing,
         AeroStation horizontalTail, AeroStation verticalTail, AeroStation fuselage,
-        double horizontalTailLagS = 0, double verticalTailLagS = 0)
+        double horizontalTailLagS = 0, double verticalTailLagS = 0, double thrustLagS = 0)
     {
         if (!double.IsFinite(massKg) || massKg <= 0 ||
             !AtmosphereService.IsFinite(inertiaKgM2) || inertiaKgM2.X <= 0 ||
@@ -52,6 +52,12 @@ public sealed class AirframeDefinition
             throw new ArgumentException("Tail airflow time constants must be finite.");
         }
 
+        if (!double.IsFinite(thrustLagS) || thrustLagS < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(thrustLagS), "The thrust time constant must be finite and nonnegative.");
+        }
+
+        ThrustLagS = thrustLagS;
         HorizontalTailLagS = horizontalTailLagS;
         VerticalTailLagS = verticalTailLagS;
         MassKg = massKg;
@@ -75,6 +81,7 @@ public sealed class AirframeDefinition
     public AeroStation Fuselage { get; }
     public double HorizontalTailLagS { get; }
     public double VerticalTailLagS { get; }
+    public double ThrustLagS { get; }
     internal bool HasTailFlowLag => HorizontalTailLagS > 0 || VerticalTailLagS > 0;
 
     private static void ValidateStation(AeroStation station, string name)
@@ -102,7 +109,10 @@ public sealed class AirframeDefinition
 public readonly record struct FlightState(Vec3d PositionM, Vec3d VelocityMps, Quatd BodyToWorld, Vec3d BodyRatesRadps)
 {
     internal TailFlowState TailFlow { get; init; }
+    internal ThrustSample Thrust { get; init; }
 }
+
+internal readonly record struct ThrustSample(bool Initialized, double ThrottleLin);
 
 internal readonly record struct TailFlowSample(bool Initialized, double IncidenceRad);
 

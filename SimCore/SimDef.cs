@@ -243,7 +243,7 @@ public static class SimDef
             ReadOnlySpan<byte> payload = body.Slice(SectionHeaderSize, (int)length);
             if (id == 1)
             {
-                if (flags != 1 || (version != 1 && (role != SimDefRole.Airframe || version is not (2 or 3))))
+                if (flags != 1 || (version != 1 && (role != SimDefRole.Airframe || version is not (2 or 3 or 4))))
                 {
                     throw new InvalidDataException("Incompatible definition section.");
                 }
@@ -356,12 +356,30 @@ public static class SimDef
             }
         }
 
+        double thrustLagS = 0;
+        if (schema == 4)
+        {
+            if (payload.Length != 3 * sizeof(double))
+            {
+                throw new InvalidDataException("Invalid airframe engine response data length.");
+            }
+
+            horizontalLagS = ReadDouble(ref payload);
+            verticalLagS = ReadDouble(ref payload);
+            thrustLagS = ReadDouble(ref payload);
+            if (!(thrustLagS > 0))
+            {
+                throw new InvalidDataException("The thrust time constant must be positive in schema 4.");
+            }
+        }
+
         if (!payload.IsEmpty)
         {
             throw new InvalidDataException("Trailing data in the airframe definition.");
         }
 
-        return new AirframeDefinition(mass, inertia, thrust, wing, horizontal, vertical, fuselage, horizontalLagS, verticalLagS);
+        return new AirframeDefinition(mass, inertia, thrust, wing, horizontal, vertical, fuselage,
+            horizontalLagS, verticalLagS, thrustLagS);
     }
 
     private static AeroStation ReadPolarExtension(ref ReadOnlySpan<byte> bytes, AeroStation station)

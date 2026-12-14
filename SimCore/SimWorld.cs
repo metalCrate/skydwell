@@ -23,6 +23,7 @@ public sealed class SimWorld
     private const uint ScaffoldSchemaVersion = 1;
     private const uint FlightSchemaVersion = 2;
     private const uint LaggedFlightSchemaVersion = 3;
+    private const uint SpoolFlightSchemaVersion = 4;
 #if SIM_INVARIANTS
     private const uint BuildId = 2;
 #else
@@ -75,6 +76,7 @@ public sealed class SimWorld
         : state;
 
     private uint SnapshotSchemaVersion => flight is null ? ScaffoldSchemaVersion
+        : flight.Definition.ThrustLagS > 0 ? SpoolFlightSchemaVersion
         : flight.Definition.HasTailFlowLag ? LaggedFlightSchemaVersion : FlightSchemaVersion;
 
     public static SimWorld CreateFlight(double dt, ulong seed, int entityCapacity, int eventCapacity,
@@ -279,10 +281,17 @@ public sealed class SimWorld
             writer.Write(attitude.Z);
             writer.Write(attitude.W);
             WriteVector(writer, world.state.BodyRatesRadps);
-            if (world.flight.Definition.HasTailFlowLag)
+            bool hasSpool = world.flight.Definition.ThrustLagS > 0;
+            if (hasSpool || world.flight.Definition.HasTailFlowLag)
             {
                 WriteTailFlow(writer, world.state.TailFlow.Horizontal);
                 WriteTailFlow(writer, world.state.TailFlow.Vertical);
+            }
+
+            if (hasSpool)
+            {
+                writer.Write(world.state.Thrust.Initialized);
+                writer.Write(world.state.Thrust.ThrottleLin);
             }
         }
 
