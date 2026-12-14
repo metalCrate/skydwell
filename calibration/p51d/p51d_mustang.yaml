@@ -1,0 +1,94 @@
+role: airframe
+meta:
+  schema_version: 1
+  status: draft
+  sources:
+    - "Cited by the draft's author, not checked against the document: USAAF AN 01-60JE-2 (surface areas, span, length, rudder travel)."
+    - "Cited by the draft's author, not checked against the document: USAAF Wright Field performance test of P-51D AAF No. 44-15342 (Packard V-1650-7 level speed, climb, BHP and fuel consumption)."
+    - "Cited by the draft's author, not checked against the document: NASA SP-468, Loftin, Quest for Performance (CD0 0.0163, drag area 3.80 sq ft, aspect ratio, L/D max 14.6)."
+    - "Cited by the draft's author, not checked against the document: FAA Type Certificate Data Sheet LTC-11 (MAC, CG range, aft tank station)."
+    - "Cited by the draft's author, not checked against the document: USAF F-51D Flight Handbook, via an AOPA summary (weights, fuel, stall, Mach and speed limits)."
+    - "NACA RM SL7L11 (NTRS 20050028482), Kraft and Reeder, lateral and directional stability and control of a P-51H, AAF No. 44-64164. A related type, not the P-51D. Only the catalog record was checked; no value here is traced to it."
+  estimates:
+    - "mass_kg (3833 kg): draft author's combination of empty weight 7635 lb with 200 lb pilot, 95 lb oil and 520 lb ammunition."
+    - "inertia and full_inertia: Raymer radii of gyration (0.25, 0.38, 0.39) plus parallel-axis shifts for fuel."
+    - "full_cg_shift_x_m: from the aft fuselage tank position; one tank blends wing and fuselage fuel linearly."
+    - "maximum_thrust_n: actuator-disk estimate from 1780 BHP with a figure of merit near 0.63."
+    - "thrust_lag_s: estimated engine and propeller governor time constant."
+    - "thrust_table: from BHP against altitude with estimated propeller efficiency and exhaust thrust. It has no rows at the climb critical altitudes of 1463 m and 5791 m."
+    - "horizontal_tail.offset.x (5.08 m): no primary source. The citation given for it was a report on a generic swept-tail model."
+    - "Other station offsets: estimated from three-view geometry."
+    - "right_wing lift_zero_lin, lift_slope_per_rad, incidence_limit_deg and post_stall: derived from camber, aspect ratio, stall speed and a flat-plate profile."
+    - "drag_zero_lin partition between stations: split so that total clean drag area is 0.357 m2."
+    - "right_wing.induced_drag_lin (0.072): provisional, from CD0 0.0163 and L/D max 14.6 for the whole aircraft. Tail values are estimated."
+    - "right_wing.mach_curve: onset anchored to the handbook Mach limit; magnitudes estimated."
+    - "Tail lift slopes, incidence limits and flow lag: estimated."
+    - "right_wing.control_limit_rad (0.025): initial calibration value for the roll targets, not a historical deflection."
+    - "horizontal_tail.control_limit_rad (0.30): initial calibration value, not a historical deflection."
+    - "vertical_tail.control_limit_rad (0.314): scaled from rudder travel by an estimated effectiveness."
+    - "control.actuators: estimated pilot actuation speed."
+induced_drag_basis: total_lift
+mass_kg: 3833
+inertia: { x_kg_m2: 7630, y_kg_m2: 13400, z_kg_m2: 16260 }
+maximum_thrust_n: 21000
+thrust_lag_s: 0.6
+right_wing:
+  offset: { x_m: 0.0, y_m: 2.50, z_m: 0.35 }
+  area_m2: 10.92
+  lift_zero_lin: 0.18
+  lift_slope_per_rad: 4.55
+  drag_zero_lin: 0.0075
+  induced_drag_lin: 0.072
+  incidence_limit_deg: 16.0
+  control_limit_rad: 0.025
+  post_stall:
+    plateau_incidence_deg: 40.0
+    residual_lift_lin: 0.45
+    drag_rise_lin: 0.85
+  mach_curve:
+    - { mach: 0.65, lift_multiplier_lin: 1.00, wave_drag_lin: 0.000 }
+    - { mach: 0.74, lift_multiplier_lin: 1.06, wave_drag_lin: 0.008 }
+    - { mach: 0.80, lift_multiplier_lin: 0.90, wave_drag_lin: 0.045 }
+    - { mach: 0.90, lift_multiplier_lin: 0.65, wave_drag_lin: 0.140 }
+horizontal_tail:
+  flow_lag_s: 0.04
+  offset: { x_m: -5.08, y_m: 0.0, z_m: -0.25 }
+  area_m2: 3.81
+  lift_zero_lin: 0.0
+  lift_slope_per_rad: 3.30
+  drag_zero_lin: 0.009
+  induced_drag_lin: 0.095
+  incidence_limit_deg: 15.0
+  control_limit_rad: 0.30
+vertical_tail:
+  flow_lag_s: 0.04
+  offset: { x_m: -5.15, y_m: 0.0, z_m: -0.95 }
+  area_m2: 1.86
+  lift_zero_lin: 0.0
+  lift_slope_per_rad: 2.60
+  drag_zero_lin: 0.009
+  induced_drag_lin: 0.15
+  incidence_limit_deg: 18.0
+  control_limit_rad: 0.314
+fuselage:
+  offset: { x_m: 0.0, y_m: 0.0, z_m: 0.0 }
+  area_m2: 1.35
+  drag_zero_lin: 0.105
+fuel:
+  capacity_kg: 732
+  maximum_flow_kg_per_s: 0.147
+  full_inertia: { x_kg_m2: 8760, y_kg_m2: 14110, z_kg_m2: 18100 }
+  full_cg_shift_x_m: -0.09
+thrust_table:
+  mach: [0.0, 0.20, 0.30, 0.45, 0.60, 0.70, 0.80]
+  rows:
+    - { altitude_m: 0, multiplier_lin: [1.000, 0.705, 0.497, 0.347, 0.251, 0.189, 0.131] }
+    - { altitude_m: 3048, multiplier_lin: [0.790, 0.587, 0.458, 0.345, 0.274, 0.209, 0.140] }
+    - { altitude_m: 4572, multiplier_lin: [0.660, 0.502, 0.386, 0.301, 0.242, 0.185, 0.125] }
+    - { altitude_m: 6096, multiplier_lin: [0.690, 0.620, 0.471, 0.313, 0.236, 0.180, 0.120] }
+    - { altitude_m: 7925, multiplier_lin: [0.570, 0.503, 0.388, 0.290, 0.234, 0.188, 0.122] }
+    - { altitude_m: 10668, multiplier_lin: [0.400, 0.337, 0.266, 0.195, 0.158, 0.124, 0.081] }
+    - { altitude_m: 12800, multiplier_lin: [0.240, 0.214, 0.165, 0.121, 0.096, 0.075, 0.050] }
+control:
+  mode: direct
+  actuators: { pitch_slew_rad_per_s: 1.8, roll_slew_rad_per_s: 2.2, yaw_slew_rad_per_s: 1.6 }

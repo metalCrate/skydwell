@@ -403,18 +403,29 @@ An airframe YAML asset requires a `meta` mapping with exactly `schema_version` (
 
 ## Performance analysis
 
-`SimCli performance <pack-directory> <airframe> <fuel_kg> <altitude_m[@climb_eas_mps]>...` solves steady flight with the same force model as the simulation tick, in still standard air. Surfaces are solved directly, so control laws, load limiting and actuator slew are not applied; results describe the bare airframe at full throttle, or power off for the stall.
+`SimCli performance <pack-directory> <airframe> <gross_mass_kg> <altitude_m[@climb_cas_mps]>...` solves steady flight with the same force model as the simulation tick, in still standard air. Surfaces are solved directly, so control laws, load limiting and actuator slew are not applied. `SimCli roll <pack-directory> <airframe> <gross_mass_kg> <altitude_m> <cas_mps> <load_factor> <angle_deg>` flies a full-aileron roll in the tick.
+
+Gross mass is filled with fuel first, up to the tank. Mass outside that range is ballast added to or removed from the empty airframe, with unchanged inertia and center of gravity. Speeds are true (`tas`) or calibrated (`cas`) airspeed; indicated airspeed is not modeled.
 
 | Output | Definition |
 | --- | --- |
 | `service-ceiling-m` | Altitude where the best rate of climb falls to 0.508 m/s. `none` if it is not reached between sea level and 25 km. |
-| `level-tas-mps` | Fastest trimmed level flight. |
-| `roll-deg-per-s` | Rate that balances full aileron about the roll axis alone, at the level speed. No yaw or sideslip coupling. |
-| `best-climb-mps`, `climb-at-*` | Steady climb with engine acceleration neglected. Speeds are equivalent airspeed, not indicated. |
-| `turn-*` | Fastest level turn found with zero sideslip and all six axes trimmed. |
-| `stall-*` | Slowest trimmed power-off glide. `stall-limit` says whether lift or elevator travel ended the search. |
+| `max-lift-to-drag` | Best whole-aircraft glide ratio at sea level within elevator travel, with its angle of attack. |
+| `level-*` | Fastest trimmed level flight, with angle of attack and elevator used. |
+| `steady-roll-deg-per-s` | Rate that balances full aileron about the roll axis alone, at the level speed. |
+| `best-climb-*`, `climb-*` | Steady climb with engine acceleration neglected, with pitch attitude and elevator used. |
+| `turn-*` | Fastest level turn found with zero sideslip and all six axes trimmed, with surface use. |
+| `stall-*` | Aerodynamic stall: slowest power-off glide up to the wing incidence limit with unrestricted elevator. `stall-elevator-pct` is the travel it needs. |
+| `min-trim-cas-mps`, `elevator-limited` | Slowest glide the real elevator can trim, and whether that stops short of the aerodynamic stall. |
+| `average-roll-deg-per-s` | Roll angle over time from a trimmed pull-up with pitch and yaw held, including the direct-mode actuator. Feedback laws are not applied. |
 
-An output is omitted when no trim is found. The wing incidence limit and full surface travel bound the climb, level and turn results.
+Percentages of surface travel are signed. An output is omitted, or `none`, when no trim is found.
+
+## Induced drag basis
+
+By default a station's induced drag is `induced_drag_lin` × (C_L − C_L0)². With the optional airframe key `induced_drag_basis: total_lift` it is `induced_drag_lin` × C_L², including the lift at zero incidence and after post-stall attenuation. `lift_increment` states the default and bakes as before. The basis applies to every lifting station.
+
+`total_lift` bakes as payload schema 8: the schema 7 layout with a u8 thrust table flag (0 or 1) before the optional table. It adds no replay state, and packs of schemas 1 to 7 keep their behavior.
 
 ## Phase 1D headless airframe
 

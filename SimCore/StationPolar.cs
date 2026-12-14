@@ -93,7 +93,8 @@ internal static class StationPolar
             stallDrag = stall.DragRiseLin * progress * progress;
         }
 
-        double drag = station.DragZeroLin + station.InducedDragLin * increment * increment;
+        double induced = station.TotalLiftInducedDrag ? lift : increment;
+        double drag = station.DragZeroLin + station.InducedDragLin * induced * induced;
         return new PolarCoefficients(lift, drag + waveDrag + stallDrag);
     }
 }

@@ -9,6 +9,9 @@ public readonly record struct AeroStation(Vec3d OffsetM, double AreaM2, double L
 {
     public StallPolar? Stall { get; init; }
     public MachPolar? Mach { get; init; }
+
+    // Induced drag follows the total lift coefficient instead of the lift added to LiftZeroLin.
+    public bool TotalLiftInducedDrag { get; init; }
 }
 
 // Mass and inertia of the airframe are the empty values when it carries fuel. The CG moves along body X.

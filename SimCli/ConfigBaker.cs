@@ -327,6 +327,13 @@ public static class ConfigBaker
         Fields? fuel = fields.OptionalMapping("fuel");
         Fields? control = fields.OptionalMapping("control");
         Fields? thrustTable = fields.OptionalMapping("thrust_table");
+        string basis = fields.OptionalText("induced_drag_basis") ?? "lift_increment";
+        if (basis is not ("lift_increment" or "total_lift"))
+        {
+            throw new InvalidDataException("induced_drag_basis must be lift_increment or total_lift.");
+        }
+
+        bool totalLift = basis == "total_lift";
         using var extensions = new MemoryStream();
         using var extensionWriter = new BinaryWriter(extensions);
         Fields horizontal = fields.Mapping("horizontal_tail");
@@ -344,12 +351,12 @@ public static class ConfigBaker
         hasExtensions |= WriteStation(writer, extensionWriter, vertical, canLift: true);
         hasExtensions |= WriteStation(writer, extensionWriter, fields.Mapping("fuselage"), canLift: false);
         if (hasExtensions || hasLag || thrustLag > 0 || fuel is not null || control is not null ||
-            thrustTable is not null)
+            thrustTable is not null || totalLift)
         {
             writer.Write(extensions.GetBuffer().AsSpan(0, (int)extensions.Length));
         }
 
-        if (thrustTable is not null)
+        if (thrustTable is not null || totalLift)
         {
             writer.Write(horizontalLag);
             writer.Write(verticalLag);
@@ -360,14 +367,23 @@ public static class ConfigBaker
                 WriteFuel(writer, fuel);
             }
 
-            WriteThrustTable(writer, thrustTable);
+            if (totalLift)
+            {
+                writer.Write((byte)(thrustTable is null ? 0 : 1));
+            }
+
+            if (thrustTable is not null)
+            {
+                WriteThrustTable(writer, thrustTable);
+            }
+
             writer.Write((byte)(control is null ? 0 : 1));
             if (control is not null)
             {
                 WriteControl(writer, control);
             }
 
-            return 7;
+            return totalLift ? (ushort)8 : (ushort)7;
         }
 
         if (control is not null)
@@ -581,6 +597,8 @@ public static class ConfigBaker
 
         public string Text(string name) =>
             Take(name) is YamlScalarNode { Value: string value } ? value : throw new InvalidDataException($"Expected scalar '{name}'.");
+
+        public string? OptionalText(string name) => values.ContainsKey(name) ? Text(name) : null;
 
         public double Number(string name) => ParseNumber(Text(name), name);
 

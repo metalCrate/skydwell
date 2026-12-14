@@ -32,6 +32,8 @@ public sealed class FlightReplayGateTests
         "    - { altitude_m: 900, multiplier_lin: [1.0, 1.1, 1.4] }\n" +
         "    - { altitude_m: 1100, multiplier_lin: [0.8, 0.9, 1.0] }\n";
 
+    private const string TotalLift = "\ninduced_drag_basis: total_lift\n";
+
     [Theory]
     [InlineData("baseline", "FlightFixtures/synthetic-airframe.yaml", "", "92594E26ACDEA1DBFB79F0E237033CE9B72CE18C10365F6F11747E62D7CF9866")]
     [InlineData("station polars", "PolarFixtures/extended-airframe.yaml", "", "6B395DEBD17761DE72FC24E61D3F6B911CDC9D1874060E67A6669258D2344C97")]
@@ -41,6 +43,7 @@ public sealed class FlightReplayGateTests
     [InlineData("combined", "TailFixtures/lagged-airframe.yaml", EngineLag + Fuel, "C1D9F9CC14C4046140500D5CC1D223C5FB9333C84EA2CB5DE9BB694D0B308699")]
     [InlineData("fly-by-wire", "TailFixtures/lagged-airframe.yaml", EngineLag + Fuel + FlyByWire, "C21CD3780B8262455603536B841497082753417D7398471935E7413D63458689")]
     [InlineData("thrust table", "TailFixtures/lagged-airframe.yaml", EngineLag + Fuel + Table, "A3BCE6CCF33D3B1A92628BCDB0C697EDD502363B9DDD5236CFF3E76EFE6080AB")]
+    [InlineData("total lift drag", "TailFixtures/lagged-airframe.yaml", EngineLag + Fuel + TotalLift, "4E02FE73C308B9AEC8AF8124743AC87E968789C7E0B4E01A64A8DA2B2C834036")]
     public void ScriptedManeuverMatchesTheFrozenDigest(string scenario, string fixture, string extension, string expected)
     {
         var packs = new Dictionary<string, ReadOnlyMemory<byte>>

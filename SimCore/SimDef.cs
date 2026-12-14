@@ -243,7 +243,7 @@ public static class SimDef
             ReadOnlySpan<byte> payload = body.Slice(SectionHeaderSize, (int)length);
             if (id == 1)
             {
-                if (flags != 1 || (version != 1 && (role != SimDefRole.Airframe || version is not (2 or 3 or 4 or 5 or 6 or 7))))
+                if (flags != 1 || (version != 1 && (role != SimDefRole.Airframe || version is not (2 or 3 or 4 or 5 or 6 or 7 or 8))))
                 {
                     throw new InvalidDataException("Incompatible definition section.");
                 }
@@ -389,7 +389,7 @@ public static class SimDef
 
         ControlSystem? control = null;
         ThrustTable? thrustTable = null;
-        if (schema is 6 or 7)
+        if (schema is 6 or 7 or 8)
         {
             const int prefixBytes = (3 * sizeof(double)) + 1;
             if (payload.Length < prefixBytes || payload[prefixBytes - 1] > 1)
@@ -413,9 +413,25 @@ public static class SimDef
             }
 
             bool hasControl = true;
-            if (schema == 7)
+            if (schema is 7 or 8)
             {
-                thrustTable = ReadThrustTable(ref payload);
+                bool hasTable = true;
+                if (schema == 8)
+                {
+                    if (payload.IsEmpty || payload[0] > 1)
+                    {
+                        throw new InvalidDataException("Invalid airframe thrust table flag.");
+                    }
+
+                    hasTable = payload[0] == 1;
+                    payload = payload[1..];
+                }
+
+                if (hasTable)
+                {
+                    thrustTable = ReadThrustTable(ref payload);
+                }
+
                 if (payload.IsEmpty || payload[0] > 1)
                 {
                     throw new InvalidDataException("Invalid airframe control flag.");
@@ -434,6 +450,13 @@ public static class SimDef
         if (!payload.IsEmpty)
         {
             throw new InvalidDataException("Trailing data in the airframe definition.");
+        }
+
+        if (schema == 8)
+        {
+            wing = wing with { TotalLiftInducedDrag = true };
+            horizontal = horizontal with { TotalLiftInducedDrag = true };
+            vertical = vertical with { TotalLiftInducedDrag = true };
         }
 
         return new AirframeDefinition(mass, inertia, thrust, wing, horizontal, vertical, fuselage,

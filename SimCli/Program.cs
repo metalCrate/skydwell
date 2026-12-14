@@ -28,11 +28,14 @@ internal static class Program
                 case ["run-airframe", string packs, string airframe, string atmosphere, string terrain, string count]:
                     RunAirframe(packs, airframe, atmosphere, terrain, count);
                     return 0;
-                case ["performance", string packs, string airframe, string fuel, .. { Length: > 0 } points]:
-                    PrintPerformance(packs, airframe, fuel, points);
+                case ["performance", string packs, string airframe, string mass, .. { Length: > 0 } points]:
+                    PrintPerformance(packs, airframe, mass, points);
+                    return 0;
+                case ["roll", string packs, string airframe, string mass, string altitude, string cas, string load, string angle]:
+                    PrintRoll(packs, airframe, mass, altitude, cas, load, angle);
                     return 0;
                 default:
-                    Console.Error.WriteLine("Usage: SimCli [verify-configs <yaml-directory> | bake-configs <yaml-directory> <new-output-directory> | run-airframe <pack-directory> <airframe> <atmosphere> <terrain> <steps> | performance <pack-directory> <airframe> <fuel_kg> <altitude_m[@climb_eas_mps]>...]");
+                    Console.Error.WriteLine("Usage: SimCli [verify-configs <yaml-directory> | bake-configs <yaml-directory> <new-output-directory> | run-airframe <pack-directory> <airframe> <atmosphere> <terrain> <steps> | performance <pack-directory> <airframe> <gross_mass_kg> <altitude_m[@climb_cas_mps]>... | roll <pack-directory> <airframe> <gross_mass_kg> <altitude_m> <cas_mps> <load_factor> <angle_deg>]");
                     return 2;
             }
         }
@@ -74,18 +77,41 @@ internal static class Program
             $"ticks={world.Tick} position-m=({position.X:R},{position.Y:R},{position.Z:R}) state-sha256={Convert.ToHexString(digest)}"));
     }
 
-    private static void PrintPerformance(string directory, string airframe, string fuel, string[] points)
+    private static AirframeDefinition LoadAirframe(string directory, string airframe)
     {
         string root = Path.GetFullPath(directory);
         SimDefSet set = SimDef.LoadDirectory(root, File.ReadLines(Path.Combine(root, "packs.txt")));
-        if (!set.Airframes.TryGetValue(SimDef.NormalizePackPath(airframe), out var definition))
+        return set.Airframes.TryGetValue(SimDef.NormalizePackPath(airframe), out var definition)
+            ? definition
+            : throw new ArgumentException("The selected airframe pack is absent.", nameof(airframe));
+    }
+
+    private static void PrintRoll(string directory, string airframe, string mass, string altitude, string cas,
+        string load, string angle)
+    {
+        var solver = PerformanceSolver.ForGrossMass(LoadAirframe(directory, airframe), Number(mass));
+        double altitudeM = Number(altitude);
+        double? rate = solver.AverageRollRate(altitudeM, solver.TasFromCas(altitudeM, Number(cas)), Number(load),
+            Number(angle) * Math.PI / 180);
+        Console.WriteLine(rate is { } found
+            ? FormattableString.Invariant($"average-roll-deg-per-s={found * 180 / Math.PI:F1}")
+            : "average-roll-deg-per-s=none");
+    }
+
+    private static void PrintPerformance(string directory, string airframe, string mass, string[] points)
+    {
+        AirframeDefinition definition = LoadAirframe(directory, airframe);
+        var solver = PerformanceSolver.ForGrossMass(definition, Number(mass));
+        double? ceiling = solver.ServiceCeiling();
+        var header = new StringBuilder(FormattableString.Invariant(
+            $"mass-kg={solver.MassKg:F0} ballast-kg={solver.BallastKg(definition):F0} service-ceiling-m={(ceiling is { } found ? found.ToString("F0", CultureInfo.InvariantCulture) : "none")}"));
+        if (solver.MinimumSpeed(0) is { MaximumLiftToDrag: > 0 } glide)
         {
-            throw new ArgumentException("The selected airframe pack is absent.", nameof(airframe));
+            header.Append(FormattableString.Invariant(
+                $" max-lift-to-drag={glide.MaximumLiftToDrag:F1} max-lift-to-drag-alpha-deg={Degrees(glide.LiftToDragAlphaRad):F1}"));
         }
 
-        var solver = new PerformanceSolver(definition, Number(fuel));
-        double? ceiling = solver.ServiceCeiling();
-        Console.WriteLine(FormattableString.Invariant($"mass-kg={solver.MassKg:F0} service-ceiling-m={(ceiling is { } found ? found.ToString("F0", CultureInfo.InvariantCulture) : "none")}"));
+        Console.WriteLine(header.ToString());
         foreach (string point in points)
         {
             string[] parts = point.Split('@');
@@ -95,40 +121,51 @@ internal static class Program
             }
 
             double altitude = Number(parts[0]);
-            double eas = solver.EasPerTas(altitude);
             var line = new StringBuilder(FormattableString.Invariant($"altitude-m={altitude:F0}"));
             if (solver.MaximumLevelSpeed(altitude) is { } top)
             {
-                line.Append(FormattableString.Invariant($" level-tas-mps={top.SpeedMps:F1}"));
+                line.Append(FormattableString.Invariant(
+                    $" level-tas-mps={top.SpeedMps:F1} level-cas-mps={solver.Cas(altitude, top.SpeedMps):F1} level-alpha-deg={Degrees(top.AlphaRad):F1} level-elevator-pct={100 * top.PitchLin:F0}"));
                 if (solver.RollRate(altitude, top) is { } roll)
                 {
-                    line.Append(FormattableString.Invariant($" roll-deg-per-s={roll * 180 / Math.PI:F0}"));
+                    line.Append(FormattableString.Invariant($" steady-roll-deg-per-s={Degrees(roll):F0}"));
                 }
             }
 
             if (solver.BestClimb(altitude) is { } climb)
             {
-                line.Append(FormattableString.Invariant($" best-climb-mps={climb.ClimbMps:F1} best-climb-eas-mps={climb.SpeedMps * eas:F1}"));
+                line.Append(FormattableString.Invariant(
+                    $" best-climb-mps={climb.ClimbMps:F1} best-climb-cas-mps={solver.Cas(altitude, climb.SpeedMps):F1}"));
             }
 
-            if (parts.Length == 2 && solver.Climb(altitude, Number(parts[1]) / eas) is { } held)
+            if (parts.Length == 2 && solver.Climb(altitude, solver.TasFromCas(altitude, Number(parts[1]))) is { } held)
             {
-                line.Append(FormattableString.Invariant($" climb-at-{parts[1]}-eas-mps={held.ClimbMps:F1}"));
+                line.Append(FormattableString.Invariant(
+                    $" climb-at-{parts[1]}-cas-mps={held.ClimbMps:F1} climb-pitch-deg={Degrees(held.AlphaRad + held.PathRad):F1} climb-elevator-pct={100 * held.PitchLin:F0}"));
             }
 
             if (solver.BestSustainedTurn(altitude) is { } turn)
             {
-                line.Append(FormattableString.Invariant($" turn-deg-per-s={turn.TurnRateRadps * 180 / Math.PI:F1} turn-tas-mps={turn.SpeedMps:F0} turn-g={1 / Math.Cos(turn.BankRad):F1}"));
+                line.Append(FormattableString.Invariant(
+                    $" turn-deg-per-s={Degrees(turn.TurnRateRadps):F1} turn-tas-mps={turn.SpeedMps:F0} turn-g={1 / Math.Cos(turn.BankRad):F1} turn-elevator-pct={100 * turn.PitchLin:F0} turn-aileron-pct={100 * turn.RollLin:F0} turn-rudder-pct={100 * turn.YawLin:F0}"));
             }
 
             if (solver.MinimumSpeed(altitude) is { } stall)
             {
-                line.Append(FormattableString.Invariant($" stall-eas-mps={stall.Point.SpeedMps * eas:F1} stall-alpha-deg={stall.Point.AlphaRad * 180 / Math.PI:F1} stall-limit={(stall.ElevatorLimited ? "elevator" : "lift")}"));
+                line.Append(FormattableString.Invariant(
+                    $" stall-cas-mps={solver.Cas(altitude, stall.Point.SpeedMps):F1} stall-alpha-deg={Degrees(stall.Point.AlphaRad):F1} stall-elevator-pct={100 * stall.ElevatorFraction:F0}"));
+                if (stall.Trimmable is { } trimmed)
+                {
+                    line.Append(FormattableString.Invariant(
+                        $" min-trim-cas-mps={solver.Cas(altitude, trimmed.SpeedMps):F1} elevator-limited={(stall.ElevatorLimited ? "yes" : "no")}"));
+                }
             }
 
             Console.WriteLine(line.ToString());
         }
     }
+
+    private static double Degrees(double radians) => radians * 180 / Math.PI;
 
     private static double Number(string text) =>
         double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double value) && double.IsFinite(value)

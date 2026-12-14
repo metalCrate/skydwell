@@ -67,7 +67,70 @@ public sealed class PerformanceSolverTests
         PerformanceSolver.Stall strong = WithElevator(aircraft, 0.6).MinimumSpeed(0)!.Value;
         Assert.True(weak.ElevatorLimited, $"{weak.Point} / {strong.Point}");
         Assert.False(strong.ElevatorLimited);
-        Assert.True(weak.Point.SpeedMps > strong.Point.SpeedMps);
+        Assert.True(weak.Trimmable!.Value.SpeedMps > strong.Trimmable!.Value.SpeedMps);
+        Assert.True(weak.Point.SpeedMps < weak.Trimmable.Value.SpeedMps);
+        Assert.Equal(strong.Point.SpeedMps, strong.Trimmable.Value.SpeedMps, 6);
+    }
+
+    [Fact]
+    public void GrossMassUsesFuelFirstAndBallastOutsideTheTank()
+    {
+        AirframeDefinition aircraft = Load(Source);
+        var light = PerformanceSolver.ForGrossMass(aircraft, 900);
+        Assert.Equal(900, light.MassKg);
+        Assert.Equal(-100, light.BallastKg(aircraft));
+        Assert.Equal(0, PerformanceSolver.ForGrossMass(aircraft, 1000).BallastKg(aircraft));
+        Assert.Throws<ArgumentOutOfRangeException>(() => PerformanceSolver.ForGrossMass(aircraft, 0));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(4000)]
+    public void CalibratedAirspeedInvertsAndEqualsTrueAirspeedAtSeaLevel(double altitudeM)
+    {
+        var solver = new PerformanceSolver(Load(Source), 0);
+        double tas = solver.TasFromCas(altitudeM, 100);
+        Assert.Equal(100, solver.Cas(altitudeM, tas), 9);
+        Assert.InRange(tas, altitudeM == 0 ? 99.9 : 119, altitudeM == 0 ? 100.1 : 125);
+    }
+
+    [Fact]
+    public void AerodynamicRatesOpposeRotationAboutEveryAxis()
+    {
+        AirframeDefinition aircraft = Load(Source);
+        var atmosphere = new AtmosphereService(0, []);
+        var solver = new PerformanceSolver(aircraft, 0);
+        FlightState still = solver.State(0, solver.MaximumLevelSpeed(0)!.Value);
+        Vec3d Moment(Vec3d rates) => FlightDynamics.Evaluate(aircraft, atmosphere,
+            still with { BodyRatesRadps = rates }, default, 0).MomentBodyNm;
+        Vec3d none = Moment(default);
+        Assert.True(Moment(new Vec3d(0.1, 0, 0)).X < none.X);
+        Assert.True(Moment(new Vec3d(0, 0.1, 0)).Y < none.Y);
+        Assert.True(Moment(new Vec3d(0, 0, 0.1)).Z < none.Z);
+    }
+
+    [Fact]
+    public void AFlownRollApproachesTheSteadyRollRate()
+    {
+        var solver = new PerformanceSolver(Load(Source), 0);
+        PerformanceSolver.Point level = solver.MaximumLevelSpeed(0)!.Value;
+        double steady = solver.RollRate(0, level)!.Value;
+        double flown = solver.AverageRollRate(0, level.SpeedMps, 1, 2 * Math.PI)!.Value;
+        Assert.InRange(flown, 0.85 * steady, 1.1 * steady);
+        Assert.Null(solver.AverageRollRate(0, level.SpeedMps, 20, Math.PI));
+    }
+
+    [Fact]
+    public void TotalLiftInducedDragIsOptInAndCostsGlideRatio()
+    {
+        AirframeDefinition legacy = Load(Source);
+        AirframeDefinition total = Load(Source + "\ninduced_drag_basis: total_lift\n");
+        Assert.False(legacy.RightWing.TotalLiftInducedDrag);
+        Assert.True(total.RightWing.TotalLiftInducedDrag);
+        Assert.Equal(ConfigBaker.Bake(Source), ConfigBaker.Bake(Source + "\ninduced_drag_basis: lift_increment\n"));
+        Assert.True(new PerformanceSolver(total, 0).MinimumSpeed(0)!.Value.MaximumLiftToDrag <
+            new PerformanceSolver(legacy, 0).MinimumSpeed(0)!.Value.MaximumLiftToDrag);
+        Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(Source + "\ninduced_drag_basis: other\n"));
     }
 
     private static PerformanceSolver WithElevator(AirframeDefinition aircraft, double controlLimitRad) =>

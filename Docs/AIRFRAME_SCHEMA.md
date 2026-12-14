@@ -16,7 +16,7 @@ The keys `SimCli` accepts for `role: airframe`. [CONTRACTS.md](CONTRACTS.md) is 
 - `meta` is required ([asset rules](CSHARP_MILSIM_RULES.md#9-asset-provenance-and-governance)): `schema_version` (must be 1), `status` (`draft`, `calibrated` or `locked`), `sources` and `estimates` (lists of non-empty text; either may be `[]`, except that `calibrated` and `locked` need a source). Put citations in `sources`, and name each value without a primary source in `estimates`. `SimCli` checks the block and leaves it out of the pack, so editing it changes neither the config identity nor replays.
 - The unit is part of the key. Alternatives: `_ms` for `_s`, `_deg` for `_rad`, `_nm` (nautical miles) for `_m`. Give one of each pair. `_kg`, `_kg_m2`, `_n`, `_m2`, `_pa`, `_rad_per_s`, `_per_s`, `_per_rad` and `_kg_per_s` have no alternative.
 - Axes are body forward-right-down, with station offsets from the center of gravity (the empty CG when there is fuel).
-- Induced drag is `induced_drag_lin` × (C_L − `lift_zero_lin`)², so the lift at zero incidence costs no induced drag. A coefficient taken from a C_D0 + k·C_L² polar understates drag on a cambered station.
+- By default induced drag is `induced_drag_lin` × (C_L − `lift_zero_lin`)², so the lift at zero incidence costs no induced drag. For a coefficient taken from a C_D0 + k·C_L² polar, set `induced_drag_basis: total_lift`.
 
 ## Optional blocks
 
@@ -28,6 +28,7 @@ The keys `SimCli` accepts for `role: airframe`. [CONTRACTS.md](CONTRACTS.md) is 
 | `<station>.mach_curve` (at least two knots) | No Mach effect |
 | `fuel` | Fixed mass; `mass_kg` and `inertia` are the whole aircraft |
 | `thrust_table` (at least two altitudes and two Mach breakpoints) | Multiplier 1 |
+| `induced_drag_basis` (`lift_increment` or `total_lift`) | `lift_increment` |
 | `control` | Stick moves the surfaces directly, with no actuator limit |
 
 In `control`, `mode: direct` takes only `actuators`; `sas` adds `damping` and optional `gain_schedule`; `fbw` also requires `load_factor` and `angle_of_attack`.
