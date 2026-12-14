@@ -31,4 +31,4 @@ Windows x64, 2026-12-14, local only. `dotnet test -c Release` 256/256, fresh `SI
 
 ## Independent review
 
-Pending.
+Moldarium review #179 approved `c9e1c6bc95668f226686f89f0e30d73de44e2894` ([report](review-179-12e1d46b8b4149d8904b45d901675478.md)), closing 1P-001..004 after review #175. No open 1P findings. The recheck ran the Release suite only (256/256). The reviewer noted that the direct-mode roll case at Mach 0.15 passes with little margin (0.046 against 0.05).
