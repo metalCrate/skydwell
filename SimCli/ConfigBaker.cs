@@ -13,6 +13,8 @@ namespace SimCli;
 
 public static class ConfigBaker
 {
+    private static readonly string[] ControlModes = ["direct", "sas", "fbw"];
+
     private const int MaxYamlCharacters = 1024 * 1024;
 
     public static SortedDictionary<string, ReadOnlyMemory<byte>> BakeDirectory(string sourceRoot)
@@ -299,6 +301,7 @@ public static class ConfigBaker
         }
 
         Fields? fuel = fields.OptionalMapping("fuel");
+        Fields? control = fields.OptionalMapping("control");
         using var extensions = new MemoryStream();
         using var extensionWriter = new BinaryWriter(extensions);
         Fields horizontal = fields.Mapping("horizontal_tail");
@@ -315,9 +318,24 @@ public static class ConfigBaker
         hasExtensions |= WriteStation(writer, extensionWriter, horizontal, canLift: true);
         hasExtensions |= WriteStation(writer, extensionWriter, vertical, canLift: true);
         hasExtensions |= WriteStation(writer, extensionWriter, fields.Mapping("fuselage"), canLift: false);
-        if (hasExtensions || hasLag || thrustLag > 0 || fuel is not null)
+        if (hasExtensions || hasLag || thrustLag > 0 || fuel is not null || control is not null)
         {
             writer.Write(extensions.GetBuffer().AsSpan(0, (int)extensions.Length));
+        }
+
+        if (control is not null)
+        {
+            writer.Write(horizontalLag);
+            writer.Write(verticalLag);
+            writer.Write(thrustLag);
+            writer.Write((byte)(fuel is null ? 0 : 1));
+            if (fuel is not null)
+            {
+                WriteFuel(writer, fuel);
+            }
+
+            WriteControl(writer, control);
+            return 6;
         }
 
         if (fuel is not null)
@@ -325,15 +343,7 @@ public static class ConfigBaker
             writer.Write(horizontalLag);
             writer.Write(verticalLag);
             writer.Write(thrustLag);
-            writer.Write(fuel.Number("capacity_kg"));
-            writer.Write(fuel.Number("maximum_flow_kg_per_s"));
-            Fields full = fuel.Mapping("full_inertia");
-            writer.Write(full.Number("x_kg_m2"));
-            writer.Write(full.Number("y_kg_m2"));
-            writer.Write(full.Number("z_kg_m2"));
-            full.Finish();
-            writer.Write(fuel.LengthM("full_cg_shift_x"));
-            fuel.Finish();
+            WriteFuel(writer, fuel);
             return 5;
         }
 
@@ -353,6 +363,69 @@ public static class ConfigBaker
         }
 
         return hasExtensions ? (ushort)2 : (ushort)1;
+    }
+
+    private static void WriteFuel(BinaryWriter writer, Fields fuel)
+    {
+        writer.Write(fuel.Number("capacity_kg"));
+        writer.Write(fuel.Number("maximum_flow_kg_per_s"));
+        Fields full = fuel.Mapping("full_inertia");
+        writer.Write(full.Number("x_kg_m2"));
+        writer.Write(full.Number("y_kg_m2"));
+        writer.Write(full.Number("z_kg_m2"));
+        full.Finish();
+        writer.Write(fuel.LengthM("full_cg_shift_x"));
+        fuel.Finish();
+    }
+
+    private static void WriteControl(BinaryWriter writer, Fields control)
+    {
+        string mode = control.Text("mode");
+        int id = Array.IndexOf(ControlModes, mode);
+        if (id < 0)
+        {
+            throw new InvalidDataException($"Unknown control mode '{mode}'.");
+        }
+
+        writer.Write((byte)id);
+        Fields actuators = control.Mapping("actuators");
+        writer.Write(actuators.Number("pitch_slew_rad_per_s"));
+        writer.Write(actuators.Number("roll_slew_rad_per_s"));
+        writer.Write(actuators.Number("yaw_slew_rad_per_s"));
+        actuators.Finish();
+        Fields? damping = id == 0 ? null : control.Mapping("damping");
+        writer.Write(damping?.Number("pitch_s") ?? 0);
+        writer.Write(damping?.Number("roll_s") ?? 0);
+        writer.Write(damping?.Number("yaw_s") ?? 0);
+        damping?.Finish();
+        YamlSequenceNode? schedule = id == 0 ? null : control.OptionalSequence("gain_schedule");
+        writer.Write((uint)(schedule?.Children.Count ?? 0));
+        foreach (YamlNode node in schedule?.Children ?? Enumerable.Empty<YamlNode>())
+        {
+            var knot = new Fields(node);
+            writer.Write(knot.Number("dynamic_pressure_pa"));
+            writer.Write(knot.Number("gain_multiplier_lin"));
+            knot.Finish();
+        }
+
+        if (id == 2)
+        {
+            Fields load = control.Mapping("load_factor");
+            writer.Write(load.Number("maximum_lin"));
+            writer.Write(load.Number("minimum_lin"));
+            writer.Write(load.Number("knee_lin"));
+            writer.Write(load.Number("proportional_lin"));
+            writer.Write(load.Number("integral_per_s"));
+            load.Finish();
+            Fields alpha = control.Mapping("angle_of_attack");
+            writer.Write(alpha.AngleRad("maximum"));
+            writer.Write(alpha.AngleRad("minimum"));
+            writer.Write(alpha.Number("knee_lin"));
+            writer.Write(alpha.Number("gain_per_rad"));
+            alpha.Finish();
+        }
+
+        control.Finish();
     }
 
     private static bool WriteStation(BinaryWriter writer, BinaryWriter extensionWriter, Fields fields, bool canLift)

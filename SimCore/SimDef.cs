@@ -243,7 +243,7 @@ public static class SimDef
             ReadOnlySpan<byte> payload = body.Slice(SectionHeaderSize, (int)length);
             if (id == 1)
             {
-                if (flags != 1 || (version != 1 && (role != SimDefRole.Airframe || version is not (2 or 3 or 4 or 5))))
+                if (flags != 1 || (version != 1 && (role != SimDefRole.Airframe || version is not (2 or 3 or 4 or 5 or 6))))
                 {
                     throw new InvalidDataException("Incompatible definition section.");
                 }
@@ -384,8 +384,34 @@ public static class SimDef
             horizontalLagS = ReadDouble(ref payload);
             verticalLagS = ReadDouble(ref payload);
             thrustLagS = ReadDouble(ref payload);
-            fuel = new FuelSystem(ReadDouble(ref payload), ReadDouble(ref payload), ReadVector(ref payload),
-                ReadDouble(ref payload));
+            fuel = ReadFuel(ref payload);
+        }
+
+        ControlSystem? control = null;
+        if (schema == 6)
+        {
+            const int prefixBytes = (3 * sizeof(double)) + 1;
+            if (payload.Length < prefixBytes || payload[prefixBytes - 1] > 1)
+            {
+                throw new InvalidDataException("Invalid airframe control data header.");
+            }
+
+            horizontalLagS = ReadDouble(ref payload);
+            verticalLagS = ReadDouble(ref payload);
+            thrustLagS = ReadDouble(ref payload);
+            bool hasFuel = payload[0] == 1;
+            payload = payload[1..];
+            if (hasFuel)
+            {
+                if (payload.Length < 6 * sizeof(double))
+                {
+                    throw new InvalidDataException("Invalid airframe fuel data length.");
+                }
+
+                fuel = ReadFuel(ref payload);
+            }
+
+            control = ReadControl(ref payload);
         }
 
         if (!payload.IsEmpty)
@@ -394,7 +420,48 @@ public static class SimDef
         }
 
         return new AirframeDefinition(mass, inertia, thrust, wing, horizontal, vertical, fuselage,
-            horizontalLagS, verticalLagS, thrustLagS, fuel);
+            horizontalLagS, verticalLagS, thrustLagS, fuel, control);
+    }
+
+    private static FuelSystem ReadFuel(ref ReadOnlySpan<byte> bytes) =>
+        new(ReadDouble(ref bytes), ReadDouble(ref bytes), ReadVector(ref bytes), ReadDouble(ref bytes));
+
+    private static ControlSystem ReadControl(ref ReadOnlySpan<byte> bytes)
+    {
+        const int prefixBytes = 1 + (6 * sizeof(double)) + sizeof(uint);
+        if (bytes.Length < prefixBytes)
+        {
+            throw new InvalidDataException("Invalid airframe control data length.");
+        }
+
+        var mode = (ControlMode)bytes[0];
+        bytes = bytes[1..];
+        Contracts.Vec3d slew = ReadVector(ref bytes);
+        Contracts.Vec3d damping = ReadVector(ref bytes);
+        uint count = BinaryPrimitives.ReadUInt32LittleEndian(bytes);
+        bytes = bytes[sizeof(uint)..];
+        long lawBytes = mode == ControlMode.Fbw ? 9 * sizeof(double) : 0;
+        if (bytes.Length != (2 * sizeof(double) * (long)count) + lawBytes)
+        {
+            throw new InvalidDataException("Invalid airframe control data length.");
+        }
+
+        var schedule = new GainKnot[count];
+        for (int index = 0; index < schedule.Length; index++)
+        {
+            schedule[index] = new GainKnot(ReadDouble(ref bytes), ReadDouble(ref bytes));
+        }
+
+        LoadFactorLaw? load = null;
+        AlphaLimit? alpha = null;
+        if (mode == ControlMode.Fbw)
+        {
+            load = new LoadFactorLaw(ReadDouble(ref bytes), ReadDouble(ref bytes), ReadDouble(ref bytes),
+                ReadDouble(ref bytes), ReadDouble(ref bytes));
+            alpha = new AlphaLimit(ReadDouble(ref bytes), ReadDouble(ref bytes), ReadDouble(ref bytes), ReadDouble(ref bytes));
+        }
+
+        return new ControlSystem(mode, slew, damping, schedule, load, alpha);
     }
 
     private static AeroStation ReadPolarExtension(ref ReadOnlySpan<byte> bytes, AeroStation station)

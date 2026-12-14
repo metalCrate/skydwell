@@ -20,7 +20,7 @@ public sealed class AirframeDefinition
     public AirframeDefinition(double massKg, Vec3d inertiaKgM2, double maximumThrustN, AeroStation rightWing,
         AeroStation horizontalTail, AeroStation verticalTail, AeroStation fuselage,
         double horizontalTailLagS = 0, double verticalTailLagS = 0, double thrustLagS = 0,
-        FuelSystem? fuel = null)
+        FuelSystem? fuel = null, ControlSystem? control = null)
     {
         if (!double.IsFinite(massKg) || massKg <= 0 ||
             !AtmosphereService.IsFinite(inertiaKgM2) || inertiaKgM2.X <= 0 ||
@@ -70,6 +70,7 @@ public sealed class AirframeDefinition
             throw new ArgumentException("Fuel values must be finite and within their configured domains.", nameof(fuel));
         }
 
+        Control = control;
         Fuel = fuel;
         ThrustLagS = thrustLagS;
         HorizontalTailLagS = horizontalTailLagS;
@@ -97,6 +98,7 @@ public sealed class AirframeDefinition
     public double VerticalTailLagS { get; }
     public double ThrustLagS { get; }
     public FuelSystem? Fuel { get; }
+    public ControlSystem? Control { get; }
     internal bool HasTailFlowLag => HorizontalTailLagS > 0 || VerticalTailLagS > 0;
 
     private static void ValidateStation(AeroStation station, string name)
@@ -127,6 +129,7 @@ public readonly record struct FlightState(Vec3d PositionM, Vec3d VelocityMps, Qu
     public double FuelBurnedKg { get; init; }
     internal TailFlowState TailFlow { get; init; }
     internal ThrustSample Thrust { get; init; }
+    internal ControlState Control { get; init; }
 }
 
 internal readonly record struct ThrustSample(bool Initialized, double ThrottleLin);

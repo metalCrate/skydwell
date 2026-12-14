@@ -85,6 +85,14 @@ The summary assumes features the solver does not have. Current behavior is speci
 | Actuators and control laws | Direct deflection | F-16A, and any stability augmentation |
 | Supersonic aerodynamic-center shift | Fixed station positions | F-16A |
 
+## Decisions (user, 2026-12-14)
+
+- F-16A: Block 10, matching NASA TP-1538.
+- Build on synthetic fixtures first: the altitude and Mach thrust table before P-51D calibration; `Ixz` and the Mach-dependent aerodynamic-center shift before F-16A calibration.
+- Multi-tank CG is outside Phase 1. Interpolate on one fuel fraction and calibrate the P-51D at combat fuel.
+- This note stays unverified. The user supplies verified, source-cited datasets (P-51D first) after the prerequisite slices are approved and the YAML schema is locked. Agents do not source or estimate real aircraft data.
+- F-16A uses only the public NASA and open-literature dataset the user supplies, not the T.O. 1F-16A manuals. Secondary energy-maneuverability targets without a public primary source are marked in `meta.estimates`.
+
 ## Control-law parameters
 
 Keep actuator slew rates, deflection limits, dynamic-pressure gain schedules, angle-of-attack and load-factor soft limits, and rate-loop gains in the airframe YAML and `.simdef` schema. Do not hardcode values for the synthetic airframe, so that real data can replace them without solver changes.

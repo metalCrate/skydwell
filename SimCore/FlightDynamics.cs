@@ -51,11 +51,24 @@ internal static class FlightDynamics
         const double gravityMps2 = 9.80665;
         AirframeDefinition definition = setup.Definition;
         TailFlowState tail = state.TailFlow;
-        FlightLoads loads = Evaluate(definition, setup.Atmosphere, state, input, timeS, dt, ref tail);
+        ControlState control = default;
+        PlayerInput surfaces = input;
+        if (definition.Control is { } law)
+        {
+            control = ControlLaws.Update(law, definition, setup.Atmosphere, state, input, timeS, dt);
+            surfaces = input with { PitchLin = control.PitchLin, RollLin = control.RollLin, YawLin = control.YawLin };
+        }
+
+        FlightLoads loads = Evaluate(definition, setup.Atmosphere, state, surfaces, timeS, dt, ref tail);
         MassProperties mass = Mass(definition, state.FuelBurnedKg);
         Vec3d accelerationMps2 = Add(Scale(FrameRotation.Rotate(state.BodyToWorld, loads.ForceBodyN), 1 / mass.MassKg),
             new Vec3d(0, 0, -gravityMps2));
         Vec3d velocity = Add(state.VelocityMps, Scale(accelerationMps2, dt));
+        if (definition.Control is not null)
+        {
+            // The next tick feeds back this tick's aerodynamic load factor.
+            control = control with { LoadFactorLin = -loads.ForceBodyN.Z / (mass.MassKg * gravityMps2) };
+        }
 
         Vec3d inertia = mass.InertiaKgM2;
         Vec3d rates = state.BodyRatesRadps;
@@ -75,6 +88,7 @@ internal static class FlightDynamics
         var next = new FlightState(Add(state.PositionM, Scale(velocity, dt)), velocity, attitude, rates)
         {
             TailFlow = tail,
+            Control = control,
             Thrust = definition.ThrustLagS > 0 ? Spool(definition, state.Thrust, input, dt) : default,
             FuelBurnedKg = Burn(definition, state, input, dt),
         };
@@ -184,7 +198,10 @@ internal static class FlightDynamics
         AtmosphereService.IsFinite(state.BodyRatesRadps) && double.IsFinite(state.BodyToWorld.X) &&
         double.IsFinite(state.BodyToWorld.Y) && double.IsFinite(state.BodyToWorld.Z) && double.IsFinite(state.BodyToWorld.W) &&
         double.IsFinite(state.TailFlow.Horizontal.IncidenceRad) && double.IsFinite(state.TailFlow.Vertical.IncidenceRad) &&
-        double.IsFinite(state.Thrust.ThrottleLin) && double.IsFinite(state.FuelBurnedKg);
+        double.IsFinite(state.Thrust.ThrottleLin) && double.IsFinite(state.FuelBurnedKg) &&
+        double.IsFinite(state.Control.PitchLin) && double.IsFinite(state.Control.RollLin) &&
+        double.IsFinite(state.Control.YawLin) && double.IsFinite(state.Control.PitchIntegralLin) &&
+        double.IsFinite(state.Control.LoadFactorLin);
 
     private static Quatd Normalize(Quatd q)
     {

@@ -25,6 +25,7 @@ public sealed class SimWorld
     private const uint LaggedFlightSchemaVersion = 3;
     private const uint SpoolFlightSchemaVersion = 4;
     private const uint FuelFlightSchemaVersion = 5;
+    private const uint ControlFlightSchemaVersion = 6;
 #if SIM_INVARIANTS
     private const uint BuildId = 2;
 #else
@@ -83,6 +84,7 @@ public sealed class SimWorld
         : state;
 
     private uint SnapshotSchemaVersion => flight is null ? ScaffoldSchemaVersion
+        : flight.Definition.Control is not null ? ControlFlightSchemaVersion
         : flight.Definition.Fuel is not null ? FuelFlightSchemaVersion
         : flight.Definition.ThrustLagS > 0 ? SpoolFlightSchemaVersion
         : flight.Definition.HasTailFlowLag ? LaggedFlightSchemaVersion : FlightSchemaVersion;
@@ -289,7 +291,8 @@ public sealed class SimWorld
             writer.Write(attitude.Z);
             writer.Write(attitude.W);
             WriteVector(writer, world.state.BodyRatesRadps);
-            bool hasFuel = world.flight.Definition.Fuel is not null;
+            bool hasControl = world.flight.Definition.Control is not null;
+            bool hasFuel = hasControl || world.flight.Definition.Fuel is not null;
             bool hasSpool = hasFuel || world.flight.Definition.ThrustLagS > 0;
             if (hasSpool || world.flight.Definition.HasTailFlowLag)
             {
@@ -306,6 +309,17 @@ public sealed class SimWorld
             if (hasFuel)
             {
                 writer.Write(world.state.FuelBurnedKg);
+            }
+
+            if (hasControl)
+            {
+                ControlState control = world.state.Control;
+                writer.Write(control.Initialized);
+                writer.Write(control.PitchLin);
+                writer.Write(control.RollLin);
+                writer.Write(control.YawLin);
+                writer.Write(control.PitchIntegralLin);
+                writer.Write(control.LoadFactorLin);
             }
         }
 

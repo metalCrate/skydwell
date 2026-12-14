@@ -20,6 +20,14 @@ public sealed class FlightReplayGateTests
     private const string Fuel = "\nfuel:\n  capacity_kg: 200\n  maximum_flow_kg_per_s: 24\n" +
         "  full_inertia: { x_kg_m2: 2000, y_kg_m2: 2500, z_kg_m2: 4000 }\n  full_cg_shift_x_m: 0.5\n";
 
+    private const string FlyByWire = "\ncontrol:\n  mode: fbw\n" +
+        "  actuators: { pitch_slew_rad_per_s: 1, roll_slew_rad_per_s: 2, yaw_slew_rad_per_s: 0.5 }\n" +
+        "  damping: { pitch_s: 0.5, roll_s: 0.4, yaw_s: 0.6 }\n" +
+        "  gain_schedule:\n    - { dynamic_pressure_pa: 1000, gain_multiplier_lin: 1 }\n" +
+        "    - { dynamic_pressure_pa: 5000, gain_multiplier_lin: 0.5 }\n" +
+        "  load_factor: { maximum_lin: 4, minimum_lin: -1, knee_lin: 0.5, proportional_lin: 0.1, integral_per_s: 0.8 }\n" +
+        "  angle_of_attack: { maximum_deg: 8, minimum_deg: -6, knee_lin: 0.2, gain_per_rad: 8 }\n";
+
     [Theory]
     [InlineData("baseline", "FlightFixtures/synthetic-airframe.yaml", "", "92594E26ACDEA1DBFB79F0E237033CE9B72CE18C10365F6F11747E62D7CF9866")]
     [InlineData("station polars", "PolarFixtures/extended-airframe.yaml", "", "6B395DEBD17761DE72FC24E61D3F6B911CDC9D1874060E67A6669258D2344C97")]
@@ -27,6 +35,7 @@ public sealed class FlightReplayGateTests
     [InlineData("engine lag", "FlightFixtures/synthetic-airframe.yaml", EngineLag, "D64C722EAF3F342F8FA108C1123802912F3480687E88AD1A6680B0529AD8B80F")]
     [InlineData("fuel", "FlightFixtures/synthetic-airframe.yaml", Fuel, "D95035A997CBA86DB17CF710BA704DD1498F97A30844855A0C5DBD9D7C2F60F6")]
     [InlineData("combined", "TailFixtures/lagged-airframe.yaml", EngineLag + Fuel, "C1D9F9CC14C4046140500D5CC1D223C5FB9333C84EA2CB5DE9BB694D0B308699")]
+    [InlineData("fly-by-wire", "TailFixtures/lagged-airframe.yaml", EngineLag + Fuel + FlyByWire, "C21CD3780B8262455603536B841497082753417D7398471935E7413D63458689")]
     public void ScriptedManeuverMatchesTheFrozenDigest(string scenario, string fixture, string extension, string expected)
     {
         var packs = new Dictionary<string, ReadOnlyMemory<byte>>
