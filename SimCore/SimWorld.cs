@@ -79,6 +79,9 @@ public sealed class SimWorld
         set => state = state with { PositionM = value };
     }
 
+    // Table variables held at an edge in the last tick. Diagnostic only: not simulation state, not hashed.
+    public AeroRanges LastAerodynamicRanges { get; private set; }
+
     public FlightState AirframeState => flight is null
         ? throw new InvalidOperationException("The world has no configured airframe.")
         : state;
@@ -133,7 +136,8 @@ public sealed class SimWorld
     {
         if (flight is not null)
         {
-            state = FlightDynamics.Step(flight, state, input, Tick * Dt, Dt);
+            state = FlightDynamics.Step(flight, state, input, Tick * Dt, Dt, out AeroRanges outOfRange);
+            LastAerodynamicRanges = outOfRange;
             return;
         }
 
@@ -208,6 +212,7 @@ public sealed class SimWorld
         destination.Tick = Tick;
         destination.state = state;
         destination.input = input;
+        destination.LastAerodynamicRanges = LastAerodynamicRanges;
         random.CopyTo(destination.random, 0);
         Entities.Generations.CopyTo(destination.Entities.Generations, 0);
         Entities.Occupied.CopyTo(destination.Entities.Occupied, 0);

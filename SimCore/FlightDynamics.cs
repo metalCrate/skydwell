@@ -6,7 +6,11 @@ namespace SimCore;
 internal sealed record FlightSetup(AirframeDefinition Definition, IAtmosphereService Atmosphere,
     string AirframePath, string AtmospherePath);
 
-internal readonly record struct FlightLoads(Vec3d ForceBodyN, Vec3d MomentBodyNm);
+internal readonly record struct FlightLoads(Vec3d ForceBodyN, Vec3d MomentBodyNm)
+{
+    // Which table variables were held at an edge. A report, not state.
+    public AeroRanges OutOfRange { get; init; }
+}
 
 internal static class FlightDynamics
 {
@@ -39,6 +43,13 @@ internal static class FlightDynamics
         double pitch = Math.Clamp(input.PitchLin, -1, 1);
         double yaw = Math.Clamp(input.YawLin, -1, 1);
 
+        if (definition.Aerodynamics is { } tables)
+        {
+            var surfaces = new SurfaceLimits(roll * tables.Limits.RollRad, pitch * tables.Limits.PitchRad,
+                yaw * tables.Limits.YawRad);
+            return AddTables(tables, surfaces, query, loads);
+        }
+
         AddStation(definition.LeftWing, roll, false, query, ref loads);
         AddStation(definition.RightWing, -roll, false, query, ref loads);
         TailFlowSample horizontal = AddStation(definition.HorizontalTail, -pitch, false, query, ref loads,
@@ -50,7 +61,42 @@ internal static class FlightDynamics
         return loads;
     }
 
-    internal static FlightState Step(FlightSetup setup, in FlightState state, in PlayerInput input, double timeS, double dt)
+    // Whole-aircraft coefficients act at the CG, with moments moved there from their reference exactly once.
+    private static FlightLoads AddTables(AerodynamicTables tables, SurfaceLimits surfaces, in StationQuery query,
+        FlightLoads loads)
+    {
+        FlightState state = query.State;
+        AtmosphereSample air = query.Atmosphere.Sample(state.PositionM, query.TimeS);
+        Vec3d flow = FrameRotation.Rotate(FrameRotation.Inverse(state.BodyToWorld),
+            Subtract(state.VelocityMps, air.WindMps));
+        double speed = Length(flow);
+        if (speed == 0)
+        {
+            return loads;
+        }
+
+        ReferenceGeometry size = tables.Reference;
+        Vec3d rates = state.BodyRatesRadps;
+        double half = 0.5 / speed;
+        AeroCoefficients c = tables.Evaluate(new AeroInputs(Math.Atan2(flow.Z, flow.X),
+            Math.Atan2(flow.Y, double.Hypot(flow.X, flow.Z)), surfaces.PitchRad, surfaces.RollRad, surfaces.YawRad,
+            speed / air.SpeedOfSoundMps, rates.X * size.SpanM * half, rates.Y * size.ChordM * half,
+            rates.Z * size.SpanM * half));
+        double pressureArea = 0.5 * air.DensityKgM3 * speed * speed * size.AreaM2;
+        var force = new Vec3d(pressureArea * c.Cx, pressureArea * c.Cy, pressureArea * c.Cz);
+        var moment = new Vec3d(pressureArea * size.SpanM * c.Cl, pressureArea * size.ChordM * c.Cm,
+            pressureArea * size.SpanM * c.Cn);
+        Vec3d arm = Subtract(tables.MomentReferenceM, new Vec3d(query.CgXM, 0, 0));
+        return new FlightLoads(Add(loads.ForceBodyN, force),
+            Add(loads.MomentBodyNm, Add(moment, Cross(arm, force))))
+        { OutOfRange = c.OutOfRange };
+    }
+
+    internal static FlightState Step(FlightSetup setup, in FlightState state, in PlayerInput input, double timeS, double dt) =>
+        Step(setup, state, input, timeS, dt, out _);
+
+    internal static FlightState Step(FlightSetup setup, in FlightState state, in PlayerInput input, double timeS, double dt,
+        out AeroRanges outOfRange)
     {
         const double gravityMps2 = 9.80665;
         AirframeDefinition definition = setup.Definition;
@@ -64,6 +110,7 @@ internal static class FlightDynamics
         }
 
         FlightLoads loads = Evaluate(definition, setup.Atmosphere, state, surfaces, timeS, dt, ref tail);
+        outOfRange = loads.OutOfRange;
         MassProperties mass = Mass(definition, state.FuelBurnedKg);
         Vec3d accelerationMps2 = Add(Scale(FrameRotation.Rotate(state.BodyToWorld, loads.ForceBodyN), 1 / mass.MassKg),
             new Vec3d(0, 0, -gravityMps2));

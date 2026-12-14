@@ -103,7 +103,8 @@ internal static class Program
             Number(angle) * Math.PI / 180, trace ? PrintSample : null);
         Console.WriteLine(roll is { } found
             ? FormattableString.Invariant(
-                $"average-roll-deg-per-s={Degrees(found.AverageRadps):F1} peak-roll-deg-per-s={Degrees(found.PeakRadps):F1} time-s={found.TimeS:F2}")
+                $"average-roll-deg-per-s={Degrees(found.AverageRadps):F1} peak-roll-deg-per-s={Degrees(found.PeakRadps):F1} time-s={found.TimeS:F2}") +
+                (found.OutOfRange == AeroRanges.None ? "" : $" out-of-range={found.OutOfRange}")
             : "average-roll-deg-per-s=none");
     }
 
@@ -138,8 +139,10 @@ internal static class Program
 
             double altitude = Number(parts[0]);
             var line = new StringBuilder(FormattableString.Invariant($"altitude-m={altitude:F0}"));
+            AeroRanges outside = AeroRanges.None;
             if (solver.MaximumLevelSpeed(altitude) is { } top)
             {
+                outside |= solver.OutOfRange(altitude, top);
                 line.Append(FormattableString.Invariant(
                     $" level-tas-mps={top.SpeedMps:F1} level-cas-mps={solver.Cas(altitude, top.SpeedMps):F1} level-alpha-deg={Degrees(top.AlphaRad):F1} level-elevator-pct={100 * top.PitchLin:F0}"));
                 if (solver.RollRate(altitude, top) is { } roll)
@@ -150,6 +153,7 @@ internal static class Program
 
             if (solver.BestClimb(altitude) is { } climb)
             {
+                outside |= solver.OutOfRange(altitude, climb);
                 line.Append(FormattableString.Invariant(
                     $" best-climb-mps={climb.ClimbMps:F1} best-climb-cas-mps={solver.Cas(altitude, climb.SpeedMps):F1}"));
             }
@@ -157,18 +161,26 @@ internal static class Program
             if (parts.Length == 2 && solver.Climb(altitude, solver.TasFromCas(altitude, Number(parts[1]))) is { } held)
             {
                 (double thrust, double drag) = solver.PathForces(altitude, held);
+                outside |= solver.OutOfRange(altitude, held);
                 line.Append(FormattableString.Invariant(
                     $" climb-at-{parts[1]}-cas-mps={held.ClimbMps:F1} climb-tas-mps={held.SpeedMps:F1} thrust-n={thrust:F0} drag-n={drag:F0} climb-alpha-deg={Degrees(held.AlphaRad):F1} climb-pitch-deg={Degrees(held.AlphaRad + held.PathRad):F1} climb-elevator-pct={100 * held.PitchLin:F0}"));
             }
 
             if (solver.BestSustainedTurn(altitude) is { } turn)
             {
+                outside |= solver.OutOfRange(altitude, turn);
                 line.Append(FormattableString.Invariant(
                     $" turn-deg-per-s={Degrees(turn.TurnRateRadps):F1} turn-tas-mps={turn.SpeedMps:F0} turn-g={1 / Math.Cos(turn.BankRad):F1} turn-elevator-pct={100 * turn.PitchLin:F0} turn-aileron-pct={100 * turn.RollLin:F0} turn-rudder-pct={100 * turn.YawLin:F0}"));
             }
 
-            if (solver.MinimumSpeed(altitude) is { } stall)
+            PerformanceSolver.Stall? slowest = solver.MinimumSpeed(altitude);
+            if (slowest is { NotFound: true })
             {
+                line.Append(" stall=not-found-within-alpha-range");
+            }
+            else if (slowest is { } stall)
+            {
+                outside |= solver.OutOfRange(altitude, stall.Point);
                 line.Append(FormattableString.Invariant(
                     $" stall-cas-mps={solver.Cas(altitude, stall.Point.SpeedMps):F1} stall-alpha-deg={Degrees(stall.Point.AlphaRad):F1} stall-elevator-pct={100 * stall.ElevatorFraction:F0}"));
                 if (stall.Trimmable is { } trimmed)
@@ -176,6 +188,11 @@ internal static class Program
                     line.Append(FormattableString.Invariant(
                         $" min-trim-cas-mps={solver.Cas(altitude, trimmed.SpeedMps):F1} elevator-limited={(stall.ElevatorLimited ? "yes" : "no")}"));
                 }
+            }
+
+            if (outside != AeroRanges.None)
+            {
+                line.Append(" out-of-range=").Append(outside);
             }
 
             Console.WriteLine(line.ToString());

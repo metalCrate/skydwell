@@ -503,7 +503,7 @@ Control laws and performance analysis read surface travel and the maximum angle 
 
 ## Aerodynamic representations
 
-[ADR 0003](adr/0003-aerodynamic-representations.md). The station-based representation is described in the airframe sections above and is unchanged. The table-based representation is **required behavior that is not yet implemented**.
+[ADR 0003](adr/0003-aerodynamic-representations.md). The station-based representation is described in the airframe sections above and is unchanged. The table-based representation is implemented (Phases 2D and 2E); no production airframe uses it.
 
 An airframe selects exactly one representation. Pack validation rejects both, neither, or an incomplete or malformed dataset. No station force, moment or damping is added to aggregate coefficients.
 
@@ -530,7 +530,13 @@ Evaluation is deterministic and allocation-free. `SimCli` converts and bakes the
 
 ### Table format
 
-Implemented as a block on its own (Phase 2D). The airframe role does not accept it until flight integration.
+The `aerodynamics` block of an airframe.
+
+A table airframe (payload schema 10) declares `mass_kg`, `inertia`, `maximum_thrust_n` and `aerodynamics`, and may declare `thrust_lag`, `fuel`, `thrust_table` and `control` as a station airframe does. It takes no station or tail-lag keys. Its payload is mass, three inertias, thrust, thrust lag and the two I_xz values (eight f64), a fuel flag and fuel block, a thrust-table flag and table, the aerodynamic block, then a control flag and block.
+
+In the tick the coefficients are evaluated once per substep from the air-relative velocity, the surface deflections (stick fraction times travel) and the body rates made nondimensional with airspeed. The force acts at the center of gravity and the moment is M_ref + (r_ref − r_cg) × F, where r_ref is measured from the empty center of gravity and r_cg is the fuel shift. At zero airspeed the tables contribute nothing. `SimWorld.LastAerodynamicRanges` reports the variables held at an edge in the last tick; it is not state and is not serialized or hashed.
+
+`SimCli performance` and `roll` add `out-of-range=` when a reported point held a table edge; such a line validates nothing. The minimum-speed search stays inside the declared alpha range and reports `stall=not-found-within-alpha-range` when the slowest glide is at the last angle it could trim, whether the alpha range or the elevator data ended it.
 
 Each coefficient (`cx`, `cy`, `cz`, `cl`, `cm`, `cn`) is the sum of its terms, and each needs at least one term. A term is a table over up to six distinct axes (`alpha`, `beta`, `elevator`, `aileron`, `rudder`, `mach`), interpolated multilinearly, optionally multiplied by one rate (`roll` pb/2V, `pitch` qc̄/2V, `yaw` rb/2V). A term without axes is a constant. Axes have at least two strictly increasing, unevenly spaced breakpoints. Values run with the last axis fastest. At most 256 terms and 2²⁰ values.
 

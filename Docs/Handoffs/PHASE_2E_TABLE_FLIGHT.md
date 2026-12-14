@@ -1,0 +1,16 @@
+# Phase 2E handoff
+
+Table airframes bake (payload schema 10), load and fly; see [CONTRACTS.md](../CONTRACTS.md#table-format). Station airframes take the same code path as before.
+
+- The performance solver's level-speed search gained a fallback for table airframes only: the synthetic test drag makes the direct Newton solve near-singular from its fixed incidence guess.
+- Roll traces report no wing incidence for a table airframe.
+- The solver searches for a stall only where the elevator data allows a trim, and says not found otherwise.
+- The synthetic aircraft in `TableFlightTests` also flies with nonzero I_xz in the allocation test (2C-002) and drives aileron and rudder tables and a declared alpha range narrower than its table (2D-001, 2D-002). 2C-001 and 2D-003 remain open.
+
+## Verification
+
+Windows x64, 2026-12-14, local only. `dotnet test -c Release` 201/201, fresh `SIM_INVARIANTS` build 202/202, format clean, `verify-configs` config set unchanged, eight analyzer fixtures as expected, P-51D target runner left calibration files unchanged. `bake-configs`, `performance`, `roll` and `run-airframe` ran on a synthetic table airframe. `VerifyAssetFileHandling.ps1` needs PowerShell 7 and was not run. Hosted CI has not run.
+
+## Independent review
+
+Pending.

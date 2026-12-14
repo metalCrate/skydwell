@@ -112,6 +112,9 @@ public sealed class AerodynamicTables
     public AngleRange Alpha { get; }
     public AngleRange Beta { get; }
 
+    internal AerodynamicTables WithPitchLimit(double limitRad) =>
+        new(Reference, MomentReferenceM, Limits with { PitchRad = limitRad }, Alpha, Beta, terms);
+
     public AeroCoefficients Evaluate(in AeroInputs inputs)
     {
         Span<double> sums = stackalloc double[CoefficientCount];

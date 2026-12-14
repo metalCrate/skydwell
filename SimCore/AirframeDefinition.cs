@@ -29,25 +29,7 @@ public sealed class AirframeDefinition
         FuelSystem? fuel = null, ControlSystem? control = null,
         ThrustTable? thrustTable = null, double productXzKgM2 = 0, double fullProductXzKgM2 = 0)
     {
-        if (!double.IsFinite(massKg) || massKg <= 0 ||
-            !AtmosphereService.IsFinite(inertiaKgM2) || inertiaKgM2.X <= 0 ||
-            inertiaKgM2.Y <= 0 || inertiaKgM2.Z <= 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(massKg), "Mass and each principal inertia must be finite and positive.");
-        }
-
-        if (!double.IsFinite(maximumThrustN) || maximumThrustN < 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(maximumThrustN));
-        }
-
-        if (!ValidProduct(inertiaKgM2, productXzKgM2) ||
-            (fuel is { } full ? !ValidProduct(full.FullInertiaKgM2, fullProductXzKgM2) : fullProductXzKgM2 != 0))
-        {
-            throw new ArgumentException("The product of inertia must be finite and leave the inertia positive definite.",
-                nameof(productXzKgM2));
-        }
-
+        ValidateBody(massKg, inertiaKgM2, maximumThrustN, thrustLagS, fuel, productXzKgM2, fullProductXzKgM2);
         ValidateStation(rightWing, nameof(rightWing));
         ValidateStation(horizontalTail, nameof(horizontalTail));
         ValidateStation(verticalTail, nameof(verticalTail));
@@ -71,19 +53,6 @@ public sealed class AirframeDefinition
             throw new ArgumentException("Tail airflow time constants must be finite.");
         }
 
-        if (!double.IsFinite(thrustLagS) || thrustLagS < 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(thrustLagS), "The thrust time constant must be finite and nonnegative.");
-        }
-
-        if (fuel is { } tank && (!double.IsFinite(tank.CapacityKg) || tank.CapacityKg <= 0 ||
-            !double.IsFinite(tank.MaximumFlowKgPerS) || tank.MaximumFlowKgPerS < 0 ||
-            !AtmosphereService.IsFinite(tank.FullInertiaKgM2) || tank.FullInertiaKgM2.X <= 0 ||
-            tank.FullInertiaKgM2.Y <= 0 || tank.FullInertiaKgM2.Z <= 0 || !double.IsFinite(tank.FullCgShiftXM)))
-        {
-            throw new ArgumentException("Fuel values must be finite and within their configured domains.", nameof(fuel));
-        }
-
         ProductXzKgM2 = productXzKgM2;
         FullProductXzKgM2 = fullProductXzKgM2;
         ThrustTable = thrustTable;
@@ -101,6 +70,64 @@ public sealed class AirframeDefinition
         HorizontalTail = horizontalTail;
         VerticalTail = verticalTail;
         Fuselage = fuselage;
+    }
+
+    // A table-based airframe. It has no stations; their properties stay zero.
+    public AirframeDefinition(double massKg, Vec3d inertiaKgM2, double maximumThrustN, AerodynamicTables aerodynamics,
+        double thrustLagS = 0, FuelSystem? fuel = null, ControlSystem? control = null, ThrustTable? thrustTable = null,
+        double productXzKgM2 = 0, double fullProductXzKgM2 = 0)
+    {
+        ArgumentNullException.ThrowIfNull(aerodynamics);
+        ValidateBody(massKg, inertiaKgM2, maximumThrustN, thrustLagS, fuel, productXzKgM2, fullProductXzKgM2);
+        Aerodynamics = aerodynamics;
+        MassKg = massKg;
+        InertiaKgM2 = inertiaKgM2;
+        MaximumThrustN = maximumThrustN;
+        ThrustLagS = thrustLagS;
+        Fuel = fuel;
+        Control = control;
+        ThrustTable = thrustTable;
+        ProductXzKgM2 = productXzKgM2;
+        FullProductXzKgM2 = fullProductXzKgM2;
+    }
+
+    // Set for a table-based airframe, and then the only source of aerodynamic loads.
+    public AerodynamicTables? Aerodynamics { get; }
+
+    private static void ValidateBody(double massKg, Vec3d inertiaKgM2, double maximumThrustN, double thrustLagS,
+        FuelSystem? fuel, double productXzKgM2, double fullProductXzKgM2)
+    {
+        if (!double.IsFinite(massKg) || massKg <= 0 ||
+            !AtmosphereService.IsFinite(inertiaKgM2) || inertiaKgM2.X <= 0 ||
+            inertiaKgM2.Y <= 0 || inertiaKgM2.Z <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(massKg), "Mass and each principal inertia must be finite and positive.");
+        }
+
+        if (!double.IsFinite(maximumThrustN) || maximumThrustN < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(maximumThrustN));
+        }
+
+        if (!double.IsFinite(thrustLagS) || thrustLagS < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(thrustLagS), "The thrust time constant must be finite and nonnegative.");
+        }
+
+        if (fuel is { } tank && (!double.IsFinite(tank.CapacityKg) || tank.CapacityKg <= 0 ||
+            !double.IsFinite(tank.MaximumFlowKgPerS) || tank.MaximumFlowKgPerS < 0 ||
+            !AtmosphereService.IsFinite(tank.FullInertiaKgM2) || tank.FullInertiaKgM2.X <= 0 ||
+            tank.FullInertiaKgM2.Y <= 0 || tank.FullInertiaKgM2.Z <= 0 || !double.IsFinite(tank.FullCgShiftXM)))
+        {
+            throw new ArgumentException("Fuel values must be finite and within their configured domains.", nameof(fuel));
+        }
+
+        if (!ValidProduct(inertiaKgM2, productXzKgM2) ||
+            (fuel is { } full ? !ValidProduct(full.FullInertiaKgM2, fullProductXzKgM2) : fullProductXzKgM2 != 0))
+        {
+            throw new ArgumentException("The product of inertia must be finite and leave the inertia positive definite.",
+                nameof(productXzKgM2));
+        }
     }
 
     public double MassKg { get; }
@@ -124,18 +151,26 @@ public sealed class AirframeDefinition
     public double FullProductXzKgM2 { get; }
 
     // What control laws and performance analysis may know about the aerodynamics, whatever their representation.
-    // Here they come from the stations.
-    public SurfaceLimits ControlLimits => new(RightWing.ControlLimitRad, HorizontalTail.ControlLimitRad,
-        VerticalTail.ControlLimitRad);
-    public double MaximumAlphaRad => RightWing.IncidenceLimitRad;
+    public SurfaceLimits ControlLimits => Aerodynamics?.Limits ??
+        new SurfaceLimits(RightWing.ControlLimitRad, HorizontalTail.ControlLimitRad, VerticalTail.ControlLimitRad);
+    public double MaximumAlphaRad => Aerodynamics?.Alpha.MaximumRad ?? RightWing.IncidenceLimitRad;
 
     // The same airframe with another pitch surface travel, for trimming beyond the real one.
-    internal AirframeDefinition WithPitchLimit(double limitRad) =>
-        With(MassKg, HorizontalTail with { ControlLimitRad = limitRad }, Control);
+    internal AirframeDefinition WithPitchLimit(double limitRad) => Aerodynamics is { } tables
+        ? With(tables.WithPitchLimit(limitRad), MassKg, Control)
+        : With(MassKg, HorizontalTail with { ControlLimitRad = limitRad }, Control);
 
-    internal AirframeDefinition WithMass(double massKg) => With(massKg, HorizontalTail, Control);
+    internal AirframeDefinition WithMass(double massKg) => Aerodynamics is { } tables
+        ? With(tables, massKg, Control)
+        : With(massKg, HorizontalTail, Control);
 
-    internal AirframeDefinition WithoutControlSystem() => With(MassKg, HorizontalTail, null);
+    internal AirframeDefinition WithoutControlSystem() => Aerodynamics is { } tables
+        ? With(tables, MassKg, null)
+        : With(MassKg, HorizontalTail, null);
+
+    private AirframeDefinition With(AerodynamicTables tables, double massKg, ControlSystem? control) =>
+        new(massKg, InertiaKgM2, MaximumThrustN, tables, ThrustLagS, Fuel, control, ThrustTable, ProductXzKgM2,
+            FullProductXzKgM2);
 
     private AirframeDefinition With(double massKg, AeroStation horizontalTail, ControlSystem? control) =>
         new(massKg, InertiaKgM2, MaximumThrustN, RightWing, horizontalTail, VerticalTail, Fuselage,

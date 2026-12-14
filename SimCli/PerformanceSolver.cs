@@ -72,6 +72,10 @@ internal sealed class PerformanceSolver
         double MaximumLiftToDrag, double LiftToDragAlphaRad)
     {
         internal bool ElevatorLimited => Math.Abs(ElevatorFraction) > 1 + 1e-9;
+
+        // Table airframes only: lift was still rising at the end of the usable alpha range, so this is the slowest
+        // glide inside it and not a stall.
+        internal bool NotFound { get; init; }
     }
 
     private const double SeaLevelPressurePa = 101_325;
@@ -293,6 +297,11 @@ internal sealed class PerformanceSolver
         return true;
     }
 
+    // Table variables held at an edge at a solved point. Such a point validates nothing.
+    internal AeroRanges OutOfRange(double altitudeM, in Point point) => FlightDynamics.Evaluate(definition, atmosphere,
+        State(altitudeM, point), new PlayerInput { PitchLin = point.PitchLin, RollLin = point.RollLin, YawLin = point.YawLin },
+        0).OutOfRange;
+
     internal bool Flyable(in Point p) =>
         Math.Abs(p.AlphaRad) <= definition.MaximumAlphaRad + 1e-9 && Math.Abs(p.PitchLin) <= 1 &&
         Math.Abs(p.RollLin) <= 1 && Math.Abs(p.YawLin) <= 1;
@@ -309,7 +318,19 @@ internal sealed class PerformanceSolver
         foreach (double guess in new[] { 300.0, 220, 170, 130, 100, 70, 45, 30 })
         {
             var point = new Point(guess, 0.02, 0, 0, 0, 0, 0, 0);
-            if (Straight(altitudeM, 1, Variable.Speed, ref point) && Flyable(point) &&
+            bool level = Straight(altitudeM, 1, Variable.Speed, ref point);
+            if (!level && definition.Aerodynamics is not null)
+            {
+                // Level flight can be near-singular from a poor incidence guess. Trim at this speed first.
+                point = new Point(guess, 0.02, 0, 0, 0, 0, 0, 0);
+                if (Straight(altitudeM, 1, Variable.Path, ref point))
+                {
+                    point = point with { PathRad = 0 };
+                    level = Straight(altitudeM, 1, Variable.Speed, ref point);
+                }
+            }
+
+            if (level && Flyable(point) &&
                 (best is not { } held || point.SpeedMps > held.SpeedMps))
             {
                 best = point;
@@ -359,6 +380,7 @@ internal sealed class PerformanceSolver
         bool reachable = true;
         double bestRatio = 0;
         double bestRatioAlpha = 0;
+        double highestAlpha = 0;
         var seed = new Point(90, 0, -0.08, 0, 0, 0, 0, 0);
         int steps = (int)Math.Ceiling(limit / (0.1 * Degree));
         for (int i = 0; i <= steps; i++)
@@ -370,6 +392,7 @@ internal sealed class PerformanceSolver
             }
 
             seed = point;
+            highestAlpha = point.AlphaRad;
             double deflection = point.PitchLin * widest;
             double fraction = travel > 0 ? deflection / travel :
                 Math.Abs(deflection) > 1e-9 ? double.CopySign(double.PositiveInfinity, deflection) : 0;
@@ -407,14 +430,24 @@ internal sealed class PerformanceSolver
 
         return aerodynamic is { } found
             ? new Stall(found, required, trimmable, bestRatio, bestRatioAlpha)
+            {
+                // Also covers a sweep cut short because the elevator data ran out before the alpha range did.
+                NotFound = definition.Aerodynamics is not null && found.AlphaRad >= highestAlpha,
+            }
             : null;
     }
 
     internal readonly record struct RollSample(double TimeS, double AngleRad, double RateRadps, double AccelerationRadps2,
         double AlphaRad, double SideslipRad, double LeftIncidenceRad, double RightIncidenceRad, double RollMomentNm,
-        double PitchMomentNm, double YawMomentNm, double AileronLin, double ElevatorLin, double LoadFactorLin);
+        double PitchMomentNm, double YawMomentNm, double AileronLin, double ElevatorLin, double LoadFactorLin)
+    {
+        internal AeroRanges OutOfRange { get; init; }
+    }
 
-    internal readonly record struct Roll(double TimeS, double AverageRadps, double PeakRadps);
+    internal readonly record struct Roll(double TimeS, double AverageRadps, double PeakRadps)
+    {
+        internal AeroRanges OutOfRange { get; init; }
+    }
 
     // Steady level left turn at the load factor, trimmed in lift and pitching moment; wings level at 1 g. Thrust is
     // not balanced. Null without a trim within elevator travel and the wing limit.
@@ -516,10 +549,12 @@ internal sealed class PerformanceSolver
         const double dt = 1.0 / 120;
         double rolled = 0;
         double peak = 0;
+        AeroRanges outOfRange = AeroRanges.None;
         for (int tick = 0; tick < 120 * 60; tick++)
         {
             double before = state.BodyRatesRadps.X;
-            state = FlightDynamics.Step(setup, state, input, tick * dt, dt);
+            state = FlightDynamics.Step(setup, state, input, tick * dt, dt, out AeroRanges ranges);
+            outOfRange |= ranges;
             double rate = state.BodyRatesRadps.X;
             rolled += rate * dt;
             peak = Math.Max(peak, rate);
@@ -532,7 +567,7 @@ internal sealed class PerformanceSolver
             if (done)
             {
                 double time = (tick + 1) * dt;
-                return new Roll(time, rolled / time, peak);
+                return new Roll(time, rolled / time, peak) { OutOfRange = outOfRange };
             }
         }
 
@@ -550,7 +585,7 @@ internal sealed class PerformanceSolver
         Vec3d w = state.BodyRatesRadps;
         double cg = FlightDynamics.Mass(flown, state.FuelBurnedKg).CgXM;
 
-        // Local wing incidence including rotation and aileron deflection.
+        // Local wing incidence including rotation and aileron deflection. A table airframe has no wing stations.
         double Incidence(AeroStation station, double control)
         {
             double x = station.OffsetM.X - cg, y = station.OffsetM.Y, z = station.OffsetM.Z;
@@ -559,10 +594,14 @@ internal sealed class PerformanceSolver
             return Math.Atan2(down, u) + (control * station.ControlLimitRad);
         }
 
+        bool stations = flown.Aerodynamics is null;
         return new RollSample(timeS, angle, w.X, acceleration, Math.Atan2(v.Z, v.X),
-            Math.Atan2(v.Y, double.Hypot(v.X, v.Z)), Incidence(flown.LeftWing, aileron),
-            Incidence(flown.RightWing, -aileron), loads.MomentBodyNm.X, loads.MomentBodyNm.Y, loads.MomentBodyNm.Z,
-            aileron, elevator, -loads.ForceBodyN.Z / (MassKg * GravityMps2));
+            Math.Atan2(v.Y, double.Hypot(v.X, v.Z)), stations ? Incidence(flown.LeftWing, aileron) : double.NaN,
+            stations ? Incidence(flown.RightWing, -aileron) : double.NaN, loads.MomentBodyNm.X, loads.MomentBodyNm.Y,
+            loads.MomentBodyNm.Z, aileron, elevator, -loads.ForceBodyN.Z / (MassKg * GravityMps2))
+        {
+            OutOfRange = loads.OutOfRange,
+        };
     }
 
     // Fastest sustained level turn at full throttle.

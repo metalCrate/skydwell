@@ -311,6 +311,12 @@ public static class ConfigBaker
 
     private static ushort WriteAirframe(BinaryWriter writer, Fields fields)
     {
+        // A table airframe takes no station keys: any that are present stay unread and are rejected.
+        if (fields.OptionalMapping("aerodynamics") is { } aerodynamics)
+        {
+            return WriteTableAirframe(writer, fields, aerodynamics);
+        }
+
         writer.Write(fields.Number("mass_kg"));
         Fields inertia = fields.Mapping("inertia");
         writer.Write(inertia.Number("x_kg_m2"));
@@ -453,7 +459,59 @@ public static class ConfigBaker
         return hasExtensions ? (ushort)2 : (ushort)1;
     }
 
-    // The `aerodynamics` block of a table-based airframe. The airframe role does not accept it yet.
+    // Payload schema 10: mass, inertia, thrust and its lag, the two products of inertia, optional fuel and thrust
+    // table, the aerodynamic tables and the optional control block.
+    private static ushort WriteTableAirframe(BinaryWriter writer, Fields fields, Fields aerodynamics)
+    {
+        writer.Write(fields.Number("mass_kg"));
+        Fields inertia = fields.Mapping("inertia");
+        writer.Write(inertia.Number("x_kg_m2"));
+        writer.Write(inertia.Number("y_kg_m2"));
+        writer.Write(inertia.Number("z_kg_m2"));
+        double? productXz = inertia.OptionalNumber("xz_kg_m2");
+        inertia.Finish();
+        writer.Write(fields.Number("maximum_thrust_n"));
+        double thrustLag = fields.OptionalTimeS("thrust_lag");
+        if (thrustLag < 0)
+        {
+            throw new InvalidDataException("The thrust time constant must be nonnegative.");
+        }
+
+        writer.Write(thrustLag);
+        Fields? fuel = fields.OptionalMapping("fuel");
+        Fields? control = fields.OptionalMapping("control");
+        Fields? thrustTable = fields.OptionalMapping("thrust_table");
+        double? fullProductXz = fuel?.PeekMapping("full_inertia").OptionalNumber("xz_kg_m2");
+        if (fuel is not null && productXz.HasValue != fullProductXz.HasValue)
+        {
+            throw new InvalidDataException("Give xz_kg_m2 in both inertia and fuel.full_inertia, or in neither.");
+        }
+
+        writer.Write(productXz ?? 0);
+        writer.Write(fullProductXz ?? 0);
+        writer.Write((byte)(fuel is null ? 0 : 1));
+        if (fuel is not null)
+        {
+            WriteFuel(writer, fuel);
+        }
+
+        writer.Write((byte)(thrustTable is null ? 0 : 1));
+        if (thrustTable is not null)
+        {
+            WriteThrustTable(writer, thrustTable);
+        }
+
+        Aerodynamics(aerodynamics).Write(writer);
+        writer.Write((byte)(control is null ? 0 : 1));
+        if (control is not null)
+        {
+            WriteControl(writer, control);
+        }
+
+        return 10;
+    }
+
+    // The `aerodynamics` block on its own.
     internal static AerodynamicTables ReadAerodynamics(string yamlMapping)
     {
         ValidateYamlStructure(yamlMapping);
