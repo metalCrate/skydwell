@@ -21,4 +21,4 @@ Release build, serial: 0 failures in 50 runs. Format clean. The suite takes abou
 
 ## Independent review
 
-Pending.
+[Review #193](review-193-d0e73bd70de94f938ec44bf43bfa6e70.md) approved `b839c39` with no open findings. Its own parallel control failed 1 of 70 runs, a lower rate than the 12 of 100 above; its 30 serial runs had no failures.
