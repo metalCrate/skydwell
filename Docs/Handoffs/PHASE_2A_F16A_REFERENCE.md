@@ -12,4 +12,10 @@ Windows x64, 2026-12-14, local only. `dotnet test -c Release` 152/152, fresh `SI
 
 ## Independent review
 
-Pending.
+Moldarium review #139 approved `107bfb58dbeeb1fe875596d8cd182510e89eca4e` ([report](review-139-c8ef6376339846a09a7818d5b373b6ae.md)). The reviewer ran the Release suite (152/152), not the invariant build. Three non-blocking notes stay open, owner Claude Code:
+
+| ID | Severity | Note |
+| --- | --- | --- |
+| 2A-001 | Low | `SOLVER_GAPS.md` calls the reference one set of whole-aircraft tables while `SOURCES.md` marks the NESC aerodynamics unconfirmed. Reconcile after reading the package. |
+| 2A-002 | Low | This handoff says the suite checks constants only; it also derives the trim coefficients. |
+| 2A-003 | Low | The P-51D baseline does not freeze peak roll rates. |
