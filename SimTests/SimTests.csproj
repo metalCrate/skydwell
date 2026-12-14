@@ -9,6 +9,8 @@
     <None Include="../configs/standard-atmosphere.yaml" Link="FlightFixtures/air.yaml" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../configs/flat-grass.yaml" Link="FlightFixtures/flat-grass.yaml" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../Docs/AIRFRAME_SCHEMA.md" Link="AIRFRAME_SCHEMA.md" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../calibration/p51d/p51d_mustang.yaml" Link="DraftFixtures/p51d_mustang.yaml" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../calibration/f16a/f16a_nasa_reference.yaml" Link="DraftFixtures/f16a_nasa_reference.yaml" CopyToOutputDirectory="PreserveNewest" />
     <None Update="PolarFixtures/extended-airframe.yaml" CopyToOutputDirectory="PreserveNewest" />
     <None Update="TailFixtures/lagged-airframe.yaml" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="../SimCore/SimCore.csproj" />

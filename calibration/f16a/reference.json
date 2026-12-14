@@ -1,0 +1,11 @@
+{
+  "nesc": {
+    "mass_slug": 637.26, "area_ft2": 300.0, "span_ft": 30.0, "mac_ft": 11.32,
+    "ixx_slug_ft2": 9496.0, "iyy_slug_ft2": 55814.0, "izz_slug_ft2": 63100.0, "izx_slug_ft2": 982.0,
+    "cg_mac": 0.25
+  },
+  "umn_low_fidelity_trim": {
+    "altitude_ft": 15000, "true_airspeed_ft_s": 500, "cg_mac": 0.30, "mass_slug": 636.94, "gravity_ft_s2": 32.17,
+    "thrust_lbf": 2120.6214, "elevator_deg": -2.4607, "alpha_deg": 4.4655
+  }
+}

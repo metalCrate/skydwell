@@ -57,6 +57,18 @@ The 1 g roll starts wings level with throttle holding speed. The 3 g roll starts
 - **Thrust between table rows and columns is linear.** Climb points at other weights or speeds than the fitted ones interpolate.
 - **One maximum-power table** and no propeller torque, slipstream or engine gyroscopics.
 
+## Provisional reference baseline
+
+Frozen 2026-12-14 on the user's decision, still `draft`. [P51dBaselineTests](../../SimTests/P51dBaselineTests.cs) holds the model's own results as regressions. Do not add further P-51D-specific compensating parameters. Outstanding:
+
+- The climb targets calibrated the model and are not independent validation.
+- The fitted propeller efficiency is an effective propulsion estimate.
+- The service-to-absolute-ceiling interval is 488 m against 243 m, about twice the historical value.
+- Roll response under load is unresolved.
+- Several physical inputs lack verified historical provenance.
+
+Revisit these when another aircraft or independent measurements give enough evidence of a shared solver deficiency.
+
 ## Citations
 
 The catalog record of NTRS 19930085714, cited for the tail length, is NACA RM L6K21, a swept-tail semispan model, so it was removed. NTRS 20050028482 is NACA RM SL7L11 on a P-51H and does not list aileron deflection or propeller data in its abstract; it is kept with that limit. A reference to "NACA MR L5E05b" and one to wing-flow tests to Mach 0.78 were removed unchecked. The other citations were not checked.
