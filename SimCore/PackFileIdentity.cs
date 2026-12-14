@@ -47,14 +47,14 @@ internal readonly record struct PackFileIdentity(ulong Device, ulong FileId)
             handle = CreateFileW(path, directory ? 0u : genericRead, directory ? shareRead | shareWrite : shareRead,
                 IntPtr.Zero, openExisting, directory ? backupSemantics : openReparsePoint, IntPtr.Zero);
         }
-        else if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
+        else if (OperatingSystem.IsLinux())
         {
             int flags = UnixFlags(directory, noFollow: false);
             handle = AdoptUnixHandle(OpenUnix(EncodeUnixPath(path), flags));
         }
         else
         {
-            throw new PlatformNotSupportedException("The file-backed pack loader requires Windows, Linux, or macOS.");
+            throw new PlatformNotSupportedException("The file-backed pack loader requires Windows or Linux.");
         }
 
         if (handle.IsInvalid)
@@ -98,15 +98,6 @@ internal readonly record struct PackFileIdentity(ulong Device, ulong FileId)
 
     private static int UnixFlags(bool directory, bool noFollow)
     {
-        if (OperatingSystem.IsMacOS())
-        {
-            const int closeOnExec = 0x1000000;
-            const int directoryOnly = 0x100000;
-            const int noSymlinks = 0x20000000;
-            const int nonBlocking = 0x4;
-            return closeOnExec | (directory ? directoryOnly : nonBlocking) | (noFollow ? noSymlinks : 0);
-        }
-
         bool arm = RuntimeInformation.ProcessArchitecture is Architecture.Arm or Architecture.Arm64;
         int linuxDirectory = arm ? 0x4000 : 0x10000;
         int linuxNoFollow = arm ? 0x8000 : 0x20000;
@@ -141,22 +132,11 @@ internal readonly record struct PackFileIdentity(ulong Device, ulong FileId)
             return new string(buffer, 0, (int)length);
         }
 
-        if (OperatingSystem.IsLinux())
-        {
-            string descriptor = Path.Join("/proc/self/fd", handle.DangerousGetHandle().ToInt64().ToString(System.Globalization.CultureInfo.InvariantCulture));
-            // Keep the descriptor alive until the procfs link has been read.
-            string? path = new FileInfo(descriptor).LinkTarget;
-            GC.KeepAlive(handle);
-            return path ?? throw new InvalidDataException("Unable to resolve the opened asset path.");
-        }
-
-        var bytes = new byte[1024];
-        if (DarwinGetPath(handle, 50, bytes) != 0 || Array.IndexOf(bytes, (byte)0) is not (>= 1 and var end))
-        {
-            throw new InvalidDataException("Unable to resolve the opened asset path.");
-        }
-
-        return Encoding.UTF8.GetString(bytes, 0, end);
+        string descriptor = Path.Join("/proc/self/fd", handle.DangerousGetHandle().ToInt64().ToString(System.Globalization.CultureInfo.InvariantCulture));
+        // Keep the descriptor alive until the procfs link has been read.
+        string? path = new FileInfo(descriptor).LinkTarget;
+        GC.KeepAlive(handle);
+        return path ?? throw new InvalidDataException("Unable to resolve the opened asset path.");
     }
 
     private static PackFileIdentity ReadRegularFile(SafeFileHandle handle)
@@ -176,28 +156,15 @@ internal readonly record struct PackFileIdentity(ulong Device, ulong FileId)
             return new PackFileIdentity(info.VolumeSerial, ((ulong)info.FileIndexHigh << 32) | info.FileIndexLow);
         }
 
-        if (OperatingSystem.IsLinux())
-        {
-            const int emptyPath = 0x1000;
-            const uint typeAndInode = 0x101;
-            if (StatX(handle, [0], emptyPath, typeAndInode, out LinuxFileInformation info) != 0 ||
-                (info.Mask & typeAndInode) != typeAndInode || (info.Mode & typeMask) != regularFile)
-            {
-                throw new InvalidDataException("A pack must be a regular file.");
-            }
-
-            return new PackFileIdentity(((ulong)info.DeviceMajor << 32) | info.DeviceMinor, info.Inode);
-        }
-
-        int result = RuntimeInformation.ProcessArchitecture == Architecture.X64
-            ? DarwinStatInode64(handle, out DarwinFileInformation darwin)
-            : DarwinStat(handle, out darwin);
-        if (result != 0 || (darwin.Mode & typeMask) != regularFile)
+        const int emptyPath = 0x1000;
+        const uint typeAndInode = 0x101;
+        if (StatX(handle, [0], emptyPath, typeAndInode, out LinuxFileInformation linux) != 0 ||
+            (linux.Mask & typeAndInode) != typeAndInode || (linux.Mode & typeMask) != regularFile)
         {
             throw new InvalidDataException("A pack must be a regular file.");
         }
 
-        return new PackFileIdentity(darwin.Device, darwin.Inode);
+        return new PackFileIdentity(((ulong)linux.DeviceMajor << 32) | linux.DeviceMinor, linux.Inode);
     }
 
     [StructLayout(LayoutKind.Explicit, Size = 52)]
@@ -217,14 +184,6 @@ internal readonly record struct PackFileIdentity(ulong Device, ulong FileId)
         [FieldOffset(32)] public ulong Inode;
         [FieldOffset(136)] public uint DeviceMajor;
         [FieldOffset(140)] public uint DeviceMinor;
-    }
-
-    [StructLayout(LayoutKind.Explicit, Size = 144)]
-    private struct DarwinFileInformation
-    {
-        [FieldOffset(0)] public uint Device;
-        [FieldOffset(4)] public ushort Mode;
-        [FieldOffset(8)] public ulong Inode;
     }
 
     // DllImport keeps the project's unsafe-code setting disabled.
@@ -256,12 +215,4 @@ internal readonly record struct PackFileIdentity(ulong Device, ulong FileId)
     private static extern int StatX(SafeFileHandle handle, [In, MarshalAs(UnmanagedType.LPArray)] byte[] path,
         int flags, uint mask, out LinuxFileInformation info);
 
-    [DllImport("libSystem.B.dylib", EntryPoint = "fcntl", ExactSpelling = true)]
-    private static extern int DarwinGetPath(SafeFileHandle handle, int command, [Out] byte[] path);
-
-    [DllImport("libSystem.B.dylib", EntryPoint = "fstat$INODE64", ExactSpelling = true)]
-    private static extern int DarwinStatInode64(SafeFileHandle handle, out DarwinFileInformation info);
-
-    [DllImport("libSystem.B.dylib", EntryPoint = "fstat", ExactSpelling = true)]
-    private static extern int DarwinStat(SafeFileHandle handle, out DarwinFileInformation info);
 }

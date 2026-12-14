@@ -20,7 +20,7 @@ Both roles use required section 1, schema 1, inside the approved envelope. Every
 - Atmosphere (role 1) starts with f64 origin altitude, u64 seed, u32 gust-present flag (0 or 1), and u32 wind count. Each knot contains four f64 values in altitude, east, north, up order. If present, the gust block contains 11 f64 values in min XYZ, max XYZ, start time, end time, and amplitude XYZ order.
 - Terrain (role 2) contains eight f64 values in min X, min Y, max X, max Y, origin height, X rise/run, Y rise/run, and roughness order, followed by one u8 material ID.
 
-The runtime enforces a 16 MiB per-pack limit. File-backed loading on Windows, Linux and macOS rejects path traversal, links in listed paths, and distinct names for the same opened file. In-memory loading snapshots caller-owned inputs before validation and hashing. Definitions are returned only after the full set passes validation.
+The runtime enforces a 16 MiB per-pack limit. File-backed loading on Windows and Linux rejects path traversal, links in listed paths, and distinct names for the same opened file. In-memory loading snapshots caller-owned inputs before validation and hashing. Definitions are returned only after the full set passes validation.
 
 ## Commands and review
 
@@ -53,3 +53,7 @@ Platform reference points: [Windows final-path API](https://learn.microsoft.com/
 ## First hosted run
 
 GitHub Actions run 49320430754 passed all 11 Ubuntu asset tests, config verification and the file-handling assertions, including the FIFO check. The PowerShell job step then inherited the expected native exit code 1 from the final rejection assertion. GitHub cancelled the other matrix jobs on that failure. The harness now explicitly returns success after all assertions and cleanup. The matrix keeps each platform running even when one platform fails. The analyzer fixture workflow passed separately. Hosted matrix rerun remains pending.
+
+## Supported file-backed platforms
+
+GitHub Actions run 49321109989 passed the Windows and Ubuntu asset jobs. Each ran all 11 asset tests, produced config identity 0x1bae951b230c7454, and passed the linked input and regular-file checks. The macOS job remained at the test step without downloadable logs. The project owner scoped file-backed loading and CI to Windows and Linux, so the unverified macOS native path was removed. The in-memory pack reader and hash routines are platform-independent and have no native file-identity dependency. The revised commit still needs hosted verification on the two retained platforms.
