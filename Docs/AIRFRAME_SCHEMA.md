@@ -31,7 +31,7 @@ The keys `SimCli` accepts for `role: airframe`. [CONTRACTS.md](CONTRACTS.md) is 
 | `induced_drag_basis` (`lift_increment` or `total_lift`) | `lift_increment` |
 | `inertia.xz_kg_m2` | No inertia coupling. ∫xz dm in body axes; with `fuel`, give it in `full_inertia` too |
 | `aerodynamics` | Station-based airframe. When present it replaces every station and tail-lag key; see [CONTRACTS](CONTRACTS.md#table-format) |
-| `ground_effect` | No ground effect. `span` and `lift_gain_lin`, station airframes only; see [CONTRACTS](CONTRACTS.md#phase-1q-ground-effect) |
+| `ground_effect` | No ground effect. `span_m` (or `span_nm`) and `lift_gain_lin`, station airframes only; see [CONTRACTS](CONTRACTS.md#phase-1q-ground-effect) |
 | `control` | Stick moves the surfaces directly, with no actuator limit |
 
 In `control`, `mode: direct` takes only `actuators`; `sas` adds `damping` and optional `gain_schedule`; `fbw` also requires `load_factor` and `angle_of_attack`.
