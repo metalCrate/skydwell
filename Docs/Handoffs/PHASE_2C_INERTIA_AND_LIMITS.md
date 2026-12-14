@@ -10,4 +10,9 @@ Windows x64, 2026-12-14, local only. `dotnet test -c Release` 162/162, fresh `SI
 
 ## Independent review
 
-Pending.
+Moldarium review #154 approved `62c7a02c40a21935cb636fa68dc111ea6db325cb` ([report](review-154-a07e3557122f435a9c7acbcd7de01c5d.md)). 2A-003 is closed. The reviewer ran the Release suite (162/162), not the invariant build or analyzer fixtures. Open coverage gaps, Low, owner Claude Code:
+
+| ID | Gap |
+| --- | --- |
+| 2C-001 | No malformed binary schema 9 payload test |
+| 2C-002 | No allocation test of a tick with nonzero I_xz |
