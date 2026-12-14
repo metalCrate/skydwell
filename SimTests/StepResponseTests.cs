@@ -38,7 +38,7 @@ public sealed class StepResponseTests
     {
         (double change, double wobble) = PitchStep(Trimmed(mode, mach, ScheduledControl(mode)), mode);
         Assert.True(change > 0.002, $"the step did nothing: {change}");
-        Assert.True(wobble < 0.05 * change, $"still moving {wobble} of {change}");
+        Assert.True(wobble < 0.05, $"still moving, ratio {wobble}");
     }
 
     // The check has to catch a real one: without the extended schedule the fly-by-wire loop gain is far too high at
@@ -46,23 +46,29 @@ public sealed class StepResponseTests
     [Fact]
     public void GainsThatDoNotFallWithDynamicPressureAreCaught()
     {
-        (double change, double wobble) = PitchStep(Trimmed("fbw", 1.2, ControlLawTests.Control("fbw")), "fbw");
-        Assert.True(wobble > 0.5 * change, $"only {wobble} of {change}");
+        double wobble = PitchStep(Trimmed("fbw", 1.2, ControlLawTests.Control("fbw")), "fbw").Wobble;
+        Assert.True(wobble > 0.5, $"only ratio {wobble}");
     }
 
-    // Total change in angle of attack, and what a smooth drift fails to explain after three seconds.
+    // Settled change in angle of attack, and what a smooth drift fails to explain after four seconds. Oscillations
+    // slower than the windows are flight-path motion and are not judged.
     private static (double Change, double Wobble) PitchStep(Flight flight, string mode)
     {
         double before = flight.Alpha();
         var alpha = new List<double>();
         var input = new PlayerInput { PitchLin = flight.Pitch + (mode == "fbw" ? 0.1 - flight.Pitch : 0.05) };
-        for (int tick = 0; tick < 8 * Second; tick++)
+        for (int tick = 0; tick < 13 * Second; tick++)
         {
             flight.Step(input);
             alpha.Add(flight.Alpha());
         }
 
-        return (Swing(alpha, 0, 8, before), Residual(alpha.GetRange(3 * Second, 5 * Second)));
+        return (Math.Abs(alpha[3 * Second] - before), Math.Max(Wobble(4, 8), Wobble(8, 13)));
+
+        // Relative to the change held as the window opens, so an early overshoot cannot inflate the allowance. Two
+        // windows, because a slow oscillation that one parabola absorbs shows in another.
+        double Wobble(int fromS, int toS) => Residual(alpha.GetRange(fromS * Second, (toS - fromS) * Second)) /
+            Math.Abs(alpha[fromS * Second] - before);
     }
 
     // Largest distance from the least-squares parabola through the values.
@@ -103,7 +109,14 @@ public sealed class StepResponseTests
     [MemberData(nameof(Cases))]
     public void ARollPulseSettles(string mode, double mach)
     {
-        Flight flight = Trimmed(mode, mach, ScheduledControl(mode));
+        (double peak, double tail) = RollPulse(Trimmed(mode, mach, ScheduledControl(mode)), mode);
+        Assert.True(peak > 0.05, $"the pulse did nothing: {peak}");
+        Assert.True(tail < 0.05 * peak, $"still rolling at {tail} of {peak}");
+    }
+
+    // Peak roll rate from the pulse, and the largest rate left after four seconds.
+    private static (double Peak, double Tail) RollPulse(Flight flight, string mode)
+    {
         var rate = new List<double>();
         for (int tick = 0; tick < 6 * Second; tick++)
         {
@@ -115,9 +128,15 @@ public sealed class StepResponseTests
             rate.Add(flight.State.BodyRatesRadps.X);
         }
 
-        double peak = Swing(rate, 0, 2, 0);
-        Assert.True(peak > 0.05, $"the pulse did nothing: {peak}");
-        Assert.True(Swing(rate, 4, 6, 0) < 0.05 * peak, $"still rolling at {Swing(rate, 4, 6, 0)} of {peak}");
+        return (Swing(rate, 0, 2, 0), Swing(rate, 4, 6, 0));
+    }
+
+    // Rate damping that does not fall with dynamic pressure rings at Mach 2 until the speed has bled off.
+    [Fact]
+    public void RollDampingThatDoesNotFallWithDynamicPressureIsCaught()
+    {
+        (double peak, double tail) = RollPulse(Trimmed("sas", 2.0, ControlLawTests.Control("sas")), "sas");
+        Assert.True(tail > 0.05 * peak, $"only {tail} of {peak}");
     }
 
     // Peak to peak over a window in seconds, or the largest distance from a reference.

@@ -676,7 +676,9 @@ internal sealed class PerformanceSolver
 
         Span<double> residual = stackalloc double[6];
         Residual(altitudeM, 1, point, residual);
-        return new EnergyPoint(point, loadFactor, speedMps * residual[1]);
+        // In a banked turn the trimmed velocity is angled off north, so project on it. The centripetal terms cancel.
+        Vec3d along = State(altitudeM, point).VelocityMps;
+        return new EnergyPoint(point, loadFactor, (residual[0] * along.X) + (residual[1] * along.Y));
     }
 
     // The largest load factor that trims within surface travel and the alpha range. Structural and control-law
