@@ -303,3 +303,95 @@ Reject a snapshot before replacing world state if `SchemaVersion`, `BuildId` or 
 | Radar dwell processing, lock updates, and EW state | 5–10 Hz | Simulation update rate. Individual pulses and dwell details are represented in descriptors. |
 | Mechanical volume-search revisit | 0.1–1 Hz | Per-sector revisit determined by `ApertureScheduler` scan geometry. |
 | Sensor fusion and threat classification | Measurement-driven | Update when new observations arrive. |
+
+## Phase 1A world service contracts
+
+These interfaces use the [canonical ENU frame and SI units](CONVENTIONS.md#world-body-and-control-signs). Each world owns immutable service configuration. The same service instance serves live physics and read-only prediction. Prepare lookup data before stepping. Valid queries allocate no memory, mutate no state, and give the same result for the same inputs and configuration on the pinned replay platform.
+
+### Atmosphere
+
+```csharp
+public readonly struct AtmosphereSample
+{
+    public double TemperatureK { get; init; }
+    public double DensityKgM3 { get; init; }
+    public double SpeedOfSoundMps { get; init; }
+    public Vec3d WindMps { get; init; }
+}
+
+public interface IAtmosphereService
+{
+    AtmosphereSample Sample(Vec3d positionM, double simTimeS);
+}
+```
+
+Position is in world meters. World configuration supplies the geometric mean-sea-level altitude of the ENU origin in meters, so geometric altitude is that offset plus world Z. Time is elapsed simulation seconds from world creation, including the simulation epoch restored by replay. Wind is the air velocity **toward** the returned ENU vector, including the gust contribution. Consumers subtract that vector from their ground-relative velocity. Throw `ArgumentOutOfRangeException` for non-finite position or time or negative time.
+
+Use the dry standard atmosphere profile through 20,000 geopotential meters. Clamp geometric altitude to the geometric heights corresponding to 0 and 20,000 geopotential meters before converting with `h = r*z/(r+z)`, where `r = 6_356_766 m`. Require a finite origin altitude. Use `g = 9.80665 m/s²`, `R = 287.05287 J/(kg·K)` and `gamma = 1.4`. Start at `T0 = 288.15 K` and `p0 = 101325 Pa`.
+
+- From 0 through 11,000 m, `T = T0 - 0.0065*h` and `p = p0*(T/T0)^(g/(R*0.0065))`.
+- Above 11,000 m, use the temperature and pressure computed at 11,000 m as the base `Tb` and `pb`. Then `T = Tb` and `p = pb*exp(-g*(h-11000)/(R*Tb))`.
+- Return `p/(R*T)` for density and `sqrt(gamma*R*T)` for sound speed.
+
+Winds aloft are an ordered set of strictly increasing geopotential-altitude knots in the supported range, each with a finite ENU velocity. Interpolate velocity component-wise, return the knot value at an exact knot, and hold the nearest endpoint beyond the configured knots. An empty profile gives zero background wind. Add the configured deterministic gust field sampled at the original world position and simulation time. A disabled gust field returns zero. An enabled field defines its spatial and time domain in world units, returns zero outside that domain, and tapers to zero at its boundary. Gust generation may use a world seed and immutable precomputed data. Sampling consumes no mutable RNG state and remains independent of call order. Reject invalid model configuration before the world starts, including values whose configured wind and gust bounds cannot be added finitely.
+
+The layer values follow the [U.S. Standard Atmosphere reference](https://www.ngdc.noaa.gov/stp/space-weather/online-publications/miscellaneous/us-standard-atmosphere-1976/us-standard-atmosphere_st76-1562_noaa.pdf#page=20). The supported altitude range and clamping are simulator policy.
+
+### Terrain
+
+Use the existing `ITerrainService`, `TerrainRayHit` and `SurfaceSample` signatures. The configured surface is a continuous height field across its horizontal domain. `SampleSurface(xM, yM)` returns world Z in meters, a unit ENU surface normal with positive Z, the material, and finite nonnegative height roughness in meters. Samples at cell or material boundaries use a deterministic choice defined by the terrain asset. Require finite inputs and throw `ArgumentOutOfRangeException` for a query outside the configured domain. A world must cover its intended queries, including the full horizontal projection of a LOS segment.
+
+`RaycastLos(originM, targetM)` checks the closed segment in origin-to-target order. Let `u` range from 0 to 1, `D` be the horizontal endpoint separation and `R_eff = 8_495_000 m`. Evaluate the line at its interpolated XY with vertical clearance
+
+```text
+interpolated Z - SampleSurface(interpolated X, interpolated Y).HeightM
+               - D²*u*(1-u)/(2*R_eff)
+```
+
+The correction is zero at both endpoints. It is the chord form of the effective-Earth correction and applies inside LOS and its internal elevation calculations only. Local surface samples retain their uncorrected heights and normals. Require finite endpoints and finite segment length and curvature terms.
+
+The earliest parameter with clearance at or below zero is occluded, including tangency, endpoints, and an origin already at or below the surface. Report the local surface point at that XY, its normal and material, and distance `u * |targetM - originM|` along the original segment. Consequently, the reported surface point may differ from the original segment point in Z. A zero-length query reports a hit at distance zero if its point is at or below the surface. A clear segment returns `default(TerrainRayHit)`. Hit-only fields have meaning when `Occluded` is true.
+
+## Phase 1A baked asset format
+
+`SimCli` validates role-discriminated YAML and converts physical values to linear SI before baking. The pack role identifies the top-level asset kind. YAML variants inside an asset are validated against that kind's schema. Each role schema owns its payload field order, types, unit names and allowed values. Version 1 reserves production role IDs 1 for atmosphere, 2 for terrain and 3 for airframe. A loader enables a role only when its required payload schema is implemented. Role 65535 is a fixture role and is rejected by production loaders.
+
+### Version 1 envelope
+
+Integers are unsigned and little-endian. Payload schemas encode signed integers as two's complement and floating-point fields as IEEE 754 little-endian, with field widths and order defined by the role schema. Store no implicit padding. Bake only finite physical values. Each file begins with the following 20-byte header.
+
+| Offset | Width | Field |
+| --- | --- | --- |
+| 0 | 8 | Magic bytes `53 4B 59 44 45 46 0D 0A` |
+| 8 | 2 | Major version, 1 |
+| 10 | 2 | Minor version, 0 |
+| 12 | 2 | Role ID |
+| 14 | 2 | Section count, at least 1 |
+| 16 | 4 | Body length in bytes, excluding this header |
+
+Each section begins with a 12-byte header immediately followed by its payload.
+
+| Offset | Width | Field |
+| --- | --- | --- |
+| 0 | 2 | Section ID, positive and strictly increasing within a pack |
+| 2 | 2 | Flags. Bit 0 marks a required section. All other bits are zero. |
+| 4 | 2 | Payload schema version, positive |
+| 6 | 2 | Reserved, zero |
+| 8 | 4 | Payload byte count |
+
+Section 1 is required and contains the role definition. A fixture reader supports fixture role 65535, section 1, schema 1 with one four-byte unsigned integer payload. Production role schemas are specified alongside their feature contracts. Additional section IDs are role-local. An optional section must be safe to skip without changing required simulation semantics.
+
+### Compatibility and startup
+
+| Input | Reader behavior |
+| --- | --- |
+| Major 1, minor 0, supported role and required schemas | Validate every section boundary and supported payload, then load. |
+| Major 1, future minor | Allow additive changes under the same envelope. Read supported payload schemas and skip unknown optional IDs or optional schema versions by validated length. Reject unknown required IDs or schema versions. |
+| Unsupported major or role, or missing required section | Reject the pack. |
+| Bad magic, flags, reserved field, section order, count, lengths, truncated data, trailing bytes, or invalid known payload | Reject the pack. |
+
+Compare declared lengths against remaining bytes using checked or widened arithmetic before slicing or allocating. Require the exact body length, the exact section count and complete consumption of the file. The loader validates all packs and cross-references into temporary startup data, then publishes immutable definitions as a set. A failure leaves active definitions and config identity unchanged. `SimCore` consumes baked bytes with no runtime NuGet dependencies.
+
+The run configuration provides the complete, nonempty list of relative pack paths under a declared asset root. Resolve the list before loading. Replace backslashes with slashes, reject rooted paths, empty components, dot components and paths that escape the root, and reject duplicate normalized paths by ordinal comparison. Reject different entries that resolve to the same file on the active filesystem. Read each listed pack once for validation and hashing. Do not discover extra packs by directory enumeration. Use the existing [replay framing and XOR fold](#replay-and-scratch), including the exact file bytes of skipped optional sections. Paths determine order and are not hashed as bytes. The pack envelope is little-endian; the replay hash's count and length prefixes remain big-endian.
+
+The baker ticket implements `SimCli verify-configs` over the authoring set. It must report schema and unit errors, reject unsupported role/schema combinations and invalid cross-references, and verify deterministic pack bytes and config identity after baking and reading back the complete set.
