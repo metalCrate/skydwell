@@ -75,3 +75,24 @@ Interpolation failed as expected with SKY001.
 Add failed as expected with SKY002.
 AddAssign failed as expected with SKY002.
 ```
+
+## Hosted analyzer fixture verification
+
+GitHub Actions ran the Analyzer fixtures workflow on Windows for commit `17b161eeb27b4358e7d1d3efb73e4971fafdcdfb` and returned **success**. The Verify isolated analyzer builds step also returned **success**. This hosted result supersedes the earlier local-only verification status above.
+
+- [Workflow run 49282220512](https://github.com/metalCrate/skydwell/actions/runs/49282220512)
+- [Job 151627704234](https://github.com/metalCrate/skydwell/actions/runs/49282220512/job/151627704234)
+
+Selected lines from the hosted job log follow.
+
+```text
+2026-12-14T12:06:06.0203253Z dotnet-install: .NET Core SDK with version '8.0.428' is already installed.
+2026-12-14T12:06:28.0567826Z Clean passed without analyzer diagnostics.
+2026-12-14T12:06:29.3958125Z Linq failed as expected with RS0030.
+2026-12-14T12:06:30.5126569Z Random failed as expected with RS0030.
+2026-12-14T12:06:31.6493378Z Clock failed as expected with RS0030.
+2026-12-14T12:06:32.7975382Z ExplicitConcat failed as expected with RS0030.
+2026-12-14T12:06:33.8122621Z Interpolation failed as expected with SKY001.
+2026-12-14T12:06:34.9003913Z Add failed as expected with SKY002.
+2026-12-14T12:06:35.9904663Z AddAssign failed as expected with SKY002.
+```
