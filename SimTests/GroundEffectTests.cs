@@ -282,7 +282,42 @@ public sealed class GroundEffectTests
         Assert.True(Loads(0, 0.5, 0).MomentBodyNm.Z < Loads(0, 0.5, 0, false).MomentBodyNm.Z);
         Assert.Equal(21000, Loads(0, 0, -1, false).ForceBodyN.Z - Loads(0, 0, -1).ForceBodyN.Z, 7);
         Assert.Equal(Loads(0, 0, 2, false), Loads(0, 0, 2));
-        Assert.True(free.ForceBodyN.X < Loads(0, 0, 0, true, false).ForceBodyN.X);
+        FlightLoads clean = Loads(0, 0, 0, true, false);
+        Assert.Equal(0.5 * air.Sample(new Vec3d(0, 0, 0.9), 0).DensityKgM3 * 100 * 10 * 0.02,
+            clean.ForceBodyN.X - free.ForceBodyN.X, 8);
+        Assert.Equal(clean.MomentBodyNm, free.MomentBodyNm);
+        Assert.Equal(free.MomentBodyNm.X, rolling.MomentBodyNm.X, 7);
+        Assert.Equal(1024, FlightDynamics.GearSteps(10));
+    }
+
+    [Fact]
+    public void GearInputChangesHashEvenWithoutContactOrDrag()
+    {
+        SimDefSet assets = Assets(Source() + Gear.Replace("0.02", "0", StringComparison.Ordinal));
+        byte[] Hash(PlayerInput input)
+        {
+            SimWorld world = World(assets, null);
+            SimWorld.AdvanceSteps(ref world, input, 1, Dt);
+            Assert.Equal(7u, SimWorld.CaptureSnapshot(world).Header.SchemaVersion);
+            byte[] hash = new byte[32];
+            SimWorld.ComputeStateHash(world, hash);
+            return hash;
+        }
+
+        Assert.NotEqual(Hash(default), Hash(new PlayerInput { BrakeLin = 1 }));
+        Assert.NotEqual(Hash(default), Hash(new PlayerInput { GearDown = true }));
+    }
+
+    [Fact]
+    public void HigherRightMainContactRollsLeft()
+    {
+        string slope = Fixture("flat-grass.yaml").Replace("slope_x_rad: 0", "slope_x_rad: 0.2", StringComparison.Ordinal);
+        SimDefSet assets = Assets(Source() + Gear, slope);
+        var state = new FlightState(new Vec3d(0, 0, 1), default, FrameRotation.BodyToWorld(0, 0, 0), default);
+        TailFlowState tail = default;
+        FlightLoads loads = FlightDynamics.Evaluate(assets.Airframes["a.simdef"], new AtmosphereService(0, []),
+            state, new PlayerInput { GearDown = true }, 0, 0, ref tail, assets.Terrains["ground.simdef"]);
+        Assert.True(loads.MomentBodyNm.X < -1000);
     }
 
     [Fact]
@@ -312,6 +347,22 @@ public sealed class GroundEffectTests
     {
         Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(Source() + Gear.Replace("40000", "-1", StringComparison.Ordinal)));
         byte[] pack = ConfigBaker.Bake(Source() + Gear);
+        int section = pack.Length - 96 - SimDef.SectionHeaderSize;
+        foreach ((int offset, byte value) in new (int, byte)[] { (12, 2), (section + 2, 0), (section + 4, 2), (section + 8, 8) })
+        {
+            byte[] copy = (byte[])pack.Clone();
+            copy[offset] = value;
+            Assert.Throws<InvalidDataException>(() => Load(copy));
+        }
+
+        foreach ((int index, double value) in new (int, double)[] { (0, -1), (1, 1), (2, 0), (4, 0), (5, 0),
+            (6, 0), (7, -1), (8, 0), (9, 0), (10, 0), (11, -1) })
+        {
+            byte[] copy = (byte[])pack.Clone();
+            BitConverter.TryWriteBytes(copy.AsSpan(copy.Length - 96 + index * sizeof(double)), value);
+            Assert.Throws<InvalidDataException>(() => Load(copy));
+        }
+
         for (int i = 1; i <= 12; i++)
         {
             byte[] copy = (byte[])pack.Clone();

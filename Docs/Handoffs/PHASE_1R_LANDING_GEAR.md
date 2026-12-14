@@ -14,3 +14,11 @@ Local verification on Windows
 ## Knowledge to record
 
 Gear is opt-in through section 3 and snapshot schema 7. Terrain is shared with ground effect but either can be enabled alone. See SimCore/FlightDynamics.cs, SimCore/SimWorld.cs and Docs/CONTRACTS.md.
+
+## Response to review 197
+
+- 1R-001 preserved gear in table copies and tested all three transformations.
+- 1R-002 added the optional mapping to AIRFRAME_SCHEMA.
+- 1R-003 pinned snapshot schema and isolated both commands in hash tests.
+- 1R-004 checked drag magnitude and moment, mirrored and sloped contacts, substep cap and section and scalar validation. Clamp before integer conversion to avoid overflow for large dt.
+- Same local commands passed after fixes. Release 277/277, invariant 278/278, same config hash and format workspace warning. Pending independent recheck.

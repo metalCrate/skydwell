@@ -31,6 +31,7 @@ The keys `SimCli` accepts for `role: airframe`. [CONTRACTS.md](CONTRACTS.md) is 
 | `induced_drag_basis` (`lift_increment` or `total_lift`) | `lift_increment` |
 | `inertia.xz_kg_m2` | No inertia coupling. ∫xz dm in body axes; with `fuel`, give it in `full_inertia` too |
 | `aerodynamics` | Station-based airframe. When present it replaces every station and tail-lag key; see [CONTRACTS](CONTRACTS.md#table-format) |
+| `landing_gear` | Optional on station and table airframes. Body `nose` and `right_main` XYZ in m or nm, positive down Z, nose centered and forward of the positive-Y main. Positive `spring_n_per_m`, `mu_lin`, `slip_mps`, `area_m2`, nonnegative `damping_ns_per_m` and `delta_cd0_lin`. See [contract](CONTRACTS.md#phase-1r-landing-gear). |
 | `ground_effect` | No ground effect. `span_m` (or `span_nm`) and `lift_gain_lin`, station airframes only; see [CONTRACTS](CONTRACTS.md#phase-1q-ground-effect) |
 | `control` | Stick moves the surfaces directly, with no actuator limit |
 

@@ -160,6 +160,18 @@ public sealed class AerodynamicTablesTests
         return stream.ToArray();
     }
 
+    [Fact]
+    public void TableTransformationsPreserveGear()
+    {
+        var gear = new LandingGear(new SimCore.Contracts.Vec3d(2, 0, 1), new SimCore.Contracts.Vec3d(-1, 1, 1),
+            40000, 3000, 0.6, 1, 10, 0.02);
+        var aircraft = new AirframeDefinition(1000, new SimCore.Contracts.Vec3d(100, 100, 100), 1000, Load(Source()))
+            .WithGear(gear);
+        Assert.Same(gear, aircraft.WithMass(1200).Gear);
+        Assert.Same(gear, aircraft.WithPitchLimit(0.1).Gear);
+        Assert.Same(gear, aircraft.WithoutControlSystem().Gear);
+    }
+
     private static string Source()
     {
         var values = new double[Alphas.Length * Betas.Length * Machs.Length];

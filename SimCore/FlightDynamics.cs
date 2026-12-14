@@ -114,6 +114,8 @@ internal static class FlightDynamics
         loads = new FlightLoads(Add(loads.ForceBodyN, force), Add(loads.MomentBodyNm, Cross(arm, force)));
     }
 
+    internal static int GearSteps(double dt) => (int)Math.Clamp(Math.Ceiling(dt * 120), 1, 1024);
+
     private static double Dot(Vec3d a, Vec3d b) => a.X * b.X + a.Y * b.Y + a.Z * b.Z;
 
     // Whole-aircraft coefficients act at the CG, with moments moved there from their reference exactly once.
@@ -154,7 +156,7 @@ internal static class FlightDynamics
         out AeroRanges outOfRange)
     {
         int count = input.GearDown && setup.Definition.Gear is not null && setup.Terrain is not null
-            ? Math.Clamp((int)Math.Ceiling(dt * 120), 1, 1024) : 1;
+            ? GearSteps(dt) : 1;
         double h = dt / count;
         FlightState current = state;
         outOfRange = default;

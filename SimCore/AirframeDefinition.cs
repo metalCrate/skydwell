@@ -214,7 +214,8 @@ public sealed class AirframeDefinition
 
     private AirframeDefinition With(AerodynamicTables tables, double massKg, ControlSystem? control) =>
         new(massKg, InertiaKgM2, MaximumThrustN, tables, ThrustLagS, Fuel, control, ThrustTable, ProductXzKgM2,
-            FullProductXzKgM2);
+            FullProductXzKgM2)
+        { Gear = Gear };
 
     private AirframeDefinition With(double massKg, AeroStation horizontalTail, ControlSystem? control) =>
         new(massKg, InertiaKgM2, MaximumThrustN, RightWing, horizontalTail, VerticalTail, Fuselage,
