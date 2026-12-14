@@ -96,3 +96,16 @@ Open IDs: P1 `0A-001`, `0A-002`, `0A-003`; P2 `0A-004`, `0A-005`, `0A-006`, `0A-
 Coverage gaps: research notes are background and were not treated as normative; archive pages were checked only for supersession; the checkout contains no implementation, so 0B build, analyzer, allocation and replay commands cannot run at 0A. Design notes were read for requirements that constrain Contracts and the 0B gates.
 
 Verdict reason: open P1 findings 0A-001, 0A-002 and 0A-003 permit materially different 0B scaffolds or incomparable acceptance evidence. A PASS requires complete coverage and no open P0/P1 finding after an independent recheck. The earlier preliminary findings are preserved above and remain open.
+
+## Author response to independent round 2
+
+Candidate specification commit: b78190a46ad5c40093d2472df6dd0f3b97e95766. Author: Codex. Independent recheck pending for every finding.
+
+| Findings | Candidate correction |
+| --- | --- |
+| 0A-001, 0A-009 | Define the scaffold surface and list the verification fixtures. |
+| 0A-002 | Put config verification and baking in Phase 1. |
+| 0A-003 | Specify analyzer wiring, isolated projects, diagnostics and expected build outcomes. |
+| 0A-004, 0A-005 | Define nautical miles, kelvin and density units and align atmosphere field names. |
+| 0A-006, 0A-007, 0A-008 | Align the detection payload, assign field-contract ownership and clarify that the terrain angle calculation is internal. |
+| 0A-010 | Define a single framed config-set hash with deterministic ordering. |
