@@ -75,8 +75,43 @@ public sealed class PerformanceSolverTests
             aircraft.HorizontalTail with { ControlLimitRad = controlLimitRad }, aircraft.VerticalTail, aircraft.Fuselage), 0);
 
     [Fact]
-    public void FuelOutsideTheTankIsRejected() =>
+    public void FuelLoadCoversTheWholeTankIncludingEmpty()
+    {
+        AirframeDefinition aircraft = Load(Source + "\nfuel:\n  capacity_kg: 200\n  maximum_flow_kg_per_s: 0.1\n" +
+            "  full_inertia: { x_kg_m2: 2000, y_kg_m2: 2500, z_kg_m2: 4000 }\n  full_cg_shift_x_m: 0\n");
+        var empty = new PerformanceSolver(aircraft, 0);
+        var full = new PerformanceSolver(aircraft, 200);
+        Assert.Equal(1000, empty.MassKg);
+        Assert.Equal(1200, full.MassKg);
+        Assert.Null(empty.MaximumLevelSpeed(0));
+        Assert.True(full.MinimumSpeed(0)!.Value.Point.SpeedMps > empty.MinimumSpeed(0)!.Value.Point.SpeedMps);
+        Assert.Throws<ArgumentOutOfRangeException>(() => new PerformanceSolver(aircraft, 201));
         Assert.Throws<ArgumentOutOfRangeException>(() => new PerformanceSolver(Load(Source), 1));
+    }
+
+    [Fact]
+    public void TheStallSearchReachesTheConfiguredWingLimit()
+    {
+        AirframeDefinition aircraft = Load(Source);
+        AeroStation wing = aircraft.RightWing with { IncidenceLimitRad = 1.05 };
+        AeroStation tail = aircraft.HorizontalTail with { IncidenceLimitRad = 1.4, ControlLimitRad = 1.4 };
+        PerformanceSolver.Stall stall = new PerformanceSolver(new AirframeDefinition(aircraft.MassKg, aircraft.InertiaKgM2,
+            aircraft.MaximumThrustN, wing, tail, aircraft.VerticalTail, aircraft.Fuselage), 0).MinimumSpeed(0)!.Value;
+        Assert.False(stall.ElevatorLimited);
+        Assert.InRange(stall.Point.AlphaRad, 0.95, 1.05);
+    }
+
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(-1, true)]
+    [InlineData(1.01, false)]
+    [InlineData(-1.01, false)]
+    public void TheWingIncidenceLimitBoundsBothSigns(double fractionOfLimit, bool flyable)
+    {
+        AirframeDefinition aircraft = Load(Source);
+        var point = new PerformanceSolver.Point(60, fractionOfLimit * aircraft.RightWing.IncidenceLimitRad, 0, 0, 0, 0, 0, 0);
+        Assert.Equal(flyable, new PerformanceSolver(aircraft, 0).Flyable(point));
+    }
 
     private static AirframeDefinition Load(string yaml) =>
         SimDef.Load(new System.Collections.Generic.Dictionary<string, ReadOnlyMemory<byte>>

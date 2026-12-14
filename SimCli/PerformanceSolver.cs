@@ -19,13 +19,22 @@ internal sealed class PerformanceSolver
     internal PerformanceSolver(AirframeDefinition definition, double fuelKg)
     {
         double capacity = definition.Fuel is { } tank ? tank.CapacityKg : 0;
-        if (!double.IsFinite(fuelKg) || fuelKg < 0 || fuelKg > capacity || (capacity > 0 && fuelKg == 0))
+        if (!double.IsFinite(fuelKg) || fuelKg < 0 || fuelKg > capacity)
         {
-            throw new ArgumentOutOfRangeException(nameof(fuelKg), "Fuel must be positive and within the tank, or 0 without a tank.");
+            throw new ArgumentOutOfRangeException(nameof(fuelKg), "Fuel must be within the tank, or 0 without a tank.");
         }
 
         this.definition = definition;
         burnedKg = capacity - fuelKg;
+    }
+
+    private PerformanceSolver(PerformanceSolver source, AeroStation horizontalTail)
+    {
+        AirframeDefinition a = source.definition;
+        definition = new AirframeDefinition(a.MassKg, a.InertiaKgM2, a.MaximumThrustN, a.RightWing, horizontalTail,
+            a.VerticalTail, a.Fuselage, a.HorizontalTailLagS, a.VerticalTailLagS, a.ThrustLagS, a.Fuel, a.Control,
+            a.ThrustTable);
+        burnedKg = source.burnedKg;
     }
 
     internal double MassKg => FlightDynamics.Mass(definition, burnedKg).MassKg;
@@ -156,7 +165,7 @@ internal sealed class PerformanceSolver
                     next = With(next, variables[c], Get(next, variables[c]) + (scale * step[c]));
                 }
 
-                if (next.SpeedMps is > 1 and < 600 && Math.Abs(next.AlphaRad) < 1.2 && Math.Abs(next.PathRad) < 1.5 &&
+                if (next.SpeedMps is > 1 and < 600 && Math.Abs(next.AlphaRad) < 1.58 && Math.Abs(next.PathRad) < 1.5 &&
                     Math.Abs(next.BankRad) < 1.55 && Math.Abs(next.PitchLin) < 20)
                 {
                     Residual(altitudeM, throttle, next, all);
@@ -236,8 +245,8 @@ internal sealed class PerformanceSolver
         return true;
     }
 
-    private bool Flyable(in Point p) =>
-        p.AlphaRad <= definition.RightWing.IncidenceLimitRad + 1e-9 && Math.Abs(p.PitchLin) <= 1 &&
+    internal bool Flyable(in Point p) =>
+        Math.Abs(p.AlphaRad) <= definition.RightWing.IncidenceLimitRad + 1e-9 && Math.Abs(p.PitchLin) <= 1 &&
         Math.Abs(p.RollLin) <= 1 && Math.Abs(p.YawLin) <= 1;
 
     private static readonly int[] Longitudinal = [1, 2, 4];
@@ -287,41 +296,44 @@ internal sealed class PerformanceSolver
         return best;
     }
 
-    // Slowest power-off trimmed glide, found by sweeping angle of attack up to the deflection or lift limit.
+    // Slowest power-off trimmed glide. Angle of attack is swept up to the wing incidence limit, where lift peaks.
+    // The search stops early where the trim needs more than full elevator travel.
     internal Stall? MinimumSpeed(double altitudeM)
     {
+        // Surfaces clamp at full travel, so trim on a copy with more elevator and compare against the real travel.
+        const double widest = Math.PI / 2;
+        double travel = definition.HorizontalTail.ControlLimitRad;
+        var free = new PerformanceSolver(this, definition.HorizontalTail with { ControlLimitRad = widest });
+        double limit = definition.RightWing.IncidenceLimitRad;
         Point? best = null;
         bool saturated = false;
         var seed = new Point(90, 0, -0.08, 0, 0, 0, 0, 0);
-        for (double alpha = 0; alpha <= 45 * Degree; alpha += 0.1 * Degree)
+        int steps = (int)Math.Ceiling(limit / (0.1 * Degree));
+        for (int i = 0; i <= steps; i++)
         {
-            Point point = seed with { AlphaRad = alpha };
-            if (!Solve(altitudeM, 0, [Variable.Speed, Variable.Pitch, Variable.Path], Longitudinal, ref point))
+            Point point = seed with { AlphaRad = Math.Min(i * 0.1 * Degree, limit) };
+            if (!free.Solve(altitudeM, 0, [Variable.Speed, Variable.Pitch, Variable.Path], Longitudinal, ref point))
             {
-                // Surfaces clamp at full deflection, so no trim converges past the elevator limit.
-                if (best is { } last)
-                {
-                    saturated = last.AlphaRad == seed.AlphaRad;
-                    break;
-                }
-
                 continue;
             }
 
-            if (Math.Abs(point.PitchLin) > 1)
+            seed = point;
+            double pitch = point.PitchLin * widest;
+            if (Math.Abs(pitch) > travel + 1e-9)
             {
-                saturated = best is { } last && last.AlphaRad == seed.AlphaRad;
+                if (best is null)
+                {
+                    continue;
+                }
+
+                saturated = true;
                 break;
             }
 
-            seed = point;
+            point = point with { PitchLin = travel > 0 ? pitch / travel : 0 };
             if (best is not { } held || point.SpeedMps < held.SpeedMps)
             {
                 best = point;
-            }
-            else if (point.SpeedMps > held.SpeedMps + 2)
-            {
-                break;
             }
         }
 
