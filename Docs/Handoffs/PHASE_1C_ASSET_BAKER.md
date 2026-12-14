@@ -57,3 +57,15 @@ GitHub Actions run 49320430754 passed all 11 Ubuntu asset tests, config verifica
 ## Supported file-backed platforms
 
 GitHub Actions run 49321109989 passed the Windows and Ubuntu asset jobs. Each ran all 11 asset tests, produced config identity 0x1bae951b230c7454, and passed the linked input and regular-file checks. The macOS job remained at the test step without downloadable logs. The project owner scoped file-backed loading and CI to Windows and Linux, so the unverified macOS native path was removed. The in-memory pack reader and hash routines are platform-independent and have no native file-identity dependency. The revised commit still needs hosted verification on the two retained platforms.
+
+### macOS approach retained for future work
+
+The prototype is preserved in Git at `da84439fedbdbf672465aa8d42fe5b37952e4250`. To inspect it locally, run `git show da84439fedbdbf672465aa8d42fe5b37952e4250:SimCore/PackFileIdentity.cs`. The same revision contains the macOS runner and `SimTests/VerifyAssetFileHandling.ps1`.
+
+The prototype held the opened asset root and walked each relative path component with `openat`, using Darwin no-follow flags and nonblocking open for the final component. It checked the opened handle for regular-file mode and used device/inode identity to catch hard-linked aliases. It selected `fstat$INODE64` on x64 and `fstat` on arm64, then used `fcntl(F_GETPATH)` to compare the actual handle path with the expected path before reading.
+
+The [macOS job](https://github.com/metalCrate/skydwell/actions/runs/49321109989/job/151764347755) passed checkout and .NET setup but remained at the asset test step without a downloadable log when macOS was dropped from Phase 1C. There is no confirmed failure cause. In particular, the Darwin native entry points, struct layout and the variadic `fcntl` calling convention remain unverified on Apple Silicon.
+
+For a future restoration, first run a narrowly scoped native smoke test on Apple Silicon, and on Intel if it is in scope. Log architecture and the result of each native operation. Verify a normal file under the root, linked directories, hard-linked aliases, and FIFO rejection with a short timeout. Then run the existing asset test suite, verify the expected config hash, and restore the macOS CI job once those checks pass. Preserve the opened-handle checks used by Windows and Linux.
+
+Darwin flag definitions are documented in the [XNU fcntl header](https://github.com/apple/darwin-xnu/blob/main/bsd/sys/fcntl.h).
