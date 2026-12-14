@@ -527,3 +527,17 @@ Inertia may carry one product of inertia, I_xz = ∫xz dm. The tensor element is
 Control laws and performance diagnostics read surface travel and angle limits from the representation. A station-based airframe derives them from its station values, as before.
 
 Evaluation is deterministic and allocation-free. `SimCli` converts and bakes the tables; `SimCore` adds no dependency.
+
+### Table format
+
+Implemented as a block on its own (Phase 2D). The airframe role does not accept it until flight integration.
+
+Each coefficient (`cx`, `cy`, `cz`, `cl`, `cm`, `cn`) is the sum of its terms, and each needs at least one term. A term is a table over up to six distinct axes (`alpha`, `beta`, `elevator`, `aileron`, `rudder`, `mach`), interpolated multilinearly, optionally multiplied by one rate (`roll` pb/2V, `pitch` qc̄/2V, `yaw` rb/2V). A term without axes is a constant. Axes have at least two strictly increasing, unevenly spaced breakpoints. Values run with the last axis fastest. At most 256 terms and 2²⁰ values.
+
+Angles are radians after baking. A surface deflection is positive in the direction positive stick commands it: elevator nose up, aileron roll right, rudder as the yaw input. A source with another convention is converted before baking.
+
+A lookup outside an axis, or an angle of attack or sideslip outside the declared usable range, holds the edge value on each axis and sets that variable's flag.
+
+The YAML block has `reference` (`area_m2`, `span_m`, `chord_m`), `moment_reference` (FRD from the center of gravity), `surface_limits` (`roll`, `pitch`, `yaw` angles), `alpha_range` and `beta_range` (`minimum`, `maximum`), and `terms`, each with `coefficient`, optional `rate`, optional `axes` of `variable` with `breakpoints_deg`, `breakpoints_rad` or, for Mach, `breakpoints_lin`, and `values`.
+
+The binary block is little-endian: area, span, chord, moment reference X, Y, Z, roll, pitch and yaw travel, alpha minimum and maximum, beta minimum and maximum (thirteen f64), u32 term count; per term u8 coefficient, u8 rate and u8 axis count; per axis u8 variable, u32 breakpoint count and the f64 breakpoints; then the f64 values.

@@ -453,6 +453,99 @@ public static class ConfigBaker
         return hasExtensions ? (ushort)2 : (ushort)1;
     }
 
+    // The `aerodynamics` block of a table-based airframe. The airframe role does not accept it yet.
+    internal static AerodynamicTables ReadAerodynamics(string yamlMapping)
+    {
+        ValidateYamlStructure(yamlMapping);
+        var yaml = new YamlStream();
+        yaml.Load(new StringReader(yamlMapping));
+        if (yaml.Documents.Count != 1)
+        {
+            throw new InvalidDataException("Aerodynamics need exactly one YAML document.");
+        }
+
+        return Aerodynamics(new Fields(yaml.Documents[0].RootNode));
+    }
+
+    private static AerodynamicTables Aerodynamics(Fields fields)
+    {
+        Fields reference = fields.Mapping("reference");
+        var geometry = new ReferenceGeometry(reference.Number("area_m2"), reference.LengthM("span"),
+            reference.LengthM("chord"));
+        reference.Finish();
+        Fields point = fields.Mapping("moment_reference");
+        var moment = new Vec3d(point.LengthM("x"), point.LengthM("y"), point.LengthM("z"));
+        point.Finish();
+        Fields travel = fields.Mapping("surface_limits");
+        var limits = new SurfaceLimits(travel.AngleRad("roll"), travel.AngleRad("pitch"), travel.AngleRad("yaw"));
+        travel.Finish();
+        AngleRange Range(string name)
+        {
+            Fields range = fields.Mapping(name);
+            var found = new AngleRange(range.AngleRad("minimum"), range.AngleRad("maximum"));
+            range.Finish();
+            return found;
+        }
+
+        AngleRange alpha = Range("alpha_range");
+        AngleRange beta = Range("beta_range");
+        YamlSequenceNode terms = fields.OptionalSequence("terms") ??
+            throw new InvalidDataException("Aerodynamics need terms.");
+        fields.Finish();
+        if (terms.Children.Count > AerodynamicTables.MaximumTerms)
+        {
+            throw new InvalidDataException("Too many aerodynamic terms.");
+        }
+
+        AeroTerm[] read = terms.Children.Select(node => Term(new Fields(node))).ToArray();
+        try
+        {
+            return new AerodynamicTables(geometry, moment, limits, alpha, beta, read);
+        }
+        catch (ArgumentException error)
+        {
+            throw new InvalidDataException(error.Message, error);
+        }
+    }
+
+    private static AeroTerm Term(Fields term)
+    {
+        string name = term.Text("coefficient");
+        int coefficient = Array.IndexOf(CoefficientNames, name);
+        string rateName = term.OptionalText("rate") ?? "none";
+        int rate = Array.IndexOf(RateNames, rateName);
+        if (coefficient < 0 || rate < 0)
+        {
+            throw new InvalidDataException($"Unknown coefficient '{name}' or rate '{rateName}'.");
+        }
+
+        var axes = new List<AeroAxis>();
+        foreach (YamlNode node in term.OptionalSequence("axes")?.Children ?? Enumerable.Empty<YamlNode>())
+        {
+            var axis = new Fields(node);
+            string variable = axis.Text("variable");
+            int id = Array.IndexOf(VariableNames, variable);
+            if (id < 0)
+            {
+                throw new InvalidDataException($"Unknown table variable '{variable}'.");
+            }
+
+            double[] points = (AeroVariable)id == AeroVariable.Mach
+                ? axis.Numbers("breakpoints_lin")
+                : axis.Angles("breakpoints");
+            axis.Finish();
+            axes.Add(new AeroAxis((AeroVariable)id, points));
+        }
+
+        double[] values = term.Numbers("values");
+        term.Finish();
+        return new AeroTerm((AeroCoefficient)coefficient, (AeroRate)rate, axes.ToArray(), values);
+    }
+
+    private static readonly string[] CoefficientNames = ["cx", "cy", "cz", "cl", "cm", "cn"];
+    private static readonly string[] RateNames = ["none", "roll", "pitch", "yaw"];
+    private static readonly string[] VariableNames = ["alpha", "beta", "elevator", "aileron", "rudder", "mach"];
+
     private static void WriteFuel(BinaryWriter writer, Fields fuel)
     {
         writer.Write(fuel.Number("capacity_kg"));
@@ -689,6 +782,18 @@ public static class ConfigBaker
             .Children.Select(node => node is YamlScalarNode { Value: string value }
                 ? ParseNumber(value, name)
                 : throw new InvalidDataException($"Expected numbers in '{name}'.")).ToArray();
+
+        // A list of angles in `name_rad` or `name_deg`.
+        public double[] Angles(string name)
+        {
+            bool radians = values.ContainsKey($"{name}_rad");
+            if (radians && values.ContainsKey($"{name}_deg"))
+            {
+                throw new InvalidDataException($"Multiple units supplied for '{name}'.");
+            }
+
+            return radians ? Numbers($"{name}_rad") : Numbers($"{name}_deg").Select(value => value * Math.PI / 180).ToArray();
+        }
 
         public YamlSequenceNode? OptionalSequence(string name)
         {
