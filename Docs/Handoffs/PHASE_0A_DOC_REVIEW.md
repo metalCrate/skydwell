@@ -1,6 +1,6 @@
 # Phase 0A documentation review
 
-**Independent review recorded: CHANGES REQUESTED.** Round 2 (2026-12-14) covers the full pinned tree at `b0a56b3a80b7d5074aa4d1216100d9185c73f179`. Findings 0A-001, 0A-002 and 0A-003 remain open P1. Phase 0B stays blocked until corrections are independently rechecked and the Moldarium review request is resolved.
+**Independent recheck recorded: CHANGES REQUESTED.** Round 3 (2026-12-14) verifies candidate `b78190a46ad5c40093d2472df6dd0f3b97e95766` against round 2. Findings 0A-001 through 0A-010 are fixed, but the recheck found new open P1 `0A-012` and P2 `0A-011`. Phase 0B stays blocked until `0A-012` is fixed and independently rechecked.
 
 [Review procedure](../Tasks/PHASE_0A_DOC_REVIEW.md) · [Project review rule](../../AGENTS.md#skydwell-review-rule--no-self-approval)
 
@@ -10,11 +10,11 @@ Append one section per round. Include date, source commit, authors, independent 
 
 | Check | Result | Evidence at reviewed SHA | Finding IDs |
 | --- | --- | --- | --- |
-| Authority and navigation | Pass | Index authority order, ADR pointers and archive supersession pointers are explicit. All tracked relative Markdown targets and anchors resolve with Git path casing. | |
-| Coordinates and units | Partial | ADR 0001 and Conventions agree on ENU/FRD and the frame fixtures reproduce the stated signs. RNG reference vectors reproduce exactly. Unit-suffix inventory is incomplete. | 0A-004, 0A-005 |
-| Core interfaces | Partial | ADR 0002, Contracts and Build Enforcement agree on net8.0, InlineArray and unsafe-disabled. The 0B contract surface, analyzer wiring and several canonical types remain undefined or divergent. | 0A-001, 0A-003, 0A-006, 0A-007, 0A-008 |
-| Time and state | Partial | Snapshot compatibility, hashing, RNG ownership and scratch isolation agree. 0B primitive contracts and `ConfigSetHash` folding are underspecified. | 0A-001, 0A-010 |
-| Scope and gates | Open | 0B contract scope, the fixture verifier and the required fixture set are ambiguous or incomplete. | 0A-001, 0A-002, 0A-009 |
+| Authority and navigation | Pass | Index authority order, ADR pointers and archive supersession pointers are explicit. All tracked relative Markdown targets and anchors resolve with Git path casing. | 0A-011 (P2 topology drift) |
+| Coordinates and units | Pass | ADR 0001 and Conventions agree on ENU/FRD and the frame fixtures reproduce the stated signs. RNG reference vectors reproduce exactly. `_nm`, `_k` and `_kg_m3` are now defined. | |
+| Core interfaces | Partial | ADR 0002, Contracts and Build Enforcement agree on net8.0, InlineArray and unsafe-disabled. The scaffold contract and analyzer wiring are now explicit, but the tick signature conflicts with the canonical `PlayerInput` and the C# topology still omits the analyzer projects. | 0A-011, 0A-012 |
+| Time and state | Pass | Snapshot compatibility, hashing, RNG ownership, framed `ConfigSetHash` and scratch isolation now agree, and the 0B primitive contracts are specified. | |
+| Scope and gates | Pass | 0B contract scope, the Phase 1 verifier transition and the required fixture set now map to commands and expected evidence. | |
 
 ## Findings and rechecks
 
@@ -109,3 +109,49 @@ Candidate specification commit: b78190a46ad5c40093d2472df6dd0f3b97e95766. Author
 | 0A-004, 0A-005 | Define nautical miles, kelvin and density units and align atmosphere field names. |
 | 0A-006, 0A-007, 0A-008 | Align the detection payload, assign field-contract ownership and clarify that the terrain angle calculation is internal. |
 | 0A-010 | Define a single framed config-set hash with deterministic ordering. |
+
+## 2026-12-14 independent recheck round 3
+
+- Candidate commit: `b78190a46ad5c40093d2472df6dd0f3b97e95766`.
+- Previous reviewed commit: `b0a56b3a80b7d5074aa4d1216100d9185c73f179`.
+- Author response report commit: `7990e3b7c919439ef494040205c5d5d4f1d0a40b`.
+- Independent reviewer: `pi` (openrouter/deepseek/deepseek-v4.1-flash-1017), Moldarium session `skydwell-0a-review-20261214`. Moldarium review request event `9`, titled `Phase 0A independent recheck`, assigned to `b78190a...`.
+- Verdict: **CHANGES REQUESTED**. All round 2 findings are fixed, but a new P1 regression in the scaffold tick signature blocks closure.
+- Scope: the full specification tree at the candidate because corrections touched `AGENTS.md`, `Docs/INDEX.md`, `Docs/CONTRACTS.md`, `Docs/CONVENTIONS.md`, `Docs/CSHARP_MILSIM_RULES.md`, `Docs/BUILD_ENFORCEMENT.md`, `Docs/Tasks/PHASE_0B_BOOTSTRAP.md`, and the cited design notes. Handoffs are not specification; the author response report was read for context.
+- Exclusions: `Docs/archive/` as supersession pointers only; `Docs/research/` as background.
+- Report commit: recorded in Moldarium after this commit; a report-only commit may cite the reviewed candidate SHA above.
+
+### Reproduction and evidence
+
+```text
+git diff b0a56b3a80b7d5074aa4d1216100d9185c73f179 b78190a46ad5c40093d2472df6dd0f3b97e95766 -- AGENTS.md Docs
+git show b78190a46ad5c40093d2472df6dd0f3b97e95766:<path>
+```
+
+- A scripted check of every tracked relative Markdown target and anchor in the candidate tree returned no missing targets and no bad anchors.
+- `grep -rn InputFrame` returns only the new `Docs/CONTRACTS.md` tick row. `InputFrame` is not defined anywhere, while `PlayerInput` is defined in `Docs/CONTRACTS.md` and used by the locked `AdvanceSteps` signature and allocation fixture in `Docs/CSHARP_MILSIM_RULES.md`.
+- `grep -rn "SimCore.Analyzers\|AnalyzerFixtures"` finds `Docs/BUILD_ENFORCEMENT.md` and `Docs/INDEX.md` but not the repository topology tree in `Docs/CSHARP_MILSIM_RULES.md` section 1.
+
+| ID | Round 2 state | Recheck result | Evidence and residual |
+| --- | --- | --- | --- |
+| 0A-001 | Open P1 | **Fixed** | `Docs/CONTRACTS.md#phase-0b-scaffold-contract` now enumerates handles, RNG, events, tick, math, snapshot and scratch and limits the scaffold to those surfaces. Residual tick-signature conflict is tracked as 0A-012. |
+| 0A-002 | Open P1 | **Fixed** | `AGENTS.md` moves config verification and production baking to Phase 1; `Docs/Tasks/PHASE_0B_BOOTSTRAP.md` leaves `verify-configs` and its fixtures to Phase 1. |
+| 0A-003 | Open P1 | **Fixed (substantive)** | `Docs/BUILD_ENFORCEMENT.md` now names `SimCore.Analyzers/` (`netstandard2.0`), the project reference with `OutputItemType="Analyzer"`, `SKY001`/`SKY002`, `SimTests/AnalyzerFixtures/` standalone projects, per-case `RS0030` expectations and the clean control. `Docs/INDEX.md` names both directories. Residual topology drift is 0A-011. |
+| 0A-004 | Open P2 | **Fixed** | `Docs/CONVENTIONS.md` defines `_nm` as nautical miles at exactly 1852 m. |
+| 0A-005 | Open P2 | **Fixed** | `Docs/CONVENTIONS.md` adds `_k` and `_kg_m3`; `Docs/CSHARP_MILSIM_RULES.md` uses `density_kg_m3`/`temperature_k`; `Docs/design/SIMPLIFIED_FM.md` is aligned. |
+| 0A-006 | Open P2 | **Fixed** | `Docs/design/SENSOR_UNIFICATION.md` no longer claims confidence and source ID fields on `DetectionMeasurement`. |
+| 0A-007 | Open P2 | **Fixed** | `Docs/CSHARP_MILSIM_RULES.md` section 5 assigns Phase 3/4/post-v1 field ownership and requires freezing fields in Contracts before implementation. |
+| 0A-008 | Open P2 | **Fixed** | `Docs/CSHARP_MILSIM_RULES.md` and `Docs/design/MILSIM_R_OTHER.md` now place the 4/3-Earth drop inside `RaycastLos` and internal elevation-angle calculations, not an extra interface method. |
+| 0A-009 | Open P2 | **Fixed** | `Docs/Tasks/PHASE_0B_BOOTSTRAP.md` now lists coordinate, RNG, seeded-run, snapshot, scratch, allocation and NaN-injection fixtures and the analyzer fixture run. |
+| 0A-010 | Open P2 | **Fixed** | `Docs/CONTRACTS.md` now defines count, per-pack length, byte order, path ordering and single-pack framing for `ConfigSetHash`. |
+
+| ID | Severity | Passages and impact | Owner | State | Fix commit | Independent recheck and evidence |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0A-011 | P2 | `Docs/CSHARP_MILSIM_RULES.md` section 1 still lists only `SimCore`, `SimCli`, `SimTests`, `configs`, `Docs` and `Client`; `Docs/BUILD_ENFORCEMENT.md` and `Docs/INDEX.md` now place the analyzer in `SimCore.Analyzers/` and fixtures in `SimTests/AnalyzerFixtures/`. The topology tree is stale and a reader following only the C# rules will not find the analyzer project. Add both directories to the tree. | Spec owner | Open (new) | none | Pending |
+| 0A-012 | P1 | `Docs/CONTRACTS.md#phase-0b-scaffold-contract` requires `AdvanceSteps(ref SimWorld world, in InputFrame input, int steps, double dt)`, but `InputFrame` is defined nowhere. `Docs/CONTRACTS.md` defines `PlayerInput`; `Docs/CSHARP_MILSIM_RULES.md` section 1 and the section 6 allocation fixture use `in PlayerInput input`. An implementer following the new 0B contract must invent or substitute a type, and the locked allocation fixture will not compile against it. Use `in PlayerInput input` in the scaffold row, or define `InputFrame` and update every locked signature and fixture consistently. | Spec owner | Open (new) | none | Pending |
+
+Open IDs: P1 `0A-012`; P2 `0A-011`. Fixed: `0A-001` through `0A-010`. No P0 findings. Fix commits: the candidate `b78190a...` for the fixed IDs; none for the new IDs.
+
+Coverage gaps: research notes are background; archive pages were checked only for supersession; the checkout still contains no implementation, so 0B build, analyzer, allocation and replay commands cannot run at 0A. The candidate's affected headings and every cross-reference from them were re-read.
+
+Verdict reason: the round 2 P1 corrections hold, but new P1 `0A-012` makes the primary 0B tick signature contradictory and undefined. A PASS requires complete coverage and zero open P0/P1 findings after an independent recheck; P2 `0A-011` may remain open with its owner listed. The earlier rounds are preserved above.
