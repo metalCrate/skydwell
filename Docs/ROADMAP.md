@@ -1,0 +1,152 @@
+---
+title: "MilSim Implementation Roadmap"
+status: design-note
+last_verified: "2026-12-14"
+sources:
+  - "INDEX.md"
+  - "CONTRACTS.md"
+  - "adr/0001-world-coordinate-frame.md"
+---
+
+# MilSim Implementation Roadmap
+
+Build the simulator **headless-first across seven verifiable phases**: lock the specification and core math harness first (Phase 0), validate flight dynamics, weapons, sensors, EW, and AI entirely via `SimCli` and `SimTests` (Phases 1–5), and attach the thin 3D engine shell and educational inspectors only once the simulation core is deterministic and proven (Phase 6).
+
+Phase 0 begins with an independent documentation review, followed by a runnable headless scaffold. Phases 1–6 each produce a runnable vertical slice gated by automated checks.
+
+## Phase Overview
+
+| Phase | Core Deliverable | Engine Required? | Mandatory Exit Gate |
+| --- | --- | --- | --- |
+| **0A. Documentation review** | Independent review of the current MilSim specification | No | No reproducible P0 or P1 contradiction remains open. |
+| **0B. Headless bootstrap** | C# scaffold, core primitives, tick shell and verification harness | No (CLI) | All Phase 0B checks in the implementation checklist pass. |
+| **1. World & 5-Station FM** | YAML→`.simdef` baker, `Atmosphere` + `ITerrainService` ($4/3$-Earth), intact 6-DOF airframe, FBW/Instructor, basic gear/WIGE. | No (CLI) | Headless EM ($P_s$) & turn-rate curves match targets; wind crabbing verified; zero tail-wobble in step-response tests. |
+| **2. Ordnance & Lethality** | 6-DOF missiles, 3-DOF bullets/chaff/flares, gain-scheduled TVC + PN/APN, swept CPA fuzing, frag-cone kills, DLZ baker. | No (CLI) | Mach 5 head-on CPA error `< 1e-3 m`; TVC sweep oscillation-free; baked DLZ tables generated headlessly. |
+| **3. RF & EW Pipeline (v1)** | `RfEmission` bus, 5-step culling funnel, 5-stage pipeline (Gen 1–6 radars), RWR/ESM, chaff, noise & DRFM jamming, Kalman TWS. | No (CLI) | Monte Carlo $P_k$ matrices show beaming/chaff/RGPO/burn-through emerging from math; `MeasurementMask` & `CausalEvent` ring pass `0L` alloc. |
+| **4. EO/IR & Sensor Fusion** | `ThermalSource` bus, CPU 3D cloud grid, Gen 1–3 IR seekers, deterministic 64×64 CPU `IIirRasterizer`, IRST/MAWS, flares, DIRCM, multi-sensor fusion. | No (CLI) | Spectral & kinematic flare rejection passes; cloud opacity attenuates EO/IR identically to config; passive tracks cue active radar. |
+| **5. Tactical AI, IADS & Replays** | Non-cheating AI autopilot & BVR/WVR brain, IADS EW→C2→EMCON SAM network, G-LOC, stores/LOAL, hybrid telemetry + keyframe replay engine. | No (CLI) | AI flies zero-CFIT defensive notches on 5-station FM; rewind-and-resume hash matches continuous run; `CloneForScratch` preserves live hash. |
+| **6. Thin Client & Edu Labs** | Godot 4.7/4.8 `.NET` shell, camera-relative `f32` snapshot loop, procedural RWR/IR/buffet audio, 3D overlays, lazy sensor scopes, stage-bypass UI, guided labs. | **Yes (Godot)** | Fixed `120 Hz` accumulator stable across 30–240 FPS; HUD/CCIP aligned to `SimCore`; paused stage toggles update live scopes cleanly. |
+| **Post-v1 Extensions** | Activate locked hooks: Two-Ray RF Multipath & Terrain Bounce, Cross-Eye jamming, Bistatic/PCL, WWI Acoustics, optional GPU compute IIR. | Core first, then Client | All v1 bit-parity tests hold when post-v1 flags are off; multipath contrast (`SeawaterCalm` vs. `Forest`) passes automated tests. |
+
+---
+
+## Core Headless Phases (Phases 0–5)
+
+### Phase 0A — Documentation review
+
+Assign one reviewer to [Ticket 0A](Tasks/PHASE_0A_DOC_REVIEW.md). Review the live MilSim Markdown and record any reproducible P0 or P1 finding with its affected passages. Close the ticket once the independent review finds no open P0 or P1 contradiction.
+
+### Phase 0B — Headless bootstrap
+
+After 0A closes, assign [Ticket 0B](Tasks/PHASE_0B_BOOTSTRAP.md) to one implementation agent. Keep the scope to the scaffold, core primitives, tick shell and synthetic verification fixtures. Complete the [Phase 0B acceptance checks](../AGENTS.md#phase-0b-acceptance-checks) before opening Phase 1 feature work.
+
+### Phase 1: World Foundation, Asset Baking & 5-Station Flight Model
+
+Deliver a flyable, calibrated aircraft physics engine with strict single-atmosphere parity.
+
+Start Phase 1 only after both Phase 0 tickets have passed. First approve the atmosphere and terrain service contracts and the versioned `.simdef` format, including compatibility checks and hash rules. Then parallelize the service and baker implementations. Airframe work may proceed against test doubles that implement those approved interfaces.
+
+* **Deliverables:**
+* **Asset pipeline (`SimCli`):** Role-discriminated YAML schema validator + authoring-unit-to-SI converter baking versioned binary `*.simdef` packs and `ConfigSetHash` (keeping `SimCore` zero-NuGet).
+* **World services:** `IAtmosphereService` (ISA lapse rate, density, speed of sound, winds aloft, gust model) and `ITerrainService` (`TerrainRayHit` + `SampleSurface` with analytical flat/sloped mocks and $4/3$-Earth horizon drop).
+* **5-Station intact 6-DOF airframe:** Left/right mirrored wing stations, H-stab, V-stab, fuselage; air-mass-relative station velocity $\vec{v}_i = (\vec{v}_{\text{CG}} - \vec{v}_{\text{wind}}) + \vec{\omega} \times \vec{r}_i$; piecewise polars, Mach curves `1`–`6`, tail `FlowInertia`, control compression, fuel-burn CG/inertia scaling, and jet/propulsion lag.
+* **Control laws & ground ops:** Direct mechanical, SAS rate-damped, FBW G/AoA-command, and smoothly saturated Virtual Instructor (`tanh` barrier); substepped landing gear struts and simple WIGE ground-effect factor.
+* **Initial assets:** Two calibrated reference airframes (one WWII prop fighter + one 4th-gen supersonic jet) with `meta:` provenance blocks.
+
+
+* **Exit Gates:** `SimCli` generates EM ($P_s$) diagrams and level-speed/climb envelopes within target tolerances; steady crosswind produces exact geometric crab angle; pitch/roll step-response tests show zero limit-cycle wobble across Mach 0.25–2.0; `0L` allocation and bit-exact determinism hold.
+
+### Phase 2: Ordnance, Ballistics & Terminal Lethality
+
+Add weapons physics and automated endgame verification before introducing radar or IR seekers.
+
+* **Deliverables:**
+* **6-DOF axisymmetric ordnance solver:** `CxK` Mach-drag scaling, `distFromCmToStab` stability, `WdK` damping, multi-stage/dual-pulse motors, mass burn, and pressure-scaled thrust.
+* **Guidance & autopilot:** Gain-scheduled inner rate-damping loop + TVC authority + outer PN/APN guidance ticking on the [canonical guidance clocks](CONTRACTS.md#simulation-clocks).
+* **3-DOF ballistic solver:** Gun projectiles (Gaussian launch dispersion, `ballisticCaliber`, temperature-sensitive density drop) plus chaff clouds and flares (time-varying drag deceleration, bloom/burnout curves).
+* **Terminal lethality:** Analytical swept CPA fuzing, arming delay, directional proximity cone, frag-cone density model, and discrete non-deforming subsystem kill flags (`airframe_destroyed`, `engine_failed`, `radar_offline`, `ew_offline`, `pilot_incapacitated`).
+* **Offline DLZ baker (`SimCli`):** Sweeps missile configs across altitude/Mach/aspect grids into compact lookup tables for HUD shoot cues.
+
+
+* **Exit Gates:** Swept CPA hits Mach 5 head-on target within `1e-3 m` at both `120 Hz` and `25 Hz`; TVC high-off-boresight launch sweep shows zero uncontrolled wiggle; cold vs. hot air bullet drop matches ballistic reference; failing shots automatically emit a `.replay` dump.
+
+### Phase 3: Composable RF & EW Pipeline (v1 Core)
+
+Implement the signal bus and five-stage RF stack covering WWII dishes through modern AESA suites.
+
+* **Deliverables:**
+* **Bus & culling funnel:** `RfEmission` flat array, 5-step cheapest-first culling funnel (`Band` $\rightarrow$ `Range/MDS` $\rightarrow$ `Aperture` $\rightarrow$ `Terrain LOS` $\rightarrow$ `DSP`), decoupled `RfMath.QueryRcsM2` / `ComputePathLossLin` (`tx == rx` in v1), and `RfArrivalCluster` (`Count == 1` in v1).
+* **Stages 1–5:**
+1. `ApertureScheduler` (Mechanical dish, PESA, AESA shared dwell/T-R module budget).
+2. `WaveformEmitter` (Non-coherent pulse, CW, L/M/HPRF Pulse-Doppler, LPI agile, Noise jammer, DRFM repeater).
+3. `FrontEndReceiver` (`3a` accumulation, `3b` MTI/Range-Doppler folding, `3c` Envelope / Conical-Scan AM / Monopulse $\Sigma\Delta$ / CFAR).
+4. `CounterCountermeasureGate` (SLB, Leading-Edge, Range-Doppler Consistency, Phase Anomaly stub).
+5. `TrackerAndFusion` (`RawBlip`, `AlphaBeta`, 6-state `Kalman_TWS` consuming `DetectionMeasurement` with `MeasurementMask`, `ThreatLibraryMatcher` consuming `PulseDescriptorWord`).
+
+
+* **Reference configs:** 1940 Freya / 1943 Würzburg-Riese (`conical_scan_am`), Cold War MPRF fighter + SARH missile, Modern AESA fighter + ARH missile + DRFM pod + RWR/ESM.
+
+
+* **Exit Gates:** `Monopulse_SumDiff` produces `Q_anom == 0.0` for all single-arrival returns; inverse-gain AM jamming defeats conical scan but fails against monopulse; chaff defeats non-Doppler radars and requires beaming against MPRF; RGPO/VGPO walks off legacy trackers and is caught by `LeadingEdge` / `RangeDopplerConsistency`; Monte Carlo $P_k$ suite runs in `< 30 s`, with zero allocations per measured simulation substep.
+
+### Phase 4: EO/IR Seekers, CPU IIR & Multi-Sensor Fusion
+
+Bring the EO/IR medium online with zero GPU dependencies and unify cross-domain tracking.
+
+* **Deliverables:**
+* **EO/IR bus & environment:** `ThermalSource` descriptors (nozzle, plume, aerodynamic skin heating, MTV/spectral/kinematic flares, DIRCM lasers) + shared CPU 3D cloud-density/humidity grid for band-dependent optical attenuation.
+* **Seekers & passive sensors:** Gen 1–2 reticle AM/FM seekers, Gen 3 two-color rosette seeker, Gen 4 `IIirRasterizer` (deterministic 64×64 CPU integer/fixed-point primitive rasterizer + centroid/spatial correlation), bearing-only IRST, UV/IR MAWS, and LWR.
+* **Cross-domain fusion & datalinks:** Covariance-weighted fusion merging radar 3D tracks, IRST/RWR bearing-only measurements (`MeasurementMask`), and latency-modeled datalink packets into unified tracks capable of cuing active radar beams.
+
+
+* **Exit Gates:** Gen 1 reticle loses lock to a single MTV flare or sun; Gen 3 rejects MTV flares via spectral ratio while remaining vulnerable to matched spectral flares; Gen 4 IIR tracks through distant flares and degrades when flares physically overlap the airframe silhouette; clouds degrade EO/IR proportionally to grid density; UV MAWS goes blind at motor burnout.
+
+### Phase 5: Tactical AI, IADS C2, Pilot Systems & Replay Core
+
+Turn the tested solvers into an autonomous combat environment with full diagnostic recording.
+
+* **Deliverables:**
+* **Non-cheating AI:** Flight autopilot (heading/alt/speed/energy hold, terrain avoidance) over the 5-station FM + utility/behavior-tree tactical brain (cranking, notching, chaff/flare programs, weapon employment using DLZ tables, reading only `TrackerAndFusion`).
+* **IADS C2:** Long-range VHF/UHF Early Warning radars feeding delayed tracks to a sector C2 node that cues silent EMCON Fire-Control radars and executes SEAD shutdowns.
+* **Pilot & weapon flow:** G-LOC/redout cardiovascular integrator, seeker cool-down/uncaging, LOAL vs. LOBL handoffs, and shooter-gimbal datalink drop rules.
+* **Hybrid replay & scratch engine:** Continuous delta-encoded telemetry + `CausalEvent` stream, periodic full `SimWorld` keyframe snapshots (`SimSnapshotHeader` with `ConfigSetHash` and `RngStateHash`), and `SimWorld.CloneForScratch` + `ScratchOptions` for isolated single-tick stage-bypass evaluation.
+
+
+* **Exit Gates:** 8v8 BVR + IADS scenario runs 5 simulated minutes headlessly with zero AI CFIT crashes and zero `SIM_INVARIANTS` violations; restoring a mid-fight keyframe and resuming produces bit-identical final SHA-256 hash; running `CloneForScratch` with every `ScratchOptions` toggle leaves the live `SimWorld` state hash unchanged.
+
+---
+
+## Thin Client, Educational Layer & Post-v1
+
+### Phase 6: Godot 4.7/4.8 Client, Procedural Audio & Educational Labs
+
+Attach the thin visual, audio, and UI layer without leaking engine logic back into `SimCore`.
+
+* **Deliverables:**
+* **Core bridge:** Visual-frame fixed-timestep accumulator calling `AdvanceSteps` once per frame + `BuildInterpolatedRenderSnapshot` (camera-relative `f32` transforms and coordinate-frame adapter) + terrain/cloud mesh generation directly from `SimCore`'s binary grids.
+* **Cockpit, HUD & procedural audio:** Basic 3D jets/terrain/contrails/plumes, HUD pitch ladder + baked DLZ bars + CCIP/CCRP pipper, and `AudioStreamGenerator` synthesizing live RWR PRF buzz, SNR-driven IR growl, and AoA stall buffet.
+* **Playfield & Replay UI:** Scrubber timeline stamped with `CausalEvent` markers, "Rewind & Take Control" drill button, toggleable 3D Truth vs. Perceived Kalman covariance ellipsoids, mainlobe/sidelobe cones, burn-through spheres, and energy ribbons.
+* **Lazy On-Demand Sensor Inspectors:** Rendered via `DrawableTexture2D` only for the selected sensor—A-Scope + CFAR line, 128×64 Range-Doppler heatmap, zoomed anti-DRFM tracking gate, Gen 1–3 reticle/spectral plots, 64×64 CPU IIR thermal buffer, RWR frequency-time waterfall, and clickable Stage `3a`/`3b`/`3c`/`4` bypass toggles backed by `CloneForScratch`.
+* **Guided Sandbox Labs (4–6 starter scenarios):** e.g., *Conical Scan vs. Monopulse against Inverse-Gain*, *Beaming & Chaff on an MPRF Range-Doppler Map*, *Two-Color vs. IIR Flare Rejection*, and *IADS EMCON Ambush*.
+
+
+* **Exit Gates:** `120 Hz` simulation remains smooth on 60 Hz and 144 Hz displays; HUD CCIP/DLZ matches headless `SimCore` predictions; visual terrain/cloud boundaries align with `ITerrainService`/EO attenuation; each scratch inspector pass preserves the live-world hash. Allocate or grow inspector-owned storage outside the live tick and reuse it across passes.
+
+### Post-v1 Roadmap (Activating Locked v1 Hooks)
+
+Once v1 ships cleanly, unlock deferred physics incrementally behind feature flags without refactoring existing contracts:
+
+1. **Two-Ray RF Multipath & Terrain Bounce ECM:** Implement the specular mirror point, `SampleSurface` roughness $\rho_s$, complex propagation factor $F$, and 2-arrival `RfArrivalCluster` inside Stage `3a`, plus `PhaseAnomalyCheck` on $Q_{\text{anom}}$ in Stage `4`.
+2. **Cross-Eye Monopulse Deception:** Feed wingtip-baseline dual repeater arrivals into the exact same `RfArrivalCluster` $\rightarrow$ `Monopulse_SumDiff` path.
+3. **Bistatic / Passive Coherent Location (PCL):** Populate static broadcast illuminators and implement Crispin–Siegel bisector + forward-scatter RCS inside `RfMath.QueryRcsM2` and $1/(R_T^2 R_R^2)$ inside `ComputePathLossLin`.
+4. **WWI Acoustic Medium & High-Res GPU IIR:** Wire `AcousticWave` propagation for pre-radar scenarios, and optionally add a standalone Vulkan/WebGPU compute backend behind `IIirRasterizer` if 256×256+ FLIR pods are added.
+
+---
+
+## Agent Execution Cadence
+
+To keep multi-agent implementation reliable across Phases 0–6, enforce three operational rules on every ticket:
+
+* **One vertical slice per agent session:** Never assign an entire phase in one prompt. Break each phase into 3–6 self-contained PRs (e.g., *"Phase 1.2: Implement `IAtmosphereService` + ISA profile + wind gusts + unit tests"*), each merging green against `AGENTS.md`.
+* **Build tests before assets:** Write the invariant/physics test and schema check *first*, then add the `.yaml` config—never let an agent hand-tune a `.yaml` or alter a golden baseline in `SimTests/Baselines/` to silence a failing control-loop test.
+* **Lock baselines at every phase boundary:** At the end of each phase, freeze golden EM curves, DLZ packs, and replay SHA-256 hashes in git before starting the next phase, so regressions introduced three phases later are caught immediately on the offending commit.

@@ -1,0 +1,21 @@
+# .NET build and test outputs
+[Bb]in/
+[Oo]bj/
+TestResults/
+artifacts/
+coverage/
+
+# Godot, IDE, and local editor state
+.godot/
+.vs/
+.idea/
+*.user
+*.suo
+
+# Moldarium local runtime and Codex machine configuration
+/.agent-sync/runtime/
+/.codex/config.toml
+
+# Local OS files
+.DS_Store
+Thumbs.db
