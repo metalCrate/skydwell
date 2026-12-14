@@ -112,10 +112,10 @@ internal static class FlightDynamics
         return table.Evaluate(atmosphere.GeometricAltitudeM(state.PositionM), mach);
     }
 
-    private readonly record struct MassProperties(double MassKg, Vec3d InertiaKgM2, double CgXM, bool HasFuel);
+    internal readonly record struct MassProperties(double MassKg, Vec3d InertiaKgM2, double CgXM, bool HasFuel);
 
     // Quasi-static: mass, inertia and CG follow the remaining fuel. Their rates of change are neglected.
-    private static MassProperties Mass(AirframeDefinition definition, double burnedKg)
+    internal static MassProperties Mass(AirframeDefinition definition, double burnedKg)
     {
         if (definition.Fuel is not { } tank)
         {

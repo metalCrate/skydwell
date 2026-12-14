@@ -401,6 +401,21 @@ The baker ticket implements `SimCli verify-configs` over the authoring set. It m
 
 An airframe YAML asset requires a `meta` mapping with exactly `schema_version` (1), `status` (`draft`, `calibrated` or `locked`), `sources` and `estimates`. The last two are sequences of non-blank strings; `calibrated` and `locked` require at least one source. The baker validates the block and does not encode it. Packs, `ConfigSetHash`, replay state and `SimCore` carry no provenance. Atmosphere and terrain assets do not take `meta` yet.
 
+## Performance analysis
+
+`SimCli performance <pack-directory> <airframe> <fuel_kg> <altitude_m[@climb_eas_mps]>...` solves steady flight with the same force model as the simulation tick, in still standard air. Surfaces are solved directly, so control laws, load limiting and actuator slew are not applied; results describe the bare airframe at full throttle, or power off for the stall.
+
+| Output | Definition |
+| --- | --- |
+| `service-ceiling-m` | Altitude where the best rate of climb falls to 0.508 m/s. `none` if it is not reached between sea level and 25 km. |
+| `level-tas-mps` | Fastest trimmed level flight. |
+| `roll-deg-per-s` | Rate that balances full aileron about the roll axis alone, at the level speed. No yaw or sideslip coupling. |
+| `best-climb-mps`, `climb-at-*` | Steady climb with engine acceleration neglected. Speeds are equivalent airspeed, not indicated. |
+| `turn-*` | Fastest level turn found with zero sideslip and all six axes trimmed. |
+| `stall-*` | Slowest trimmed power-off glide. `stall-limit` says whether lift or elevator travel ended the search. |
+
+An output is omitted when no trim is found. The wing incidence limit and full surface travel bound the climb, level and turn results.
+
 ## Phase 1D headless airframe
 
 The airframe role is enabled with required section 1, payload schema 1. The initial implementation is an intact synthetic reference fixture in the forward, pre-stall envelope. It uses fixed mass and geometry, diagonal principal inertia at the center of gravity, steady thrust along body +X, and direct control deflection. Calibration, post-stall behavior, Mach curves, actuator or propulsion lag, fuel changes, ground contact and client integration are separate slices.

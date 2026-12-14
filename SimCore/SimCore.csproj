@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
     <InternalsVisibleTo Include="SimTests" />
+    <InternalsVisibleTo Include="SimCli" />
     <ProjectReference Include="../SimCore.Analyzers/SimCore.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
 </Project>
