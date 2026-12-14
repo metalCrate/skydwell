@@ -41,3 +41,6 @@ foreach ($fixture in $expectedDiagnostics.Keys) {
         Write-Output "$fixture failed as expected with $expected."
     }
 }
+
+# The last negative fixture leaves a nonzero native exit code in the CI shell.
+exit 0
