@@ -419,26 +419,14 @@ internal sealed class PerformanceSolver
 
     internal readonly record struct Roll(double TimeS, double AverageRadps, double PeakRadps);
 
-    // Full aileron from a trimmed condition: wings level at 1 g, otherwise the pitch trim of a level turn at the load
-    // factor, banked away from the roll. Flown in the simulation tick with pitch and yaw held until the roll reaches
-    // the angle. Null without a trim within elevator travel.
-    internal Roll? FlyRoll(double altitudeM, double speedMps, double loadFactor, double angleRad,
-        Action<RollSample>? trace = null)
+    // Steady level left turn at the load factor, trimmed in lift and pitching moment; wings level at 1 g. Thrust is
+    // not balanced. Null without a trim within elevator travel and the wing limit.
+    internal (FlightState State, double PitchLin)? RollStart(double altitudeM, double speedMps, double loadFactor)
     {
-        if (!(loadFactor >= 1) || !(angleRad > 0) || !(speedMps > 1))
-        {
-            throw new ArgumentOutOfRangeException(nameof(loadFactor), "Load factor must be at least 1, speed and angle positive.");
-        }
-
-        if (MassOnly)
-        {
-            throw new InvalidOperationException("A roll needs inertia, which is unknown below the zero-fuel mass.");
-        }
-
         double bank = -Math.Acos(1 / loadFactor);
-        double turn = GravityMps2 * Math.Tan(-bank) / speedMps;
-        var rates = new Vec3d(0, turn * Math.Sin(-bank), turn * Math.Cos(-bank));
-        double weight = MassKg * GravityMps2;
+        double turnRate = GravityMps2 * Math.Tan(bank) / speedMps;
+        var mass = FlightDynamics.Mass(definition, burnedKg);
+        double weight = mass.MassKg * GravityMps2;
         double travel = definition.HorizontalTail.ControlLimitRad;
         AirframeDefinition free = Copy(definition, definition.MassKg,
             definition.HorizontalTail with { ControlLimitRad = Math.PI / 2 });
@@ -446,10 +434,11 @@ internal sealed class PerformanceSolver
         double elevator = 0;
         (double Load, double Moment) Error(double a, double e)
         {
-            var at = new Point(speedMps, a, 0, bank, 0, e, 0, 0);
-            FlightState probe = State(altitudeM, at) with { BodyRatesRadps = rates };
-            FlightLoads loads = FlightDynamics.Evaluate(free, atmosphere, probe, new PlayerInput { ThrottleLin = 1, PitchLin = e }, 0);
-            return ((-loads.ForceBodyN.Z / weight) - loadFactor, loads.MomentBodyNm.Y / weight);
+            FlightState probe = State(altitudeM, new Point(speedMps, a, 0, bank, turnRate, 0, 0, 0));
+            FlightLoads loads = FlightDynamics.Evaluate(free, atmosphere, probe, new PlayerInput { PitchLin = e }, 0);
+            Vec3d w = probe.BodyRatesRadps;
+            double gyroscopic = w.Z * w.X * (mass.InertiaKgM2.X - mass.InertiaKgM2.Z);
+            return ((-loads.ForceBodyN.Z / weight) - loadFactor, (loads.MomentBodyNm.Y - gyroscopic) / weight);
         }
 
         bool trimmed = false;
@@ -481,11 +470,34 @@ internal sealed class PerformanceSolver
         }
 
         double pitch = travel > 0 ? deflection / travel : 0;
-        FlightState state = State(altitudeM, new Point(speedMps, alpha, 0, bank, 0, pitch, 0, 0)) with
+        FlightState start = State(altitudeM, new Point(speedMps, alpha, 0, bank, turnRate, pitch, 0, 0)) with
         {
-            BodyRatesRadps = rates,
             Control = new ControlState(true, pitch, 0, 0, 0, loadFactor),
         };
+        return (start, pitch);
+    }
+
+    // Full aileron from RollStart, banked away from the roll. Flown in the simulation tick with pitch and yaw held
+    // until the roll reaches the angle. Null without a starting trim.
+    internal Roll? FlyRoll(double altitudeM, double speedMps, double loadFactor, double angleRad,
+        Action<RollSample>? trace = null)
+    {
+        if (!(loadFactor >= 1) || !(angleRad > 0) || !(speedMps > 1))
+        {
+            throw new ArgumentOutOfRangeException(nameof(loadFactor), "Load factor must be at least 1, speed and angle positive.");
+        }
+
+        if (MassOnly)
+        {
+            throw new ArgumentException("A roll needs inertia, which is unknown below the zero-fuel mass.");
+        }
+
+        if (RollStart(altitudeM, speedMps, loadFactor) is not { } entry)
+        {
+            return null;
+        }
+
+        (FlightState state, double pitch) = entry;
         // Stability and fly-by-wire laws are not applied, so only a direct actuator model is kept.
         AirframeDefinition flown = definition.Control is { Mode: not ControlMode.Direct }
             ? new AirframeDefinition(definition.MassKg, definition.InertiaKgM2, definition.MaximumThrustN,

@@ -44,10 +44,10 @@ The 3,629 kg stall is below the 3,833 kg zero-fuel mass. The tool removes the di
 
 ## Roll
 
-The 1 g roll starts wings level with throttle holding speed. The 3 g roll starts from the pitch trim of a 3 g turn at full throttle, which cannot sustain it. Both use full aileron with pitch and yaw held.
+The 1 g roll starts wings level with throttle holding speed. The 3 g roll starts from a level 3 g left turn trimmed in lift and pitching moment, at full throttle, which cannot sustain it. Both use full aileron with pitch and yaw held.
 
 - The 1 g average is low mainly because it includes the roll onset. The source gives times and not how they were started.
-- Under 3 g the model loses no roll rate. Local wing incidence peaks at 8.2° against a 16° limit, so the wing stays linear. In that range a spanwise strip model also gives a rate independent of load, so finer span stations would not explain the measured 25–27% loss.
+- Under 3 g the model loses no roll rate. Local wing incidence in the 3 g trace peaks at 7.5° against a 16° limit, so the wing stays linear. In that range a spanwise strip model also gives a rate independent of load, so finer span stations would not explain the measured 25–27% loss.
 - One station per half-wing puts damping and aileron force at the same 2.5 m arm. A tapered wing has more damping and an outboard aileron a longer arm; the fitted aileron value absorbs the ratio, and roll acceleration is not validated.
 - The source gives no cause for the loss. Pilot stick force, control stretch, wing twist and sideslip are candidates, of which the model has only the last. None was added, and no rate cap or load factor multiplier was used. The aileron stays at 0.025 rad.
 - The actuator rate is in surface radians. With travel scaled to 0.025 rad the aileron reaches full in about 0.01 s, much faster than a stick.

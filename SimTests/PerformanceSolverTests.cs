@@ -124,9 +124,28 @@ public sealed class PerformanceSolverTests
         Assert.True(samples[0].AccelerationRadps2 > 0 && samples[^1].RollMomentNm < samples[0].RollMomentNm);
         Assert.True(solver.FlyRoll(0, level.SpeedMps, 2, Math.PI) is { AverageRadps: > 0 });
         Assert.Null(solver.FlyRoll(0, level.SpeedMps, 20, Math.PI));
-        Assert.Throws<InvalidOperationException>(() =>
+        Assert.Throws<ArgumentException>(() =>
             PerformanceSolver.ForGrossMass(Load(Source), 900).FlyRoll(0, level.SpeedMps, 1, Math.PI));
         Assert.Null(WithElevator(Load(Source), 0).FlyRoll(0, level.SpeedMps, 2, Math.PI));
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void ARollStartsFromASteadyLevelLeftTurn(double loadFactor)
+    {
+        AirframeDefinition aircraft = Load(Source);
+        var solver = new PerformanceSolver(aircraft, 0);
+        (FlightState state, double pitch) = solver.RollStart(1000, 55, loadFactor)!.Value;
+
+        Vec3d turn = FrameRotation.Rotate(state.BodyToWorld, state.BodyRatesRadps);
+        Assert.Equal(0, turn.X, 9);
+        Assert.Equal(0, turn.Y, 9);
+        Assert.Equal(9.80665 * Math.Sqrt((loadFactor * loadFactor) - 1) / 55, turn.Z, 9);
+        Assert.Equal(0, state.VelocityMps.Z, 9);
+        FlightLoads loads = FlightDynamics.Evaluate(aircraft, new AtmosphereService(0, []), state,
+            new PlayerInput { PitchLin = pitch }, 0);
+        Assert.Equal(loadFactor, -loads.ForceBodyN.Z / (1000 * 9.80665), 6);
     }
 
     [Fact]
