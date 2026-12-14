@@ -104,6 +104,9 @@ internal sealed class PerformanceSolver
         return air.SpeedOfSoundMps * Math.Sqrt(5 * (Math.Pow((impact / Pressure(air)) + 1, 2.0 / 7) - 1));
     }
 
+    internal double SpeedOfSoundMps(double altitudeM) =>
+        atmosphere.Sample(new Vec3d(0, 0, altitudeM), 0).SpeedOfSoundMps;
+
     private static double Pressure(in AtmosphereSample air) =>
         air.DensityKgM3 * air.SpeedOfSoundMps * air.SpeedOfSoundMps / 1.4;
 
@@ -222,7 +225,8 @@ internal sealed class PerformanceSolver
                     next = With(next, variables[c], Get(next, variables[c]) + (scale * step[c]));
                 }
 
-                if (next.SpeedMps is > 1 and < 600 && Math.Abs(next.AlphaRad) < 1.58 && Math.Abs(next.PathRad) < 1.5 &&
+                // The speed bound guards a speed being solved for. A fixed speed may lie above it.
+                if (next.SpeedMps > 1 && (next.SpeedMps < 600 || next.SpeedMps == point.SpeedMps) && Math.Abs(next.AlphaRad) < 1.58 && Math.Abs(next.PathRad) < 1.5 &&
                     Math.Abs(next.BankRad) < 1.55 && Math.Abs(next.PitchLin) < 20)
                 {
                     Residual(altitudeM, throttle, next, all);
@@ -623,6 +627,127 @@ internal sealed class PerformanceSolver
         {
             OutOfRange = loads.OutOfRange,
         };
+    }
+
+    // A level turn at a fixed load factor and full throttle, trimmed in every axis except along the flight path.
+    // The force left there gives the specific excess power.
+    internal readonly record struct EnergyPoint(Point Point, double LoadFactor, double PsMps);
+
+    private static readonly int[] TurnRows = [0, 2, 3, 4, 5];
+
+    internal EnergyPoint? Turning(double altitudeM, double speedMps, double loadFactor, Point? seed = null)
+    {
+        if (!(loadFactor >= 1) || !(speedMps > 1))
+        {
+            throw new ArgumentOutOfRangeException(nameof(loadFactor), "Load factor is at least 1 and speed above 1 m/s.");
+        }
+
+        // High load factors are out of reach of a cold start, so walk up from level flight.
+        if (seed is null)
+        {
+            for (double load = 1; load < loadFactor; load += 0.25)
+            {
+                if (TrimTurn(altitudeM, speedMps, load, seed) is not { } lower)
+                {
+                    return null;
+                }
+
+                seed = lower.Point;
+            }
+        }
+
+        return TrimTurn(altitudeM, speedMps, loadFactor, seed);
+    }
+
+    private EnergyPoint? TrimTurn(double altitudeM, double speedMps, double loadFactor, Point? seed)
+    {
+        double bank = Math.Acos(1 / loadFactor);
+        Point point = (seed ?? new Point(speedMps, 0.05, 0, 0, 0, 0, 0, 0)) with
+        {
+            SpeedMps = speedMps,
+            BankRad = bank,
+            TurnRateRadps = GravityMps2 * Math.Tan(bank) / speedMps,
+        };
+        if (!Solve(altitudeM, 1, [Variable.Alpha, Variable.TurnRate, Variable.Pitch, Variable.Roll, Variable.Yaw], TurnRows,
+            ref point) || !Flyable(point))
+        {
+            return null;
+        }
+
+        Span<double> residual = stackalloc double[6];
+        Residual(altitudeM, 1, point, residual);
+        return new EnergyPoint(point, loadFactor, speedMps * residual[1]);
+    }
+
+    // The largest load factor that trims within surface travel and the alpha range. Structural and control-law
+    // limits are not applied.
+    internal EnergyPoint? InstantaneousTurn(double altitudeM, double speedMps)
+    {
+        const double step = 0.25;
+        const double ceiling = 30;
+        if (Turning(altitudeM, speedMps, 1) is not { } best)
+        {
+            return null;
+        }
+
+        double above = ceiling;
+        for (double load = 1 + step; load <= ceiling; load += step)
+        {
+            if (Turning(altitudeM, speedMps, load, best.Point) is not { } next)
+            {
+                above = load;
+                break;
+            }
+
+            best = next;
+        }
+
+        for (int i = 0; i < 20 && above - best.LoadFactor > 1e-4; i++)
+        {
+            double middle = (best.LoadFactor + above) / 2;
+            if (Turning(altitudeM, speedMps, middle, best.Point) is { } found)
+            {
+                best = found;
+            }
+            else
+            {
+                above = middle;
+            }
+        }
+
+        return best;
+    }
+
+    // The load factor at which specific excess power reaches zero, or the instantaneous limit if power is left over.
+    // Null when even level flight loses energy.
+    internal EnergyPoint? SustainedTurn(double altitudeM, double speedMps)
+    {
+        if (Turning(altitudeM, speedMps, 1) is not { PsMps: >= 0 } low ||
+            InstantaneousTurn(altitudeM, speedMps) is not { } limit)
+        {
+            return null;
+        }
+
+        if (limit.PsMps >= 0)
+        {
+            return limit;
+        }
+
+        double above = limit.LoadFactor;
+        for (int i = 0; i < 30 && above - low.LoadFactor > 1e-4; i++)
+        {
+            double middle = (low.LoadFactor + above) / 2;
+            if (Turning(altitudeM, speedMps, middle, low.Point) is { PsMps: >= 0 } found)
+            {
+                low = found;
+            }
+            else
+            {
+                above = middle;
+            }
+        }
+
+        return low;
     }
 
     // Fastest sustained level turn at full throttle.

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Globalization;
 using System.Text;
@@ -31,6 +32,9 @@ internal static class Program
                 case ["performance", string packs, string airframe, string mass, .. { Length: > 0 } points]:
                     PrintPerformance(packs, airframe, mass, points);
                     return 0;
+                case ["em", string packs, string airframe, string mass, string altitude]:
+                    PrintEnergy(packs, airframe, mass, altitude);
+                    return 0;
                 case ["roll", string packs, string airframe, string mass, string altitude, string cas, string load, string angle]:
                     PrintRoll(packs, airframe, mass, altitude, cas, load, angle, trace: false);
                     return 0;
@@ -38,7 +42,7 @@ internal static class Program
                     PrintRoll(packs, airframe, mass, altitude, cas, load, angle, trace: true);
                     return 0;
                 default:
-                    Console.Error.WriteLine("Usage: SimCli [verify-configs <yaml-directory> | bake-configs <yaml-directory> <new-output-directory> | run-airframe <pack-directory> <airframe> <atmosphere> <terrain> <steps> | performance <pack-directory> <airframe> <gross_mass_kg> <altitude_m[@climb_cas_mps]>... | roll <pack-directory> <airframe> <gross_mass_kg> <altitude_m> <cas_mps> <load_factor> <angle_deg> [trace]]");
+                    Console.Error.WriteLine("Usage: SimCli [verify-configs <yaml-directory> | bake-configs <yaml-directory> <new-output-directory> | run-airframe <pack-directory> <airframe> <atmosphere> <terrain> <steps> | performance <pack-directory> <airframe> <gross_mass_kg> <altitude_m[@climb_cas_mps]>... | em <pack-directory> <airframe> <gross_mass_kg> <altitude_m> | roll <pack-directory> <airframe> <gross_mass_kg> <altitude_m> <cas_mps> <load_factor> <angle_deg> [trace]]");
                     return 2;
             }
         }
@@ -113,6 +117,66 @@ internal static class Program
 
     private static void PrintSample(PerformanceSolver.RollSample s, bool flagged) => Console.WriteLine(FormattableString.Invariant(
         $"{s.TimeS:F2},{Degrees(s.AngleRad):F1},{Degrees(s.RateRadps):F1},{Degrees(s.AccelerationRadps2):F0},{Degrees(s.AlphaRad):F2},{Degrees(s.SideslipRad):F2},{Degrees(s.LeftIncidenceRad):F2},{Degrees(s.RightIncidenceRad):F2},{s.RollMomentNm:F0},{s.PitchMomentNm:F0},{s.YawMomentNm:F0},{100 * s.AileronLin:F0},{100 * s.ElevatorLin:F0},{s.LoadFactorLin:F2}") + (flagged ? "," + s.OutOfRange.ToString().Replace(", ", "|", StringComparison.Ordinal) : ""));
+
+    // Energy-maneuverability data as CSV: specific excess power over speed and whole load factors, then the
+    // sustained and instantaneous turn at each speed.
+    private static void PrintEnergy(string directory, string airframe, string mass, string altitude)
+    {
+        const double speedStepMps = 10;
+        var solver = PerformanceSolver.ForGrossMass(LoadAirframe(directory, airframe), Number(mass));
+        double altitudeM = Number(altitude);
+        bool flagged = solver.FliesOnTables;
+        double low = solver.MinimumSpeed(altitudeM) is { } slowest ? slowest.Point.SpeedMps : 30;
+        double high = solver.MaximumLevelSpeed(altitudeM) is { } top ? top.SpeedMps : 300;
+        double sound = solver.SpeedOfSoundMps(altitudeM);
+        Console.WriteLine("kind,tas-mps,cas-mps,mach,load-factor,turn-rate-deg-s,ps-mps,alpha-deg,elevator-pct" +
+            (flagged ? ",out-of-range" : ""));
+
+        void Row(string kind, PerformanceSolver.EnergyPoint found)
+        {
+            PerformanceSolver.Point p = found.Point;
+            string row = FormattableString.Invariant(
+                $"{kind},{p.SpeedMps:F1},{solver.Cas(altitudeM, p.SpeedMps):F1},{p.SpeedMps / sound:F3},{found.LoadFactor:F2},{Degrees(p.TurnRateRadps):F2},{found.PsMps:F2},{Degrees(p.AlphaRad):F2},{100 * p.PitchLin:F0}");
+            if (flagged)
+            {
+                row += "," + solver.OutOfRange(altitudeM, p).ToString().Replace(", ", "|", StringComparison.Ordinal);
+            }
+
+            Console.WriteLine(row);
+        }
+
+        // Round speeds, then the level top speed itself.
+        var speeds = new List<double>();
+        for (double speed = Math.Ceiling(low / speedStepMps) * speedStepMps; speed < high; speed += speedStepMps)
+        {
+            speeds.Add(speed);
+        }
+
+        speeds.Add(high);
+        foreach (double speed in speeds)
+        {
+            if (solver.InstantaneousTurn(altitudeM, speed) is not { } limit)
+            {
+                continue;
+            }
+
+            PerformanceSolver.Point? seed = null;
+            for (int load = 1; load < limit.LoadFactor; load++)
+            {
+                if (solver.Turning(altitudeM, speed, load, seed) is { } point)
+                {
+                    seed = point.Point;
+                    Row("grid", point);
+                }
+            }
+
+            Row("instantaneous", limit);
+            if (solver.SustainedTurn(altitudeM, speed) is { } held)
+            {
+                Row("sustained", held);
+            }
+        }
+    }
 
     private static void PrintPerformance(string directory, string airframe, string mass, string[] points)
     {

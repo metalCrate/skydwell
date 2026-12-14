@@ -223,6 +223,16 @@ public sealed class TableFlightTests
         Assert.Contains("out-of-range=Alpha", line, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void EnergyRowsNameTheEdgesTheyHeld()
+    {
+        string[] lines = Run(Source(alphaRange: "minimum_deg: -10, maximum_deg: 30"), ["em", "0"]);
+        Assert.EndsWith(",out-of-range", lines[0].TrimEnd(), StringComparison.Ordinal);
+        Assert.All(lines, line => Assert.Equal(10, line.Split(',').Length));
+        Assert.Contains(lines, line => line.StartsWith("instantaneous,", StringComparison.Ordinal));
+        Assert.Contains(lines, line => line.StartsWith("sustained,", StringComparison.Ordinal));
+    }
+
     // Runs SimCli commands against the airframe at 1000 kg and returns the printed lines.
     private static string[] Run(string airframe, params string[][] commands)
     {
