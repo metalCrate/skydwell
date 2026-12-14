@@ -1,0 +1,317 @@
+using System;
+using System.Buffers;
+using System.Buffers.Binary;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.IO;
+using System.Security.Cryptography;
+
+namespace SimCore;
+
+public enum SimDefRole : ushort
+{
+    Atmosphere = 1,
+    Terrain = 2,
+    Airframe = 3
+}
+
+public sealed class SimDefSet
+{
+    internal SimDefSet(Dictionary<string, AtmosphereService> atmospheres,
+        Dictionary<string, PlanarTerrainService> terrains, ulong configSetHash)
+    {
+        Atmospheres = new ReadOnlyDictionary<string, AtmosphereService>(atmospheres);
+        Terrains = new ReadOnlyDictionary<string, PlanarTerrainService>(terrains);
+        ConfigSetHash = configSetHash;
+    }
+
+    public IReadOnlyDictionary<string, AtmosphereService> Atmospheres { get; }
+    public IReadOnlyDictionary<string, PlanarTerrainService> Terrains { get; }
+    public ulong ConfigSetHash { get; }
+}
+
+public static class SimDef
+{
+    public const int HeaderSize = 20;
+    public const int SectionHeaderSize = 12;
+    public const int MaxPackBytes = 16 * 1024 * 1024;
+    private static readonly SearchValues<char> InvalidPathCharacters = SearchValues.Create("<>:\"|?*");
+
+    public static ReadOnlySpan<byte> Magic => "SKYDEF\r\n"u8;
+
+    public static string NormalizePackPath(string path)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(path);
+        string normalized = path.Replace('\\', '/');
+        foreach (string part in normalized.Split('/'))
+        {
+            if (part.Length == 0 || part is "." or ".." || part.EndsWith('.') || part.EndsWith(' ') ||
+                part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || part.AsSpan().IndexOfAny(InvalidPathCharacters) >= 0)
+            {
+                throw new InvalidDataException("A pack path must be a normalized relative file path.");
+            }
+
+            foreach (char character in part)
+            {
+                if (char.IsControl(character))
+                {
+                    throw new InvalidDataException("A pack path must not contain control characters.");
+                }
+            }
+        }
+
+        return normalized;
+    }
+
+    public static SimDefSet LoadDirectory(string assetRoot, IEnumerable<string> packPaths)
+    {
+        string root = Path.GetFullPath(assetRoot);
+        var packs = new Dictionary<string, ReadOnlyMemory<byte>>(StringComparer.Ordinal);
+        var paths = new HashSet<string>(StringComparer.Ordinal);
+        var identities = new HashSet<PackFileIdentity>();
+        foreach (string path in packPaths)
+        {
+            string normalized = NormalizePackPath(path);
+            string fullPath = root;
+            var parts = normalized.Split('/');
+            for (int i = 0; i < parts.Length; i++)
+            {
+                fullPath = Path.Combine(fullPath, parts[i]);
+                FileAttributes attributes = File.GetAttributes(fullPath);
+                if ((attributes & FileAttributes.ReparsePoint) != 0 ||
+                    ((attributes & FileAttributes.Directory) != 0) != (i < parts.Length - 1))
+                {
+                    throw new InvalidDataException("Pack paths must remain within the asset root and identify regular files.");
+                }
+            }
+
+            if (!paths.Add(normalized))
+            {
+                throw new InvalidDataException("Multiple entries identify the same pack path.");
+            }
+
+            using var stream = File.OpenRead(fullPath);
+            if (!identities.Add(PackFileIdentity.Read(stream.SafeFileHandle)))
+            {
+                throw new InvalidDataException("Multiple entries identify the same pack file.");
+            }
+            if (stream.Length > MaxPackBytes)
+            {
+                throw new InvalidDataException("The pack exceeds the supported size.");
+            }
+
+            var bytes = new byte[checked((int)stream.Length)];
+            stream.ReadExactly(bytes);
+            if (stream.ReadByte() != -1)
+            {
+                throw new InvalidDataException("The pack changed size during loading.");
+            }
+
+            packs.Add(normalized, bytes);
+        }
+
+        return LoadOrdered(Order(packs));
+    }
+
+    public static SimDefSet Load(IReadOnlyDictionary<string, ReadOnlyMemory<byte>> packs)
+    {
+        var ordered = Order(packs);
+        foreach (string path in new List<string>(ordered.Keys))
+        {
+            ordered[path] = ordered[path].ToArray();
+        }
+
+        return LoadOrdered(ordered);
+    }
+
+    private static SimDefSet LoadOrdered(SortedDictionary<string, ReadOnlyMemory<byte>> ordered)
+    {
+        var atmospheres = new Dictionary<string, AtmosphereService>(StringComparer.Ordinal);
+        var terrains = new Dictionary<string, PlanarTerrainService>(StringComparer.Ordinal);
+        foreach (var pack in ordered)
+        {
+            ReadOnlySpan<byte> payload = DefinitionPayload(pack.Value.Span, out SimDefRole role);
+            try
+            {
+                switch (role)
+                {
+                    case SimDefRole.Atmosphere:
+                        atmospheres.Add(pack.Key, ReadAtmosphere(payload));
+                        break;
+                    case SimDefRole.Terrain:
+                        terrains.Add(pack.Key, ReadTerrain(payload));
+                        break;
+                    default:
+                        throw new InvalidDataException("Unsupported production pack role.");
+                }
+            }
+            catch (ArgumentException error)
+            {
+                throw new InvalidDataException("An asset definition has invalid values.", error);
+            }
+        }
+
+        byte[] digest = Hash(ordered);
+        ulong folded = BinaryPrimitives.ReadUInt64BigEndian(digest) ^
+            BinaryPrimitives.ReadUInt64BigEndian(digest.AsSpan(8)) ^
+            BinaryPrimitives.ReadUInt64BigEndian(digest.AsSpan(16)) ^
+            BinaryPrimitives.ReadUInt64BigEndian(digest.AsSpan(24));
+        return new SimDefSet(atmospheres, terrains, folded);
+    }
+
+    public static byte[] ComputeConfigSetDigest(IReadOnlyDictionary<string, ReadOnlyMemory<byte>> packs) => Hash(Order(packs));
+
+    private static SortedDictionary<string, ReadOnlyMemory<byte>> Order(IReadOnlyDictionary<string, ReadOnlyMemory<byte>> packs)
+    {
+        var ordered = new SortedDictionary<string, ReadOnlyMemory<byte>>(StringComparer.Ordinal);
+        foreach (var pack in packs)
+        {
+            if (!ordered.TryAdd(NormalizePackPath(pack.Key), pack.Value))
+            {
+                throw new InvalidDataException("Duplicate normalized pack path.");
+            }
+        }
+
+        if (ordered.Count == 0)
+        {
+            throw new InvalidDataException("The pack set is empty.");
+        }
+
+        return ordered;
+    }
+
+    private static byte[] Hash(SortedDictionary<string, ReadOnlyMemory<byte>> ordered)
+    {
+        using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        Span<byte> prefix = stackalloc byte[8];
+        BinaryPrimitives.WriteUInt32BigEndian(prefix, (uint)ordered.Count);
+        sha.AppendData(prefix[..4]);
+        foreach (ReadOnlyMemory<byte> pack in ordered.Values)
+        {
+            BinaryPrimitives.WriteUInt64BigEndian(prefix, (ulong)pack.Length);
+            sha.AppendData(prefix);
+            sha.AppendData(pack.Span);
+        }
+
+        return sha.GetHashAndReset();
+    }
+
+    private static ReadOnlySpan<byte> DefinitionPayload(ReadOnlySpan<byte> pack, out SimDefRole role)
+    {
+        if (pack.Length < HeaderSize || pack.Length > MaxPackBytes || !pack[..8].SequenceEqual(Magic) ||
+            BinaryPrimitives.ReadUInt16LittleEndian(pack[8..]) != 1 ||
+            BinaryPrimitives.ReadUInt32LittleEndian(pack[16..]) != pack.Length - HeaderSize)
+        {
+            throw new InvalidDataException("Invalid or incompatible pack header.");
+        }
+
+        role = (SimDefRole)BinaryPrimitives.ReadUInt16LittleEndian(pack[12..]);
+        if (role is not (SimDefRole.Atmosphere or SimDefRole.Terrain))
+        {
+            throw new InvalidDataException("Unsupported production pack role.");
+        }
+
+        int count = BinaryPrimitives.ReadUInt16LittleEndian(pack[14..]);
+        int previous = 0;
+        ReadOnlySpan<byte> body = pack[HeaderSize..];
+        ReadOnlySpan<byte> definition = default;
+        for (int i = 0; i < count; i++)
+        {
+            if (body.Length < SectionHeaderSize)
+            {
+                throw new InvalidDataException("Truncated section header.");
+            }
+
+            int id = BinaryPrimitives.ReadUInt16LittleEndian(body);
+            int flags = BinaryPrimitives.ReadUInt16LittleEndian(body[2..]);
+            int version = BinaryPrimitives.ReadUInt16LittleEndian(body[4..]);
+            uint length = BinaryPrimitives.ReadUInt32LittleEndian(body[8..]);
+            if (id <= previous || flags > 1 || version == 0 || BinaryPrimitives.ReadUInt16LittleEndian(body[6..]) != 0 ||
+                length > body.Length - SectionHeaderSize)
+            {
+                throw new InvalidDataException("Invalid section header.");
+            }
+
+            ReadOnlySpan<byte> payload = body.Slice(SectionHeaderSize, (int)length);
+            if (id == 1)
+            {
+                if (flags != 1 || version != 1)
+                {
+                    throw new InvalidDataException("Incompatible definition section.");
+                }
+
+                definition = payload;
+            }
+            else if (flags == 1)
+            {
+                throw new InvalidDataException("Unknown required section.");
+            }
+
+            previous = id;
+            body = body[(SectionHeaderSize + (int)length)..];
+        }
+
+        if (!body.IsEmpty || definition.IsEmpty)
+        {
+            throw new InvalidDataException("Missing definition or incorrect pack section count.");
+        }
+
+        return definition;
+    }
+
+    private static AtmosphereService ReadAtmosphere(ReadOnlySpan<byte> payload)
+    {
+        // Origin altitude, seed, gust flag, wind count; wind knots followed by optional gust data.
+        if (payload.Length < 24)
+        {
+            throw new InvalidDataException("Truncated atmosphere definition.");
+        }
+
+        double origin = BinaryPrimitives.ReadDoubleLittleEndian(payload);
+        ulong seed = BinaryPrimitives.ReadUInt64LittleEndian(payload[8..]);
+        uint gustFlag = BinaryPrimitives.ReadUInt32LittleEndian(payload[16..]);
+        uint count = BinaryPrimitives.ReadUInt32LittleEndian(payload[20..]);
+        if (gustFlag > 1 || 24L + 32L * count + 88L * gustFlag != payload.Length)
+        {
+            throw new InvalidDataException("Invalid atmosphere payload length or flags.");
+        }
+
+        payload = payload[24..];
+        var knots = new WindKnot[count];
+        for (int i = 0; i < knots.Length; i++)
+        {
+            knots[i] = new WindKnot(ReadDouble(ref payload), ReadVector(ref payload));
+        }
+
+        GustField? gust = gustFlag == 0 ? null : new GustField(
+            ReadVector(ref payload), ReadVector(ref payload), ReadDouble(ref payload), ReadDouble(ref payload),
+            ReadVector(ref payload), seed);
+        return new AtmosphereService(origin, knots, gust);
+    }
+
+    private static PlanarTerrainService ReadTerrain(ReadOnlySpan<byte> payload)
+    {
+        if (payload.Length != 65)
+        {
+            throw new InvalidDataException("Invalid terrain payload length.");
+        }
+
+        var bounds = new TerrainBounds(ReadDouble(ref payload), ReadDouble(ref payload),
+            ReadDouble(ref payload), ReadDouble(ref payload));
+        double height = ReadDouble(ref payload);
+        double slopeX = ReadDouble(ref payload);
+        double slopeY = ReadDouble(ref payload);
+        double roughness = ReadDouble(ref payload);
+        return new PlanarTerrainService(bounds, height, slopeX, slopeY, (Contracts.SurfaceMaterialId)payload[0], roughness);
+    }
+
+    private static Contracts.Vec3d ReadVector(ref ReadOnlySpan<byte> bytes) =>
+        new(ReadDouble(ref bytes), ReadDouble(ref bytes), ReadDouble(ref bytes));
+
+    private static double ReadDouble(ref ReadOnlySpan<byte> bytes)
+    {
+        double value = BinaryPrimitives.ReadDoubleLittleEndian(bytes);
+        bytes = bytes[8..];
+        return value;
+    }
+}

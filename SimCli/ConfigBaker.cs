@@ -1,0 +1,360 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using SimCore;
+using SimCore.Contracts;
+using YamlDotNet.Core;
+using YamlDotNet.Core.Events;
+using YamlDotNet.RepresentationModel;
+
+namespace SimCli;
+
+public static class ConfigBaker
+{
+    private const int MaxYamlCharacters = 1024 * 1024;
+
+    public static SortedDictionary<string, ReadOnlyMemory<byte>> BakeDirectory(string sourceRoot)
+    {
+        string root = Path.GetFullPath(sourceRoot);
+        var packs = new SortedDictionary<string, ReadOnlyMemory<byte>>(StringComparer.Ordinal);
+        var options = new EnumerationOptions
+        {
+            RecurseSubdirectories = true,
+            IgnoreInaccessible = false,
+            AttributesToSkip = FileAttributes.ReparsePoint
+        };
+        foreach (string file in Directory.EnumerateFiles(root, "*", options))
+        {
+            if (Path.GetExtension(file) is not (".yaml" or ".yml"))
+            {
+                continue;
+            }
+
+            try
+            {
+                using var reader = File.OpenText(file);
+                var buffer = new char[MaxYamlCharacters + 1];
+                int length = reader.ReadBlock(buffer, 0, buffer.Length);
+                if (length > MaxYamlCharacters)
+                {
+                    throw new InvalidDataException("YAML asset exceeds the supported size.");
+                }
+
+                string packPath = SimDef.NormalizePackPath(Path.ChangeExtension(Path.GetRelativePath(root, file), ".simdef"));
+                if (!packs.TryAdd(packPath, Bake(new string(buffer, 0, length))))
+                {
+                    throw new InvalidDataException("Duplicate output pack path.");
+                }
+            }
+            catch (Exception error) when (error is InvalidDataException or YamlException)
+            {
+                throw new InvalidDataException($"{Path.GetRelativePath(root, file)}: {error.Message}", error);
+            }
+        }
+
+        return packs;
+    }
+
+    public static byte[] Bake(string source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        if (source.Length > MaxYamlCharacters)
+        {
+            throw new InvalidDataException("YAML asset exceeds the supported size.");
+        }
+
+        ValidateYamlStructure(source);
+        var yaml = new YamlStream();
+        yaml.Load(new StringReader(source));
+        if (yaml.Documents.Count != 1)
+        {
+            throw new InvalidDataException("Each asset must contain exactly one YAML document.");
+        }
+
+        var fields = new Fields(yaml.Documents[0].RootNode);
+        string role = fields.Text("role");
+        using var pack = new MemoryStream();
+        using var encoding = new BinaryWriter(pack);
+        encoding.Write(SimDef.Magic);
+        encoding.Write((ushort)1);
+        encoding.Write((ushort)0);
+        encoding.Write(role switch
+        {
+            "atmosphere" => (ushort)SimDefRole.Atmosphere,
+            "terrain" => (ushort)SimDefRole.Terrain,
+            _ => throw new InvalidDataException($"Unsupported asset role '{role}'.")
+        });
+        encoding.Write((ushort)1);
+        encoding.Write(0u);
+        encoding.Write((ushort)1);
+        encoding.Write((ushort)1);
+        encoding.Write((ushort)1);
+        encoding.Write((ushort)0);
+        encoding.Write(0u);
+
+        if (role == "atmosphere")
+        {
+            WriteAtmosphere(encoding, fields);
+        }
+        else
+        {
+            WriteTerrain(encoding, fields);
+        }
+
+        fields.Finish();
+        uint length = checked((uint)pack.Length);
+        pack.Position = 16;
+        encoding.Write(length - SimDef.HeaderSize);
+        pack.Position = SimDef.HeaderSize + 8;
+        encoding.Write(length - SimDef.HeaderSize - SimDef.SectionHeaderSize);
+        return pack.ToArray();
+    }
+
+    public static SimDefSet VerifyDirectory(string sourceRoot)
+    {
+        var first = BakeDirectory(sourceRoot);
+        var second = BakeDirectory(sourceRoot);
+        if (first.Count != second.Count || first.Any(pair =>
+                !second.TryGetValue(pair.Key, out var other) || !pair.Value.Span.SequenceEqual(other.Span)))
+        {
+            throw new InvalidDataException("Repeated bakes did not produce identical packs.");
+        }
+
+        return SimDef.Load(first);
+    }
+
+    public static SimDefSet PublishDirectory(string sourceRoot, string destination)
+    {
+        string fullDestination = Path.GetFullPath(destination);
+        string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(sourceRoot));
+        string relative = Path.GetRelativePath(root, fullDestination);
+        if (!Path.IsPathRooted(relative) && relative != ".." &&
+            !relative.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
+        {
+            throw new InvalidDataException("The destination must be outside the authoring directory.");
+        }
+
+        if (Path.Exists(fullDestination))
+        {
+            throw new IOException("The bake destination already exists.");
+        }
+
+        var packs = BakeDirectory(root);
+        SimDefSet expected = SimDef.Load(packs);
+        string temporary = Path.Combine(Path.GetDirectoryName(fullDestination)!, Path.GetRandomFileName());
+        Directory.CreateDirectory(temporary);
+        try
+        {
+            foreach (var pack in packs)
+            {
+                string file = Path.Combine(temporary, pack.Key);
+                Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+                using var output = new FileStream(file, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                output.Write(pack.Value.Span);
+            }
+
+            File.WriteAllText(Path.Combine(temporary, "packs.txt"), string.Join('\n', packs.Keys) + "\n");
+            SimDefSet loaded = SimDef.LoadDirectory(temporary, packs.Keys);
+            if (loaded.ConfigSetHash != expected.ConfigSetHash)
+            {
+                throw new InvalidDataException("Baked pack readback changed the config identity.");
+            }
+
+            Directory.Move(temporary, fullDestination);
+            return loaded;
+        }
+        finally
+        {
+            if (Directory.Exists(temporary))
+            {
+                Directory.Delete(temporary, recursive: true);
+            }
+        }
+    }
+
+    private static void ValidateYamlStructure(string source)
+    {
+        var parser = new Parser(new StringReader(source));
+        int depth = 0;
+        while (parser.MoveNext())
+        {
+            switch (parser.Current)
+            {
+                case AnchorAlias:
+                case NodeEvent node when !node.Anchor.IsEmpty || !node.Tag.IsEmpty:
+                    throw new InvalidDataException("YAML aliases, anchors and explicit tags are unsupported.");
+                case MappingStart or SequenceStart:
+                    if (++depth > 16)
+                    {
+                        throw new InvalidDataException("YAML nesting exceeds the supported depth.");
+                    }
+
+                    break;
+                case MappingEnd or SequenceEnd:
+                    depth--;
+                    break;
+            }
+        }
+    }
+
+    private static void WriteAtmosphere(BinaryWriter writer, Fields fields)
+    {
+        writer.Write(fields.LengthM("origin_altitude"));
+        writer.Write(fields.Unsigned("seed", 0));
+        Fields? gust = fields.OptionalMapping("gust");
+        writer.Write(gust is null ? 0u : 1u);
+        var wind = fields.OptionalSequence("wind");
+        writer.Write((uint)(wind?.Children.Count ?? 0));
+        if (wind is not null)
+        {
+            foreach (YamlNode node in wind.Children)
+            {
+                var knot = new Fields(node);
+                writer.Write(knot.LengthM("altitude"));
+                WriteVector(writer, knot.Mapping("velocity"), "mps");
+                knot.Finish();
+            }
+        }
+
+        if (gust is not null)
+        {
+            WriteVector(writer, gust.Mapping("min"), "m");
+            WriteVector(writer, gust.Mapping("max"), "m");
+            writer.Write(gust.TimeS("start"));
+            writer.Write(gust.TimeS("end"));
+            WriteVector(writer, gust.Mapping("amplitude"), "mps");
+            gust.Finish();
+        }
+    }
+
+    private static void WriteTerrain(BinaryWriter writer, Fields fields)
+    {
+        writer.Write(fields.LengthM("min_x"));
+        writer.Write(fields.LengthM("min_y"));
+        writer.Write(fields.LengthM("max_x"));
+        writer.Write(fields.LengthM("max_y"));
+        writer.Write(fields.LengthM("origin_height"));
+        writer.Write(fields.Slope("slope_x"));
+        writer.Write(fields.Slope("slope_y"));
+        writer.Write(fields.LengthM("roughness"));
+        string material = fields.Text("material");
+        if (!Enum.TryParse(material, out SurfaceMaterialId id) ||
+            !Enum.IsDefined(id) || !string.Equals(id.ToString(), material, StringComparison.Ordinal))
+        {
+            throw new InvalidDataException($"Unknown material '{material}'.");
+        }
+
+        writer.Write((byte)id);
+    }
+
+    private static void WriteVector(BinaryWriter writer, Fields fields, string unit)
+    {
+        foreach (string axis in new[] { "x", "y", "z" })
+        {
+            writer.Write(unit == "m" ? fields.LengthM(axis) : fields.Number($"{axis}_mps"));
+        }
+
+        fields.Finish();
+    }
+
+    private sealed class Fields
+    {
+        private readonly Dictionary<string, YamlNode> values = new(StringComparer.Ordinal);
+
+        public Fields(YamlNode node)
+        {
+            if (node is not YamlMappingNode map)
+            {
+                throw new InvalidDataException("Expected a mapping.");
+            }
+
+            foreach (var field in map.Children)
+            {
+                if (field.Key is not YamlScalarNode { Value: string name } || !values.TryAdd(name, field.Value))
+                {
+                    throw new InvalidDataException("Expected unique scalar mapping keys.");
+                }
+            }
+        }
+
+        public string Text(string name) =>
+            Take(name) is YamlScalarNode { Value: string value } ? value : throw new InvalidDataException($"Expected scalar '{name}'.");
+
+        public double Number(string name) => ParseNumber(Text(name), name);
+
+        public double LengthM(string name) => Quantity(name, "m", "nm", 1852);
+
+        public double TimeS(string name) => Quantity(name, "s", "ms", 0.001);
+
+        public double Slope(string name)
+        {
+            double radians = Quantity(name, "rad", "deg", Math.PI / 180);
+            if (!(Math.Abs(radians) < Math.PI / 2))
+            {
+                throw new InvalidDataException($"'{name}' must be between vertical slopes.");
+            }
+
+            return Math.Tan(radians);
+        }
+
+        public ulong Unsigned(string name, ulong fallback)
+        {
+            if (!values.ContainsKey(name))
+            {
+                return fallback;
+            }
+
+            return ulong.TryParse(Text(name), NumberStyles.None, CultureInfo.InvariantCulture, out ulong value)
+                ? value : throw new InvalidDataException($"Expected an unsigned integer for '{name}'.");
+        }
+
+        public Fields Mapping(string name) => new(Take(name));
+
+        public Fields? OptionalMapping(string name) => values.Remove(name, out var node) ? new Fields(node) : null;
+
+        public YamlSequenceNode? OptionalSequence(string name)
+        {
+            if (!values.Remove(name, out var node))
+            {
+                return null;
+            }
+
+            return node as YamlSequenceNode ?? throw new InvalidDataException($"Expected sequence '{name}'.");
+        }
+
+        public void Finish()
+        {
+            if (values.Count != 0)
+            {
+                throw new InvalidDataException($"Unknown key '{values.Keys.First()}'.");
+            }
+        }
+
+        private YamlNode Take(string name) => values.Remove(name, out var node)
+            ? node : throw new InvalidDataException($"Missing key '{name}'.");
+
+        private double Quantity(string name, string baseUnit, string alternativeUnit, double factor)
+        {
+            string primary = $"{name}_{baseUnit}";
+            string alternative = $"{name}_{alternativeUnit}";
+            if (values.ContainsKey(primary))
+            {
+                if (values.ContainsKey(alternative))
+                {
+                    throw new InvalidDataException($"Multiple units supplied for '{name}'.");
+                }
+
+                return Number(primary);
+            }
+
+            double scaled = Number(alternative) * factor;
+            return double.IsFinite(scaled) ? scaled : throw new InvalidDataException($"'{name}' overflows after SI conversion.");
+        }
+
+        private static double ParseNumber(string text, string name) =>
+            double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double value) && double.IsFinite(value)
+                ? value : throw new InvalidDataException($"Expected a finite number for '{name}'.");
+    }
+}

@@ -1,0 +1,10 @@
+role: terrain
+min_x_nm: -40
+min_y_nm: -40
+max_x_nm: 40
+max_y_nm: 40
+origin_height_m: 0
+slope_x_rad: 0
+slope_y_rad: 0
+roughness_m: 0
+material: Grassland
