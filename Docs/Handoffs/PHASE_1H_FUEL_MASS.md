@@ -30,6 +30,6 @@ CLI `run-airframe`, 240 ticks:
 
 The 1H scenario adds 200 kg capacity, 0.5 kg/s full-throttle flow, full inertia (2000, 2500, 4000) and a 0.1 m full-fuel CG shift.
 
-## Independent review
+## Independent approval
 
-Pending.
+Moldarium review #76 approved `26f184105f9a12f2e221fc552008e645a8713a76` with no open findings. The [independent report](review-76-c8bb4ce3fd97469e96c0b754552c1d3d.md) records the assessment. The reviewer used static inspection; the results above were verified locally. It noted, without blocking, that the baker leaves some fuel value checks to pack loading.
