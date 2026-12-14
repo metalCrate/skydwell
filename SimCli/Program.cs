@@ -115,8 +115,11 @@ internal static class Program
     {
         AirframeDefinition definition = LoadAirframe(directory, airframe);
         var solver = PerformanceSolver.ForGrossMass(definition, Number(mass));
+        double? service = solver.Ceiling(PerformanceSolver.ServiceRateMps);
+        double? absolute = solver.Ceiling(0);
+        AeroRanges ceilings = solver.CeilingRanges(service) | solver.CeilingRanges(absolute);
         var header = new StringBuilder(FormattableString.Invariant(
-            $"mass-kg={solver.MassKg:F0} ballast-kg={solver.BallastKg(definition):F0} service-ceiling-m={Metres(solver.Ceiling(PerformanceSolver.ServiceRateMps))} absolute-ceiling-m={Metres(solver.Ceiling(0))}"));
+            $"mass-kg={solver.MassKg:F0} ballast-kg={solver.BallastKg(definition):F0} service-ceiling-m={Metres(service)} absolute-ceiling-m={Metres(absolute)}"));
         if (solver.MassOnly)
         {
             header.Append(" configuration=mass-only");
@@ -124,8 +127,14 @@ internal static class Program
 
         if (solver.MinimumSpeed(0) is { MaximumLiftToDrag: > 0 } glide)
         {
+            ceilings |= glide.LiftToDragOutOfRange;
             header.Append(FormattableString.Invariant(
                 $" max-lift-to-drag={glide.MaximumLiftToDrag:F1} max-lift-to-drag-alpha-deg={Degrees(glide.LiftToDragAlphaRad):F1}"));
+        }
+
+        if (ceilings != AeroRanges.None)
+        {
+            header.Append(" out-of-range=").Append(ceilings);
         }
 
         Console.WriteLine(header.ToString());
@@ -145,8 +154,9 @@ internal static class Program
                 outside |= solver.OutOfRange(altitude, top);
                 line.Append(FormattableString.Invariant(
                     $" level-tas-mps={top.SpeedMps:F1} level-cas-mps={solver.Cas(altitude, top.SpeedMps):F1} level-alpha-deg={Degrees(top.AlphaRad):F1} level-elevator-pct={100 * top.PitchLin:F0}"));
-                if (solver.RollRate(altitude, top) is { } roll)
+                if (solver.RollRate(altitude, top, out AeroRanges rolling) is { } roll)
                 {
+                    outside |= rolling;
                     line.Append(FormattableString.Invariant($" steady-roll-deg-per-s={Degrees(roll):F0}"));
                 }
             }
@@ -174,13 +184,13 @@ internal static class Program
             }
 
             PerformanceSolver.Stall? slowest = solver.MinimumSpeed(altitude);
+            outside |= slowest?.OutOfRange ?? AeroRanges.None;
             if (slowest is { NotFound: true })
             {
                 line.Append(" stall=not-found-within-alpha-range");
             }
             else if (slowest is { } stall)
             {
-                outside |= solver.OutOfRange(altitude, stall.Point);
                 line.Append(FormattableString.Invariant(
                     $" stall-cas-mps={solver.Cas(altitude, stall.Point.SpeedMps):F1} stall-alpha-deg={Degrees(stall.Point.AlphaRad):F1} stall-elevator-pct={100 * stall.ElevatorFraction:F0}"));
                 if (stall.Trimmable is { } trimmed)

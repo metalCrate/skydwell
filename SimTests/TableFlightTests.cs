@@ -74,7 +74,7 @@ public sealed class TableFlightTests
     }
 
     [Fact]
-    public void TheWorldReportsEdgeHoldingWithoutChangingState()
+    public void TheWorldReportsEdgeHoldingAndFliesTheSame()
     {
         // The declared range is narrower than the table, so only the declaration can raise this flag.
         SimDefSet assets = Assets(Source(alphaRange: "minimum_deg: -5, maximum_deg: 5"));
@@ -88,6 +88,12 @@ public sealed class TableFlightTests
         world = World(assets, steep);
         SimWorld.AdvanceSteps(ref world, default, 1, Dt);
         Assert.Equal(AeroRanges.Alpha, world.LastAerodynamicRanges);
+
+        // The same tables with a wide declaration raise no flag and reach the same state.
+        SimWorld undeclared = World(Assets(Source()), steep);
+        SimWorld.AdvanceSteps(ref undeclared, default, 1, Dt);
+        Assert.Equal(AeroRanges.None, undeclared.LastAerodynamicRanges);
+        Assert.Equal(undeclared.AirframeState, world.AirframeState);
     }
 
     [Fact]
@@ -140,6 +146,57 @@ public sealed class TableFlightTests
         PerformanceSolver.Stall stall = peaked.MinimumSpeed(0)!.Value;
         Assert.False(stall.NotFound);
         Assert.InRange(stall.Point.AlphaRad, 14 * Degree, 16 * Degree);
+    }
+
+    [Fact]
+    public void TheSolverKeepsInsideBothEndsOfTheAlphaRange()
+    {
+        // Level flight here needs about -3 degrees.
+        var narrow = PerformanceSolver.ForGrossMass(Load(Source(alphaRange: "minimum_deg: -1, maximum_deg: 30")), 1000);
+        Assert.Null(narrow.MaximumLevelSpeed(0));
+        Assert.False(narrow.Flyable(new PerformanceSolver.Point(100, -2 * Degree, 0, 0, 0, 0, 0, 0)));
+        Assert.Null(narrow.RollStart(0, 120, 1));
+
+        var positive = PerformanceSolver.ForGrossMass(Load(Source("x_m: 0, y_m: 0, z_m: 0",
+            alphaRange: "minimum_deg: 4, maximum_deg: 30")), 1000);
+        Assert.True(positive.MinimumSpeed(0)!.Value.LiftToDragAlphaRad >= 4 * Degree);
+    }
+
+    [Fact]
+    public void ReportedResultsCarryTheEdgesTheyHeld()
+    {
+        // Full aileron is 20 degrees; the data stops at 10.
+        string source = Source().Replace("variable: aileron, breakpoints_deg: [-20, 20]",
+            "variable: aileron, breakpoints_deg: [-10, 10]", StringComparison.Ordinal);
+        var solver = PerformanceSolver.ForGrossMass(Load(source), 1000);
+        Assert.NotNull(solver.RollRate(0, solver.MaximumLevelSpeed(0)!.Value, out AeroRanges steady));
+        Assert.Equal(AeroRanges.Aileron, steady);
+        Assert.Equal(AeroRanges.Aileron, solver.FlyRoll(0, 80, 1, Math.PI / 2)!.Value.OutOfRange);
+
+        string folder = Path.Combine(Path.GetTempPath(), "skydwell-table-" + Guid.NewGuid().ToString("N"));
+        TextWriter console = Console.Out;
+        try
+        {
+            string sources = Directory.CreateDirectory(Path.Combine(folder, "yaml")).FullName;
+            File.WriteAllText(Path.Combine(sources, "a.yaml"), source);
+            File.Copy(Path.Combine(AppContext.BaseDirectory, "FlightFixtures", "air.yaml"), Path.Combine(sources, "air.yaml"));
+            string packs = Path.Combine(folder, "packs");
+            ConfigBaker.PublishDirectory(sources, packs);
+
+            using var output = new StringWriter();
+            Console.SetOut(output);
+            var main = typeof(ConfigBaker).Assembly.EntryPoint!;
+            Assert.Equal(0, main.Invoke(null, [new[] { "performance", packs, "a.simdef", "1000", "0" }]));
+            Assert.Equal(0, main.Invoke(null, [new[] { "roll", packs, "a.simdef", "1000", "0", "80", "1", "90" }]));
+            string[] lines = output.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries);
+            Assert.Contains("out-of-range=Aileron", lines[1], StringComparison.Ordinal);
+            Assert.Contains("out-of-range=Aileron", lines[^1], StringComparison.Ordinal);
+        }
+        finally
+        {
+            Console.SetOut(console);
+            Directory.Delete(folder, true);
+        }
     }
 
     [Theory]

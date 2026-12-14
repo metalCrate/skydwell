@@ -76,6 +76,10 @@ internal sealed class PerformanceSolver
         // Table airframes only: lift was still rising at the end of the usable alpha range, so this is the slowest
         // glide inside it and not a stall.
         internal bool NotFound { get; init; }
+
+        // Table variables held at an edge at the slowest glide and at the best-glide point.
+        internal AeroRanges OutOfRange { get; init; }
+        internal AeroRanges LiftToDragOutOfRange { get; init; }
     }
 
     private const double SeaLevelPressurePa = 101_325;
@@ -302,8 +306,11 @@ internal sealed class PerformanceSolver
         State(altitudeM, point), new PlayerInput { PitchLin = point.PitchLin, RollLin = point.RollLin, YawLin = point.YawLin },
         0).OutOfRange;
 
+    private bool WithinAlpha(double alphaRad) =>
+        alphaRad >= definition.MinimumAlphaRad - 1e-9 && alphaRad <= definition.MaximumAlphaRad + 1e-9;
+
     internal bool Flyable(in Point p) =>
-        Math.Abs(p.AlphaRad) <= definition.MaximumAlphaRad + 1e-9 && Math.Abs(p.PitchLin) <= 1 &&
+        WithinAlpha(p.AlphaRad) && Math.Abs(p.PitchLin) <= 1 &&
         Math.Abs(p.RollLin) <= 1 && Math.Abs(p.YawLin) <= 1;
 
     private static readonly int[] Longitudinal = [1, 2, 4];
@@ -382,10 +389,13 @@ internal sealed class PerformanceSolver
         double bestRatioAlpha = 0;
         double highestAlpha = 0;
         var seed = new Point(90, 0, -0.08, 0, 0, 0, 0, 0);
-        int steps = (int)Math.Ceiling(limit / (0.1 * Degree));
+        double first = Math.Max(0, definition.MinimumAlphaRad);
+        AeroRanges slowestRanges = AeroRanges.None;
+        AeroRanges bestRatioRanges = AeroRanges.None;
+        int steps = (int)Math.Ceiling((limit - first) / (0.1 * Degree));
         for (int i = 0; i <= steps; i++)
         {
-            Point point = seed with { AlphaRad = Math.Min(i * 0.1 * Degree, limit) };
+            Point point = seed with { AlphaRad = Math.Min(first + (i * 0.1 * Degree), limit) };
             if (!free.Solve(altitudeM, 0, [Variable.Speed, Variable.Pitch, Variable.Path], Longitudinal, ref point))
             {
                 continue;
@@ -401,6 +411,7 @@ internal sealed class PerformanceSolver
             {
                 aerodynamic = real;
                 required = fraction;
+                slowestRanges = free.OutOfRange(altitudeM, point);
             }
 
             if (Math.Abs(fraction) > 1 + 1e-9)
@@ -425,6 +436,7 @@ internal sealed class PerformanceSolver
             {
                 bestRatio = ratio;
                 bestRatioAlpha = point.AlphaRad;
+                bestRatioRanges = free.OutOfRange(altitudeM, point);
             }
         }
 
@@ -433,6 +445,8 @@ internal sealed class PerformanceSolver
             {
                 // Also covers a sweep cut short because the elevator data ran out before the alpha range did.
                 NotFound = definition.Aerodynamics is not null && found.AlphaRad >= highestAlpha,
+                OutOfRange = slowestRanges,
+                LiftToDragOutOfRange = bestRatioRanges,
             }
             : null;
     }
@@ -494,7 +508,7 @@ internal sealed class PerformanceSolver
         }
 
         double deflection = elevator * Math.PI / 2;
-        if (!trimmed || Math.Abs(deflection) > travel + 1e-9 || Math.Abs(alpha) > definition.MaximumAlphaRad)
+        if (!trimmed || Math.Abs(deflection) > travel + 1e-9 || !WithinAlpha(alpha))
         {
             return null;
         }
@@ -567,6 +581,7 @@ internal sealed class PerformanceSolver
             if (done)
             {
                 double time = (tick + 1) * dt;
+                outOfRange |= Sample(flown, state, pitch, held, time, rolled, 0).OutOfRange;
                 return new Roll(time, rolled / time, peak) { OutOfRange = outOfRange };
             }
         }
@@ -631,8 +646,11 @@ internal sealed class PerformanceSolver
     }
 
     // Roll rate that balances full aileron about the roll axis alone, from a trimmed level condition.
-    internal double? RollRate(double altitudeM, in Point level)
+    internal double? RollRate(double altitudeM, in Point level) => RollRate(altitudeM, level, out _);
+
+    internal double? RollRate(double altitudeM, in Point level, out AeroRanges outOfRange)
     {
+        outOfRange = AeroRanges.None;
         FlightState state = State(altitudeM, level);
         var input = new PlayerInput { ThrottleLin = 1, PitchLin = level.PitchLin, RollLin = 1 };
         double low = 0;
@@ -650,8 +668,14 @@ internal sealed class PerformanceSolver
             (low, high) = Moment(middle) > 0 ? (middle, high) : (low, middle);
         }
 
+        outOfRange = FlightDynamics.Evaluate(definition, atmosphere,
+            state with { BodyRatesRadps = new Vec3d(low, 0, 0) }, input, 0).OutOfRange;
         return low;
     }
+
+    // Edges held at the best climb that sets a ceiling.
+    internal AeroRanges CeilingRanges(double? altitudeM) =>
+        altitudeM is { } height && BestClimb(height) is { } point ? OutOfRange(height, point) : AeroRanges.None;
 
     // Thrust along the body axis and the drag it leaves along the flight path of a solved straight condition.
     internal (double ThrustN, double DragN) PathForces(double altitudeM, in Point point)

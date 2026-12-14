@@ -154,6 +154,7 @@ public sealed class AirframeDefinition
     public SurfaceLimits ControlLimits => Aerodynamics?.Limits ??
         new SurfaceLimits(RightWing.ControlLimitRad, HorizontalTail.ControlLimitRad, VerticalTail.ControlLimitRad);
     public double MaximumAlphaRad => Aerodynamics?.Alpha.MaximumRad ?? RightWing.IncidenceLimitRad;
+    public double MinimumAlphaRad => Aerodynamics?.Alpha.MinimumRad ?? -RightWing.IncidenceLimitRad;
 
     // The same airframe with another pitch surface travel, for trimming beyond the real one.
     internal AirframeDefinition WithPitchLimit(double limitRad) => Aerodynamics is { } tables

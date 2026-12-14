@@ -7,9 +7,21 @@ Table airframes bake (payload schema 10), load and fly; see [CONTRACTS.md](../CO
 - The solver searches for a stall only where the elevator data allows a trim, and says not found otherwise.
 - The synthetic aircraft in `TableFlightTests` also flies with nonzero I_xz in the allocation test (2C-002) and drives aileron and rudder tables and a declared alpha range narrower than its table (2D-001, 2D-002). 2C-001 and 2D-003 remain open.
 
+## Review fixes
+
+[Review #162](review-162-35cd117f7dd7499ab6c1adcc3f22dbb6.md) requested changes on `5482ba0`:
+
+| ID | Severity | Fix |
+| --- | --- | --- |
+| 2E-001 | Medium | `out-of-range=` now covers the header, steady roll, the not-found stall line and the final roll sample |
+| 2E-002 | Medium | Trim and flyability enforce the lower end of the table alpha range |
+| 2E-003 | Low | Tests for both, and the flagged-world test now compares state |
+
+IDs and severities assigned by the author. 2C-001 and 2D-003 remain open.
+
 ## Verification
 
-Windows x64, 2026-12-14, local only. `dotnet test -c Release` 201/201, fresh `SIM_INVARIANTS` build 202/202, format clean, `verify-configs` config set unchanged, eight analyzer fixtures as expected, P-51D target runner left calibration files unchanged. `bake-configs`, `performance`, `roll` and `run-airframe` ran on a synthetic table airframe. `VerifyAssetFileHandling.ps1` needs PowerShell 7 and was not run. Hosted CI has not run.
+Windows x64, 2026-12-14, local only. `dotnet test -c Release` 203/203, fresh `SIM_INVARIANTS` build 204/204, format clean, `verify-configs` config set unchanged, eight analyzer fixtures as expected, P-51D target runner left calibration files unchanged. `bake-configs`, `performance`, `roll` and `run-airframe` ran on a synthetic table airframe. `VerifyAssetFileHandling.ps1` needs PowerShell 7 and was not run. Hosted CI has not run.
 
 ## Independent review
 
