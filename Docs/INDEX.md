@@ -48,6 +48,7 @@ Asset calibration statuses are separate from document statuses.
 - [Visualization](design/VISUALIZATION.md), [GPU usage](design/MILSIM_GPU_USAGE.md) and [other simulator pillars](design/MILSIM_R_OTHER.md)
 - [Post-v1 extension notes](design/MILSIM_POST_V1.md). Implement only the v1 hooks. Features tagged `[post-v1]` are deferred.
 - [War Thunder airframe research](research/WT_FM.md) and [ordnance research](research/WT_ORDNANCE_FM.md)
+- [Reference airframe candidates, unverified](research/REFERENCE_AIRFRAMES.md)
 
 ## Archive
 
