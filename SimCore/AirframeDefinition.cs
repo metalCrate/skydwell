@@ -5,7 +5,11 @@ namespace SimCore;
 
 public readonly record struct AeroStation(Vec3d OffsetM, double AreaM2, double LiftZeroLin,
     double LiftSlopePerRad, double DragZeroLin, double InducedDragLin, double IncidenceLimitRad,
-    double ControlLimitRad);
+    double ControlLimitRad)
+{
+    public StallPolar? Stall { get; init; }
+    public MachPolar? Mach { get; init; }
+}
 
 public sealed class AirframeDefinition
 {
@@ -35,7 +39,7 @@ public sealed class AirframeDefinition
         }
 
         if (fuselage.LiftZeroLin != 0 || fuselage.LiftSlopePerRad != 0 || fuselage.InducedDragLin != 0 ||
-            fuselage.IncidenceLimitRad != 0 || fuselage.ControlLimitRad != 0)
+            fuselage.IncidenceLimitRad != 0 || fuselage.ControlLimitRad != 0 || fuselage.Stall is not null)
         {
             throw new ArgumentException("The fuselage station supports parasitic drag only.", nameof(fuselage));
         }
@@ -70,6 +74,14 @@ public sealed class AirframeDefinition
             station.LiftSlopePerRad < 0 || station.DragZeroLin < 0 || station.InducedDragLin < 0)
         {
             throw new ArgumentException("Station values must be finite and within their configured domains.", name);
+        }
+
+        if (station.Stall is StallPolar stall &&
+            (!(stall.PlateauIncidenceRad > station.IncidenceLimitRad && stall.PlateauIncidenceRad <= Math.PI / 2) ||
+            !(stall.ResidualLiftFraction >= 0 && stall.ResidualLiftFraction <= 1) ||
+            !double.IsFinite(stall.DragRiseLin) || stall.DragRiseLin < 0))
+        {
+            throw new ArgumentException("Stall limits and coefficients must be finite and within their configured domains.", name);
         }
     }
 }

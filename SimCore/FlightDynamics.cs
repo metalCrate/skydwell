@@ -85,14 +85,13 @@ internal static class FlightDynamics
         }
 
         double incidence = vertical ? Math.Atan2(flow.Y, double.Hypot(flow.X, flow.Z)) : Math.Atan2(flow.Z, flow.X);
-        double angle = Math.Clamp(incidence + control * station.ControlLimitRad, -station.IncidenceLimitRad, station.IncidenceLimitRad);
-        double liftIncrement = station.LiftSlopePerRad * angle;
-        double lift = station.LiftZeroLin + liftIncrement;
-        double drag = station.DragZeroLin + station.InducedDragLin * liftIncrement * liftIncrement;
+        double effectiveIncidence = incidence + control * station.ControlLimitRad;
+        double mach = station.Mach is null ? 0 : speed / air.SpeedOfSoundMps;
+        PolarCoefficients polar = StationPolar.Evaluate(station, effectiveIncidence, mach);
         double pressureArea = 0.5 * air.DensityKgM3 * speed * speed * station.AreaM2;
         var flowUnit = new Vec3d(flow.X / speed, flow.Y / speed, flow.Z / speed);
         Vec3d liftDirection = vertical ? new Vec3d(flowUnit.Y, -flowUnit.X, 0) : new Vec3d(flowUnit.Z, 0, -flowUnit.X);
-        Vec3d load = Add(Scale(flowUnit, -pressureArea * drag), Scale(SimMath.SafeNormalize(liftDirection), pressureArea * lift));
+        Vec3d load = Add(Scale(flowUnit, -pressureArea * polar.Drag), Scale(SimMath.SafeNormalize(liftDirection), pressureArea * polar.Lift));
         force = Add(force, load);
         moment = Add(moment, Cross(arm, load));
     }

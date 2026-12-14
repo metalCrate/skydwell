@@ -89,6 +89,7 @@ public static class ConfigBaker
         encoding.Write((ushort)0);
         encoding.Write(0u);
 
+        ushort schema = 1;
         switch (role)
         {
             case "atmosphere":
@@ -98,7 +99,7 @@ public static class ConfigBaker
                 WriteTerrain(encoding, fields);
                 break;
             case "airframe":
-                WriteAirframe(encoding, fields);
+                schema = WriteAirframe(encoding, fields);
                 break;
         }
 
@@ -106,6 +107,8 @@ public static class ConfigBaker
         uint length = checked((uint)pack.Length);
         pack.Position = 16;
         encoding.Write(length - SimDef.HeaderSize);
+        pack.Position = SimDef.HeaderSize + 4;
+        encoding.Write(schema);
         pack.Position = SimDef.HeaderSize + 8;
         encoding.Write(length - SimDef.HeaderSize - SimDef.SectionHeaderSize);
         return pack.ToArray();
@@ -280,7 +283,7 @@ public static class ConfigBaker
         writer.Write((byte)id);
     }
 
-    private static void WriteAirframe(BinaryWriter writer, Fields fields)
+    private static ushort WriteAirframe(BinaryWriter writer, Fields fields)
     {
         writer.Write(fields.Number("mass_kg"));
         Fields inertia = fields.Mapping("inertia");
@@ -289,13 +292,21 @@ public static class ConfigBaker
         writer.Write(inertia.Number("z_kg_m2"));
         inertia.Finish();
         writer.Write(fields.Number("maximum_thrust_n"));
-        WriteStation(writer, fields.Mapping("right_wing"), canLift: true);
-        WriteStation(writer, fields.Mapping("horizontal_tail"), canLift: true);
-        WriteStation(writer, fields.Mapping("vertical_tail"), canLift: true);
-        WriteStation(writer, fields.Mapping("fuselage"), canLift: false);
+        using var extensions = new MemoryStream();
+        using var extensionWriter = new BinaryWriter(extensions);
+        bool hasExtensions = WriteStation(writer, extensionWriter, fields.Mapping("right_wing"), canLift: true);
+        hasExtensions |= WriteStation(writer, extensionWriter, fields.Mapping("horizontal_tail"), canLift: true);
+        hasExtensions |= WriteStation(writer, extensionWriter, fields.Mapping("vertical_tail"), canLift: true);
+        hasExtensions |= WriteStation(writer, extensionWriter, fields.Mapping("fuselage"), canLift: false);
+        if (hasExtensions)
+        {
+            writer.Write(extensions.GetBuffer().AsSpan(0, (int)extensions.Length));
+        }
+
+        return hasExtensions ? (ushort)2 : (ushort)1;
     }
 
-    private static void WriteStation(BinaryWriter writer, Fields fields, bool canLift)
+    private static bool WriteStation(BinaryWriter writer, BinaryWriter extensionWriter, Fields fields, bool canLift)
     {
         WriteVector(writer, fields.Mapping("offset"), "m");
         writer.Write(fields.Number("area_m2"));
@@ -305,7 +316,37 @@ public static class ConfigBaker
         writer.Write(canLift ? fields.Number("induced_drag_lin") : 0);
         writer.Write(canLift ? fields.AngleRad("incidence_limit") : 0);
         writer.Write(canLift ? fields.AngleRad("control_limit") : 0);
+        Fields? stall = canLift ? fields.OptionalMapping("post_stall") : null;
+        YamlSequenceNode? mach = fields.OptionalSequence("mach_curve");
         fields.Finish();
+        if (mach is not null && mach.Children.Count < 2)
+        {
+            throw new InvalidDataException("A Mach curve must have at least two knots.");
+        }
+
+        extensionWriter.Write(stall is null ? (byte)0 : (byte)1);
+        extensionWriter.Write((uint)(mach?.Children.Count ?? 0));
+        if (stall is not null)
+        {
+            extensionWriter.Write(stall.AngleRad("plateau_incidence"));
+            extensionWriter.Write(stall.Number("residual_lift_lin"));
+            extensionWriter.Write(stall.Number("drag_rise_lin"));
+            stall.Finish();
+        }
+
+        if (mach is not null)
+        {
+            foreach (YamlNode node in mach.Children)
+            {
+                var knot = new Fields(node);
+                extensionWriter.Write(knot.Number("mach"));
+                extensionWriter.Write(knot.Number("lift_multiplier_lin"));
+                extensionWriter.Write(knot.Number("wave_drag_lin"));
+                knot.Finish();
+            }
+        }
+
+        return stall is not null || mach is not null;
     }
 
     private static void WriteVector(BinaryWriter writer, Fields fields, string unit)

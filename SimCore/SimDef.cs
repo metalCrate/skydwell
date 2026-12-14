@@ -134,7 +134,7 @@ public static class SimDef
         var airframes = new Dictionary<string, AirframeDefinition>(StringComparer.Ordinal);
         foreach (var pack in ordered)
         {
-            ReadOnlySpan<byte> payload = DefinitionPayload(pack.Value.Span, out SimDefRole role);
+            ReadOnlySpan<byte> payload = DefinitionPayload(pack.Value.Span, out SimDefRole role, out ushort schema);
             try
             {
                 switch (role)
@@ -146,7 +146,7 @@ public static class SimDef
                         terrains.Add(pack.Key, ReadTerrain(payload));
                         break;
                     case SimDefRole.Airframe:
-                        airframes.Add(pack.Key, ReadAirframe(payload));
+                        airframes.Add(pack.Key, ReadAirframe(payload, schema));
                         break;
                     default:
                         throw new InvalidDataException("Unsupported production pack role.");
@@ -203,7 +203,7 @@ public static class SimDef
         return sha.GetHashAndReset();
     }
 
-    private static ReadOnlySpan<byte> DefinitionPayload(ReadOnlySpan<byte> pack, out SimDefRole role)
+    private static ReadOnlySpan<byte> DefinitionPayload(ReadOnlySpan<byte> pack, out SimDefRole role, out ushort schema)
     {
         if (pack.Length < HeaderSize || pack.Length > MaxPackBytes || !pack[..8].SequenceEqual(Magic) ||
             BinaryPrimitives.ReadUInt16LittleEndian(pack[8..]) != 1 ||
@@ -222,6 +222,7 @@ public static class SimDef
         int previous = 0;
         ReadOnlySpan<byte> body = pack[HeaderSize..];
         ReadOnlySpan<byte> definition = default;
+        schema = 0;
         for (int i = 0; i < count; i++)
         {
             if (body.Length < SectionHeaderSize)
@@ -242,12 +243,13 @@ public static class SimDef
             ReadOnlySpan<byte> payload = body.Slice(SectionHeaderSize, (int)length);
             if (id == 1)
             {
-                if (flags != 1 || version != 1)
+                if (flags != 1 || (version != 1 && (role != SimDefRole.Airframe || version != 2)))
                 {
                     throw new InvalidDataException("Incompatible definition section.");
                 }
 
                 definition = payload;
+                schema = (ushort)version;
             }
             else if (flags == 1)
             {
@@ -312,17 +314,71 @@ public static class SimDef
         return new PlanarTerrainService(bounds, height, slopeX, slopeY, (Contracts.SurfaceMaterialId)payload[0], roughness);
     }
 
-    private static AirframeDefinition ReadAirframe(ReadOnlySpan<byte> payload)
+    private static AirframeDefinition ReadAirframe(ReadOnlySpan<byte> payload, ushort schema)
     {
         const int massAndThrustBytes = 5 * sizeof(double);
         const int stationBytes = 10 * sizeof(double);
-        if (payload.Length != massAndThrustBytes + 4 * stationBytes)
+        const int baselineBytes = massAndThrustBytes + 4 * stationBytes;
+        if (payload.Length < baselineBytes || (schema == 1 && payload.Length != baselineBytes))
         {
             throw new InvalidDataException("Invalid airframe payload length.");
         }
 
-        return new AirframeDefinition(ReadDouble(ref payload), ReadVector(ref payload), ReadDouble(ref payload),
-            ReadStation(ref payload), ReadStation(ref payload), ReadStation(ref payload), ReadStation(ref payload));
+        double mass = ReadDouble(ref payload);
+        Contracts.Vec3d inertia = ReadVector(ref payload);
+        double thrust = ReadDouble(ref payload);
+        AeroStation wing = ReadStation(ref payload);
+        AeroStation horizontal = ReadStation(ref payload);
+        AeroStation vertical = ReadStation(ref payload);
+        AeroStation fuselage = ReadStation(ref payload);
+        if (schema == 2)
+        {
+            wing = ReadPolarExtension(ref payload, wing);
+            horizontal = ReadPolarExtension(ref payload, horizontal);
+            vertical = ReadPolarExtension(ref payload, vertical);
+            fuselage = ReadPolarExtension(ref payload, fuselage);
+            if (!payload.IsEmpty)
+            {
+                throw new InvalidDataException("Trailing data in the airframe polar extensions.");
+            }
+        }
+
+        return new AirframeDefinition(mass, inertia, thrust, wing, horizontal, vertical, fuselage);
+    }
+
+    private static AeroStation ReadPolarExtension(ref ReadOnlySpan<byte> bytes, AeroStation station)
+    {
+        const int prefixBytes = 1 + sizeof(uint);
+        const int tripleBytes = 3 * sizeof(double);
+        if (bytes.Length < prefixBytes || bytes[0] > 1)
+        {
+            throw new InvalidDataException("Invalid airframe polar extension header.");
+        }
+
+        bool hasStall = bytes[0] == 1;
+        uint machCount = BinaryPrimitives.ReadUInt32LittleEndian(bytes[1..]);
+        bytes = bytes[prefixBytes..];
+        if (machCount == 1 || (tripleBytes * ((long)machCount + (hasStall ? 1 : 0))) > bytes.Length)
+        {
+            throw new InvalidDataException("Invalid airframe polar extension length.");
+        }
+
+        StallPolar? stall = hasStall
+            ? new StallPolar(ReadDouble(ref bytes), ReadDouble(ref bytes), ReadDouble(ref bytes))
+            : null;
+        MachPolar? mach = null;
+        if (machCount != 0)
+        {
+            var knots = new MachKnot[checked((int)machCount)];
+            for (int i = 0; i < knots.Length; i++)
+            {
+                knots[i] = new MachKnot(ReadDouble(ref bytes), ReadDouble(ref bytes), ReadDouble(ref bytes));
+            }
+
+            mach = new MachPolar(knots);
+        }
+
+        return station with { Stall = stall, Mach = mach };
     }
 
     private static AeroStation ReadStation(ref ReadOnlySpan<byte> bytes) =>
