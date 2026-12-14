@@ -24,6 +24,7 @@ public sealed class SimWorld
     private const uint FlightSchemaVersion = 2;
     private const uint LaggedFlightSchemaVersion = 3;
     private const uint SpoolFlightSchemaVersion = 4;
+    private const uint FuelFlightSchemaVersion = 5;
 #if SIM_INVARIANTS
     private const uint BuildId = 2;
 #else
@@ -45,6 +46,12 @@ public sealed class SimWorld
         if (!double.IsFinite(dt) || dt <= 0)
         {
             throw new ArgumentOutOfRangeException(nameof(dt));
+        }
+
+        double capacityKg = flight?.Definition.Fuel?.CapacityKg ?? 0;
+        if (flight is not null && !(initial.FuelBurnedKg >= 0 && initial.FuelBurnedKg <= capacityKg))
+        {
+            throw new ArgumentOutOfRangeException(nameof(initial), "Burned fuel must lie within the tank capacity.");
         }
 
         this.flight = flight;
@@ -76,6 +83,7 @@ public sealed class SimWorld
         : state;
 
     private uint SnapshotSchemaVersion => flight is null ? ScaffoldSchemaVersion
+        : flight.Definition.Fuel is not null ? FuelFlightSchemaVersion
         : flight.Definition.ThrustLagS > 0 ? SpoolFlightSchemaVersion
         : flight.Definition.HasTailFlowLag ? LaggedFlightSchemaVersion : FlightSchemaVersion;
 
@@ -281,7 +289,8 @@ public sealed class SimWorld
             writer.Write(attitude.Z);
             writer.Write(attitude.W);
             WriteVector(writer, world.state.BodyRatesRadps);
-            bool hasSpool = world.flight.Definition.ThrustLagS > 0;
+            bool hasFuel = world.flight.Definition.Fuel is not null;
+            bool hasSpool = hasFuel || world.flight.Definition.ThrustLagS > 0;
             if (hasSpool || world.flight.Definition.HasTailFlowLag)
             {
                 WriteTailFlow(writer, world.state.TailFlow.Horizontal);
@@ -292,6 +301,11 @@ public sealed class SimWorld
             {
                 writer.Write(world.state.Thrust.Initialized);
                 writer.Write(world.state.Thrust.ThrottleLin);
+            }
+
+            if (hasFuel)
+            {
+                writer.Write(world.state.FuelBurnedKg);
             }
         }
 

@@ -20,10 +20,16 @@ internal static class FlightDynamics
     internal static FlightLoads Evaluate(AirframeDefinition definition, IAtmosphereService atmosphere,
         in FlightState state, in PlayerInput input, double timeS, double dt, ref TailFlowState tail)
     {
-        var query = new StationQuery(atmosphere, state, timeS, dt);
+        MassProperties mass = Mass(definition, state.FuelBurnedKg);
+        var query = new StationQuery(atmosphere, state, timeS, dt, mass.CgXM);
         double throttle = definition.ThrustLagS > 0
             ? Spool(definition, state.Thrust, input, dt).ThrottleLin
             : Math.Clamp(input.ThrottleLin, 0, 1);
+        if (!mass.HasFuel)
+        {
+            throttle = 0;
+        }
+
         var loads = new FlightLoads(new Vec3d(definition.MaximumThrustN * throttle, 0, 0), default);
         double roll = Math.Clamp(input.RollLin, -1, 1);
         double pitch = Math.Clamp(input.PitchLin, -1, 1);
@@ -46,11 +52,12 @@ internal static class FlightDynamics
         AirframeDefinition definition = setup.Definition;
         TailFlowState tail = state.TailFlow;
         FlightLoads loads = Evaluate(definition, setup.Atmosphere, state, input, timeS, dt, ref tail);
-        Vec3d accelerationMps2 = Add(Scale(FrameRotation.Rotate(state.BodyToWorld, loads.ForceBodyN), 1 / definition.MassKg),
+        MassProperties mass = Mass(definition, state.FuelBurnedKg);
+        Vec3d accelerationMps2 = Add(Scale(FrameRotation.Rotate(state.BodyToWorld, loads.ForceBodyN), 1 / mass.MassKg),
             new Vec3d(0, 0, -gravityMps2));
         Vec3d velocity = Add(state.VelocityMps, Scale(accelerationMps2, dt));
 
-        Vec3d inertia = definition.InertiaKgM2;
+        Vec3d inertia = mass.InertiaKgM2;
         Vec3d rates = state.BodyRatesRadps;
         var momentum = new Vec3d(inertia.X * rates.X, inertia.Y * rates.Y, inertia.Z * rates.Z);
         Vec3d torque = Subtract(loads.MomentBodyNm, Cross(rates, momentum));
@@ -69,6 +76,7 @@ internal static class FlightDynamics
         {
             TailFlow = tail,
             Thrust = definition.ThrustLagS > 0 ? Spool(definition, state.Thrust, input, dt) : default,
+            FuelBurnedKg = Burn(definition, state, input, dt),
         };
         if (!IsFinite(next) || !double.IsFinite(halfAngle))
         {
@@ -76,6 +84,39 @@ internal static class FlightDynamics
         }
 
         return next;
+    }
+
+    private readonly record struct MassProperties(double MassKg, Vec3d InertiaKgM2, double CgXM, bool HasFuel);
+
+    // Quasi-static: mass, inertia and CG follow the remaining fuel. Their rates of change are neglected.
+    private static MassProperties Mass(AirframeDefinition definition, double burnedKg)
+    {
+        if (definition.Fuel is not { } tank)
+        {
+            return new MassProperties(definition.MassKg, definition.InertiaKgM2, 0, true);
+        }
+
+        double remainingKg = Math.Max(tank.CapacityKg - burnedKg, 0);
+        double fraction = remainingKg / tank.CapacityKg;
+        Vec3d empty = definition.InertiaKgM2;
+        Vec3d full = tank.FullInertiaKgM2;
+        return new MassProperties(definition.MassKg + remainingKg, new Vec3d(double.Lerp(empty.X, full.X, fraction),
+            double.Lerp(empty.Y, full.Y, fraction), double.Lerp(empty.Z, full.Z, fraction)),
+            tank.FullCgShiftXM * fraction, remainingKg > 0);
+    }
+
+    // Fuel flow is proportional to the throttle the engine is running at.
+    private static double Burn(AirframeDefinition definition, in FlightState state, in PlayerInput input, double dt)
+    {
+        if (definition.Fuel is not { } tank)
+        {
+            return 0;
+        }
+
+        double throttle = definition.ThrustLagS > 0
+            ? Spool(definition, state.Thrust, input, dt).ThrottleLin
+            : Math.Clamp(input.ThrottleLin, 0, 1);
+        return Math.Min(state.FuelBurnedKg + (tank.MaximumFlowKgPerS * throttle * dt), tank.CapacityKg);
     }
 
     // First-order engine response. The first tick starts the engine at the commanded throttle.
@@ -97,13 +138,13 @@ internal static class FlightDynamics
         return state with { BodyToWorld = Normalize(state.BodyToWorld) };
     }
 
-    private readonly record struct StationQuery(IAtmosphereService Atmosphere, FlightState State, double TimeS, double Dt);
+    private readonly record struct StationQuery(IAtmosphereService Atmosphere, FlightState State, double TimeS, double Dt, double CgXM);
 
     private static TailFlowSample AddStation(AeroStation station, double control, bool vertical,
         in StationQuery query, ref FlightLoads loads, TailFlowSample previous = default, double lagS = 0)
     {
         FlightState state = query.State;
-        Vec3d arm = station.OffsetM;
+        Vec3d arm = Subtract(station.OffsetM, new Vec3d(query.CgXM, 0, 0));
         Vec3d samplePosition = Add(state.PositionM, FrameRotation.Rotate(state.BodyToWorld, arm));
         AtmosphereSample air = query.Atmosphere.Sample(samplePosition, query.TimeS);
         Vec3d flow = Add(FrameRotation.Rotate(FrameRotation.Inverse(state.BodyToWorld),
@@ -143,7 +184,7 @@ internal static class FlightDynamics
         AtmosphereService.IsFinite(state.BodyRatesRadps) && double.IsFinite(state.BodyToWorld.X) &&
         double.IsFinite(state.BodyToWorld.Y) && double.IsFinite(state.BodyToWorld.Z) && double.IsFinite(state.BodyToWorld.W) &&
         double.IsFinite(state.TailFlow.Horizontal.IncidenceRad) && double.IsFinite(state.TailFlow.Vertical.IncidenceRad) &&
-        double.IsFinite(state.Thrust.ThrottleLin);
+        double.IsFinite(state.Thrust.ThrottleLin) && double.IsFinite(state.FuelBurnedKg);
 
     private static Quatd Normalize(Quatd q)
     {

@@ -298,6 +298,7 @@ public static class ConfigBaker
             throw new InvalidDataException("The thrust time constant must be nonnegative.");
         }
 
+        Fields? fuel = fields.OptionalMapping("fuel");
         using var extensions = new MemoryStream();
         using var extensionWriter = new BinaryWriter(extensions);
         Fields horizontal = fields.Mapping("horizontal_tail");
@@ -314,9 +315,26 @@ public static class ConfigBaker
         hasExtensions |= WriteStation(writer, extensionWriter, horizontal, canLift: true);
         hasExtensions |= WriteStation(writer, extensionWriter, vertical, canLift: true);
         hasExtensions |= WriteStation(writer, extensionWriter, fields.Mapping("fuselage"), canLift: false);
-        if (hasExtensions || hasLag || thrustLag > 0)
+        if (hasExtensions || hasLag || thrustLag > 0 || fuel is not null)
         {
             writer.Write(extensions.GetBuffer().AsSpan(0, (int)extensions.Length));
+        }
+
+        if (fuel is not null)
+        {
+            writer.Write(horizontalLag);
+            writer.Write(verticalLag);
+            writer.Write(thrustLag);
+            writer.Write(fuel.Number("capacity_kg"));
+            writer.Write(fuel.Number("maximum_flow_kg_per_s"));
+            Fields full = fuel.Mapping("full_inertia");
+            writer.Write(full.Number("x_kg_m2"));
+            writer.Write(full.Number("y_kg_m2"));
+            writer.Write(full.Number("z_kg_m2"));
+            full.Finish();
+            writer.Write(fuel.LengthM("full_cg_shift_x"));
+            fuel.Finish();
+            return 5;
         }
 
         if (thrustLag > 0)

@@ -11,11 +11,16 @@ public readonly record struct AeroStation(Vec3d OffsetM, double AreaM2, double L
     public MachPolar? Mach { get; init; }
 }
 
+// Mass and inertia of the airframe are the empty values when it carries fuel. The CG moves along body X.
+public readonly record struct FuelSystem(double CapacityKg, double MaximumFlowKgPerS, Vec3d FullInertiaKgM2,
+    double FullCgShiftXM);
+
 public sealed class AirframeDefinition
 {
     public AirframeDefinition(double massKg, Vec3d inertiaKgM2, double maximumThrustN, AeroStation rightWing,
         AeroStation horizontalTail, AeroStation verticalTail, AeroStation fuselage,
-        double horizontalTailLagS = 0, double verticalTailLagS = 0, double thrustLagS = 0)
+        double horizontalTailLagS = 0, double verticalTailLagS = 0, double thrustLagS = 0,
+        FuelSystem? fuel = null)
     {
         if (!double.IsFinite(massKg) || massKg <= 0 ||
             !AtmosphereService.IsFinite(inertiaKgM2) || inertiaKgM2.X <= 0 ||
@@ -57,6 +62,15 @@ public sealed class AirframeDefinition
             throw new ArgumentOutOfRangeException(nameof(thrustLagS), "The thrust time constant must be finite and nonnegative.");
         }
 
+        if (fuel is { } tank && (!double.IsFinite(tank.CapacityKg) || tank.CapacityKg <= 0 ||
+            !double.IsFinite(tank.MaximumFlowKgPerS) || tank.MaximumFlowKgPerS < 0 ||
+            !AtmosphereService.IsFinite(tank.FullInertiaKgM2) || tank.FullInertiaKgM2.X <= 0 ||
+            tank.FullInertiaKgM2.Y <= 0 || tank.FullInertiaKgM2.Z <= 0 || !double.IsFinite(tank.FullCgShiftXM)))
+        {
+            throw new ArgumentException("Fuel values must be finite and within their configured domains.", nameof(fuel));
+        }
+
+        Fuel = fuel;
         ThrustLagS = thrustLagS;
         HorizontalTailLagS = horizontalTailLagS;
         VerticalTailLagS = verticalTailLagS;
@@ -82,6 +96,7 @@ public sealed class AirframeDefinition
     public double HorizontalTailLagS { get; }
     public double VerticalTailLagS { get; }
     public double ThrustLagS { get; }
+    public FuelSystem? Fuel { get; }
     internal bool HasTailFlowLag => HorizontalTailLagS > 0 || VerticalTailLagS > 0;
 
     private static void ValidateStation(AeroStation station, string name)
@@ -108,6 +123,8 @@ public sealed class AirframeDefinition
 
 public readonly record struct FlightState(Vec3d PositionM, Vec3d VelocityMps, Quatd BodyToWorld, Vec3d BodyRatesRadps)
 {
+    // Fuel used since full tanks. Zero on an airframe without a fuel system.
+    public double FuelBurnedKg { get; init; }
     internal TailFlowState TailFlow { get; init; }
     internal ThrustSample Thrust { get; init; }
 }
