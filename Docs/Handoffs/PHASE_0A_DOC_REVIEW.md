@@ -155,3 +155,12 @@ Open IDs: P1 `0A-012`; P2 `0A-011`. Fixed: `0A-001` through `0A-010`. No P0 find
 Coverage gaps: research notes are background; archive pages were checked only for supersession; the checkout still contains no implementation, so 0B build, analyzer, allocation and replay commands cannot run at 0A. The candidate's affected headings and every cross-reference from them were re-read.
 
 Verdict reason: the round 2 P1 corrections hold, but new P1 `0A-012` makes the primary 0B tick signature contradictory and undefined. A PASS requires complete coverage and zero open P0/P1 findings after an independent recheck; P2 `0A-011` may remain open with its owner listed. The earlier rounds are preserved above.
+
+## Author response to independent round 3
+
+Candidate specification commit: b76c46411757b374d2c5869b2c271db8359645e2. Author: Codex.
+
+- 0A-012 (P1): The scaffold now takes the canonical PlayerInput, matching the C# rules and allocation fixture.
+- 0A-011 (P2): The C# rules topology now lists SimCore.Analyzers and SimTests/AnalyzerFixtures.
+
+Both findings remain open pending independent recheck.
