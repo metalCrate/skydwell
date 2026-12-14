@@ -322,6 +322,7 @@ public readonly struct AtmosphereSample
 public interface IAtmosphereService
 {
     AtmosphereSample Sample(Vec3d positionM, double simTimeS);
+    double GeometricAltitudeM(Vec3d positionM) => positionM.Z;
 }
 ```
 
@@ -453,3 +454,9 @@ In YAML the airframe takes a `control` mapping: `mode` (`direct`, `sas` or `fbw`
 Each tick computes surface positions, as fractions of the control limit, from the stick and the state at the start of the tick. Dynamic pressure and angle of attack use the air-relative velocity at the CG. The gain multiplier interpolates the schedule, holds its end values, and scales the damping, proportional and integral gains, not the angle-of-attack gain. Stability augmentation subtracts gain times body rate from each stick axis. Fly-by-wire does the same in roll and yaw. In pitch, the stick commands load factor linearly from 1 g to either limit, softened by `tanh` inside the knee. The command is proportional plus integral action on the load factor error, minus pitch damping, then softly held between `gain_per_rad * (limit - alpha)` for both angle-of-attack limits. The load factor is the previous tick's aerodynamic force along body -Z over weight. The integrator stops while the limiter or surface blocks further motion. Actuators move toward the clamped command at their slew rate and start at the first command.
 
 The angle-of-attack and load factor limits shape the command; they do not guarantee the aircraft stays inside them. The control mode is fixed by the asset. A controlled airframe uses snapshot schema 6, which adds the schema 5 records and the actuator positions, integrator and load factor to the state hash.
+
+## Phase 1K thrust table
+
+Payload schema 7 is the schema 2 layout followed by the three lag constants of schema 4, the u8 fuel flag and optional fuel values of schema 6, the thrust table, a u8 control flag (0 or 1) and, if set, the schema 6 control block. The table is a u32 altitude count and u32 Mach count (each at least two), the f64 Mach breakpoints, then for each altitude an f64 altitude in meters and one f64 multiplier per Mach breakpoint. Altitudes and Mach breakpoints are finite and strictly increasing, Mach is nonnegative, and multipliers are finite, nonnegative and may exceed 1. In YAML the airframe takes `thrust_table` with `mach`, a sequence of numbers, and `rows`, each with `altitude_m` or `_nm` and `multiplier_lin`, a sequence.
+
+Thrust is maximum thrust times the bilinearly interpolated multiplier times the running throttle (after any engine lag). Both axes hold their edge values outside the grid. Altitude is the geometric mean-sea-level altitude of the CG from `IAtmosphereService.GeometricAltitudeM`, and Mach is the CG air-relative speed over the local speed of sound. There is one table, for maximum power. Fuel flow follows the running throttle and not the multiplier. An airframe without a table has a multiplier of 1 and bakes as before. The table adds no replay state, so the snapshot schema is that of the airframe's other features.

@@ -1,0 +1,104 @@
+---
+title: "Airframe YAML schema"
+status: design-note
+last_verified: "2026-12-14"
+sources:
+  - "CONTRACTS.md"
+---
+
+# Airframe YAML schema
+
+The keys `SimCli` accepts for `role: airframe`. [CONTRACTS.md](CONTRACTS.md) is authoritative for behavior and binary layout. A test bakes the example below, so it stays accepted by the baker. All values are synthetic.
+
+## Rules
+
+- Unknown keys are rejected. There is **no `meta` block yet**, although the [asset rules](CSHARP_MILSIM_RULES.md#9-asset-provenance-and-governance) require one for provenance. It must be added before a calibrated airframe can be authored.
+- The unit is part of the key. Alternatives: `_ms` for `_s`, `_deg` for `_rad`, `_nm` (nautical miles) for `_m`. Give one of each pair. `_kg`, `_kg_m2`, `_n`, `_m2`, `_pa`, `_rad_per_s`, `_per_s`, `_per_rad` and `_kg_per_s` have no alternative.
+- Axes are body forward-right-down, with station offsets from the center of gravity (the empty CG when there is fuel).
+
+## Optional blocks
+
+| Key | Effect when absent |
+| --- | --- |
+| `thrust_lag_s` | Thrust follows the throttle immediately |
+| `horizontal_tail.flow_lag_s`, `vertical_tail.flow_lag_s` | No airflow lag |
+| `<station>.post_stall` (not fuselage) | Lift holds at the incidence limit |
+| `<station>.mach_curve` (at least two knots) | No Mach effect |
+| `fuel` | Fixed mass; `mass_kg` and `inertia` are the whole aircraft |
+| `thrust_table` (at least two altitudes and two Mach breakpoints) | Multiplier 1 |
+| `control` | Stick moves the surfaces directly, with no actuator limit |
+
+In `control`, `mode: direct` takes only `actuators`; `sas` adds `damping` and optional `gain_schedule`; `fbw` also requires `load_factor` and `angle_of_attack`.
+
+## Not expressible yet
+
+`Ixz`, aerodynamic-center shift with Mach, more than one fuel tank, part-power thrust tables and fuel flow varying with flight condition.
+
+## Example
+
+```yaml
+role: airframe
+mass_kg: 1000
+inertia: { x_kg_m2: 1600, y_kg_m2: 2100, z_kg_m2: 3200 }
+maximum_thrust_n: 1800
+thrust_lag_s: 0.8
+right_wing:                    # mirrored to make the left wing
+  offset: { x_m: 0, y_m: 3, z_m: 0 }
+  area_m2: 8
+  lift_zero_lin: 0.25
+  lift_slope_per_rad: 4.5
+  drag_zero_lin: 0.03
+  induced_drag_lin: 0.05
+  incidence_limit_deg: 15
+  control_limit_rad: 0.2       # roll deflection limit
+  post_stall:
+    plateau_incidence_deg: 40
+    residual_lift_lin: 0.35
+    drag_rise_lin: 0.45
+  mach_curve:
+    - { mach: 0.75, lift_multiplier_lin: 1.0, wave_drag_lin: 0 }
+    - { mach: 1.05, lift_multiplier_lin: 0.8, wave_drag_lin: 0.12 }
+horizontal_tail:
+  flow_lag_s: 0.12
+  offset: { x_m: -4, y_m: 0, z_m: 0 }
+  area_m2: 2
+  lift_zero_lin: 0
+  lift_slope_per_rad: 2.8
+  drag_zero_lin: 0.02
+  induced_drag_lin: 0.05
+  incidence_limit_rad: 0.25
+  control_limit_rad: 0.25      # pitch deflection limit
+vertical_tail:
+  flow_lag_s: 0.22
+  offset: { x_m: -4, y_m: 0, z_m: -0.5 }
+  area_m2: 1.5
+  lift_zero_lin: 0
+  lift_slope_per_rad: 2.8
+  drag_zero_lin: 0.02
+  induced_drag_lin: 0.05
+  incidence_limit_rad: 0.25
+  control_limit_rad: 0.2       # yaw deflection limit
+fuselage:                      # parasitic drag only
+  offset: { x_m: 0, y_m: 0, z_m: 0 }
+  area_m2: 1
+  drag_zero_lin: 0.3
+fuel:
+  capacity_kg: 200
+  maximum_flow_kg_per_s: 0.5   # at full throttle
+  full_inertia: { x_kg_m2: 2000, y_kg_m2: 2500, z_kg_m2: 4000 }
+  full_cg_shift_x_m: 0.1       # CG at full fuel, forward positive
+thrust_table:                  # multipliers on maximum_thrust_n
+  mach: [0, 0.5, 1]
+  rows:
+    - { altitude_m: 0, multiplier_lin: [1.0, 0.6, 0.3] }
+    - { altitude_m: 10000, multiplier_lin: [0.8, 0.5, 0.2] }
+control:
+  mode: fbw
+  actuators: { pitch_slew_rad_per_s: 1, roll_slew_rad_per_s: 2, yaw_slew_rad_per_s: 0.5 }
+  damping: { pitch_s: 0.5, roll_s: 0.4, yaw_s: 0.6 }
+  gain_schedule:
+    - { dynamic_pressure_pa: 1000, gain_multiplier_lin: 1 }
+    - { dynamic_pressure_pa: 5000, gain_multiplier_lin: 0.5 }
+  load_factor: { maximum_lin: 4, minimum_lin: -1, knee_lin: 0.5, proportional_lin: 0.1, integral_per_s: 0.8 }
+  angle_of_attack: { maximum_deg: 8, minimum_deg: -6, knee_lin: 0.2, gain_per_rad: 8 }
+```

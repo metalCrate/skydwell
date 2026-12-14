@@ -40,6 +40,10 @@ Asset calibration statuses are separate from document statuses.
 - [Documentation review](Tasks/PHASE_0A_DOC_REVIEW.md)
 - [Headless bootstrap](Tasks/PHASE_0B_BOOTSTRAP.md)
 
+## Asset authoring
+
+- [Airframe YAML schema](AIRFRAME_SCHEMA.md)
+
 ## Domain and research notes
 
 - [Sensor unification and v1 scope](design/SENSOR_UNIFICATION.md)

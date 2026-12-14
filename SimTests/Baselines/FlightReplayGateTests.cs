@@ -28,6 +28,10 @@ public sealed class FlightReplayGateTests
         "  load_factor: { maximum_lin: 4, minimum_lin: -1, knee_lin: 0.5, proportional_lin: 0.1, integral_per_s: 0.8 }\n" +
         "  angle_of_attack: { maximum_deg: 8, minimum_deg: -6, knee_lin: 0.2, gain_per_rad: 8 }\n";
 
+    private const string Table = "\nthrust_table:\n  mach: [0, 0.1, 0.3]\n  rows:\n" +
+        "    - { altitude_m: 900, multiplier_lin: [1.0, 1.1, 1.4] }\n" +
+        "    - { altitude_m: 1100, multiplier_lin: [0.8, 0.9, 1.0] }\n";
+
     [Theory]
     [InlineData("baseline", "FlightFixtures/synthetic-airframe.yaml", "", "92594E26ACDEA1DBFB79F0E237033CE9B72CE18C10365F6F11747E62D7CF9866")]
     [InlineData("station polars", "PolarFixtures/extended-airframe.yaml", "", "6B395DEBD17761DE72FC24E61D3F6B911CDC9D1874060E67A6669258D2344C97")]
@@ -36,6 +40,7 @@ public sealed class FlightReplayGateTests
     [InlineData("fuel", "FlightFixtures/synthetic-airframe.yaml", Fuel, "D95035A997CBA86DB17CF710BA704DD1498F97A30844855A0C5DBD9D7C2F60F6")]
     [InlineData("combined", "TailFixtures/lagged-airframe.yaml", EngineLag + Fuel, "C1D9F9CC14C4046140500D5CC1D223C5FB9333C84EA2CB5DE9BB694D0B308699")]
     [InlineData("fly-by-wire", "TailFixtures/lagged-airframe.yaml", EngineLag + Fuel + FlyByWire, "C21CD3780B8262455603536B841497082753417D7398471935E7413D63458689")]
+    [InlineData("thrust table", "TailFixtures/lagged-airframe.yaml", EngineLag + Fuel + Table, "A3BCE6CCF33D3B1A92628BCDB0C697EDD502363B9DDD5236CFF3E76EFE6080AB")]
     public void ScriptedManeuverMatchesTheFrozenDigest(string scenario, string fixture, string extension, string expected)
     {
         var packs = new Dictionary<string, ReadOnlyMemory<byte>>

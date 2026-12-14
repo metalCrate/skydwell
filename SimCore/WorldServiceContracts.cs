@@ -11,6 +11,9 @@ public readonly struct AtmosphereSample
 public interface IAtmosphereService
 {
     AtmosphereSample Sample(Vec3d positionM, double simTimeS);
+
+    // Geometric mean-sea-level altitude of a world position. A service with a raised origin overrides this.
+    double GeometricAltitudeM(Vec3d positionM) => positionM.Z;
 }
 
 public enum SurfaceMaterialId : byte

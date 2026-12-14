@@ -30,7 +30,11 @@ internal static class FlightDynamics
             throttle = 0;
         }
 
-        var loads = new FlightLoads(new Vec3d(definition.MaximumThrustN * throttle, 0, 0), default);
+        // The table scales the thrust of the running (spooled) throttle. Fuel flow does not follow it.
+        double available = definition.ThrustTable is { } table
+            ? definition.MaximumThrustN * TableMultiplier(table, atmosphere, state, timeS)
+            : definition.MaximumThrustN;
+        var loads = new FlightLoads(new Vec3d(available * throttle, 0, 0), default);
         double roll = Math.Clamp(input.RollLin, -1, 1);
         double pitch = Math.Clamp(input.PitchLin, -1, 1);
         double yaw = Math.Clamp(input.YawLin, -1, 1);
@@ -98,6 +102,14 @@ internal static class FlightDynamics
         }
 
         return next;
+    }
+
+    private static double TableMultiplier(ThrustTable table, IAtmosphereService atmosphere, in FlightState state,
+        double timeS)
+    {
+        AtmosphereSample air = atmosphere.Sample(state.PositionM, timeS);
+        double mach = Length(Subtract(state.VelocityMps, air.WindMps)) / air.SpeedOfSoundMps;
+        return table.Evaluate(atmosphere.GeometricAltitudeM(state.PositionM), mach);
     }
 
     private readonly record struct MassProperties(double MassKg, Vec3d InertiaKgM2, double CgXM, bool HasFuel);

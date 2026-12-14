@@ -8,6 +8,7 @@
     <None Include="../configs/synthetic-airframe.yaml" Link="FlightFixtures/synthetic-airframe.yaml" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../configs/standard-atmosphere.yaml" Link="FlightFixtures/air.yaml" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../configs/flat-grass.yaml" Link="FlightFixtures/flat-grass.yaml" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../Docs/AIRFRAME_SCHEMA.md" Link="AIRFRAME_SCHEMA.md" CopyToOutputDirectory="PreserveNewest" />
     <None Update="PolarFixtures/extended-airframe.yaml" CopyToOutputDirectory="PreserveNewest" />
     <None Update="TailFixtures/lagged-airframe.yaml" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="../SimCore/SimCore.csproj" />

@@ -243,7 +243,7 @@ public static class SimDef
             ReadOnlySpan<byte> payload = body.Slice(SectionHeaderSize, (int)length);
             if (id == 1)
             {
-                if (flags != 1 || (version != 1 && (role != SimDefRole.Airframe || version is not (2 or 3 or 4 or 5 or 6))))
+                if (flags != 1 || (version != 1 && (role != SimDefRole.Airframe || version is not (2 or 3 or 4 or 5 or 6 or 7))))
                 {
                     throw new InvalidDataException("Incompatible definition section.");
                 }
@@ -388,7 +388,8 @@ public static class SimDef
         }
 
         ControlSystem? control = null;
-        if (schema == 6)
+        ThrustTable? thrustTable = null;
+        if (schema is 6 or 7)
         {
             const int prefixBytes = (3 * sizeof(double)) + 1;
             if (payload.Length < prefixBytes || payload[prefixBytes - 1] > 1)
@@ -411,7 +412,23 @@ public static class SimDef
                 fuel = ReadFuel(ref payload);
             }
 
-            control = ReadControl(ref payload);
+            bool hasControl = true;
+            if (schema == 7)
+            {
+                thrustTable = ReadThrustTable(ref payload);
+                if (payload.IsEmpty || payload[0] > 1)
+                {
+                    throw new InvalidDataException("Invalid airframe control flag.");
+                }
+
+                hasControl = payload[0] == 1;
+                payload = payload[1..];
+            }
+
+            if (hasControl)
+            {
+                control = ReadControl(ref payload);
+            }
         }
 
         if (!payload.IsEmpty)
@@ -420,11 +437,48 @@ public static class SimDef
         }
 
         return new AirframeDefinition(mass, inertia, thrust, wing, horizontal, vertical, fuselage,
-            horizontalLagS, verticalLagS, thrustLagS, fuel, control);
+            horizontalLagS, verticalLagS, thrustLagS, fuel, control, thrustTable);
     }
 
     private static FuelSystem ReadFuel(ref ReadOnlySpan<byte> bytes) =>
         new(ReadDouble(ref bytes), ReadDouble(ref bytes), ReadVector(ref bytes), ReadDouble(ref bytes));
+
+    private static ThrustTable ReadThrustTable(ref ReadOnlySpan<byte> bytes)
+    {
+        if (bytes.Length < 2 * sizeof(uint))
+        {
+            throw new InvalidDataException("Invalid thrust table header.");
+        }
+
+        uint rows = BinaryPrimitives.ReadUInt32LittleEndian(bytes);
+        uint columns = BinaryPrimitives.ReadUInt32LittleEndian(bytes[sizeof(uint)..]);
+        bytes = bytes[(2 * sizeof(uint))..];
+        // Bound both counts by the remaining bytes before multiplying or allocating.
+        long available = bytes.Length / sizeof(double);
+        if (rows > available || columns > available || columns + (rows * (columns + 1L)) > available)
+        {
+            throw new InvalidDataException("Invalid thrust table length.");
+        }
+
+        var machs = new double[columns];
+        for (int column = 0; column < machs.Length; column++)
+        {
+            machs[column] = ReadDouble(ref bytes);
+        }
+
+        var altitudes = new double[rows];
+        var multipliers = new double[(long)rows * columns];
+        for (int row = 0; row < altitudes.Length; row++)
+        {
+            altitudes[row] = ReadDouble(ref bytes);
+            for (int column = 0; column < machs.Length; column++)
+            {
+                multipliers[(row * machs.Length) + column] = ReadDouble(ref bytes);
+            }
+        }
+
+        return new ThrustTable(altitudes, machs, multipliers);
+    }
 
     private static ControlSystem ReadControl(ref ReadOnlySpan<byte> bytes)
     {

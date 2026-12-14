@@ -302,6 +302,7 @@ public static class ConfigBaker
 
         Fields? fuel = fields.OptionalMapping("fuel");
         Fields? control = fields.OptionalMapping("control");
+        Fields? thrustTable = fields.OptionalMapping("thrust_table");
         using var extensions = new MemoryStream();
         using var extensionWriter = new BinaryWriter(extensions);
         Fields horizontal = fields.Mapping("horizontal_tail");
@@ -318,9 +319,31 @@ public static class ConfigBaker
         hasExtensions |= WriteStation(writer, extensionWriter, horizontal, canLift: true);
         hasExtensions |= WriteStation(writer, extensionWriter, vertical, canLift: true);
         hasExtensions |= WriteStation(writer, extensionWriter, fields.Mapping("fuselage"), canLift: false);
-        if (hasExtensions || hasLag || thrustLag > 0 || fuel is not null || control is not null)
+        if (hasExtensions || hasLag || thrustLag > 0 || fuel is not null || control is not null ||
+            thrustTable is not null)
         {
             writer.Write(extensions.GetBuffer().AsSpan(0, (int)extensions.Length));
+        }
+
+        if (thrustTable is not null)
+        {
+            writer.Write(horizontalLag);
+            writer.Write(verticalLag);
+            writer.Write(thrustLag);
+            writer.Write((byte)(fuel is null ? 0 : 1));
+            if (fuel is not null)
+            {
+                WriteFuel(writer, fuel);
+            }
+
+            WriteThrustTable(writer, thrustTable);
+            writer.Write((byte)(control is null ? 0 : 1));
+            if (control is not null)
+            {
+                WriteControl(writer, control);
+            }
+
+            return 7;
         }
 
         if (control is not null)
@@ -376,6 +399,37 @@ public static class ConfigBaker
         full.Finish();
         writer.Write(fuel.LengthM("full_cg_shift_x"));
         fuel.Finish();
+    }
+
+    private static void WriteThrustTable(BinaryWriter writer, Fields table)
+    {
+        double[] machs = table.Numbers("mach");
+        YamlSequenceNode rows = table.OptionalSequence("rows") ??
+            throw new InvalidDataException("A thrust table needs rows.");
+        table.Finish();
+        writer.Write((uint)rows.Children.Count);
+        writer.Write((uint)machs.Length);
+        foreach (double mach in machs)
+        {
+            writer.Write(mach);
+        }
+
+        foreach (YamlNode node in rows.Children)
+        {
+            var row = new Fields(node);
+            writer.Write(row.LengthM("altitude"));
+            double[] multipliers = row.Numbers("multiplier_lin");
+            row.Finish();
+            if (multipliers.Length != machs.Length)
+            {
+                throw new InvalidDataException("Each thrust table row needs one multiplier per Mach breakpoint.");
+            }
+
+            foreach (double multiplier in multipliers)
+            {
+                writer.Write(multiplier);
+            }
+        }
     }
 
     private static void WriteControl(BinaryWriter writer, Fields control)
@@ -540,6 +594,12 @@ public static class ConfigBaker
         public Fields Mapping(string name) => new(Take(name));
 
         public Fields? OptionalMapping(string name) => values.Remove(name, out var node) ? new Fields(node) : null;
+
+        public double[] Numbers(string name) =>
+            (OptionalSequence(name) ?? throw new InvalidDataException($"Expected sequence '{name}'."))
+            .Children.Select(node => node is YamlScalarNode { Value: string value }
+                ? ParseNumber(value, name)
+                : throw new InvalidDataException($"Expected numbers in '{name}'.")).ToArray();
 
         public YamlSequenceNode? OptionalSequence(string name)
         {

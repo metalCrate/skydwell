@@ -105,6 +105,8 @@ public sealed class AtmosphereService : IAtmosphereService
         }
     }
 
+    public double GeometricAltitudeM(Vec3d positionM) => originAltitudeM + positionM.Z;
+
     public AtmosphereSample Sample(Vec3d positionM, double simTimeS)
     {
         if (!IsFinite(positionM))
