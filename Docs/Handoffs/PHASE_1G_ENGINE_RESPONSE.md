@@ -28,6 +28,6 @@ CLI `run-airframe`, 240 ticks:
 | Phase 1F lagged tails | `3CD1C0BA3D772B53B556D5B988C0863D71B985BEEE1E08E5A202969642A7466B` | matches a build of `a44ffdd` |
 | Phase 1G, default airframe plus `thrust_lag_ms: 800` | `C8AF0473FCB18A33F45F627EA25F1C9C40E2790EAEEE1A9887D998E94F55BB45` | same across two runs |
 
-## Independent review
+## Independent approval
 
-Pending.
+Moldarium review #69 approved `d2c6b026eacb2314ddba5255d1df57c3be1cb95c` with no open findings. The [independent report](review-69-a74f801cd7b44746851b80a94c54efa0.md) records the assessment. The reviewer used static inspection; the results above were verified locally. It noted the repeated `Spool` call per tick as a minor efficiency point, and that YAML finiteness checking for the thrust constant relies on a helper outside the diff.
