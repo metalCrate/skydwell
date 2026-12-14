@@ -33,3 +33,45 @@ The reviewed implementation was `073fa59852f0fbc4e6333f1991944480f0eeb51e`. All 
 | 0B-005 | Contracts require finite inverse-trig inputs and keep invalid state visible to invariant checks. A new test covers roundoff clamping, zero-length normalization, the division fallback and non-finite normalization input. Math helper behavior is unchanged. |
 
 `dotnet build Skydwell.sln -c Release --no-restore` succeeded with zero warnings and errors. `dotnet test Skydwell.sln -c Release --no-build --no-restore` passed 11 tests. `dotnet format Skydwell.sln --verify-no-changes --no-restore` exited zero with a workspace-loading warning. `pwsh -NoProfile -File SimTests/AnalyzerFixtures/Verify.ps1` passed all eight cases. `dotnet test Skydwell.sln -c Release -p:SimInvariants=true --artifacts-path artifacts/phase-0b-review-15-invariants -p:NuGetAudit=false` used fresh artifacts and passed 12 tests, including non-finite state rejection. Both test runs measured 0 bytes per step and 0 Gen 0 collections, with a 152-byte allocating control.
+
+## Solution-header follow-up to recheck #17
+
+Removed the blank first line so the UTF-8 BOM sits directly before the solution format header. The transcript below is from the normalized working tree. Absolute checkout paths were replaced with `<checkout>`. The analyzer fixture run was local.
+
+```text
+Phase 0B solution-header verification (2026-12-14T12:56:30+01:00)
+Header bytes: EFBBBF4D6963726F736F6674
+SDK: 9.0.302
+dotnet build Skydwell.sln -c Release --no-restore -t:Rebuild
+  SimCore.Analyzers -> <checkout>\SimCore.Analyzers\bin\Release\netstandard2.0\SimCore.Analyzers.dll
+  SimCore -> <checkout>\SimCore\bin\Release\net8.0\SimCore.dll
+  SimCli -> <checkout>\SimCli\bin\Release\net8.0\SimCli.dll
+  SimTests -> <checkout>\SimTests\bin\Release\net8.0\SimTests.dll
+
+Build succeeded.
+    0 Warning(s)
+    0 Error(s)
+
+Time Elapsed 00:00:03.85
+
+Workload updates are available. Run `dotnet workload list` for more information.
+dotnet test Skydwell.sln -c Release --no-build --no-restore
+Test run for <checkout>\SimTests\bin\Release\net8.0\SimTests.dll (.NETCoreApp,Version=v8.0)
+VSTest version 17.14.1 (x64)
+
+Starting test execution, please wait...
+A total of 1 test files matched the specified pattern.
+
+Passed!  - Failed:     0, Passed:    11, Skipped:     0, Total:    11, Duration: 190 ms - SimTests.dll (net8.0)
+
+Workload updates are available. Run `dotnet workload list` for more information.
+pwsh -NoProfile -File SimTests/AnalyzerFixtures/Verify.ps1
+Clean passed without analyzer diagnostics.
+Linq failed as expected with RS0030.
+Random failed as expected with RS0030.
+Clock failed as expected with RS0030.
+ExplicitConcat failed as expected with RS0030.
+Interpolation failed as expected with SKY001.
+Add failed as expected with SKY002.
+AddAssign failed as expected with SKY002.
+```
