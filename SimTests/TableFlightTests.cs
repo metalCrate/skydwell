@@ -202,6 +202,27 @@ public sealed class TableFlightTests
         Assert.Contains(lines[3..^1], row => row.TrimEnd().EndsWith(",Alpha", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void TheMinimumTrimSpeedCarriesEdgesTheStallDoesNot()
+    {
+        // A glider, so the line holds only the stall and the minimum trim. Short elevator travel keeps the trim
+        // near 10 degrees, below the narrow axis, while the stall at 15 degrees lies inside it.
+        string source = Source("x_m: 0, y_m: 0, z_m: 0", liftAxis: "[-12, 0, 15, 30]", lift: "[0.54, -0.3, -1.35, -0.9]")
+            .Replace("maximum_thrust_n: 4000", "maximum_thrust_n: 0", StringComparison.Ordinal)
+            .Replace("pitch_deg: 25", "pitch_deg: 5", StringComparison.Ordinal)
+            .Replace("- { coefficient: cx, values: [-0.03] }",
+                "- { coefficient: cx, values: [-0.03] }\n    - { coefficient: cy, axes: [ { variable: alpha, breakpoints_deg: [12, 30] } ], values: [0, 0] }",
+                StringComparison.Ordinal);
+        PerformanceSolver.Stall stall = PerformanceSolver.ForGrossMass(Load(source), 1000).MinimumSpeed(0)!.Value;
+        Assert.False(stall.NotFound);
+        Assert.Equal(AeroRanges.None, stall.OutOfRange);
+        Assert.Equal(AeroRanges.Alpha, stall.TrimmableOutOfRange);
+
+        string line = Run(source, ["performance", "0"])[1];
+        Assert.Contains("min-trim-cas-mps=", line, StringComparison.Ordinal);
+        Assert.Contains("out-of-range=Alpha", line, StringComparison.Ordinal);
+    }
+
     // Runs SimCli commands against the airframe at 1000 kg and returns the printed lines.
     private static string[] Run(string airframe, params string[][] commands)
     {

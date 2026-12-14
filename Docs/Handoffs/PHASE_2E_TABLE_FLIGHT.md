@@ -19,11 +19,13 @@ Table airframes bake (payload schema 10), load and fly; see [CONTRACTS.md](../CO
 
 IDs and severities assigned by the author.
 
-[Recheck #166](review-166-6337d482bcac430986cbd2782201eec6.md) closed 2E-002 on `7d602e9`. 2E-001 and 2E-003 stayed open for the minimum-trim speed and roll trace rows; both now carry flags, with header, not-found, minimum-trim and trace tests. 2C-001 and 2D-003 remain open.
+[Recheck #166](review-166-6337d482bcac430986cbd2782201eec6.md) closed 2E-002 on `7d602e9`. 2E-001 and 2E-003 stayed open for the minimum-trim speed and roll trace rows; both now carry flags, with header, not-found and trace tests.
+
+[Recheck #169](review-169-0dd675823d1641f3882ab6eb739a1f03.md) closed 2E-001 on `155e8d7`. 2E-003 stayed open because no test printed the minimum-trim line; one was added and fails without that flag. 2C-001 and 2D-003 remain open.
 
 ## Verification
 
-Windows x64, 2026-12-14, local only. `dotnet test -c Release` 204/204, fresh `SIM_INVARIANTS` build 205/205, format clean, `verify-configs` config set unchanged, eight analyzer fixtures as expected, P-51D target runner left calibration files unchanged. `bake-configs`, `performance`, `roll` and `run-airframe` ran on a synthetic table airframe. `VerifyAssetFileHandling.ps1` needs PowerShell 7 and was not run. Hosted CI has not run.
+Windows x64, 2026-12-14, local only. `dotnet test -c Release` 205/205, fresh `SIM_INVARIANTS` build 206/206, format clean, `verify-configs` config set unchanged, eight analyzer fixtures as expected, P-51D target runner left calibration files unchanged. `bake-configs`, `performance`, `roll` and `run-airframe` ran on a synthetic table airframe. `VerifyAssetFileHandling.ps1` needs PowerShell 7 and was not run. Hosted CI has not run.
 
 ## Independent review
 
