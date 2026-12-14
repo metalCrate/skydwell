@@ -15,6 +15,9 @@ internal sealed class PerformanceSolver
     private readonly AtmosphereService atmosphere = new(0, []);
     private readonly double burnedKg;
 
+    // Set when mass was removed from the empty airframe. Inertia and center of gravity then describe no real loading.
+    internal bool MassOnly { get; private init; }
+
     internal PerformanceSolver(AirframeDefinition definition, double fuelKg)
     {
         double capacity = definition.Fuel is { } tank ? tank.CapacityKg : 0;
@@ -45,7 +48,10 @@ internal sealed class PerformanceSolver
 
         double fuelKg = Math.Clamp(grossKg - definition.MassKg, 0, capacity);
         double emptyKg = grossKg - fuelKg;
-        return new PerformanceSolver(emptyKg == definition.MassKg ? definition : Copy(definition, emptyKg), fuelKg);
+        return new PerformanceSolver(emptyKg == definition.MassKg ? definition : Copy(definition, emptyKg), fuelKg)
+        {
+            MassOnly = emptyKg < definition.MassKg,
+        };
     }
 
     private static AirframeDefinition Copy(AirframeDefinition a, double massKg, AeroStation? horizontalTail = null) =>
@@ -69,7 +75,7 @@ internal sealed class PerformanceSolver
     internal readonly record struct Stall(Point Point, double ElevatorFraction, Point? Trimmable,
         double MaximumLiftToDrag, double LiftToDragAlphaRad)
     {
-        internal bool ElevatorLimited => ElevatorFraction > 1 + 1e-9;
+        internal bool ElevatorLimited => Math.Abs(ElevatorFraction) > 1 + 1e-9;
     }
 
     private const double SeaLevelPressurePa = 101_325;
@@ -368,7 +374,8 @@ internal sealed class PerformanceSolver
 
             seed = point;
             double deflection = point.PitchLin * widest;
-            double fraction = travel > 0 ? Math.Abs(deflection) / travel : Math.Abs(deflection) > 1e-9 ? double.PositiveInfinity : 0;
+            double fraction = travel > 0 ? deflection / travel :
+                Math.Abs(deflection) > 1e-9 ? double.CopySign(double.PositiveInfinity, deflection) : 0;
             Point real = point with { PitchLin = travel > 0 ? deflection / travel : 0 };
             if (aerodynamic is not { } slowest || point.SpeedMps < slowest.SpeedMps)
             {
@@ -376,7 +383,7 @@ internal sealed class PerformanceSolver
                 required = fraction;
             }
 
-            if (fraction > 1 + 1e-9)
+            if (Math.Abs(fraction) > 1 + 1e-9)
             {
                 // Glides past the first elevator limit cannot be reached by flying there.
                 reachable = trimmable is null;
@@ -406,16 +413,31 @@ internal sealed class PerformanceSolver
             : null;
     }
 
-    // Full aileron from a trimmed pull-up at the given load factor, flown in the simulation tick until the roll
-    // reaches the angle. Returns the average rate, or null without a trim within elevator travel.
-    internal double? AverageRollRate(double altitudeM, double speedMps, double loadFactor, double angleRad)
+    internal readonly record struct RollSample(double TimeS, double AngleRad, double RateRadps, double AccelerationRadps2,
+        double AlphaRad, double SideslipRad, double LeftIncidenceRad, double RightIncidenceRad, double RollMomentNm,
+        double PitchMomentNm, double YawMomentNm, double AileronLin, double ElevatorLin, double LoadFactorLin);
+
+    internal readonly record struct Roll(double TimeS, double AverageRadps, double PeakRadps);
+
+    // Full aileron from a trimmed condition: wings level at 1 g, otherwise the pitch trim of a level turn at the load
+    // factor, banked away from the roll. Flown in the simulation tick with pitch and yaw held until the roll reaches
+    // the angle. Null without a trim within elevator travel.
+    internal Roll? FlyRoll(double altitudeM, double speedMps, double loadFactor, double angleRad,
+        Action<RollSample>? trace = null)
     {
-        if (!(loadFactor > 0) || !(angleRad > 0) || !(speedMps > 1))
+        if (!(loadFactor >= 1) || !(angleRad > 0) || !(speedMps > 1))
         {
-            throw new ArgumentOutOfRangeException(nameof(loadFactor), "Speed, load factor and angle must be positive.");
+            throw new ArgumentOutOfRangeException(nameof(loadFactor), "Load factor must be at least 1, speed and angle positive.");
         }
 
-        double pitchRate = (loadFactor - 1) * GravityMps2 / speedMps;
+        if (MassOnly)
+        {
+            throw new InvalidOperationException("A roll needs inertia, which is unknown below the zero-fuel mass.");
+        }
+
+        double bank = -Math.Acos(1 / loadFactor);
+        double turn = GravityMps2 * Math.Tan(-bank) / speedMps;
+        var rates = new Vec3d(0, turn * Math.Sin(-bank), turn * Math.Cos(-bank));
         double weight = MassKg * GravityMps2;
         double travel = definition.HorizontalTail.ControlLimitRad;
         AirframeDefinition free = Copy(definition, definition.MassKg,
@@ -424,8 +446,8 @@ internal sealed class PerformanceSolver
         double elevator = 0;
         (double Load, double Moment) Error(double a, double e)
         {
-            var at = new Point(speedMps, a, 0, 0, 0, e, 0, 0);
-            FlightState probe = State(altitudeM, at) with { BodyRatesRadps = new Vec3d(0, pitchRate, 0) };
+            var at = new Point(speedMps, a, 0, bank, 0, e, 0, 0);
+            FlightState probe = State(altitudeM, at) with { BodyRatesRadps = rates };
             FlightLoads loads = FlightDynamics.Evaluate(free, atmosphere, probe, new PlayerInput { ThrottleLin = 1, PitchLin = e }, 0);
             return ((-loads.ForceBodyN.Z / weight) - loadFactor, loads.MomentBodyNm.Y / weight);
         }
@@ -452,15 +474,16 @@ internal sealed class PerformanceSolver
             }
         }
 
-        double pitch = travel > 0 ? elevator * Math.PI / 2 / travel : 0;
-        if (!trimmed || Math.Abs(pitch) > 1 || Math.Abs(alpha) > definition.RightWing.IncidenceLimitRad)
+        double deflection = elevator * Math.PI / 2;
+        if (!trimmed || Math.Abs(deflection) > travel + 1e-9 || Math.Abs(alpha) > definition.RightWing.IncidenceLimitRad)
         {
             return null;
         }
 
-        FlightState state = State(altitudeM, new Point(speedMps, alpha, 0, 0, 0, pitch, 0, 0)) with
+        double pitch = travel > 0 ? deflection / travel : 0;
+        FlightState state = State(altitudeM, new Point(speedMps, alpha, 0, bank, 0, pitch, 0, 0)) with
         {
-            BodyRatesRadps = new Vec3d(0, pitchRate, 0),
+            BodyRatesRadps = rates,
             Control = new ControlState(true, pitch, 0, 0, 0, loadFactor),
         };
         // Stability and fly-by-wire laws are not applied, so only a direct actuator model is kept.
@@ -470,21 +493,70 @@ internal sealed class PerformanceSolver
                 definition.HorizontalTailLagS, definition.VerticalTailLagS, definition.ThrustLagS, definition.Fuel,
                 null, definition.ThrustTable)
             : definition;
+        // Throttle holds speed along the flight path at the start, or is full where the load factor cannot be sustained.
+        double AlongPath(double throttle)
+        {
+            Vec3d force = FlightDynamics.Evaluate(definition, atmosphere, state,
+                new PlayerInput { ThrottleLin = throttle, PitchLin = pitch }, 0).ForceBodyN;
+            Vec3d v = FrameRotation.Rotate(FrameRotation.Inverse(state.BodyToWorld), state.VelocityMps);
+            return ((force.X * v.X) + (force.Y * v.Y) + (force.Z * v.Z)) / speedMps;
+        }
+
+        double idle = AlongPath(0);
+        double full = AlongPath(1);
+        double held = full > idle ? Math.Clamp(-idle / (full - idle), 0, 1) : 1;
         var setup = new FlightSetup(flown, atmosphere, "", "");
-        var input = new PlayerInput { ThrottleLin = 1, PitchLin = pitch, RollLin = 1 };
+        var input = new PlayerInput { ThrottleLin = held, PitchLin = pitch, RollLin = 1 };
         const double dt = 1.0 / 120;
         double rolled = 0;
+        double peak = 0;
         for (int tick = 0; tick < 120 * 60; tick++)
         {
+            double before = state.BodyRatesRadps.X;
             state = FlightDynamics.Step(setup, state, input, tick * dt, dt);
-            rolled += state.BodyRatesRadps.X * dt;
-            if (rolled >= angleRad)
+            double rate = state.BodyRatesRadps.X;
+            rolled += rate * dt;
+            peak = Math.Max(peak, rate);
+            bool done = rolled >= angleRad;
+            if (trace is not null && (done || tick % 12 == 0))
             {
-                return rolled / ((tick + 1) * dt);
+                trace(Sample(flown, state, pitch, held, (tick + 1) * dt, rolled, (rate - before) / dt));
+            }
+
+            if (done)
+            {
+                double time = (tick + 1) * dt;
+                return new Roll(time, rolled / time, peak);
             }
         }
 
         return null;
+    }
+
+    private RollSample Sample(AirframeDefinition flown, in FlightState state, double pitch, double throttle, double timeS,
+        double angle, double acceleration)
+    {
+        double aileron = flown.Control is null ? 1 : state.Control.RollLin;
+        double elevator = flown.Control is null ? pitch : state.Control.PitchLin;
+        FlightLoads loads = FlightDynamics.Evaluate(flown, atmosphere, state,
+            new PlayerInput { ThrottleLin = throttle, PitchLin = elevator, RollLin = aileron }, timeS);
+        Vec3d v = FrameRotation.Rotate(FrameRotation.Inverse(state.BodyToWorld), state.VelocityMps);
+        Vec3d w = state.BodyRatesRadps;
+        double cg = FlightDynamics.Mass(flown, state.FuelBurnedKg).CgXM;
+
+        // Local wing incidence including rotation and aileron deflection.
+        double Incidence(AeroStation station, double control)
+        {
+            double x = station.OffsetM.X - cg, y = station.OffsetM.Y, z = station.OffsetM.Z;
+            double u = v.X + (w.Y * z) - (w.Z * y);
+            double down = v.Z + (w.X * y) - (w.Y * x);
+            return Math.Atan2(down, u) + (control * station.ControlLimitRad);
+        }
+
+        return new RollSample(timeS, angle, w.X, acceleration, Math.Atan2(v.Z, v.X),
+            Math.Atan2(v.Y, double.Hypot(v.X, v.Z)), Incidence(flown.LeftWing, aileron),
+            Incidence(flown.RightWing, -aileron), loads.MomentBodyNm.X, loads.MomentBodyNm.Y, loads.MomentBodyNm.Z,
+            aileron, elevator, -loads.ForceBodyN.Z / (MassKg * GravityMps2));
     }
 
     // Fastest sustained level turn at full throttle.
@@ -536,10 +608,21 @@ internal sealed class PerformanceSolver
         return low;
     }
 
-    // Altitude at which the best rate of climb falls to 0.508 m/s (100 ft/min).
-    internal double? ServiceCeiling()
+    // Thrust along the body axis and the drag it leaves along the flight path of a solved straight condition.
+    internal (double ThrustN, double DragN) PathForces(double altitudeM, in Point point)
     {
-        bool Climbs(double altitude) => BestClimb(altitude) is { } point && point.ClimbMps >= 0.508;
+        double mach = point.SpeedMps / atmosphere.Sample(new Vec3d(0, 0, altitudeM), 0).SpeedOfSoundMps;
+        double thrust = definition.MaximumThrustN *
+            (definition.ThrustTable is { } table ? table.Evaluate(altitudeM, mach) : 1);
+        return (thrust, (thrust * Math.Cos(point.AlphaRad)) - (MassKg * GravityMps2 * Math.Sin(point.PathRad)));
+    }
+
+    internal const double ServiceRateMps = 0.508;
+
+    // Highest altitude at which the best rate of climb still reaches the given rate. 0 gives the absolute ceiling.
+    internal double? Ceiling(double rateMps)
+    {
+        bool Climbs(double altitude) => BestClimb(altitude) is { } point && point.ClimbMps >= rateMps;
         double low = 0;
         double high = 25_000;
         if (!Climbs(low) || Climbs(high))

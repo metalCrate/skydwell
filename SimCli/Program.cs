@@ -32,10 +32,13 @@ internal static class Program
                     PrintPerformance(packs, airframe, mass, points);
                     return 0;
                 case ["roll", string packs, string airframe, string mass, string altitude, string cas, string load, string angle]:
-                    PrintRoll(packs, airframe, mass, altitude, cas, load, angle);
+                    PrintRoll(packs, airframe, mass, altitude, cas, load, angle, trace: false);
+                    return 0;
+                case ["roll", string packs, string airframe, string mass, string altitude, string cas, string load, string angle, "trace"]:
+                    PrintRoll(packs, airframe, mass, altitude, cas, load, angle, trace: true);
                     return 0;
                 default:
-                    Console.Error.WriteLine("Usage: SimCli [verify-configs <yaml-directory> | bake-configs <yaml-directory> <new-output-directory> | run-airframe <pack-directory> <airframe> <atmosphere> <terrain> <steps> | performance <pack-directory> <airframe> <gross_mass_kg> <altitude_m[@climb_cas_mps]>... | roll <pack-directory> <airframe> <gross_mass_kg> <altitude_m> <cas_mps> <load_factor> <angle_deg>]");
+                    Console.Error.WriteLine("Usage: SimCli [verify-configs <yaml-directory> | bake-configs <yaml-directory> <new-output-directory> | run-airframe <pack-directory> <airframe> <atmosphere> <terrain> <steps> | performance <pack-directory> <airframe> <gross_mass_kg> <altitude_m[@climb_cas_mps]>... | roll <pack-directory> <airframe> <gross_mass_kg> <altitude_m> <cas_mps> <load_factor> <angle_deg> [trace]]");
                     return 2;
             }
         }
@@ -87,24 +90,37 @@ internal static class Program
     }
 
     private static void PrintRoll(string directory, string airframe, string mass, string altitude, string cas,
-        string load, string angle)
+        string load, string angle, bool trace)
     {
         var solver = PerformanceSolver.ForGrossMass(LoadAirframe(directory, airframe), Number(mass));
         double altitudeM = Number(altitude);
-        double? rate = solver.AverageRollRate(altitudeM, solver.TasFromCas(altitudeM, Number(cas)), Number(load),
-            Number(angle) * Math.PI / 180);
-        Console.WriteLine(rate is { } found
-            ? FormattableString.Invariant($"average-roll-deg-per-s={found * 180 / Math.PI:F1}")
+        if (trace)
+        {
+            Console.WriteLine("time-s,angle-deg,rate-deg-s,accel-deg-s2,alpha-deg,sideslip-deg,left-wing-deg,right-wing-deg,roll-nm,pitch-nm,yaw-nm,aileron-pct,elevator-pct,load-g");
+        }
+
+        PerformanceSolver.Roll? roll = solver.FlyRoll(altitudeM, solver.TasFromCas(altitudeM, Number(cas)), Number(load),
+            Number(angle) * Math.PI / 180, trace ? PrintSample : null);
+        Console.WriteLine(roll is { } found
+            ? FormattableString.Invariant(
+                $"average-roll-deg-per-s={Degrees(found.AverageRadps):F1} peak-roll-deg-per-s={Degrees(found.PeakRadps):F1} time-s={found.TimeS:F2}")
             : "average-roll-deg-per-s=none");
     }
+
+    private static void PrintSample(PerformanceSolver.RollSample s) => Console.WriteLine(FormattableString.Invariant(
+        $"{s.TimeS:F2},{Degrees(s.AngleRad):F1},{Degrees(s.RateRadps):F1},{Degrees(s.AccelerationRadps2):F0},{Degrees(s.AlphaRad):F2},{Degrees(s.SideslipRad):F2},{Degrees(s.LeftIncidenceRad):F2},{Degrees(s.RightIncidenceRad):F2},{s.RollMomentNm:F0},{s.PitchMomentNm:F0},{s.YawMomentNm:F0},{100 * s.AileronLin:F0},{100 * s.ElevatorLin:F0},{s.LoadFactorLin:F2}"));
 
     private static void PrintPerformance(string directory, string airframe, string mass, string[] points)
     {
         AirframeDefinition definition = LoadAirframe(directory, airframe);
         var solver = PerformanceSolver.ForGrossMass(definition, Number(mass));
-        double? ceiling = solver.ServiceCeiling();
         var header = new StringBuilder(FormattableString.Invariant(
-            $"mass-kg={solver.MassKg:F0} ballast-kg={solver.BallastKg(definition):F0} service-ceiling-m={(ceiling is { } found ? found.ToString("F0", CultureInfo.InvariantCulture) : "none")}"));
+            $"mass-kg={solver.MassKg:F0} ballast-kg={solver.BallastKg(definition):F0} service-ceiling-m={Metres(solver.Ceiling(PerformanceSolver.ServiceRateMps))} absolute-ceiling-m={Metres(solver.Ceiling(0))}"));
+        if (solver.MassOnly)
+        {
+            header.Append(" configuration=mass-only");
+        }
+
         if (solver.MinimumSpeed(0) is { MaximumLiftToDrag: > 0 } glide)
         {
             header.Append(FormattableString.Invariant(
@@ -140,8 +156,9 @@ internal static class Program
 
             if (parts.Length == 2 && solver.Climb(altitude, solver.TasFromCas(altitude, Number(parts[1]))) is { } held)
             {
+                (double thrust, double drag) = solver.PathForces(altitude, held);
                 line.Append(FormattableString.Invariant(
-                    $" climb-at-{parts[1]}-cas-mps={held.ClimbMps:F1} climb-pitch-deg={Degrees(held.AlphaRad + held.PathRad):F1} climb-elevator-pct={100 * held.PitchLin:F0}"));
+                    $" climb-at-{parts[1]}-cas-mps={held.ClimbMps:F1} climb-tas-mps={held.SpeedMps:F1} thrust-n={thrust:F0} drag-n={drag:F0} climb-alpha-deg={Degrees(held.AlphaRad):F1} climb-pitch-deg={Degrees(held.AlphaRad + held.PathRad):F1} climb-elevator-pct={100 * held.PitchLin:F0}"));
             }
 
             if (solver.BestSustainedTurn(altitude) is { } turn)
@@ -164,6 +181,9 @@ internal static class Program
             Console.WriteLine(line.ToString());
         }
     }
+
+    private static string Metres(double? value) =>
+        value is { } found ? found.ToString("F0", CultureInfo.InvariantCulture) : "none";
 
     private static double Degrees(double radians) => radians * 180 / Math.PI;
 

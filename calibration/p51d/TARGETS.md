@@ -1,38 +1,60 @@
 # P-51D draft calibration targets
 
-The airframe [p51d_mustang.yaml](p51d_mustang.yaml) is `draft`. It stays outside `configs/`, so no default config or replay uses it. **No target or value here has been checked against a primary document.** The user supplied them in two AI review notes on 2026-12-14.
+The airframe [p51d_mustang.yaml](p51d_mustang.yaml) is `draft`. It stays outside `configs/`, so no default config or replay uses it.
 
 ```
+python calibration/p51d/derive-thrust.py
 dotnet build -c Release
 python calibration/p51d/run-targets.py
 ```
 
-[run-targets.py](run-targets.py) holds the points and masses. All are clean, standard atmosphere, maximum power unless noted.
+[derive-thrust.py](derive-thrust.py) rebuilds the thrust table. [run-targets.py](run-targets.py) holds the points and masses, and writes the roll traces [200 kt, 1 g](roll-200kt-1g.csv) and [220 kt, 3 g](roll-220kt-3g.csv). All points are clean, standard atmosphere, maximum power unless noted.
 
-## Speeds
+## Where the numbers come from
 
-Indicated airspeed is taken as calibrated airspeed: no position or instrument error is modeled. The tool converts calibrated to true airspeed with the subsonic pitot relation. It does not report equivalent airspeed.
+| Kind | Values |
+| --- | --- |
+| Measured, checked against a transcription's page text | Climb rates, climb BHP, climb airspeeds and weights, level speeds, service ceiling 12,680 m and absolute ceiling 12,923 m (TSCEP5E-1908). Roll times (Sport Aviation, 1990) |
+| Measured, as supplied and not checked | Surface areas, span, masses, fuel capacity and flow, stall speeds, maximum lift-to-drag, roll test mass of 8,900 lb |
+| Derived | Thrust table low-Mach columns (BHP and fitted efficiency), inertia, CG shift, maximum static thrust |
+| Estimated | Thrust table high-Mach columns, station offsets and lift data, drag partition, Mach curve, control travel, actuator rates, time constants |
+| Unverified target | Sustained turn |
+
+Indicated airspeed is taken as calibrated airspeed. The report corrects it for instrument error, not position error. The tool converts calibrated to true airspeed with the subsonic pitot relation. It does not report equivalent airspeed.
 
 ## Results, 2026-12-14
 
 | Target | Tolerance | Result |
 | --- | --- | --- |
 | Level speed, 9 altitudes | ±3% | All pass, +0.5% to +2.6% |
-| Climb rate, 7 altitudes | ±8% | 6 pass. 5,791 m is 10.4% low |
+| Climb rate, 10 altitudes to 10,668 m | ±8% | All pass, -2.8% to +6.4% (fitted, see below) |
+| Climb at 63.25 m/s, 12,192 m (1.651 m/s) | none set | 1.7 m/s; best climb 1.8 m/s |
+| Climb at 63.25 m/s, 12,680 m (0.508 m/s) | none set | 0.6 m/s; best climb 0.8 m/s |
+| Service ceiling 12,680 m at 4,300 kg | none set | 12,769 m, +0.7% |
+| Absolute ceiling 12,923 m | none set | 13,257 m, +2.6% |
 | Power-off stall at 3,629 / 4,082 / 4,536 kg | ±3% | All pass, within 0.9% |
 | Maximum lift-to-drag (14.6) | none set | 14.8, whole aircraft with tail |
-| Service ceiling 12,680 m at 4,300 kg (0.508 m/s) | none set | 11,963 m, 5.7% low |
-| Sustained turn 16–18°/s | **information only** | 19.4°/s |
-| Roll, 200 kt, 1 g, 360°: 71–75°/s | range | 67°/s, fails |
-| Roll, 220 kt, 3 g, 180°: 53–55°/s | range | 66°/s, fails |
+| Sustained turn 16–18°/s | **information only** | 19.3°/s |
+| Roll, 200 kt, 1 g, 360°: 71–75°/s | range | 66°/s average, 72°/s peak, fails |
+| Roll, 220 kt, 3 g, 180°: 53–55°/s | range | 66°/s average, 73°/s peak, fails |
 
-The absolute ceiling given as 12,923 m is not checked by the tool. The stall needs 68–83% of the elevator travel, so it is set by the wing and not by the elevator.
+The climb fit used two numbers, the efficiency at sea level (0.76) and above 7,620 m (0.91), against these same climb rates. Climb and ceiling results are therefore calibration, not independent validation. The effective efficiency includes exhaust thrust.
 
-## Limitations of the solver
+The 3,629 kg stall is below the 3,833 kg zero-fuel mass. The tool removes the difference as mass only, marks it `configuration=mass-only` and refuses to roll it, because its inertia and CG are unknown.
 
-- **Roll at speed and load.** Roll rate grows in proportion to airspeed. There is no stick force, control-system stretch or wing twist, so no aileron value can meet both roll targets. 0.025 rad is left as supplied.
-- **One station per half-wing.** Roll damping comes from the local airflow at that station, including angular velocity, with no spanwise integration.
-- **Thrust between table rows is linear.** The table has no rows at the supercharger critical altitudes. At 5,791 m the multiplier near Mach 0.3 interpolates to about 0.45, and the climb target implies about 0.49. At 1,463 m the climb passes but is 5.5% low. Sourced brake horsepower at both altitudes is needed for new rows; the values were not adjusted.
+## Roll
+
+The 1 g roll starts wings level with throttle holding speed. The 3 g roll starts from the pitch trim of a 3 g turn at full throttle, which cannot sustain it. Both use full aileron with pitch and yaw held.
+
+- The 1 g average is low mainly because it includes the roll onset. The source gives times and not how they were started.
+- Under 3 g the model loses no roll rate. Local wing incidence peaks at 8.2° against a 16° limit, so the wing stays linear. In that range a spanwise strip model also gives a rate independent of load, so finer span stations would not explain the measured 25–27% loss.
+- One station per half-wing puts damping and aileron force at the same 2.5 m arm. A tapered wing has more damping and an outboard aileron a longer arm; the fitted aileron value absorbs the ratio, and roll acceleration is not validated.
+- The source gives no cause for the loss. Pilot stick force, control stretch, wing twist and sideslip are candidates, of which the model has only the last. None was added, and no rate cap or load factor multiplier was used. The aileron stays at 0.025 rad.
+- The actuator rate is in surface radians. With travel scaled to 0.025 rad the aileron reaches full in about 0.01 s, much faster than a stick.
+
+## Other limitations
+
+- **Thrust between table rows and columns is linear.** Climb points at other weights or speeds than the fitted ones interpolate.
 - **One maximum-power table** and no propeller torque, slipstream or engine gyroscopics.
 
 ## Citations

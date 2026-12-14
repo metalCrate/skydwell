@@ -4,7 +4,8 @@ meta:
   status: draft
   sources:
     - "Cited by the draft's author, not checked against the document: USAAF AN 01-60JE-2 (surface areas, span, length, rudder travel)."
-    - "Cited by the draft's author, not checked against the document: USAAF Wright Field performance test of P-51D AAF No. 44-15342 (Packard V-1650-7 level speed, climb, BHP and fuel consumption)."
+    - "Wright Field Memo Report TSCEP5E-1908, 15 June 1945, P-51D AAF 44-15342: WEP climb and level flight tables and ceilings. Checked against the page text of the transcription at wwiiaircraftperformance.org/mustang/p51d-15342.html; scans and figures were not read."
+    - "Ellis and Wheal, Sport Aviation, June 1990, retranscribed as Ending the Argument at wwiiaircraftperformance.com: roll times of P-51D 45-11586 (V-1650-9, rear fuselage tank removed). Roll targets only."
     - "Cited by the draft's author, not checked against the document: NASA SP-468, Loftin, Quest for Performance (CD0 0.0163, drag area 3.80 sq ft, aspect ratio, L/D max 14.6)."
     - "Cited by the draft's author, not checked against the document: FAA Type Certificate Data Sheet LTC-11 (MAC, CG range, aft tank station)."
     - "Cited by the draft's author, not checked against the document: USAF F-51D Flight Handbook, via an AOPA summary (weights, fuel, stall, Mach and speed limits)."
@@ -15,7 +16,8 @@ meta:
     - "full_cg_shift_x_m: from the aft fuselage tank position; one tank blends wing and fuselage fuel linearly."
     - "maximum_thrust_n: actuator-disk estimate from 1780 BHP with a figure of merit near 0.63."
     - "thrust_lag_s: estimated engine and propeller governor time constant."
-    - "thrust_table: from BHP against altitude with estimated propeller efficiency and exhaust thrust. It has no rows at the climb critical altitudes of 1463 m and 5791 m."
+    - "thrust_table, Mach 0.2 and 0.3 columns (and 0.45 above 7620 m): derived by derive-thrust.py from sourced climb BHP and an effective efficiency from 0.76 to 0.91 fitted to the climb rates. Rows 7925 and 12800 m use interpolated and extrapolated BHP."
+    - "thrust_table, other columns: estimated from BHP, propeller efficiency and exhaust thrust; they match the level speeds."
     - "horizontal_tail.offset.x (5.08 m): no primary source. The citation given for it was a report on a generic swept-tail model."
     - "Other station offsets: estimated from three-view geometry."
     - "right_wing lift_zero_lin, lift_slope_per_rad, incidence_limit_deg and post_stall: derived from camber, aspect ratio, stall speed and a flat-plate profile."
@@ -80,15 +82,22 @@ fuel:
   full_inertia: { x_kg_m2: 8760, y_kg_m2: 14110, z_kg_m2: 18100 }
   full_cg_shift_x_m: -0.09
 thrust_table:
-  mach: [0.0, 0.20, 0.30, 0.45, 0.60, 0.70, 0.80]
+  mach: [0.00, 0.20, 0.30, 0.45, 0.60, 0.70, 0.80]
   rows:
-    - { altitude_m: 0, multiplier_lin: [1.000, 0.705, 0.497, 0.347, 0.251, 0.189, 0.131] }
-    - { altitude_m: 3048, multiplier_lin: [0.790, 0.587, 0.458, 0.345, 0.274, 0.209, 0.140] }
-    - { altitude_m: 4572, multiplier_lin: [0.660, 0.502, 0.386, 0.301, 0.242, 0.185, 0.125] }
-    - { altitude_m: 6096, multiplier_lin: [0.690, 0.620, 0.471, 0.313, 0.236, 0.180, 0.120] }
-    - { altitude_m: 7925, multiplier_lin: [0.570, 0.503, 0.388, 0.290, 0.234, 0.188, 0.122] }
-    - { altitude_m: 10668, multiplier_lin: [0.400, 0.337, 0.266, 0.195, 0.158, 0.124, 0.081] }
-    - { altitude_m: 12800, multiplier_lin: [0.240, 0.214, 0.165, 0.121, 0.096, 0.075, 0.050] }
+    - { altitude_m: 0, multiplier_lin: [1.000, 0.690, 0.460, 0.347, 0.251, 0.189, 0.131] }
+    - { altitude_m: 1463, multiplier_lin: [0.899, 0.697, 0.465, 0.346, 0.262, 0.199, 0.135] }
+    - { altitude_m: 3048, multiplier_lin: [0.790, 0.627, 0.418, 0.345, 0.274, 0.209, 0.140] }
+    - { altitude_m: 4572, multiplier_lin: [0.660, 0.561, 0.374, 0.301, 0.242, 0.185, 0.125] }
+    - { altitude_m: 4877, multiplier_lin: [0.666, 0.730, 0.486, 0.303, 0.241, 0.184, 0.124] }
+    - { altitude_m: 5791, multiplier_lin: [0.684, 0.731, 0.488, 0.311, 0.237, 0.181, 0.121] }
+    - { altitude_m: 6096, multiplier_lin: [0.690, 0.716, 0.477, 0.318, 0.236, 0.180, 0.120] }
+    - { altitude_m: 7620, multiplier_lin: [0.590, 0.621, 0.414, 0.276, 0.234, 0.187, 0.122] }
+    - { altitude_m: 7925, multiplier_lin: [0.570, 0.601, 0.401, 0.267, 0.234, 0.188, 0.122] }
+    - { altitude_m: 9144, multiplier_lin: [0.494, 0.525, 0.350, 0.233, 0.200, 0.160, 0.104] }
+    - { altitude_m: 10668, multiplier_lin: [0.400, 0.448, 0.299, 0.199, 0.158, 0.124, 0.081] }
+    - { altitude_m: 12192, multiplier_lin: [0.286, 0.374, 0.250, 0.166, 0.114, 0.089, 0.059] }
+    - { altitude_m: 12680, multiplier_lin: [0.249, 0.352, 0.235, 0.157, 0.099, 0.078, 0.052] }
+    - { altitude_m: 12800, multiplier_lin: [0.240, 0.347, 0.231, 0.154, 0.096, 0.075, 0.050] }
 control:
   mode: direct
   actuators: { pitch_slew_rad_per_s: 1.8, roll_slew_rad_per_s: 2.2, yaw_slew_rad_per_s: 1.6 }

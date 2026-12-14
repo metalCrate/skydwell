@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using SimCli;
 using SimCore;
@@ -53,10 +54,10 @@ public sealed class PerformanceSolverTests
         Assert.True(heavy.BestClimb(0)!.Value.ClimbMps < light.BestClimb(0)!.Value.ClimbMps);
         Assert.True(heavy.MinimumSpeed(0)!.Value.Point.SpeedMps > light.MinimumSpeed(0)!.Value.Point.SpeedMps);
         // Constant thrust never reaches a ceiling inside the search range. A lapse rate creates one.
-        Assert.Null(light.ServiceCeiling());
+        Assert.Null(light.Ceiling(PerformanceSolver.ServiceRateMps));
         var lapsed = new PerformanceSolver(Load(Source + "\nthrust_table:\n  mach: [0, 1]\n  rows:\n" +
             "    - { altitude_m: 0, multiplier_lin: [1, 1] }\n    - { altitude_m: 10000, multiplier_lin: [0, 0] }\n"), 0);
-        Assert.InRange(lapsed.ServiceCeiling()!.Value, 500, 9_000);
+        Assert.InRange(lapsed.Ceiling(PerformanceSolver.ServiceRateMps)!.Value, 500, 9_000);
 
         AirframeDefinition aircraft = Load(Source);
         PerformanceSolver.Point level = light.MaximumLevelSpeed(0)!.Value;
@@ -115,9 +116,29 @@ public sealed class PerformanceSolverTests
         var solver = new PerformanceSolver(Load(Source), 0);
         PerformanceSolver.Point level = solver.MaximumLevelSpeed(0)!.Value;
         double steady = solver.RollRate(0, level)!.Value;
-        double flown = solver.AverageRollRate(0, level.SpeedMps, 1, 2 * Math.PI)!.Value;
-        Assert.InRange(flown, 0.85 * steady, 1.1 * steady);
-        Assert.Null(solver.AverageRollRate(0, level.SpeedMps, 20, Math.PI));
+        var samples = new List<PerformanceSolver.RollSample>();
+        PerformanceSolver.Roll flown = solver.FlyRoll(0, level.SpeedMps, 1, 2 * Math.PI, samples.Add)!.Value;
+        Assert.InRange(flown.AverageRadps, 0.85 * steady, 1.1 * steady);
+        Assert.InRange(flown.PeakRadps, flown.AverageRadps, 1.2 * steady);
+        Assert.Equal(flown.TimeS, samples[^1].TimeS);
+        Assert.True(samples[0].AccelerationRadps2 > 0 && samples[^1].RollMomentNm < samples[0].RollMomentNm);
+        Assert.True(solver.FlyRoll(0, level.SpeedMps, 2, Math.PI) is { AverageRadps: > 0 });
+        Assert.Null(solver.FlyRoll(0, level.SpeedMps, 20, Math.PI));
+        Assert.Throws<InvalidOperationException>(() =>
+            PerformanceSolver.ForGrossMass(Load(Source), 900).FlyRoll(0, level.SpeedMps, 1, Math.PI));
+        Assert.Null(WithElevator(Load(Source), 0).FlyRoll(0, level.SpeedMps, 2, Math.PI));
+    }
+
+    [Fact]
+    public void CeilingsAndPathForcesAreConsistent()
+    {
+        var solver = new PerformanceSolver(Load(Source + "\nthrust_table:\n  mach: [0, 1]\n  rows:\n" +
+            "    - { altitude_m: 0, multiplier_lin: [1, 1] }\n    - { altitude_m: 10000, multiplier_lin: [0, 0] }\n"), 0);
+        Assert.True(solver.Ceiling(0)!.Value > solver.Ceiling(PerformanceSolver.ServiceRateMps)!.Value);
+        PerformanceSolver.Point climb = solver.Climb(0, 45)!.Value;
+        (double thrust, double drag) = solver.PathForces(0, climb);
+        Assert.Equal(1800, thrust, 6);
+        Assert.Equal(climb.ClimbMps, (thrust * Math.Cos(climb.AlphaRad) - drag) * climb.SpeedMps / (1000 * 9.80665), 9);
     }
 
     [Fact]
@@ -177,7 +198,7 @@ public sealed class PerformanceSolverTests
     }
 
     private static AirframeDefinition Load(string yaml) =>
-        SimDef.Load(new System.Collections.Generic.Dictionary<string, ReadOnlyMemory<byte>>
+        SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>>
         {
             ["a.simdef"] = ConfigBaker.Bake(yaml)
         }).Airframes["a.simdef"];

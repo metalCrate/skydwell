@@ -403,21 +403,23 @@ An airframe YAML asset requires a `meta` mapping with exactly `schema_version` (
 
 ## Performance analysis
 
-`SimCli performance <pack-directory> <airframe> <gross_mass_kg> <altitude_m[@climb_cas_mps]>...` solves steady flight with the same force model as the simulation tick, in still standard air. Surfaces are solved directly, so control laws, load limiting and actuator slew are not applied. `SimCli roll <pack-directory> <airframe> <gross_mass_kg> <altitude_m> <cas_mps> <load_factor> <angle_deg>` flies a full-aileron roll in the tick.
+`SimCli performance <pack-directory> <airframe> <gross_mass_kg> <altitude_m[@climb_cas_mps]>...` solves steady flight with the same force model as the simulation tick, in still standard air. Surfaces are solved directly, so control laws, load limiting and actuator slew are not applied. `SimCli roll <pack-directory> <airframe> <gross_mass_kg> <altitude_m> <cas_mps> <load_factor> <angle_deg> [trace]` flies a full-aileron roll in the tick.
 
-Gross mass is filled with fuel first, up to the tank. Mass outside that range is ballast added to or removed from the empty airframe, with unchanged inertia and center of gravity. Speeds are true (`tas`) or calibrated (`cas`) airspeed; indicated airspeed is not modeled.
+Gross mass is filled with fuel first, up to the tank. Mass outside that range is ballast added to or removed from the empty airframe, with unchanged inertia and center of gravity. Below the empty mass the output says `configuration=mass-only` and `roll` is refused. Speeds are true (`tas`) or calibrated (`cas`) airspeed; indicated airspeed is not modeled.
 
 | Output | Definition |
 | --- | --- |
-| `service-ceiling-m` | Altitude where the best rate of climb falls to 0.508 m/s. `none` if it is not reached between sea level and 25 km. |
+| `service-ceiling-m`, `absolute-ceiling-m` | Altitude where the best rate of climb falls to 0.508 m/s, and to 0. `none` if it is not reached between sea level and 25 km. |
 | `max-lift-to-drag` | Best whole-aircraft glide ratio at sea level within elevator travel, with its angle of attack. |
 | `level-*` | Fastest trimmed level flight, with angle of attack and elevator used. |
 | `steady-roll-deg-per-s` | Rate that balances full aileron about the roll axis alone, at the level speed. |
-| `best-climb-*`, `climb-*` | Steady climb with engine acceleration neglected, with pitch attitude and elevator used. |
+| `best-climb-*`, `climb-*` | Steady climb with engine acceleration neglected, with pitch attitude and elevator used. At a given speed also true airspeed, thrust, drag along the flight path and angle of attack. Shaft power is not in the model. |
 | `turn-*` | Fastest level turn found with zero sideslip and all six axes trimmed, with surface use. |
 | `stall-*` | Aerodynamic stall: slowest power-off glide up to the wing incidence limit with unrestricted elevator. `stall-elevator-pct` is the travel it needs. |
 | `min-trim-cas-mps`, `elevator-limited` | Slowest glide the real elevator can trim, and whether that stops short of the aerodynamic stall. |
-| `average-roll-deg-per-s` | Roll angle over time from a trimmed pull-up with pitch and yaw held, including the direct-mode actuator. Feedback laws are not applied. |
+| `average-roll-deg-per-s`, `peak-roll-deg-per-s`, `time-s` | Roll from stick input until the angle is reached: wings level at 1 g, otherwise from the pitch trim of a level turn at the load factor, banked away from the roll. Throttle holds speed, or is full where it cannot. Pitch and yaw are held, the direct-mode actuator applies and feedback laws do not. |
+
+`trace` prints CSV rows every 0.1 s: angle, rate, acceleration, angle of attack, sideslip, local wing incidence, body aerodynamic moments, surface positions and load factor.
 
 Percentages of surface travel are signed. An output is omitted, or `none`, when no trim is found.
 
