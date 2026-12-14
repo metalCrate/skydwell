@@ -85,3 +85,6 @@ try {
         Remove-Item -LiteralPath $absoluteDirectory -Recurse -Force
     }
 }
+
+# The invalid authoring fixture deliberately returns a native exit code of 1.
+exit 0

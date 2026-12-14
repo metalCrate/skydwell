@@ -49,3 +49,7 @@ Both documented CLI commands printed one atmosphere, one terrain, and config ide
 Windows verification passed 28 Release tests, 29 tests in a fresh invariant build, and the file-handling fixture. Format verification passed with the existing workspace-loading warning. Hosted verification and independent recheck remain pending.
 
 Platform reference points: [Windows final-path API](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getfinalpathnamebyhandlea), [Linux open flags](https://man7.org/linux/man-pages/man2/open.2.html), and [Darwin open flags](https://github.com/apple/darwin-xnu/blob/main/bsd/sys/fcntl.h).
+
+## First hosted run
+
+GitHub Actions run 49320430754 passed all 11 Ubuntu asset tests, config verification and the file-handling assertions, including the FIFO check. The PowerShell job step then inherited the expected native exit code 1 from the final rejection assertion. GitHub cancelled the other matrix jobs on that failure. The harness now explicitly returns success after all assertions and cleanup. The matrix keeps each platform running even when one platform fails. The analyzer fixture workflow passed separately. Hosted matrix rerun remains pending.
