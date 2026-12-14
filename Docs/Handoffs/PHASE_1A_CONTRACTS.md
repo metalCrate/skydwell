@@ -53,3 +53,89 @@ For the first vector, prefix the file with count `00 00 00 01` and length `00 00
 - Limit the initial dry-atmosphere envelope to 0–20 km geopotential altitude. The atmosphere implementation owns the gust field representation and must preserve deterministic query behavior.
 - Keep terrain contact values in the local height field and place the curvature approximation inside LOS only.
 - Keep pack envelope versioning separate from role payload schemas. The baker and service tickets define production payload fields before those roles can be enabled by the loader.
+
+## Author response to independent review #31
+
+All findings remain pending independent disposition. Review #31 confirmed the atmosphere and terrain examples, decoded both fixture packs, and checked both XOR folds. The following evidence makes the previously unchanged interfaces and digest calculation visible in the review input.
+
+### Existing terrain API
+
+The following declarations are from the existing terrain contract in `Docs/CONTRACTS.md`. The Phase 1A draft preserves them.
+
+```csharp
+public readonly struct TerrainRayHit
+{
+    public bool Occluded { get; init; }
+    public Vec3d HitPosM { get; init; }
+    public Vec3d HitNormal { get; init; }
+    public double HitDistanceM { get; init; }
+    public SurfaceMaterialId MaterialId { get; init; }
+}
+
+public readonly struct SurfaceSample
+{
+    public double HeightM { get; init; }
+    public Vec3d Normal { get; init; }
+    public SurfaceMaterialId MaterialId { get; init; }
+    public double LocalRoughnessSigmaHM { get; init; }
+}
+
+public interface ITerrainService
+{
+    TerrainRayHit RaycastLos(Vec3d originM, Vec3d targetM);
+    SurfaceSample SampleSurface(double xM, double yM);
+}
+```
+
+### Existing replay framing
+
+The existing Replay and scratch section specifies one SHA-256 digest framed by an unsigned 32-bit big-endian pack count and, for each pack, an unsigned 64-bit big-endian length and the complete pack bytes. The order is ordinal over unique, case-sensitive, slash-normalized relative paths. The digest is folded by XOR of its four big-endian 64-bit words. Phase 1A explicitly applies ordinal order even when the run configuration lists the packs in a different order.
+
+The digest and fold were recomputed from the checked-in fixture bytes with Python's standard library. Run the following from the repository root. Its assertions pin both digests and folds as printed in the vectors table.
+
+```python
+import hashlib
+from pathlib import Path
+import re
+
+handoff = Path("Docs/Handoffs/PHASE_1A_CONTRACTS.md").read_text(encoding="utf-8")
+packs = {
+    name: bytes.fromhex(hex_lines)
+    for name, hex_lines in re.findall(r"^([ab]\.simdef)\n((?:[0-9a-f ]+\n){2})", handoff, re.MULTILINE)
+}
+expected = [
+    (
+        ["a.simdef"],
+        "95ee2fee8696d1edad1bb8f586c3fa9e6c96943a11649bcd262acff145ddcff4",
+        0x7249CCD054EC7F4A,
+    ),
+    (
+        ["b.simdef", "a.simdef"],
+        "77a7a229061ba781cd5910cd950fc77938e2b9eb806bce02be0a210cc656060f",
+        0x3C162A03D529A8F5,
+    ),
+]
+for paths, expected_digest, expected_fold in expected:
+    frame = len(paths).to_bytes(4, "big")
+    for path in sorted(paths):
+        pack = packs[path]
+        assert len(pack) == 36
+        frame += len(pack).to_bytes(8, "big") + pack
+    digest = hashlib.sha256(frame).digest()
+    folded = 0
+    for offset in range(0, 32, 8):
+        folded ^= int.from_bytes(digest[offset:offset + 8], "big")
+    assert digest.hex() == expected_digest and folded == expected_fold
+    print(f"{digest.hex()}  0x{folded:016x}")
+```
+
+Observed output:
+
+```text
+95ee2fee8696d1edad1bb8f586c3fa9e6c96943a11649bcd262acff145ddcff4  0x7249ccd054ec7f4a
+77a7a229061ba781cd5910cd950fc77938e2b9eb806bce02be0a210cc656060f  0x3c162a03d529a8f5
+```
+
+### Review scope
+
+`Docs/Tasks/PHASE_1A_CONTRACTS.md` exists in Git from ticket commit `6b14a20fe43fa88e9ac07d9512ff60b03b9018f4`. Its acceptance gate covers the shared service APIs, the binary envelope, and config identity. Role-specific production payloads are subsequent service and baker work. The project rule in `AGENTS.md` requires independent sign-off; this author response records evidence for review.
