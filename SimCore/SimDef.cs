@@ -134,7 +134,8 @@ public static class SimDef
         var airframes = new Dictionary<string, AirframeDefinition>(StringComparer.Ordinal);
         foreach (var pack in ordered)
         {
-            ReadOnlySpan<byte> payload = DefinitionPayload(pack.Value.Span, out SimDefRole role, out ushort schema);
+            ReadOnlySpan<byte> payload = DefinitionPayload(pack.Value.Span, out SimDefRole role, out ushort schema,
+                out ReadOnlySpan<byte> groundEffect);
             try
             {
                 switch (role)
@@ -146,7 +147,14 @@ public static class SimDef
                         terrains.Add(pack.Key, ReadTerrain(payload));
                         break;
                     case SimDefRole.Airframe:
-                        airframes.Add(pack.Key, ReadAirframe(payload, schema));
+                        AirframeDefinition airframe = ReadAirframe(payload, schema);
+                        if (!groundEffect.IsEmpty)
+                        {
+                            airframe = airframe.WithGroundEffect(new GroundEffect(ReadDouble(ref groundEffect),
+                                ReadDouble(ref groundEffect)));
+                        }
+
+                        airframes.Add(pack.Key, airframe);
                         break;
                     default:
                         throw new InvalidDataException("Unsupported production pack role.");
@@ -203,8 +211,10 @@ public static class SimDef
         return sha.GetHashAndReset();
     }
 
-    private static ReadOnlySpan<byte> DefinitionPayload(ReadOnlySpan<byte> pack, out SimDefRole role, out ushort schema)
+    private static ReadOnlySpan<byte> DefinitionPayload(ReadOnlySpan<byte> pack, out SimDefRole role, out ushort schema,
+        out ReadOnlySpan<byte> groundEffect)
     {
+        groundEffect = default;
         if (pack.Length < HeaderSize || pack.Length > MaxPackBytes || !pack[..8].SequenceEqual(Magic) ||
             BinaryPrimitives.ReadUInt16LittleEndian(pack[8..]) != 1 ||
             BinaryPrimitives.ReadUInt32LittleEndian(pack[16..]) != pack.Length - HeaderSize)
@@ -250,6 +260,15 @@ public static class SimDef
 
                 definition = payload;
                 schema = (ushort)version;
+            }
+            else if (id == 2 && role == SimDefRole.Airframe)
+            {
+                if (flags != 1 || version != 1 || payload.Length != 2 * sizeof(double))
+                {
+                    throw new InvalidDataException("Incompatible ground effect section.");
+                }
+
+                groundEffect = payload;
             }
             else if (flags == 1)
             {

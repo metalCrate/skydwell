@@ -503,6 +503,12 @@ A nonzero value bakes payload schema 9: the schema 2 layout, three lag constants
 
 Control laws and performance analysis read surface travel and the maximum angle of attack from the airframe definition rather than from stations.
 
+## Phase 1Q ground effect
+
+A station airframe may declare `ground_effect` with `span` (length) and `lift_gain_lin` (0 to 1). It is baked as airframe section 2, required, version 1: two f64. The definition section and its schema are unchanged. Table airframes reject the key; their ground effect would need a height dependence in the tables.
+
+With a terrain in the world (`CreateFlight(..., terrainPath)`), each wing half takes its height h above the surface at its own position. Induced drag is multiplied by φ = r²/(1 + r²) with r = 16h/span (McCormick), and lift by 1 + gain·(1 − φ). A height below zero counts as zero. Tail and fuselage are unaffected, as are performance tools, which have no terrain. The wing must stay within the terrain domain; a query outside it throws. A world without a terrain, or an airframe without the section, flies as before and keeps its replay state; otherwise the terrain path is part of snapshot compatibility and the state hash. The model is generic and is not calibrated against any aircraft.
+
 ## Aerodynamic representations
 
 [ADR 0003](adr/0003-aerodynamic-representations.md). The station-based representation is described in the airframe sections above and is unchanged. The table-based representation is implemented (Phases 2D and 2E); no production airframe uses it.

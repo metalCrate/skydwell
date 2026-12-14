@@ -4,7 +4,12 @@ using SimCore.Contracts;
 namespace SimCore;
 
 internal sealed record FlightSetup(AirframeDefinition Definition, IAtmosphereService Atmosphere,
-    string AirframePath, string AtmospherePath);
+    string AirframePath, string AtmospherePath)
+{
+    // Set only for an airframe that uses the ground.
+    public ITerrainService? Terrain { get; init; }
+    public string? TerrainPath { get; init; }
+}
 
 internal readonly record struct FlightLoads(Vec3d ForceBodyN, Vec3d MomentBodyNm)
 {
@@ -22,7 +27,8 @@ internal static class FlightDynamics
     }
 
     internal static FlightLoads Evaluate(AirframeDefinition definition, IAtmosphereService atmosphere,
-        in FlightState state, in PlayerInput input, double timeS, double dt, ref TailFlowState tail)
+        in FlightState state, in PlayerInput input, double timeS, double dt, ref TailFlowState tail,
+        ITerrainService? terrain = null)
     {
         MassProperties mass = Mass(definition, state.FuelBurnedKg);
         var query = new StationQuery(atmosphere, state, timeS, dt, mass.CgXM);
@@ -50,8 +56,9 @@ internal static class FlightDynamics
             return AddTables(tables, surfaces, query, loads);
         }
 
-        AddStation(definition.LeftWing, roll, false, query, ref loads);
-        AddStation(definition.RightWing, -roll, false, query, ref loads);
+        StationQuery wing = terrain is null ? query : query with { Terrain = terrain, GroundEffect = definition.GroundEffect };
+        AddStation(definition.LeftWing, roll, false, wing, ref loads);
+        AddStation(definition.RightWing, -roll, false, wing, ref loads);
         TailFlowSample horizontal = AddStation(definition.HorizontalTail, -pitch, false, query, ref loads,
             tail.Horizontal, definition.HorizontalTailLagS);
         TailFlowSample vertical = AddStation(definition.VerticalTail, yaw, true, query, ref loads,
@@ -109,7 +116,7 @@ internal static class FlightDynamics
             surfaces = input with { PitchLin = control.PitchLin, RollLin = control.RollLin, YawLin = control.YawLin };
         }
 
-        FlightLoads loads = Evaluate(definition, setup.Atmosphere, state, surfaces, timeS, dt, ref tail);
+        FlightLoads loads = Evaluate(definition, setup.Atmosphere, state, surfaces, timeS, dt, ref tail, setup.Terrain);
         outOfRange = loads.OutOfRange;
         MassProperties mass = Mass(definition, state.FuelBurnedKg);
         Vec3d accelerationMps2 = Add(Scale(FrameRotation.Rotate(state.BodyToWorld, loads.ForceBodyN), 1 / mass.MassKg),
@@ -232,7 +239,20 @@ internal static class FlightDynamics
         return state with { BodyToWorld = Normalize(state.BodyToWorld) };
     }
 
-    private readonly record struct StationQuery(IAtmosphereService Atmosphere, FlightState State, double TimeS, double Dt, double CgXM);
+    private readonly record struct StationQuery(IAtmosphereService Atmosphere, FlightState State, double TimeS, double Dt, double CgXM)
+    {
+        // Set for the wing halves of an airframe in ground effect.
+        public ITerrainService? Terrain { get; init; }
+        public GroundEffect? GroundEffect { get; init; }
+    }
+
+    // McCormick's induced-drag factor over height above the surface, and lift raised toward the declared gain.
+    internal static (double Lift, double InducedDrag) GroundFactors(in GroundEffect effect, double heightM)
+    {
+        double ratio = 16 * Math.Max(heightM, 0) / effect.SpanM;
+        double induced = ratio * ratio / (1 + (ratio * ratio));
+        return (1 + (effect.LiftGainLin * (1 - induced)), induced);
+    }
 
     private static TailFlowSample AddStation(AeroStation station, double control, bool vertical,
         in StationQuery query, ref FlightLoads loads, TailFlowSample previous = default, double lagS = 0)
@@ -266,9 +286,19 @@ internal static class FlightDynamics
         double mach = station.Mach is null ? 0 : speed / air.SpeedOfSoundMps;
         PolarCoefficients polar = StationPolar.Evaluate(station, effectiveIncidence, mach);
         double pressureArea = 0.5 * air.DensityKgM3 * speed * speed * station.AreaM2;
+        double lift = polar.Lift;
+        double drag = polar.Drag;
+        if (query.Terrain is { } ground && query.GroundEffect is { } effect)
+        {
+            double height = samplePosition.Z - ground.SampleSurface(samplePosition.X, samplePosition.Y).HeightM;
+            (double liftFactor, double inducedFactor) = GroundFactors(effect, height);
+            lift *= liftFactor;
+            drag -= (1 - inducedFactor) * polar.Induced;
+        }
+
         var flowUnit = new Vec3d(flow.X / speed, flow.Y / speed, flow.Z / speed);
         Vec3d liftDirection = vertical ? new Vec3d(flowUnit.Y, -flowUnit.X, 0) : new Vec3d(flowUnit.Z, 0, -flowUnit.X);
-        Vec3d load = Add(Scale(flowUnit, -pressureArea * polar.Drag), Scale(SimMath.SafeNormalize(liftDirection), pressureArea * polar.Lift));
+        Vec3d load = Add(Scale(flowUnit, -pressureArea * drag), Scale(SimMath.SafeNormalize(liftDirection), pressureArea * lift));
         loads = new FlightLoads(Add(loads.ForceBodyN, load), Add(loads.MomentBodyNm, Cross(arm, load)));
         return filtered;
     }

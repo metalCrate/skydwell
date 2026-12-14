@@ -21,6 +21,9 @@ public readonly record struct FuelSystem(double CapacityKg, double MaximumFlowKg
 // Surface travel about each axis, in radians of incidence at the surface.
 public readonly record struct SurfaceLimits(double RollRad, double PitchRad, double YawRad);
 
+// The span sets the height scale; the gain is the added lift fraction with the wing on the ground.
+public readonly record struct GroundEffect(double SpanM, double LiftGainLin);
+
 public sealed class AirframeDefinition
 {
     public AirframeDefinition(double massKg, Vec3d inertiaKgM2, double maximumThrustN, AeroStation rightWing,
@@ -89,6 +92,26 @@ public sealed class AirframeDefinition
         ThrustTable = thrustTable;
         ProductXzKgM2 = productXzKgM2;
         FullProductXzKgM2 = fullProductXzKgM2;
+    }
+
+    // Wing-in-ground effect of a station airframe. Absent over a world without terrain.
+    public GroundEffect? GroundEffect { get; private init; }
+
+    internal AirframeDefinition WithGroundEffect(GroundEffect effect)
+    {
+        if (Aerodynamics is not null || !double.IsFinite(effect.SpanM) || effect.SpanM <= 0 ||
+            !(effect.LiftGainLin >= 0 && effect.LiftGainLin <= 1))
+        {
+            throw new ArgumentException("Ground effect needs a station airframe, a span and a lift gain from 0 to 1.",
+                nameof(effect));
+        }
+
+        return new AirframeDefinition(MassKg, InertiaKgM2, MaximumThrustN, RightWing, HorizontalTail, VerticalTail,
+            Fuselage, HorizontalTailLagS, VerticalTailLagS, ThrustLagS, Fuel, Control, ThrustTable, ProductXzKgM2,
+            FullProductXzKgM2)
+        {
+            GroundEffect = effect,
+        };
     }
 
     // Set for a table-based airframe, and then the only source of aerodynamic loads.
@@ -176,7 +199,10 @@ public sealed class AirframeDefinition
     private AirframeDefinition With(double massKg, AeroStation horizontalTail, ControlSystem? control) =>
         new(massKg, InertiaKgM2, MaximumThrustN, RightWing, horizontalTail, VerticalTail, Fuselage,
             HorizontalTailLagS, VerticalTailLagS, ThrustLagS, Fuel, control, ThrustTable, ProductXzKgM2,
-            FullProductXzKgM2);
+            FullProductXzKgM2)
+        {
+            GroundEffect = GroundEffect,
+        };
 
     private static bool ValidProduct(Vec3d inertia, double product) =>
         double.IsFinite(product) && (product == 0 || inertia.X * inertia.Z > product * product);

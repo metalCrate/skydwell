@@ -93,7 +93,7 @@ public sealed class SimWorld
         : flight.Definition.HasTailFlowLag ? LaggedFlightSchemaVersion : FlightSchemaVersion;
 
     public static SimWorld CreateFlight(double dt, ulong seed, int entityCapacity, int eventCapacity,
-        SimDefSet assets, string airframePath, string atmospherePath, in FlightState initial)
+        SimDefSet assets, string airframePath, string atmospherePath, in FlightState initial, string? terrainPath = null)
     {
         ArgumentNullException.ThrowIfNull(assets);
         string frameKey = SimDef.NormalizePackPath(airframePath);
@@ -103,8 +103,23 @@ public sealed class SimWorld
             throw new ArgumentException("The specified airframe and atmosphere must be present in the loaded pack set.");
         }
 
-        return new SimWorld(dt, seed, entityCapacity, eventCapacity, assets.ConfigSetHash,
-            new FlightSetup(airframe, atmosphere, frameKey, airKey), in initial);
+        var setup = new FlightSetup(airframe, atmosphere, frameKey, airKey);
+        if (terrainPath is not null)
+        {
+            string groundKey = SimDef.NormalizePackPath(terrainPath);
+            if (!assets.Terrains.TryGetValue(groundKey, out var ground))
+            {
+                throw new ArgumentException("The specified terrain must be present in the loaded pack set.", nameof(terrainPath));
+            }
+
+            // An airframe that ignores the ground keeps the same replay state with or without it.
+            if (airframe.GroundEffect is not null)
+            {
+                setup = setup with { Terrain = ground, TerrainPath = groundKey };
+            }
+        }
+
+        return new SimWorld(dt, seed, entityCapacity, eventCapacity, assets.ConfigSetHash, setup, in initial);
     }
 
     public static void AdvanceSteps(ref SimWorld world, in PlayerInput input, int steps, double dt)
@@ -205,7 +220,8 @@ public sealed class SimWorld
         Entities.Generations.Length == other.Entities.Generations.Length &&
         Events.Entries.Length == other.Events.Entries.Length &&
         string.Equals(flight?.AirframePath, other.flight?.AirframePath, StringComparison.Ordinal) &&
-        string.Equals(flight?.AtmospherePath, other.flight?.AtmospherePath, StringComparison.Ordinal);
+        string.Equals(flight?.AtmospherePath, other.flight?.AtmospherePath, StringComparison.Ordinal) &&
+        string.Equals(flight?.TerrainPath, other.flight?.TerrainPath, StringComparison.Ordinal);
 
     private void CopyTo(SimWorld destination)
     {
@@ -289,6 +305,11 @@ public sealed class SimWorld
             writer.Write(world.SnapshotSchemaVersion);
             writer.Write(world.flight.AirframePath);
             writer.Write(world.flight.AtmospherePath);
+            if (world.flight.TerrainPath is { } terrainPath)
+            {
+                writer.Write(terrainPath);
+            }
+
             WriteVector(writer, world.state.VelocityMps);
             Quatd attitude = world.state.BodyToWorld;
             writer.Write(attitude.X);

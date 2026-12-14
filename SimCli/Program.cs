@@ -74,7 +74,7 @@ internal static class Program
         double heightM = ground.SampleSurface(0, 0).HeightM + 1000;
         var initial = new FlightState(new Vec3d(0, 0, heightM), new Vec3d(0, 60, 0),
             FrameRotation.BodyToWorld(0, 0, 0), default);
-        SimWorld world = SimWorld.CreateFlight(dt, 1, 16, 16, set, airframe, atmosphere, initial);
+        SimWorld world = SimWorld.CreateFlight(dt, 1, 16, 16, set, airframe, atmosphere, initial, terrain);
         var input = new PlayerInput { ThrottleLin = 0.4 };
         SimWorld.AdvanceSteps(ref world, in input, steps, dt);
         Span<byte> digest = stackalloc byte[32];

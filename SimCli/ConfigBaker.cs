@@ -92,6 +92,7 @@ public static class ConfigBaker
         encoding.Write(0u);
 
         ushort schema = 1;
+        GroundEffect? groundEffect = null;
         switch (role)
         {
             case "atmosphere":
@@ -102,6 +103,7 @@ public static class ConfigBaker
                 break;
             case "airframe":
                 ValidateProvenance(fields.Mapping("meta"));
+                groundEffect = ReadGroundEffect(fields);
                 schema = WriteAirframe(encoding, fields);
                 break;
         }
@@ -114,6 +116,22 @@ public static class ConfigBaker
         encoding.Write(schema);
         pack.Position = SimDef.HeaderSize + 8;
         encoding.Write(length - SimDef.HeaderSize - SimDef.SectionHeaderSize);
+        if (groundEffect is { } effect)
+        {
+            // Section 2, required: span and lift gain. The definition section is unchanged.
+            pack.Position = length;
+            encoding.Write((ushort)2);
+            encoding.Write((ushort)1);
+            encoding.Write((ushort)1);
+            encoding.Write((ushort)0);
+            encoding.Write(2u * sizeof(double));
+            encoding.Write(effect.SpanM);
+            encoding.Write(effect.LiftGainLin);
+            pack.Position = 14;
+            encoding.Write((ushort)2);
+            encoding.Write(checked((uint)pack.Length) - SimDef.HeaderSize);
+        }
+
         return pack.ToArray();
     }
 
@@ -307,6 +325,24 @@ public static class ConfigBaker
         }
 
         writer.Write((byte)id);
+    }
+
+    // Station airframes only; a table airframe leaves the key unread, which rejects it.
+    private static GroundEffect? ReadGroundEffect(Fields fields)
+    {
+        if (fields.Has("aerodynamics") || fields.OptionalMapping("ground_effect") is not { } block)
+        {
+            return null;
+        }
+
+        var effect = new GroundEffect(block.LengthM("span"), block.Number("lift_gain_lin"));
+        block.Finish();
+        if (!(effect.SpanM > 0) || !(effect.LiftGainLin >= 0 && effect.LiftGainLin <= 1))
+        {
+            throw new InvalidDataException("ground_effect needs a positive span and a lift gain from 0 to 1.");
+        }
+
+        return effect;
     }
 
     private static ushort WriteAirframe(BinaryWriter writer, Fields fields)
@@ -852,6 +888,9 @@ public static class ConfigBaker
 
             return radians ? Numbers($"{name}_rad") : Numbers($"{name}_deg").Select(value => value * Math.PI / 180).ToArray();
         }
+
+        // Looks without consuming the key.
+        public bool Has(string name) => values.ContainsKey(name);
 
         public YamlSequenceNode? OptionalSequence(string name)
         {

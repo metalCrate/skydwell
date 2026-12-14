@@ -67,7 +67,8 @@ public sealed class MachPolar
     }
 }
 
-internal readonly record struct PolarCoefficients(double Lift, double Drag);
+// Induced is the part of Drag that comes from lift.
+internal readonly record struct PolarCoefficients(double Lift, double Drag, double Induced);
 
 internal static class StationPolar
 {
@@ -94,7 +95,8 @@ internal static class StationPolar
         }
 
         double induced = station.TotalLiftInducedDrag ? lift : increment;
-        double drag = station.DragZeroLin + station.InducedDragLin * induced * induced;
-        return new PolarCoefficients(lift, drag + waveDrag + stallDrag);
+        double inducedDrag = station.InducedDragLin * induced * induced;
+        double drag = station.DragZeroLin + inducedDrag;
+        return new PolarCoefficients(lift, drag + waveDrag + stallDrag, inducedDrag);
     }
 }
