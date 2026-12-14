@@ -37,6 +37,8 @@ The keys `SimCli` accepts for `role: airframe`. [CONTRACTS.md](CONTRACTS.md) is 
 
 In `control`, `mode: direct` takes only `actuators`; `sas` adds `damping` and optional `gain_schedule`; `fbw` also requires `load_factor` and `angle_of_attack`.
 
+A nonempty `gain_schedule` needs at least two knots with strictly increasing `dynamic_pressure_pa` and strictly decreasing `gain_multiplier_lin`. Both values must be finite and nonnegative. The last gain holds above the last knot.
+
 ## Not expressible yet
 
 Aerodynamic-center shift with Mach, more than one fuel tank, part-power thrust tables and fuel flow varying with flight condition.

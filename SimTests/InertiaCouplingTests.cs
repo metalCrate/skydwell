@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using SimCli;
@@ -106,6 +107,44 @@ public sealed class InertiaCouplingTests
     public void AnIncompleteOrImpossibleProductOfInertiaIsRejected(string? empty, string? full)
     {
         Assert.ThrowsAny<Exception>(() => Load(Coupled(empty, full)));
+    }
+
+    [Fact]
+    public void MalformedSchemaNineIsRejectedInsideTheDefinition()
+    {
+        byte[] valid = ConfigBaker.Bake(Coupled("120", "150"));
+        Assert.Equal(9, BinaryPrimitives.ReadUInt16LittleEndian(valid.AsSpan(SimDef.HeaderSize + 4)));
+        static void Read(byte[] pack) =>
+            SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>> { ["a.simdef"] = pack });
+        Read(valid);
+        foreach (int offset in new[] { 16, 8 })
+        {
+            foreach (double value in new[] { double.NaN, 1e6 })
+            {
+                byte[] copy = (byte[])valid.Clone();
+                BinaryPrimitives.WriteDoubleLittleEndian(copy.AsSpan(copy.Length - offset), value);
+                Assert.Throws<InvalidDataException>(() => Read(copy));
+            }
+        }
+
+        // No thrust table or control block in this fixture. Three flags precede the two products.
+        foreach (int offset in new[] { 19, 18, 17 })
+        {
+            byte[] copy = (byte[])valid.Clone();
+            copy[^offset] = 2;
+            Assert.Throws<InvalidDataException>(() => Read(copy));
+        }
+
+        foreach (int delta in new[] { -1, 1 })
+        {
+            byte[] copy = (byte[])valid.Clone();
+            Array.Resize(ref copy, valid.Length + delta);
+            int body = copy.Length - SimDef.HeaderSize;
+            BinaryPrimitives.WriteInt32LittleEndian(copy.AsSpan(16), body);
+            BinaryPrimitives.WriteInt32LittleEndian(copy.AsSpan(SimDef.HeaderSize + 8), body - SimDef.SectionHeaderSize);
+            var error = Assert.Throws<InvalidDataException>(() => Read(copy));
+            Assert.Contains("product of inertia data length", error.Message, StringComparison.Ordinal);
+        }
     }
 
     private static string Coupled(string? empty, string? full)

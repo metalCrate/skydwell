@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using System.IO;
 using SimCli;
 using SimCore;
@@ -145,6 +146,52 @@ public sealed class AerodynamicTablesTests
             ReadOnlySpan<byte> all = huge;
             AerodynamicTables.Read(ref all);
         });
+    }
+
+    [Fact]
+    public void BinaryTermMetadataBreakpointsAndValuesAreValidated()
+    {
+        byte[] valid = Bytes(Load(Source()));
+        // The first two terms are constants. The third is a 5 by 3 by 4 Cz grid.
+        const int term = 13 * sizeof(double) + sizeof(uint) + 2 * (3 + sizeof(double));
+        const int alpha = term + 3;
+        const int beta = alpha + 5 + 5 * sizeof(double);
+        const int mach = beta + 5 + 3 * sizeof(double);
+        const int values = mach + 5 + 4 * sizeof(double);
+        Assert.Equal((byte)AeroCoefficient.Cz, valid[term]);
+        Assert.Equal(3, valid[term + 2]);
+        Assert.Equal((byte)AeroVariable.Mach, valid[mach]);
+        static void Read(byte[] bytes)
+        {
+            ReadOnlySpan<byte> rest = bytes;
+            AerodynamicTables.Read(ref rest);
+            Assert.True(rest.IsEmpty);
+        }
+
+        Read(valid);
+        foreach (int offset in new[] { term, term + 1, alpha, beta, mach })
+        {
+            byte[] copy = (byte[])valid.Clone();
+            copy[offset] = 255;
+            Assert.Throws<ArgumentException>(() => Read(copy));
+        }
+
+        byte[] duplicate = (byte[])valid.Clone();
+        duplicate[beta] = duplicate[alpha];
+        Assert.Throws<ArgumentException>(() => Read(duplicate));
+        foreach (int offset in new[] { alpha + 5, mach + 5, values, values + 59 * sizeof(double) })
+        {
+            byte[] copy = (byte[])valid.Clone();
+            BinaryPrimitives.WriteDoubleLittleEndian(copy.AsSpan(offset), double.NaN);
+            Assert.Throws<ArgumentException>(() => Read(copy));
+        }
+
+        byte[] badAxes = (byte[])valid.Clone();
+        badAxes[term + 2] = 7;
+        Assert.Throws<InvalidDataException>(() => Read(badAxes));
+        byte[] badCount = (byte[])valid.Clone();
+        BinaryPrimitives.WriteUInt32LittleEndian(badCount.AsSpan(alpha + 1), uint.MaxValue);
+        Assert.Throws<InvalidDataException>(() => Read(badCount));
     }
 
     private static AeroInputs Inputs(double alphaDeg, double betaDeg, double elevatorDeg = 0, double mach = 0.3) =>

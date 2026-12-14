@@ -742,12 +742,28 @@ public static class ConfigBaker
         writer.Write(damping?.Number("yaw_s") ?? 0);
         damping?.Finish();
         YamlSequenceNode? schedule = id == 0 ? null : control.OptionalSequence("gain_schedule");
+        if (schedule?.Children.Count == 1)
+        {
+            throw new InvalidDataException("A gain schedule needs zero or at least two knots.");
+        }
+
+        double previousPressure = -1;
+        double previousGain = double.PositiveInfinity;
         writer.Write((uint)(schedule?.Children.Count ?? 0));
         foreach (YamlNode node in schedule?.Children ?? Enumerable.Empty<YamlNode>())
         {
             var knot = new Fields(node);
-            writer.Write(knot.Number("dynamic_pressure_pa"));
-            writer.Write(knot.Number("gain_multiplier_lin"));
+            double pressure = knot.Number("dynamic_pressure_pa");
+            double gain = knot.Number("gain_multiplier_lin");
+            if (pressure < 0 || pressure <= previousPressure || gain < 0 || gain >= previousGain)
+            {
+                throw new InvalidDataException("Gain schedule requires nonnegative values, rising pressure and strictly falling gain.");
+            }
+
+            writer.Write(pressure);
+            writer.Write(gain);
+            previousPressure = pressure;
+            previousGain = gain;
             knot.Finish();
         }
 

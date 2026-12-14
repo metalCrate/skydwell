@@ -34,6 +34,40 @@ public sealed class AirframeTests
         Assert.True(rollRate.MomentBodyNm.X < 0);
     }
 
+    [Theory]
+    [InlineData(-12)]
+    [InlineData(0)]
+    [InlineData(5)]
+    public void SteadyCrosswindZeroSideForceHeadingMatchesGeometricCrab(double eastWind)
+    {
+        AirframeDefinition definition = Define();
+        FlightState northbound = Initial();
+        var air = new ConstantAir(new Vec3d(eastWind, 0, 0));
+        FlightLoads Loads(double heading) => FlightDynamics.Evaluate(definition, air,
+            northbound with { BodyToWorld = FrameRotation.BodyToWorld(heading, 0, 0) }, default, 0);
+
+        double low = -0.3;
+        double high = 0.3;
+        Assert.True(Loads(low).ForceBodyN.Y < 0);
+        Assert.True(Loads(high).ForceBodyN.Y > 0);
+        for (int i = 0; i < 50; i++)
+        {
+            double mid = (low + high) / 2;
+            if (Loads(mid).ForceBodyN.Y > 0)
+            {
+                high = mid;
+            }
+            else
+            {
+                low = mid;
+            }
+        }
+
+        double crab = (low + high) / 2;
+        Assert.Equal(Math.Atan2(-eastWind, northbound.VelocityMps.Y), crab, 12);
+        Assert.InRange(Math.Abs(Loads(crab).MomentBodyNm.Z), 0, 1e-8);
+    }
+
     [Fact]
     public void CrosswindAndEquivalentGroundVelocityProduceSameLoads()
     {

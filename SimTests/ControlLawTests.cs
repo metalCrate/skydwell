@@ -154,6 +154,21 @@ public sealed class ControlLawTests
         }
     }
 
+    [Theory]
+    [InlineData("sas", "0.5")]
+    [InlineData("fbw", "0.6")]
+    [InlineData("sas", "-0.1")]
+    public void BakerRejectsInvalidThirdGain(string mode, string gain)
+    {
+        const string end = "gain_multiplier_lin: 0.5 }";
+        string control = Control(mode);
+        Assert.Contains(end, control, StringComparison.Ordinal);
+        string yaml = Source(control.Replace(end, end +
+            "\n    - { dynamic_pressure_pa: 8000, gain_multiplier_lin: " + gain + " }", StringComparison.Ordinal));
+        var error = Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(yaml));
+        Assert.Contains("strictly falling gain", error.Message, StringComparison.Ordinal);
+    }
+
     internal static string Control(string mode)
     {
         string text = "\ncontrol:\n  mode: " + mode + "\n" +
