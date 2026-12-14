@@ -27,6 +27,7 @@ The trim point is from a different configuration than the NESC one (CG 30% again
 2. The NESC check-case time histories.
 3. A licence or distribution statement for both.
 4. TP-1538 and TM-2003-212145.
+
 The numerical aerodynamic and propulsion datasets are the user's to supply. No station split is to be invented; the table representation of [ADR 0003](../../Docs/adr/0003-aerodynamic-representations.md) is not yet implemented.
 
 ## Reference configuration and Case 11
