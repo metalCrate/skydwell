@@ -1,6 +1,6 @@
 # Phase 0A documentation review
 
-**Independent recheck recorded: CHANGES REQUESTED.** Round 3 (2026-12-14) verifies candidate `b78190a46ad5c40093d2472df6dd0f3b97e95766` against round 2. Findings 0A-001 through 0A-010 are fixed, but the recheck found new open P1 `0A-012` and P2 `0A-011`. Phase 0B stays blocked until `0A-012` is fixed and independently rechecked.
+**Independent recheck recorded: PASS.** Round 4 (2026-12-14) verifies candidate `b76c46411757b374d2c5869b2c271db8359645e2` against round 3. Findings 0A-001 through 0A-012 are fixed and no P0, P1 or P2 finding remains open. Phase 0A acceptance criteria are met and Phase 0B is unblocked.
 
 [Review procedure](../Tasks/PHASE_0A_DOC_REVIEW.md) · [Project review rule](../../AGENTS.md#skydwell-review-rule--no-self-approval)
 
@@ -10,11 +10,11 @@ Append one section per round. Include date, source commit, authors, independent 
 
 | Check | Result | Evidence at reviewed SHA | Finding IDs |
 | --- | --- | --- | --- |
-| Authority and navigation | Pass | Index authority order, ADR pointers and archive supersession pointers are explicit. All tracked relative Markdown targets and anchors resolve with Git path casing. | 0A-011 (P2 topology drift) |
-| Coordinates and units | Pass | ADR 0001 and Conventions agree on ENU/FRD and the frame fixtures reproduce the stated signs. RNG reference vectors reproduce exactly. `_nm`, `_k` and `_kg_m3` are now defined. | |
-| Core interfaces | Partial | ADR 0002, Contracts and Build Enforcement agree on net8.0, InlineArray and unsafe-disabled. The scaffold contract and analyzer wiring are now explicit, but the tick signature conflicts with the canonical `PlayerInput` and the C# topology still omits the analyzer projects. | 0A-011, 0A-012 |
-| Time and state | Pass | Snapshot compatibility, hashing, RNG ownership, framed `ConfigSetHash` and scratch isolation now agree, and the 0B primitive contracts are specified. | |
-| Scope and gates | Pass | 0B contract scope, the Phase 1 verifier transition and the required fixture set now map to commands and expected evidence. | |
+| Authority and navigation | Pass | Index authority order, ADR pointers and archive supersession pointers are explicit. All tracked relative Markdown targets and anchors resolve with Git path casing, and the C# topology now lists the analyzer and fixture directories. | |
+| Coordinates and units | Pass | ADR 0001 and Conventions agree on ENU/FRD and the frame fixtures reproduce the stated signs. RNG reference vectors reproduce exactly. `_nm`, `_k` and `_kg_m3` are defined. | |
+| Core interfaces | Pass | ADR 0002, Contracts and Build Enforcement agree on net8.0, InlineArray and unsafe-disabled; the scaffold contract, analyzer wiring and `AdvanceSteps(..., in PlayerInput input, ...)` now agree with the C# rules and allocation fixture. | |
+| Time and state | Pass | Snapshot compatibility, hashing, RNG ownership, framed `ConfigSetHash` and scratch isolation agree, and the 0B primitive contracts are specified. | |
+| Scope and gates | Pass | 0B contract scope, the Phase 1 verifier transition and the required fixture set map to commands and expected evidence. | |
 
 ## Findings and rechecks
 
@@ -164,3 +164,38 @@ Candidate specification commit: b76c46411757b374d2c5869b2c271db8359645e2. Author
 - 0A-011 (P2): The C# rules topology now lists SimCore.Analyzers and SimTests/AnalyzerFixtures.
 
 Both findings remain open pending independent recheck.
+
+## 2026-12-14 independent recheck round 4
+
+- Candidate commit: `b76c46411757b374d2c5869b2c271db8359645e2`.
+- Previous reviewed commit: `b78190a46ad5c40093d2472df6dd0f3b97e95766`.
+- Author response report commit: `429a5357686dbcda3df2832ea2b629dffb9282d2`.
+- Independent reviewer: `pi` (openrouter/deepseek/deepseek-v4.1-flash-1017), Moldarium session `skydwell-0a-review-20261214`. Moldarium review request event `12`, titled `Phase 0A independent recheck of round 3 fixes`, assigned to `b76c464...`.
+- Verdict: **PASS**. Both round 3 findings are fixed with no regression, and no P0, P1 or P2 finding remains open.
+- Scope: the delta from `b78190a...` to `b76c464...` plus every cross-reference from the changed passages, and a repeat of the full-tree navigation, front-matter, coordinate, RNG and interface consistency checks.
+- Exclusions: `Docs/archive/` as supersession pointers only; `Docs/research/` as background; handoffs are not specification.
+- Report commit: recorded in Moldarium after this commit; a report-only commit may cite the reviewed candidate SHA above.
+
+### Reproduction and evidence
+
+```text
+git diff b78190a46ad5c40093d2472df6dd0f3b97e95766 b76c46411757b374d2c5869b2c271db8359645e2 -- AGENTS.md Docs
+git diff b76c46411757b374d2c5869b2c271db8359645e2 429a5357686dbcda3df2832ea2b629dffb9282d2 -- AGENTS.md Docs
+git show b76c46411757b374d2c5869b2c271db8359645e2:<path>
+```
+
+- The candidate delta touches only `Docs/CONTRACTS.md`, `Docs/CSHARP_MILSIM_RULES.md` and the handoff. No other specification change was introduced.
+- `grep -rn InputFrame` returns only the historical round 3 report text; the specification has no `InputFrame`. The scaffold row and the C# rules both use `AdvanceSteps(ref SimWorld world, in PlayerInput input, int steps, double dt)`.
+- `Docs/CSHARP_MILSIM_RULES.md` section 1 now lists `SimCore.Analyzers/` and `SimTests/AnalyzerFixtures/`, matching `Docs/INDEX.md` and `Docs/BUILD_ENFORCEMENT.md`.
+- A scripted full-tree check of every tracked relative Markdown target and anchor returned no missing targets and no bad anchors. Front matter and status metadata remain valid.
+
+| ID | Round 3 state | Recheck result | Evidence |
+| --- | --- | --- | --- |
+| 0A-012 | Open P1 | **Fixed** | `Docs/CONTRACTS.md#phase-0b-scaffold-contract` now uses `in PlayerInput input`; the C# rules signature and allocation fixture are unchanged and compile-compatible. No `InputFrame` remains outside the historical report text. |
+| 0A-011 | Open P2 | **Fixed** | `Docs/CSHARP_MILSIM_RULES.md` section 1 adds `SimCore.Analyzers/` and `SimTests/AnalyzerFixtures/`, agreeing with INDEX and the build templates. |
+
+Open IDs: none. P0 findings: none. P1 findings: none. P2 findings: none. Fixed: `0A-001` through `0A-012`. Fix commits: `b78190a...` (0A-001 to 0A-010), `b76c464...` (0A-011 and 0A-012).
+
+Coverage gaps: research notes remain background and archive pages were only checked for supersession. The checkout still has no implementation, so Phase 0B build, analyzer, allocation and replay gates remain Phase 0B evidence; they are not Phase 0A requirements.
+
+Verdict reason: the round 3 P1 and P2 are corrected, the full matrix still passes, and no P0, P1 or P2 finding remains open. Ticket 0A acceptance criteria are met and Ticket 0B may start. The earlier rounds are preserved above and may not be altered.
