@@ -100,3 +100,7 @@ The same fixture verifies rejection of hard-link aliases, linked paths and autho
 - 1C-006. Corrected the stale workflow platform sentence in the response to review #40.
 
 Local Windows verification passed 29 Release tests, the file-handling fixture including the direct opened-handle check, and format verification with the existing workspace-loading warning. The earlier hosted Windows and Ubuntu pass is for `b1513766383c46740f3dbc9928c498b903c49f0e`; this follow-up has not been published or run in hosted CI.
+
+## Independent approval
+
+Moldarium recheck #50 approved `fb79b443c7da0d9a79b2617a7123190a794861ba`. The [independent report](review-50-e4a86ecb838545aa8709d87c6f461221.md) accepted the Windows case-compatibility and opened-root checks and the corrected platform documentation. Legacy Windows 8.3 short-name aliases remain a non-blocking compatibility observation. The reviewer used static inspection. The revised Windows case tests and file checks passed locally, while the hosted evidence above applies to the preceding public revision.
