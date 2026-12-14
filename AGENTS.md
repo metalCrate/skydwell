@@ -1,0 +1,32 @@
+# Project Bookkeeping (Moldarium)
+
+- Use Moldarium for project bookkeeping (`moldarium status`, `moldarium knowledge search`).
+- Record durable decisions, constraints, and non-obvious findings as `proposed` or `observed`
+  via `moldarium knowledge put` (with `files` listed) or a `## Knowledge to record` section
+  in handoffs (`moldarium knowledge promote <HANDOFF> --apply`).
+
+## Skydwell review rule — no self-approval
+
+- Anyone who wrote or changed the work under review may explain it and fix findings. Only an independent reviewer may sign off that revision or verify those fixes. Starting another session under the same identity does not establish independence.
+- Keep the review report in Git under `Docs/Handoffs/`. Record the reviewer, reviewed Git commit, scope, evidence, verdict and outstanding finding IDs. Preserve earlier rounds.
+- Publish each review and recheck in Moldarium with the ticket, reviewer identity and session, full reviewed Git SHA, report path and report commit, verdict and all open IDs with severity and owner. Use explicit "none" for an empty list. Record pending review separately from a completed review.
+- Changes to reviewed content require a new review of the affected scope. A report-only commit can cite the original reviewed SHA. Resolve discrepancies between Git and Moldarium before closure. Only the user accepts Moldarium knowledge records.
+
+## MilSim implementation checklist
+
+This checklist applies to the MilSim simulator checkout. The [specification index](Docs/INDEX.md) and [build templates](Docs/BUILD_ENFORCEMENT.md) define the layout and settings.
+
+- Run `dotnet format --verify-no-changes`.
+- Run `dotnet build -c Release` and `dotnet test -c Release --no-build`.
+- Run `dotnet test -c Release -p:SimInvariants=true` in a separate clean CI job to compile `SIM_INVARIANTS` into `SimCore` and `SimTests`.
+- Run `dotnet run --project SimCli -c Release -- verify-configs configs/`.
+- Confirm the allocation, replay hash, RNG vector and scratch isolation gates reported in the [C# rules](Docs/CSHARP_MILSIM_RULES.md#6-verification). Check v1 scope and report commands, results, allocations and calibration changes in the handoff.
+
+## Phase 0B acceptance checks
+
+- Close [Ticket 0A](Docs/Tasks/PHASE_0A_DOC_REVIEW.md) before starting [Ticket 0B](Docs/Tasks/PHASE_0B_BOOTSTRAP.md). Run the Release build and tests, format verification and clean `SIM_INVARIANTS` job listed above. Apply the config verification command to the scaffold fixtures once the verifier is available. Production asset baking belongs to Phase 1.
+- Compile each negative analyzer fixture in isolation. Verify that LINQ `.Where()`, `new System.Random()`, wall-clock access, an interpolated string expression and string concatenation fail for their expected diagnostics. Verify that the clean control compiles.
+- Warm the allocation fixture before measuring each simulation substep. The clean fixture must report zero allocated bytes per substep and zero Gen 0 collections during measurement. A deliberately allocating control must register nonzero bytes.
+- Verify the Xoroshiro128Plus and SplitMix64 reference vectors. On a pinned runner, compare full-state SHA-256 digests for repeated runs and a snapshot save/restore continuation. Assert that scratch evaluation leaves the live-world digest identical.
+- Run the [coordinate-frame tests](Docs/CONVENTIONS.md#coordinate-frame-tests). Demonstrate that the dedicated invariant build accepts the finite fixture and catches a deliberately injected nonfinite value.
+- Record the commands, results, expected analyzer IDs and measured allocation counters. Close 0B only after every required check has passed.
