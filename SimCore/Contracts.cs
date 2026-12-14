@@ -23,6 +23,8 @@ public readonly struct PlayerInput
     public double RollLin { get; init; }
     public double YawLin { get; init; }
     public double ThrottleLin { get; init; }
+    public double BrakeLin { get; init; }
+    public bool GearDown { get; init; }
     public ushort RadarMode { get; init; }
     public ushort EwMode { get; init; }
     public bool WeaponRelease { get; init; }

@@ -17,6 +17,9 @@ internal readonly record struct FlightLoads(Vec3d ForceBodyN, Vec3d MomentBodyNm
     public AeroRanges OutOfRange { get; init; }
 }
 
+internal sealed record LandingGear(Vec3d Nose, Vec3d Main, double Spring, double Damping, double Mu,
+    double SlipSpeed, double Area, double DeltaCd0);
+
 internal static class FlightDynamics
 {
     internal static FlightLoads Evaluate(AirframeDefinition definition, IAtmosphereService atmosphere,
@@ -45,6 +48,22 @@ internal static class FlightDynamics
             ? definition.MaximumThrustN * TableMultiplier(table, atmosphere, state, timeS)
             : definition.MaximumThrustN;
         var loads = new FlightLoads(new Vec3d(available * throttle, 0, 0), default);
+        if (input.GearDown && definition.Gear is { } gear)
+        {
+            AtmosphereSample air = atmosphere.Sample(state.PositionM, timeS);
+            Vec3d flow = FrameRotation.Rotate(FrameRotation.Inverse(state.BodyToWorld),
+                Subtract(state.VelocityMps, air.WindMps));
+            double drag = -0.5 * air.DensityKgM3 * Length(flow) * gear.Area * gear.DeltaCd0;
+            loads = loads with { ForceBodyN = Add(loads.ForceBodyN, Scale(flow, drag)) };
+            if (terrain is not null)
+            {
+                double brake = Math.Clamp(input.BrakeLin, 0, 1);
+                Wheel(gear, gear.Nose, 0, query, terrain, ref loads);
+                Wheel(gear, gear.Main, brake, query, terrain, ref loads);
+                Wheel(gear, new Vec3d(gear.Main.X, -gear.Main.Y, gear.Main.Z), brake, query, terrain, ref loads);
+            }
+        }
+
         double roll = Math.Clamp(input.RollLin, -1, 1);
         double pitch = Math.Clamp(input.PitchLin, -1, 1);
         double yaw = Math.Clamp(input.YawLin, -1, 1);
@@ -67,6 +86,35 @@ internal static class FlightDynamics
         tail = new TailFlowState(horizontal, vertical);
         return loads;
     }
+
+    private static void Wheel(LandingGear gear, Vec3d point, double brake, in StationQuery query,
+        ITerrainService terrain, ref FlightLoads loads)
+    {
+        FlightState state = query.State;
+        Vec3d arm = Subtract(point, new Vec3d(query.CgXM, 0, 0));
+        Vec3d position = Add(state.PositionM, FrameRotation.Rotate(state.BodyToWorld, arm));
+        var surface = terrain.SampleSurface(position.X, position.Y);
+        double depth = (surface.HeightM - position.Z) * surface.Normal.Z;
+        if (depth <= 0)
+        {
+            return;
+        }
+
+        Quatd inverse = FrameRotation.Inverse(state.BodyToWorld);
+        Vec3d normal = FrameRotation.Rotate(inverse, surface.Normal);
+        Vec3d velocity = Add(FrameRotation.Rotate(inverse, state.VelocityMps), Cross(state.BodyRatesRadps, arm));
+        double support = Math.Max(0, gear.Spring * depth - gear.Damping * Dot(velocity, normal));
+        Vec3d side = SimMath.SafeNormalize(Cross(new Vec3d(1, 0, 0), normal));
+        Vec3d forward = Cross(normal, side);
+        double lateral = Math.Clamp(Dot(velocity, side) / gear.SlipSpeed, -1, 1);
+        double longitudinal = brake * Math.Clamp(Dot(velocity, forward) / gear.SlipSpeed, -1, 1);
+        Vec3d slip = Add(Scale(side, lateral), Scale(forward, longitudinal));
+        double limit = Math.Max(1, double.Hypot(lateral, longitudinal));
+        Vec3d force = Add(Scale(normal, support), Scale(slip, -gear.Mu * support / limit));
+        loads = new FlightLoads(Add(loads.ForceBodyN, force), Add(loads.MomentBodyNm, Cross(arm, force)));
+    }
+
+    private static double Dot(Vec3d a, Vec3d b) => a.X * b.X + a.Y * b.Y + a.Z * b.Z;
 
     // Whole-aircraft coefficients act at the CG, with moments moved there from their reference exactly once.
     private static FlightLoads AddTables(AerodynamicTables tables, SurfaceLimits surfaces, in StationQuery query,
@@ -104,6 +152,23 @@ internal static class FlightDynamics
 
     internal static FlightState Step(FlightSetup setup, in FlightState state, in PlayerInput input, double timeS, double dt,
         out AeroRanges outOfRange)
+    {
+        int count = input.GearDown && setup.Definition.Gear is not null && setup.Terrain is not null
+            ? Math.Clamp((int)Math.Ceiling(dt * 120), 1, 1024) : 1;
+        double h = dt / count;
+        FlightState current = state;
+        outOfRange = default;
+        for (int i = 0; i < count; i++)
+        {
+            current = Integrate(setup, current, input, timeS + i * h, h, out AeroRanges ranges);
+            outOfRange |= ranges;
+        }
+
+        return current;
+    }
+
+    private static FlightState Integrate(FlightSetup setup, in FlightState state, in PlayerInput input,
+        double timeS, double dt, out AeroRanges outOfRange)
     {
         const double gravityMps2 = 9.80665;
         AirframeDefinition definition = setup.Definition;

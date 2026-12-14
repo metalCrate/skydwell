@@ -39,6 +39,8 @@ public readonly struct PlayerInput
     public double RollLin { get; init; }
     public double YawLin { get; init; }
     public double ThrottleLin { get; init; }
+    public double BrakeLin { get; init; }
+    public bool GearDown { get; init; }
     public ushort RadarMode { get; init; }
     public ushort EwMode { get; init; }
     public bool WeaponRelease { get; init; }
@@ -555,3 +557,9 @@ A lookup outside an axis, or an angle of attack or sideslip outside the declared
 The YAML block has `reference` (`area_m2`, `span_m`, `chord_m`), `moment_reference` (FRD from the center of gravity), `surface_limits` (`roll`, `pitch`, `yaw` angles), `alpha_range` and `beta_range` (`minimum`, `maximum`), and `terms`, each with `coefficient`, optional `rate`, optional `axes` of `variable` with `breakpoints_deg`, `breakpoints_rad` or, for Mach, `breakpoints_lin`, and `values`.
 
 The binary block is little-endian: area, span, chord, moment reference X, Y, Z, roll, pitch and yaw travel, alpha minimum and maximum, beta minimum and maximum (thirteen f64), u32 term count; per term u8 coefficient, u8 rate and u8 axis count; per axis u8 variable, u32 breakpoint count and the f64 breakpoints; then the f64 values.
+
+## Phase 1R landing gear
+
+Optional airframe mapping `landing_gear` adds required section 3 version 1. Its twelve little-endian finite f64 values are the XYZ coordinates of `nose` and `right_main` (body axes, uncompressed contact points relative to the zero-fuel CG, usual length keys converted to meters), then `spring_n_per_m`, `damping_ns_per_m`, `mu_lin`, `slip_mps`, `area_m2`, `delta_cd0_lin`. Nose Y is zero, main Y positive, nose X ahead of main X and both Z positive. Mirror the main across Y=0. Damping and drag increment are nonnegative, other scalar parameters positive. All three wheels share the same strut and tire coefficients.
+
+Gear-equipped worlds use snapshot schema 7 with BrakeLin (f64) and GearDown (bool) immediately after throttle in the hash input. Default gear is up. Down adds one drag increment at the CG using the specified reference area even without terrain. With terrain, split the coupled tick into ceil(120 dt) equal steps (maximum 1024). Each wheel applies unilateral spring and normal damping at its own terrain sample. Lateral slip and main-wheel braking use linear saturation at slip_mps and a shared Coulomb limit per wheel. BrakeLin clamps to [0,1]. Commands are instantaneous. No steering, rolling resistance, spin state, travel stops or airframe collision.

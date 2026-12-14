@@ -135,7 +135,7 @@ public static class SimDef
         foreach (var pack in ordered)
         {
             ReadOnlySpan<byte> payload = DefinitionPayload(pack.Value.Span, out SimDefRole role, out ushort schema,
-                out ReadOnlySpan<byte> groundEffect);
+                out ReadOnlySpan<byte> groundEffect, out ReadOnlySpan<byte> gear);
             try
             {
                 switch (role)
@@ -152,6 +152,13 @@ public static class SimDef
                         {
                             airframe = airframe.WithGroundEffect(new GroundEffect(ReadDouble(ref groundEffect),
                                 ReadDouble(ref groundEffect)));
+                        }
+
+                        if (!gear.IsEmpty)
+                        {
+                            airframe = airframe.WithGear(new LandingGear(ReadVector(ref gear), ReadVector(ref gear),
+                                ReadDouble(ref gear), ReadDouble(ref gear), ReadDouble(ref gear), ReadDouble(ref gear),
+                                ReadDouble(ref gear), ReadDouble(ref gear)));
                         }
 
                         airframes.Add(pack.Key, airframe);
@@ -212,8 +219,9 @@ public static class SimDef
     }
 
     private static ReadOnlySpan<byte> DefinitionPayload(ReadOnlySpan<byte> pack, out SimDefRole role, out ushort schema,
-        out ReadOnlySpan<byte> groundEffect)
+        out ReadOnlySpan<byte> groundEffect, out ReadOnlySpan<byte> gear)
     {
+        gear = default;
         groundEffect = default;
         if (pack.Length < HeaderSize || pack.Length > MaxPackBytes || !pack[..8].SequenceEqual(Magic) ||
             BinaryPrimitives.ReadUInt16LittleEndian(pack[8..]) != 1 ||
@@ -260,6 +268,15 @@ public static class SimDef
 
                 definition = payload;
                 schema = (ushort)version;
+            }
+            else if (id == 3 && role == SimDefRole.Airframe)
+            {
+                if (flags != 1 || version != 1 || payload.Length != 12 * sizeof(double))
+                {
+                    throw new InvalidDataException("Incompatible landing gear section.");
+                }
+
+                gear = payload;
             }
             else if (id == 2 && role == SimDefRole.Airframe)
             {

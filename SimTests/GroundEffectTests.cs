@@ -245,6 +245,81 @@ public sealed class GroundEffectTests
         }
     }
 
+    private const string Gear = """
+
+        landing_gear:
+          nose: { x_m: 2, y_m: 0, z_m: 1 }
+          right_main: { x_m: -1, y_m: 1, z_m: 1 }
+          spring_n_per_m: 40000
+          damping_ns_per_m: 3000
+          mu_lin: 0.6
+          slip_mps: 1
+          area_m2: 10
+          delta_cd0_lin: 0.02
+
+        """;
+
+    [Fact]
+    public void ContactSupportsBrakesAndResistsYaw()
+    {
+        SimDefSet assets = Assets(Source() + Gear);
+        var air = new AtmosphereService(0, []);
+        FlightLoads Loads(double brake, double yaw, double vertical, bool ground = true, bool down = true)
+        {
+            TailFlowState tail = default;
+            var state = new FlightState(new Vec3d(0, 0, 0.9), new Vec3d(0, 10, vertical),
+                FrameRotation.BodyToWorld(0, 0, 0), new Vec3d(0, 0, yaw));
+            return FlightDynamics.Evaluate(assets.Airframes["a.simdef"], air, state,
+                new PlayerInput { GearDown = down, BrakeLin = brake }, 0, 0, ref tail,
+                ground ? assets.Terrains["ground.simdef"] : null);
+        }
+
+        FlightLoads rolling = Loads(0, 0, 0);
+        FlightLoads free = Loads(0, 0, 0, false);
+        Assert.Equal(12000, free.ForceBodyN.Z - rolling.ForceBodyN.Z, 7);
+        Assert.Equal(4800, rolling.ForceBodyN.X - Loads(1, 0, 0).ForceBodyN.X, 7);
+        Assert.Equal(2400, rolling.ForceBodyN.X - Loads(0.5, 0, 0).ForceBodyN.X, 7);
+        Assert.True(Loads(0, 0.5, 0).MomentBodyNm.Z < Loads(0, 0.5, 0, false).MomentBodyNm.Z);
+        Assert.Equal(21000, Loads(0, 0, -1, false).ForceBodyN.Z - Loads(0, 0, -1).ForceBodyN.Z, 7);
+        Assert.Equal(Loads(0, 0, 2, false), Loads(0, 0, 2));
+        Assert.True(free.ForceBodyN.X < Loads(0, 0, 0, true, false).ForceBodyN.X);
+    }
+
+    [Fact]
+    public void GearSubstepsRepeatRestoreAndAllocateNothing()
+    {
+        SimDefSet assets = Assets(Source() + Effect + Gear);
+        SimWorld Start(double dt) => SimWorld.CreateFlight(dt, 1, 4, 4, assets, "a.simdef", "air.simdef",
+            Level(0.9), "ground.simdef");
+        SimWorld coarse = Start(2 * Dt);
+        SimWorld fine = Start(Dt);
+        var input = new PlayerInput { GearDown = true, BrakeLin = 1 };
+        SimWorld.AdvanceSteps(ref coarse, input, 1, 2 * Dt);
+        SimWorld.AdvanceSteps(ref fine, input, 2, Dt);
+        Assert.Equal(fine.AirframeState, coarse.AirframeState);
+        SimSnapshot snapshot = SimWorld.CaptureSnapshot(coarse);
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        SimWorld.AdvanceSteps(ref coarse, input, 20, 2 * Dt);
+        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        FlightState expected = coarse.AirframeState;
+        Assert.True(SimWorld.TryRestoreSnapshot(snapshot, ref coarse));
+        SimWorld.AdvanceSteps(ref coarse, input, 20, 2 * Dt);
+        Assert.Equal(expected, coarse.AirframeState);
+    }
+
+    [Fact]
+    public void InvalidGearIsRejected()
+    {
+        Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(Source() + Gear.Replace("40000", "-1", StringComparison.Ordinal)));
+        byte[] pack = ConfigBaker.Bake(Source() + Gear);
+        for (int i = 1; i <= 12; i++)
+        {
+            byte[] copy = (byte[])pack.Clone();
+            BitConverter.TryWriteBytes(copy.AsSpan(copy.Length - i * sizeof(double)), double.NaN);
+            Assert.Throws<InvalidDataException>(() => Load(copy));
+        }
+    }
+
     private static void Load(byte[] pack) =>
         SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>> { ["a.simdef"] = pack });
 

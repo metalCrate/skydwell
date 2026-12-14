@@ -93,6 +93,7 @@ public static class ConfigBaker
 
         ushort schema = 1;
         GroundEffect? groundEffect = null;
+        Fields? gear = null;
         switch (role)
         {
             case "atmosphere":
@@ -104,6 +105,7 @@ public static class ConfigBaker
             case "airframe":
                 ValidateProvenance(fields.Mapping("meta"));
                 groundEffect = ReadGroundEffect(fields);
+                gear = fields.OptionalMapping("landing_gear");
                 schema = WriteAirframe(encoding, fields);
                 break;
         }
@@ -132,7 +134,41 @@ public static class ConfigBaker
             encoding.Write(checked((uint)pack.Length) - SimDef.HeaderSize);
         }
 
-        return pack.ToArray();
+        if (gear is not null)
+        {
+            pack.Position = pack.Length;
+            encoding.Write((ushort)3);
+            encoding.Write((ushort)1);
+            encoding.Write((ushort)1);
+            encoding.Write((ushort)0);
+            encoding.Write(12u * sizeof(double));
+            foreach (string key in new[] { "nose", "right_main" })
+            {
+                Fields point = gear.Mapping(key);
+                encoding.Write(point.LengthM("x"));
+                encoding.Write(point.LengthM("y"));
+                encoding.Write(point.LengthM("z"));
+                point.Finish();
+            }
+
+            foreach (string key in new[] { "spring_n_per_m", "damping_ns_per_m", "mu_lin", "slip_mps", "area_m2", "delta_cd0_lin" })
+            {
+                encoding.Write(gear.Number(key));
+            }
+
+            gear.Finish();
+            pack.Position = 14;
+            encoding.Write((ushort)(groundEffect is null ? 2 : 3));
+            encoding.Write(checked((uint)pack.Length) - SimDef.HeaderSize);
+        }
+
+        byte[] result = pack.ToArray();
+        if (gear is not null)
+        {
+            SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>> { ["gear.simdef"] = result });
+        }
+
+        return result;
     }
 
     public static SimDefSet VerifyDirectory(string sourceRoot)

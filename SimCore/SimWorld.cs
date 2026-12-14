@@ -87,6 +87,7 @@ public sealed class SimWorld
         : state;
 
     private uint SnapshotSchemaVersion => flight is null ? ScaffoldSchemaVersion
+        : flight.Definition.Gear is not null ? 7u
         : flight.Definition.Control is not null ? ControlFlightSchemaVersion
         : flight.Definition.Fuel is not null ? FuelFlightSchemaVersion
         : flight.Definition.ThrustLagS > 0 ? SpoolFlightSchemaVersion
@@ -113,7 +114,7 @@ public sealed class SimWorld
             }
 
             // An airframe that ignores the ground keeps the same replay state with or without it.
-            if (airframe.GroundEffect is not null)
+            if (airframe.GroundEffect is not null || airframe.Gear is not null)
             {
                 setup = setup with { Terrain = ground, TerrainPath = groundKey };
             }
@@ -128,7 +129,7 @@ public sealed class SimWorld
         ArgumentOutOfRangeException.ThrowIfNotEqual(dt, world.Dt);
 
         if (steps > 0 && world.flight is not null &&
-            (!double.IsFinite(input.ThrottleLin) || !double.IsFinite(input.PitchLin) ||
+            (!double.IsFinite(input.BrakeLin) || !double.IsFinite(input.ThrottleLin) || !double.IsFinite(input.PitchLin) ||
             !double.IsFinite(input.RollLin) || !double.IsFinite(input.YawLin)))
         {
             throw new ArgumentOutOfRangeException(nameof(input));
@@ -271,6 +272,12 @@ public sealed class SimWorld
         writer.Write(world.input.RollLin);
         writer.Write(world.input.YawLin);
         writer.Write(world.input.ThrottleLin);
+        if (world.flight?.Definition.Gear is not null)
+        {
+            writer.Write(world.input.BrakeLin);
+            writer.Write(world.input.GearDown);
+        }
+
         writer.Write(world.input.RadarMode);
         writer.Write(world.input.EwMode);
         writer.Write(world.input.WeaponRelease);

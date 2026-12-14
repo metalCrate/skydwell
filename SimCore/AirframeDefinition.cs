@@ -97,6 +97,25 @@ public sealed class AirframeDefinition
     // Wing-in-ground effect of a station airframe. Absent over a world without terrain.
     public GroundEffect? GroundEffect { get; private init; }
 
+    internal LandingGear? Gear { get; private set; }
+
+    internal AirframeDefinition WithGear(LandingGear gear)
+    {
+        if (!AtmosphereService.IsFinite(gear.Nose) || !AtmosphereService.IsFinite(gear.Main) ||
+            gear.Nose.Y != 0 || gear.Main.Y <= 0 || gear.Nose.X <= gear.Main.X ||
+            gear.Main.Z <= 0 || gear.Nose.Z <= 0 || !(gear.Spring > 0 && double.IsFinite(gear.Spring)) ||
+            !(gear.Damping >= 0 && double.IsFinite(gear.Damping)) || !(gear.Mu > 0 && double.IsFinite(gear.Mu)) ||
+            !(gear.SlipSpeed > 0 && double.IsFinite(gear.SlipSpeed)) ||
+            !(gear.Area > 0 && double.IsFinite(gear.Area)) || !(gear.DeltaCd0 >= 0 && double.IsFinite(gear.DeltaCd0)))
+        {
+            throw new ArgumentException("Invalid landing gear geometry or coefficients.", nameof(gear));
+        }
+
+        var copy = (AirframeDefinition)MemberwiseClone();
+        copy.Gear = gear;
+        return copy;
+    }
+
     internal AirframeDefinition WithGroundEffect(GroundEffect effect)
     {
         if (Aerodynamics is not null || !double.IsFinite(effect.SpanM) || effect.SpanM <= 0 ||
@@ -111,6 +130,7 @@ public sealed class AirframeDefinition
             FullProductXzKgM2)
         {
             GroundEffect = effect,
+            Gear = Gear,
         };
     }
 
@@ -202,6 +222,7 @@ public sealed class AirframeDefinition
             FullProductXzKgM2)
         {
             GroundEffect = GroundEffect,
+            Gear = Gear,
         };
 
     private static bool ValidProduct(Vec3d inertia, double product) =>
