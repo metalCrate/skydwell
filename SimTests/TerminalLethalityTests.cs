@@ -147,14 +147,23 @@ public sealed class TerminalLethalityTests
             var wAfter = new OrdnanceState(new Vec3d(10, 0, 1000), new Vec3d(1200, 0, 0), new Quatd(0, 0, 0, 1), default, 2.0 + 1.0 / 120.0);
             var rngA = Xoroshiro128Plus.FromSeed(5);
             var rngB = Xoroshiro128Plus.FromSeed(5);
-            LethalityOutcome missA = TerminalLethality.EvaluateShotAndDumpOnFailure(
-                in DefaultWarhead, in wBefore, in wAfter,
-                new Vec3d(5, 50, 1000), new Vec3d(5, 50, 1000),
-                1.0 / 120.0, 500.0, 0x123456789abcdef0UL, 240, ref rngA, tempFileA);
-            LethalityOutcome missB = TerminalLethality.EvaluateShotAndDumpOnFailure(
-                in DefaultWarhead, in wBefore, in wAfter,
-                new Vec3d(5, 50, 1000), new Vec3d(5, 50, 1000),
-                1.0 / 120.0, 500.0, 0x123456789abcdef0UL, 240, ref rngB, tempFileB);
+            LethalityOutcome missA;
+            using (var streamA = File.Create(tempFileA))
+            {
+                missA = TerminalLethality.EvaluateShotAndDumpOnFailure(
+                    in DefaultWarhead, in wBefore, in wAfter,
+                    new Vec3d(5, 50, 1000), new Vec3d(5, 50, 1000),
+                    1.0 / 120.0, 500.0, 0x123456789abcdef0UL, 240, ref rngA, streamA);
+            }
+
+            LethalityOutcome missB;
+            using (var streamB = File.Create(tempFileB))
+            {
+                missB = TerminalLethality.EvaluateShotAndDumpOnFailure(
+                    in DefaultWarhead, in wBefore, in wAfter,
+                    new Vec3d(5, 50, 1000), new Vec3d(5, 50, 1000),
+                    1.0 / 120.0, 500.0, 0x123456789abcdef0UL, 240, ref rngB, streamB);
+            }
 
             Assert.False(missA.Detonated);
             Assert.True(File.Exists(tempFileA));
@@ -204,13 +213,14 @@ public sealed class TerminalLethalityTests
                 Assert.Equal("Miss distance or cone exceeded", reader.ReadString());
             }
 
-            // Successful shot must NOT emit a failure replay file.
+            // Successful shot must NOT write to the failure replay stream.
+            using var hitStream = new MemoryStream();
             LethalityOutcome hit = TerminalLethality.EvaluateShotAndDumpOnFailure(
                 in DefaultWarhead, in wBefore, in wAfter,
                 new Vec3d(12, 2.0, 1000), new Vec3d(12, 2.0, 1000),
-                1.0 / 120.0, 600.0, 0x123456789abcdef0UL, 240, ref rngA, tempSuccess);
+                1.0 / 120.0, 600.0, 0x123456789abcdef0UL, 240, ref rngA, hitStream);
             Assert.True(hit.Detonated);
-            Assert.False(File.Exists(tempSuccess));
+            Assert.Equal(0L, hitStream.Length);
         }
         finally
         {
@@ -285,8 +295,12 @@ public sealed class TerminalLethalityTests
             SimWorld missWorld = SimWorld.CreateOrdnance(1.0 / 120.0, 11, 4, 8, assets, "ord.simdef", "air.simdef", in initial);
             var rng = Xoroshiro128Plus.FromSeed(11);
             var targetAccel = new Vec3d(0, 20.0, 0);
-            LethalityOutcome missOutcome = TerminalLethality.RunShot(
-                ref missWorld, in DefaultWarhead, new Vec3d(10, 100, 5000), new Vec3d(0, 10.0, 0), targetAccel, 5, ref rng, replayPath);
+            LethalityOutcome missOutcome;
+            using (var missStream = File.Create(replayPath))
+            {
+                missOutcome = TerminalLethality.RunShot(
+                    ref missWorld, in DefaultWarhead, new Vec3d(10, 100, 5000), new Vec3d(0, 10.0, 0), targetAccel, 5, ref rng, missStream);
+            }
 
             Assert.False(missOutcome.Detonated);
             Assert.True(File.Exists(replayPath));
@@ -329,12 +343,13 @@ public sealed class TerminalLethalityTests
                 Assert.Equal("Shot missed without detonation", reader.ReadString());
             }
 
-            // Direct hit must detonate and NOT emit a failure replay.
+            // Direct hit must detonate and NOT write to the failure replay stream.
             SimWorld hitWorld = SimWorld.CreateOrdnance(1.0 / 120.0, 11, 4, 8, assets, "ord.simdef", "air.simdef", in initial);
+            using var hitStream = new MemoryStream();
             LethalityOutcome hitOutcome = TerminalLethality.RunShot(
-                ref hitWorld, in DefaultWarhead, new Vec3d(12, 2.0, 5000), default, default, 5, ref rng, hitReplayPath);
+                ref hitWorld, in DefaultWarhead, new Vec3d(12, 2.0, 5000), default, default, 5, ref rng, hitStream);
             Assert.True(hitOutcome.Detonated);
-            Assert.False(File.Exists(hitReplayPath));
+            Assert.Equal(0L, hitStream.Length);
         }
         finally
         {

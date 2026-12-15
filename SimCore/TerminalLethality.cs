@@ -182,7 +182,7 @@ public static class TerminalLethality
         Vec3d targetAccel,
         int maxSteps,
         ref Xoroshiro128Plus rng,
-        string? failureReplayPath = null)
+        Stream? failureReplayStream = null)
     {
         ArgumentNullException.ThrowIfNull(world);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxSteps);
@@ -249,10 +249,10 @@ public static class TerminalLethality
             }
         }
 
-        if (!string.IsNullOrEmpty(failureReplayPath))
+        if (failureReplayStream is not null)
         {
             WriteFailureReplay(
-                failureReplayPath,
+                failureReplayStream,
                 world.ConfigSetHash,
                 bestTick,
                 dt,
@@ -281,7 +281,7 @@ public static class TerminalLethality
         ulong configSetHash,
         ulong tick,
         ref Xoroshiro128Plus rng,
-        string? failureReplayPath)
+        Stream? failureReplayStream)
     {
         ulong rngHashBefore = ComputeRngHash(in rng);
         Vec3d weaponForward = FrameRotation.Rotate(weaponAfter.BodyToWorld, new Vec3d(1, 0, 0));
@@ -297,10 +297,10 @@ public static class TerminalLethality
             closingSpeedMps,
             ref rng);
 
-        if (!outcome.Detonated && !string.IsNullOrEmpty(failureReplayPath))
+        if (!outcome.Detonated && failureReplayStream is not null)
         {
             WriteFailureReplay(
-                failureReplayPath,
+                failureReplayStream,
                 configSetHash,
                 tick,
                 dt,
@@ -319,7 +319,7 @@ public static class TerminalLethality
     }
 
     public static void WriteFailureReplay(
-        string path,
+        Stream destination,
         ulong configSetHash,
         ulong tick,
         double dt,
@@ -333,15 +333,8 @@ public static class TerminalLethality
         ReadOnlySpan<CausalEvent> events,
         string reason)
     {
-        ArgumentException.ThrowIfNullOrEmpty(path);
-        string? directory = Path.GetDirectoryName(path);
-        if (!string.IsNullOrEmpty(directory))
-        {
-            Directory.CreateDirectory(directory);
-        }
-
-        using var stream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None);
-        using var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: false);
+        ArgumentNullException.ThrowIfNull(destination);
+        using var writer = new BinaryWriter(destination, Encoding.UTF8, leaveOpen: true);
         writer.Write("SKYDWELL_REPLAY_V1"u8);
         writer.Write(configSetHash);
         writer.Write(tick);

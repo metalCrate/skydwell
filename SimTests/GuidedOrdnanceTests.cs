@@ -121,9 +121,9 @@ public sealed class GuidedOrdnanceTests
     }
 
     [Theory]
-    [InlineData(4000.0, 0.0, 0.0, 5.0)]     // Stationary target
-    [InlineData(4000.0, 200.0, 0.0, 5.0)]   // Crossing target (200 m/s)
-    [InlineData(2500.0, 100.0, 49.03, 10.0)] // Maneuvering target (~5 G)
+    [InlineData(4000.0, 0.0, 0.0, 0.05)]      // Stationary target
+    [InlineData(4000.0, 200.0, 0.0, 0.17)]    // Crossing target (200 m/s)
+    [InlineData(2500.0, 100.0, 49.03, 1.11)] // Maneuvering target (~5 G)
     public void InterceptsStationaryCrossingAndManeuveringTargets(double targetXM, double targetVyMps, double targetAyMps2, double maxMissM)
     {
         SimDefSet assets = LoadGuidedAssets(hasMotor: true);
@@ -158,7 +158,7 @@ public sealed class GuidedOrdnanceTests
         var targetPos = new Vec3d(-1500, 2598.08, 1000);
         double minMiss = MeasureMinimumMissDistance(ref world, targetPos, default, default, maxSteps: 2400);
         Assert.True(world.OrdnanceGuidanceState.HobsLatched);
-        Assert.True(minMiss < 10.0, $"Expected 120-deg HOBS miss < 10 m, got {minMiss:F3} m.");
+        Assert.True(minMiss < 0.13, $"Expected 120-deg HOBS swept CPA miss < 0.13 m, got {minMiss:F4} m.");
 
         // Post-CPA: place missile past target with negative closing speed; latch must stay true and missile must drop ballistically.
         SimWorld postCpa = SimWorld.CreateOrdnance(Dt, 1, 4, 8, assets, "ord.simdef", "air.simdef",
@@ -303,9 +303,14 @@ public sealed class GuidedOrdnanceTests
         double minMiss = double.PositiveInfinity;
         for (int i = 0; i < maxSteps; i++)
         {
+            Vec3d w0 = world.OrdnanceState.PositionM;
+            Vec3d t0 = targetPos;
+            double tStart = world.OrdnanceState.FlightTimeS;
+
             world.SetOrdnanceTrack(new OrdnanceTrackEstimate(true, targetPos, targetVel, targetAccel));
             SimWorld.AdvanceSteps(ref world, default, 1, Dt);
 
+            Vec3d w1 = world.OrdnanceState.PositionM;
             targetVel = new Vec3d(
                 targetVel.X + targetAccel.X * Dt,
                 targetVel.Y + targetAccel.Y * Dt,
@@ -315,13 +320,10 @@ public sealed class GuidedOrdnanceTests
                 targetPos.Y + targetVel.Y * Dt,
                 targetPos.Z + targetVel.Z * Dt);
 
-            double dist = Length(new Vec3d(
-                targetPos.X - world.OrdnanceState.PositionM.X,
-                targetPos.Y - world.OrdnanceState.PositionM.Y,
-                targetPos.Z - world.OrdnanceState.PositionM.Z));
-            if (dist < minMiss)
+            SweptCpaResult cpa = TerminalLethality.ComputeSweptCpa(w0, w1, t0, targetPos, tStart, Dt);
+            if (cpa.MissDistanceM < minMiss)
             {
-                minMiss = dist;
+                minMiss = cpa.MissDistanceM;
             }
         }
 
