@@ -191,17 +191,18 @@ public enum RfWaveformKind : byte
 }
 
 /// <summary>
-/// Antenna pattern descriptor with mainlobe peak gain, 3 dB half-angle, and explicit sidelobe floor.
+/// Antenna pattern descriptor with mainlobe peak gain, 3 dB half-angle, and absolute linear sidelobe gain.
 /// </summary>
 public readonly struct RfAntennaPattern
 {
     public double MainlobeGainLin { get; init; }
     public double HalfBeamwidthRad { get; init; }
-    public double SidelobeFloorLin { get; init; }
+    public double SidelobeGainLin { get; init; }
 }
 
 /// <summary>
 /// Compact blittable RF emission descriptor published onto the tick's RF signal bus.
+/// Radiated power is derived solely from PeakPowerW, Antenna.MainlobeGainLin, and SystemLossLin.
 /// </summary>
 public readonly struct RfEmission
 {
@@ -227,7 +228,7 @@ public readonly struct RfEmission
     public double PeakPowerW { get; init; }
     public RfAntennaPattern Antenna { get; init; }
     public double SystemLossLin { get; init; }
-    public double ErpW { get; init; }
+    public double ErpW => (PeakPowerW * Antenna.MainlobeGainLin) / SystemLossLin;
     public double DrfmDeltaRangeM { get; init; }
     public double DrfmDeltaVelocityMps { get; init; }
     public double DrfmPhaseOffsetRad { get; init; }

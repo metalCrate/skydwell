@@ -261,10 +261,10 @@ Each set bit in `MeasurementMask` includes its value and variance in the innovat
 
 ## RF method signatures
 
-The RF subsystem implements these static methods on `RfMath`. `SimWorld` and `RfBand` belong to that subsystem's world and asset model. The v1 call supplies coincident transmitter and receiver positions.
+The RF subsystem implements static methods on `RfMath` in `SimCore`. Phase 3A is decoupled from single-body `SimWorld`; `QueryRcsM2` evaluates `RcsProfile` directly until multi-body SoA entity RCS storage is wired.
 
 ```text
-double RfMath.QueryRcsM2(in SimWorld world, EntityHandle target, Vec3d txDirLocal, Vec3d rxDirLocal, RfBand band)
+double RfMath.QueryRcsM2(in RcsProfile profile, Vec3d txDirLocal, Vec3d rxDirLocal, RfBand band)
 double RfMath.ComputePathLossLin(Vec3d txPosM, Vec3d targetPosM, Vec3d rxPosM, double wavelengthM)
 ```
 
@@ -611,7 +611,7 @@ public enum RfPolarization : byte { Horizontal = 0, Vertical = 1, Circular = 2 }
 public enum RfReceiverRole : byte { OneWayIntercept = 0, TwoWayRadar = 1 }
 public enum RfWaveformKind : byte { NonCoherentPulse = 0, ContinuousWave = 1, PulseDopplerLprf = 2, PulseDopplerMprf = 3, PulseDopplerHprf = 4, LpiAgile = 5, NoiseJammer = 6, DrfmRepeater = 7, ReservedSar = 8, ReservedGmti = 9 }
 
-public readonly struct RfAntennaPattern { public double MainlobeGainLin { get; init; } public double HalfBeamwidthRad { get; init; } public double SidelobeFloorLin { get; init; } }
+public readonly struct RfAntennaPattern { public double MainlobeGainLin { get; init; } public double HalfBeamwidthRad { get; init; } public double SidelobeGainLin { get; init; } }
 public readonly struct RcsProfile { public double NoseRcsM2 { get; init; } public double BeamRcsM2 { get; init; } public double TailRcsM2 { get; init; } }
 
 public readonly struct RfEmission
@@ -638,7 +638,7 @@ public readonly struct RfEmission
     public double PeakPowerW { get; init; }
     public RfAntennaPattern Antenna { get; init; }
     public double SystemLossLin { get; init; }
-    public double ErpW { get; init; }
+    public double ErpW => (PeakPowerW * Antenna.MainlobeGainLin) / SystemLossLin;
     public double DrfmDeltaRangeM { get; init; }
     public double DrfmDeltaVelocityMps { get; init; }
     public double DrfmPhaseOffsetRad { get; init; }
@@ -687,12 +687,51 @@ public readonly struct RfTargetDescriptor
 }
 ```
 
+```csharp
+namespace SimCore;
+
+public readonly struct RfCullStats
+{
+    public int TotalInput { get; init; }
+    public int CulledByBand { get; init; }
+    public int CulledByRangeHorizonMds { get; init; }
+    public int CulledByAperture { get; init; }
+    public int CulledByTerrainLos { get; init; }
+    public int Survived { get; init; }
+}
+
+public static class RfCulling
+{
+    public static int FilterEmissions(
+        ReadOnlySpan<RfEmission> emissions,
+        in RfReceiverSpec receiver,
+        Vec3d receiverPosM,
+        Vec3d receiverBoresight,
+        ITerrainService terrain,
+        Span<int> survivingIndices,
+        out RfCullStats stats,
+        double originAltitudeM = 0.0);
+
+    public static int FilterTargets(
+        ReadOnlySpan<RfTargetDescriptor> targets,
+        in RfEmission radarTx,
+        in RfReceiverSpec radarRx,
+        Vec3d radarPosM,
+        Vec3d radarBoresight,
+        ITerrainService terrain,
+        Span<int> survivingIndices,
+        out RfCullStats stats,
+        double originAltitudeM = 0.0);
+}
+```
+
 `RfMath` implements pure, finite-validated equations anchored to NAWCWD TP 8347 and ITU-R P.676 / P.834:
-- **4/3-Earth RF horizon:** $R_{\text{LOS}} = \sqrt{2 R_e h_1} + \sqrt{2 R_e h_2}$ with $R_e = 8\,495\,000\text{ m}$ matching `PlanarTerrainService` (`ComputeRadioHorizonM`).
-- **Atmospheric attenuation (ITU-R P.676):** lightweight tabulated specific attenuation $\gamma(f, h)$ in dB/km (`ComputeSpecificAttenuationDbPerKm`) and linear path loss $L_{\text{atm}} = 10^{0.1 \cdot \text{legs} \cdot \gamma(f, h) \cdot R_{\text{km}}}$ (`ComputeAtmosphericLossLin`).
+- **4/3-Earth RF horizon:** $R_{\text{LOS}} = \sqrt{2 R_e \max(0, h_1)} + \sqrt{2 R_e \max(0, h_2)}$ with $R_e = 8\,495\,000\text{ m}$ matching `PlanarTerrainService` (`ComputeRadioHorizonM`; negative heights clamp to `0 m` MSL).
+- **Atmospheric attenuation (ITU-R P.676):** lightweight tabulated specific attenuation $\gamma(f, h)$ in dB/km (`ComputeSpecificAttenuationDbPerKm`) and linear path loss $L_{\text{atm}} = 10^{0.1 \cdot \min(300,\; \text{legs} \cdot \gamma(f, h) \cdot R_{\text{km}})}$ (`ComputeAtmosphericLossLin`, capped at `300 dB` to prevent IEEE-754 overflow).
 - **Link budgets:** 1-way ($R^{-2}$), 2-way monostatic ($R^{-4}$), and bistatic ($R_{\text{tx}}^2 R_{\text{rx}}^2$) received power (`ComputeOneWayReceivedPowerW`, `ComputeTwoWayReceivedPowerW`, `ComputeBistaticReceivedPowerW`), plus path-gain helpers `ComputeOneWayPathGainLin` and `ComputePathLossLin`.
+- **RCS aspect & band model (`QueryRcsM2`):** requires finite non-zero `txDirLocal`/`rxDirLocal`, blends `NoseRcsM2` / `BeamRcsM2` / `TailRcsM2` by bisector cos-aspect, and scales by `BandResonanceMultiplier` (`Vhf|Uhf = 1.35`, `L|S = 1.10`, `Ka|W = 0.85`, other = `1.0`).
 - **Noise, jamming & ambiguities:** thermal noise floor $N_0 = k_B T_0 F_n B_n$ (`k_B = 1.380649e-23`, `T_0 = 290 K`), self-screening and stand-off $J/S$, burn-through range $R_{\text{BT}}$, and unambiguous range/velocity $R_{\text{unamb}} = c / (2 \cdot \text{PRF})$, $v_{\text{unamb}} = \lambda \cdot \text{PRF} / 2$.
 
-`RfCulling` runs the canonical 5-step cheapest-first culling funnel (`1. Band bitmask -> 2. Free-space range / 4/3-Earth horizon (using MSL height = world Z + originAltitudeM) / MDS -> 3. Aperture + sidelobe floor -> 4. Terrain LOS raycast -> 5. Stage 3 DSP`) with zero managed allocations:
-- `RfCulling.FilterEmissions` evaluates 1-way $R^{-2}$ RF bus emissions (`OneWayIntercept` RWR/ESM, and 1-way `NoiseJammer`/`DrfmRepeater` emissions entering a `TwoWayRadar` receiver), preserving off-boresight stand-off jammers and wide-angle RWR/ESM receivers via `SidelobeFloorLin`.
-- `RfCulling.FilterTargets` evaluates 2-way $R^{-4}$ monostatic radar skin returns against `ReadOnlySpan<RfTargetDescriptor>` using the radar's own `PeakPowerW`/`MainlobeGainLin` and each target's aspect/band RCS via `RfMath.QueryRcsM2`.
+`RfCulling` validates all receiver, transmitter, emission, and target inputs unconditionally before culling (so malformed entries are rejected regardless of band/horizon order), requires `0 <= SidelobeGainLin <= MainlobeGainLin` (absolute linear gain), and runs the canonical 5-step cheapest-first culling funnel (`1. Band bitmask & [f - B/2, f + B/2] frequency overlap -> 2. Free-space range / 4/3-Earth horizon / atmospheric loss / MDS -> 3. Aperture + absolute SidelobeGainLin -> 4. Terrain LOS raycast -> 5. Stage 3 DSP`) with zero managed allocations:
+- `RfCulling.FilterEmissions` evaluates 1-way $R^{-2}$ RF bus emissions (RWR/ESM intercepts, 1-way jammers, and passive chaff/decoy returns) using `PeakPowerW * MainlobeGainLin / SystemLossLin` and `L_atm`, preserving off-boresight stand-off jammers and wide-angle RWR/ESM receivers via `SidelobeGainLin`.
+- `RfCulling.FilterTargets` evaluates 2-way $R^{-4}$ monostatic radar skin returns against `ReadOnlySpan<RfTargetDescriptor>` using `radarTx.PeakPowerW`, `radarTx.Antenna.MainlobeGainLin`, `radarRx.Antenna.MainlobeGainLin` (or `SidelobeGainLin` off-boresight), `L_atm^2`, and each target's aspect/band RCS via `RfMath.QueryRcsM2`.

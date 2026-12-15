@@ -18,14 +18,16 @@ public readonly struct RfCullStats
 
 /// <summary>
 /// 5-step cheapest-first RF signal-bus culling funnel (zero managed allocations):
-/// 1. Band bitmask -> 2. Free-space range / 4/3-Earth horizon / MDS -> 3. Aperture + sidelobe floor ->
-/// 4. Terrain LOS raycast -> 5. Emit surviving index for Stage 3 DSP.
+/// 1. Frequency/band overlap -> 2. Free-space range / 4/3-Earth horizon / atmospheric loss / MDS ->
+/// 3. Aperture + absolute sidelobe gain -> 4. Terrain LOS raycast -> 5. Emit surviving index for Stage 3 DSP.
 /// </summary>
 public static class RfCulling
 {
+    private const double UnitQuatTolerance = 1e-6;
+
     /// <summary>
-    /// Filters 1-way RF bus <paramref name="emissions"/> (RWR/ESM intercepts, and 1-way jamming emissions
-    /// entering a radar receiver) at <paramref name="receiverPosM"/> pointing along <paramref name="receiverBoresight"/>.
+    /// Filters 1-way RF bus <paramref name="emissions"/> (RWR/ESM intercepts, 1-way jammers, and passive returns)
+    /// at <paramref name="receiverPosM"/> pointing along <paramref name="receiverBoresight"/>.
     /// </summary>
     public static int FilterEmissions(
         ReadOnlySpan<RfEmission> emissions,
@@ -39,11 +41,20 @@ public static class RfCulling
     {
         ValidateReceiver(in receiver, receiverPosM, receiverBoresight, terrain, originAltitudeM);
 
+        // F1: Unconditional validation of all emissions before any band/horizon culling.
+        for (int i = 0; i < emissions.Length; i++)
+        {
+            ValidateEmission(in emissions[i], nameof(emissions));
+        }
+
         Vec3d boresight = SimMath.SafeNormalize(receiverBoresight);
         double cosHalfBeam = Math.Cos(receiver.Antenna.HalfBeamwidthRad);
         bool fullSphere = receiver.Antenna.HalfBeamwidthRad >= Math.PI - 1e-12;
-        bool hasSidelobeFloor = receiver.Antenna.SidelobeFloorLin > 0.0;
+        bool hasSidelobeGain = receiver.Antenna.SidelobeGainLin > 0.0;
         double rxAltMsl = receiverPosM.Z + originAltitudeM;
+        double rxHalfBw = receiver.BandwidthHz * 0.5;
+        double rxLowHz = receiver.CenterFrequencyHz - rxHalfBw;
+        double rxHighHz = receiver.CenterFrequencyHz + rxHalfBw;
 
         int culledBand = 0;
         int culledRangeHorizon = 0;
@@ -55,21 +66,11 @@ public static class RfCulling
         {
             ref readonly RfEmission e = ref emissions[i];
 
-            // Step 1: Band bitmask (1 CPU op). Active TwoWayRadar receivers only consume jamming/repeater emissions here.
-            if ((e.Band & receiver.Passband) == 0 ||
-                (receiver.Role == RfReceiverRole.TwoWayRadar &&
-                 e.WaveformKind != RfWaveformKind.NoiseJammer &&
-                 e.WaveformKind != RfWaveformKind.DrfmRepeater))
+            // Step 1: Frequency & band overlap ([f - B/2, f + B/2] vs receiver passband).
+            if ((e.Band & receiver.Passband) == 0 || !IntervalsOverlap(e.CenterFrequencyHz, e.BandwidthHz, rxLowHz, rxHighHz))
             {
                 culledBand++;
                 continue;
-            }
-
-            if (!IsFinite(e.PositionM) ||
-                !double.IsFinite(e.CenterFrequencyHz) || e.CenterFrequencyHz <= 0.0 ||
-                !double.IsFinite(e.ErpW) || e.ErpW < 0.0)
-            {
-                throw new ArgumentOutOfRangeException(nameof(emissions));
             }
 
             double dx = e.PositionM.X - receiverPosM.X;
@@ -77,8 +78,9 @@ public static class RfCulling
             double dz = e.PositionM.Z - receiverPosM.Z;
             double slantRangeM = Math.Sqrt((dx * dx) + (dy * dy) + (dz * dz));
 
-            // Step 2: Free-space 1-way R^-2 sensitivity range & 4/3-Earth RF horizon.
-            double horizonM = RfMath.ComputeRadioHorizonM(rxAltMsl, e.PositionM.Z + originAltitudeM);
+            // Step 2: 4/3-Earth RF horizon + 1-way R^-2 sensitivity range with ITU-R P.676 atmospheric loss.
+            double txAltMsl = e.PositionM.Z + originAltitudeM;
+            double horizonM = RfMath.ComputeRadioHorizonM(rxAltMsl, txAltMsl);
             if (slantRangeM > horizonM)
             {
                 culledRangeHorizon++;
@@ -86,13 +88,17 @@ public static class RfCulling
             }
 
             double wavelengthM = RfMath.SpeedOfLightMps / e.CenterFrequencyHz;
+            double avgAltM = 0.5 * (rxAltMsl + txAltMsl);
+            double atmLoss = RfMath.ComputeAtmosphericLossLin(slantRangeM, e.CenterFrequencyHz, avgAltM, twoWay: false);
+            double totalLoss = receiver.SystemLossLin * atmLoss;
+
             double maxRxPowerW = RfMath.ComputeOneWayReceivedPowerW(
                 e.ErpW,
                 1.0,
                 receiver.Antenna.MainlobeGainLin,
                 wavelengthM,
                 slantRangeM,
-                receiver.SystemLossLin);
+                totalLoss);
 
             if (maxRxPowerW < receiver.MinDetectableSignalW)
             {
@@ -100,14 +106,27 @@ public static class RfCulling
                 continue;
             }
 
-            // Step 3: Aperture / FOV dot product + explicit sidelobe floor (never culls off-boresight jammers/RWR by mainlobe alone).
+            // Step 3: Aperture / FOV dot product + absolute sidelobe gain check.
             if (!fullSphere)
             {
                 Vec3d toEmitter = SimMath.SafeNormalize(new Vec3d(dx, dy, dz));
                 double dot = (toEmitter.X * boresight.X) + (toEmitter.Y * boresight.Y) + (toEmitter.Z * boresight.Z);
                 if (dot < cosHalfBeam)
                 {
-                    if (!hasSidelobeFloor || (maxRxPowerW * receiver.Antenna.SidelobeFloorLin) < receiver.MinDetectableSignalW)
+                    if (!hasSidelobeGain)
+                    {
+                        culledAperture++;
+                        continue;
+                    }
+
+                    double sidelobeRxPowerW = RfMath.ComputeOneWayReceivedPowerW(
+                        e.ErpW,
+                        1.0,
+                        receiver.Antenna.SidelobeGainLin,
+                        wavelengthM,
+                        slantRangeM,
+                        totalLoss);
+                    if (sidelobeRxPowerW < receiver.MinDetectableSignalW)
                     {
                         culledAperture++;
                         continue;
@@ -165,30 +184,21 @@ public static class RfCulling
             throw new ArgumentOutOfRangeException(nameof(radarRx), "Target skin culling requires TwoWayRadar receiver role.");
         }
 
-        if (!double.IsFinite(radarTx.CenterFrequencyHz) || radarTx.CenterFrequencyHz <= 0.0 ||
-            !double.IsFinite(radarTx.PeakPowerW) || radarTx.PeakPowerW < 0.0 ||
-            !double.IsFinite(radarTx.Antenna.MainlobeGainLin) || radarTx.Antenna.MainlobeGainLin <= 0.0 ||
-            !double.IsFinite(radarTx.SystemLossLin) || radarTx.SystemLossLin <= 0.0)
+        ValidateEmission(in radarTx, nameof(radarTx));
+
+        // F1: Unconditional validation of all targets before any band/horizon culling.
+        for (int i = 0; i < targets.Length; i++)
         {
-            throw new ArgumentOutOfRangeException(nameof(radarTx));
+            ValidateTarget(in targets[i]);
         }
 
-        Vec3d boresight = SimMath.SafeNormalize(radarBoresight);
-        double cosHalfBeam = Math.Cos(radarRx.Antenna.HalfBeamwidthRad);
-        bool fullSphere = radarRx.Antenna.HalfBeamwidthRad >= Math.PI - 1e-12;
-        bool hasSidelobeFloor = radarRx.Antenna.SidelobeFloorLin > 0.0;
-        double rxAltMsl = radarPosM.Z + originAltitudeM;
-        double wavelengthM = RfMath.SpeedOfLightMps / radarTx.CenterFrequencyHz;
-        double combinedLoss = radarTx.SystemLossLin * radarRx.SystemLossLin;
+        double rxHalfBw = radarRx.BandwidthHz * 0.5;
+        double rxLowHz = radarRx.CenterFrequencyHz - rxHalfBw;
+        double rxHighHz = radarRx.CenterFrequencyHz + rxHalfBw;
 
-        int culledBand = 0;
-        int culledRangeHorizon = 0;
-        int culledAperture = 0;
-        int culledTerrain = 0;
-        int count = 0;
-
-        // Step 1: Band bitmask check between radar transmitter and receiver passband.
-        if ((radarTx.Band & radarRx.Passband) == 0)
+        // Step 1: Frequency & band overlap between radarTx and radarRx.
+        if ((radarTx.Band & radarRx.Passband) == 0 ||
+            !IntervalsOverlap(radarTx.CenterFrequencyHz, radarTx.BandwidthHz, rxLowHz, rxHighHz))
         {
             stats = new RfCullStats
             {
@@ -198,21 +208,31 @@ public static class RfCulling
             return 0;
         }
 
+        Vec3d boresight = SimMath.SafeNormalize(radarBoresight);
+        double cosHalfBeam = Math.Cos(radarRx.Antenna.HalfBeamwidthRad);
+        bool fullSphere = radarRx.Antenna.HalfBeamwidthRad >= Math.PI - 1e-12;
+        bool hasSidelobeGain = radarRx.Antenna.SidelobeGainLin > 0.0;
+        double rxAltMsl = radarPosM.Z + originAltitudeM;
+        double wavelengthM = RfMath.SpeedOfLightMps / radarTx.CenterFrequencyHz;
+        double combinedSysLoss = radarTx.SystemLossLin * radarRx.SystemLossLin;
+
+        int culledRangeHorizon = 0;
+        int culledAperture = 0;
+        int culledTerrain = 0;
+        int count = 0;
+
         for (int i = 0; i < targets.Length; i++)
         {
             ref readonly RfTargetDescriptor t = ref targets[i];
-            if (!IsFinite(t.PositionM))
-            {
-                throw new ArgumentOutOfRangeException(nameof(targets));
-            }
 
             double dx = t.PositionM.X - radarPosM.X;
             double dy = t.PositionM.Y - radarPosM.Y;
             double dz = t.PositionM.Z - radarPosM.Z;
             double slantRangeM = Math.Sqrt((dx * dx) + (dy * dy) + (dz * dz));
 
-            // Step 2: 4/3-Earth RF horizon & 2-way R^-4 sensitivity range using target aspect/band RCS.
-            double horizonM = RfMath.ComputeRadioHorizonM(rxAltMsl, t.PositionM.Z + originAltitudeM);
+            // Step 2: 4/3-Earth RF horizon + 2-way R^-4 sensitivity range with atmospheric loss & target RCS.
+            double tgtAltMsl = t.PositionM.Z + originAltitudeM;
+            double horizonM = RfMath.ComputeRadioHorizonM(rxAltMsl, tgtAltMsl);
             if (slantRangeM > horizonM)
             {
                 culledRangeHorizon++;
@@ -224,6 +244,10 @@ public static class RfCulling
             RcsProfile rcs = t.Rcs;
             double rcsM2 = RfMath.QueryRcsM2(in rcs, dirLocal, dirLocal, radarTx.Band);
 
+            double avgAltM = 0.5 * (rxAltMsl + tgtAltMsl);
+            double atmLossTwoWay = RfMath.ComputeAtmosphericLossLin(slantRangeM, radarTx.CenterFrequencyHz, avgAltM, twoWay: true);
+            double totalLoss = combinedSysLoss * atmLossTwoWay;
+
             double maxRxPowerW = RfMath.ComputeTwoWayReceivedPowerW(
                 radarTx.PeakPowerW,
                 radarTx.Antenna.MainlobeGainLin,
@@ -231,7 +255,7 @@ public static class RfCulling
                 wavelengthM,
                 rcsM2,
                 slantRangeM,
-                combinedLoss);
+                totalLoss);
 
             if (maxRxPowerW < radarRx.MinDetectableSignalW)
             {
@@ -239,14 +263,28 @@ public static class RfCulling
                 continue;
             }
 
-            // Step 3: Aperture / FOV dot product + sidelobe floor.
+            // Step 3: Aperture / FOV dot product + absolute sidelobe gain check.
             if (!fullSphere)
             {
                 Vec3d radarToTarget = new Vec3d(-targetToRadarWorld.X, -targetToRadarWorld.Y, -targetToRadarWorld.Z);
                 double dot = (radarToTarget.X * boresight.X) + (radarToTarget.Y * boresight.Y) + (radarToTarget.Z * boresight.Z);
                 if (dot < cosHalfBeam)
                 {
-                    if (!hasSidelobeFloor || (maxRxPowerW * radarRx.Antenna.SidelobeFloorLin) < radarRx.MinDetectableSignalW)
+                    if (!hasSidelobeGain)
+                    {
+                        culledAperture++;
+                        continue;
+                    }
+
+                    double sidelobeRxPowerW = RfMath.ComputeTwoWayReceivedPowerW(
+                        radarTx.PeakPowerW,
+                        radarTx.Antenna.MainlobeGainLin,
+                        radarRx.Antenna.SidelobeGainLin,
+                        wavelengthM,
+                        rcsM2,
+                        slantRangeM,
+                        totalLoss);
+                    if (sidelobeRxPowerW < radarRx.MinDetectableSignalW)
                     {
                         culledAperture++;
                         continue;
@@ -274,13 +312,19 @@ public static class RfCulling
         stats = new RfCullStats
         {
             TotalInput = targets.Length,
-            CulledByBand = culledBand,
+            CulledByBand = 0,
             CulledByRangeHorizonMds = culledRangeHorizon,
             CulledByAperture = culledAperture,
             CulledByTerrainLos = culledTerrain,
             Survived = count,
         };
         return count;
+    }
+
+    private static bool IntervalsOverlap(double centerHz, double bandwidthHz, double rxLowHz, double rxHighHz)
+    {
+        double halfBw = bandwidthHz * 0.5;
+        return (centerHz + halfBw) >= rxLowHz && (centerHz - halfBw) <= rxHighHz;
     }
 
     private static void ValidateReceiver(
@@ -291,7 +335,7 @@ public static class RfCulling
         double originAltitudeM)
     {
         RequireFinite(receiverPosM, nameof(receiverPosM));
-        RequireFinite(receiverBoresight, nameof(receiverBoresight));
+        RequireFiniteNonZero(receiverBoresight, nameof(receiverBoresight));
         ArgumentNullException.ThrowIfNull(terrain);
 
         if (!double.IsFinite(originAltitudeM))
@@ -299,29 +343,81 @@ public static class RfCulling
             throw new ArgumentOutOfRangeException(nameof(originAltitudeM));
         }
 
-        if (!double.IsFinite(receiver.MinDetectableSignalW) || receiver.MinDetectableSignalW <= 0.0 ||
-            !double.IsFinite(receiver.SystemLossLin) || receiver.SystemLossLin <= 0.0 ||
-            !double.IsFinite(receiver.Antenna.MainlobeGainLin) || receiver.Antenna.MainlobeGainLin <= 0.0 ||
-            !double.IsFinite(receiver.Antenna.HalfBeamwidthRad) ||
-            receiver.Antenna.HalfBeamwidthRad < 0.0 || receiver.Antenna.HalfBeamwidthRad > Math.PI ||
-            !double.IsFinite(receiver.Antenna.SidelobeFloorLin) || receiver.Antenna.SidelobeFloorLin < 0.0)
+        if (!Enum.IsDefined(receiver.Role) ||
+            !double.IsFinite(receiver.CenterFrequencyHz) || receiver.CenterFrequencyHz <= 0.0 ||
+            !double.IsFinite(receiver.BandwidthHz) || receiver.BandwidthHz <= 0.0 ||
+            !double.IsFinite(receiver.NoiseFigureLin) || receiver.NoiseFigureLin <= 0.0 ||
+            !double.IsFinite(receiver.MinDetectableSignalW) || receiver.MinDetectableSignalW <= 0.0 ||
+            !double.IsFinite(receiver.SystemLossLin) || receiver.SystemLossLin <= 0.0)
         {
             throw new ArgumentOutOfRangeException(nameof(receiver));
+        }
+
+        ValidateAntenna(receiver.Antenna, nameof(receiver));
+    }
+
+    private static void ValidateEmission(in RfEmission e, string paramName)
+    {
+        RequireFinite(e.PositionM, paramName);
+        RequireFinite(e.VelocityMps, paramName);
+        RequireFinite(e.BeamDirection, paramName);
+
+        if (!double.IsFinite(e.CenterFrequencyHz) || e.CenterFrequencyHz <= 0.0 ||
+            !double.IsFinite(e.BandwidthHz) || e.BandwidthHz < 0.0 ||
+            !double.IsFinite(e.PeakPowerW) || e.PeakPowerW < 0.0 ||
+            !double.IsFinite(e.SystemLossLin) || e.SystemLossLin <= 0.0)
+        {
+            throw new ArgumentOutOfRangeException(paramName);
+        }
+
+        ValidateAntenna(e.Antenna, paramName);
+    }
+
+    private static void ValidateTarget(in RfTargetDescriptor t)
+    {
+        RequireFinite(t.PositionM, nameof(t));
+        RequireFinite(t.VelocityMps, nameof(t));
+
+        Quatd q = t.BodyToWorld;
+        if (!double.IsFinite(q.X) || !double.IsFinite(q.Y) || !double.IsFinite(q.Z) || !double.IsFinite(q.W))
+        {
+            throw new ArgumentOutOfRangeException(nameof(t));
+        }
+
+        double normSq = (q.X * q.X) + (q.Y * q.Y) + (q.Z * q.Z) + (q.W * q.W);
+        if (!double.IsFinite(normSq) || Math.Abs(normSq - 1.0) > UnitQuatTolerance)
+        {
+            throw new ArgumentOutOfRangeException(nameof(t));
+        }
+
+        if (!double.IsFinite(t.Rcs.NoseRcsM2) || t.Rcs.NoseRcsM2 <= 0.0 ||
+            !double.IsFinite(t.Rcs.BeamRcsM2) || t.Rcs.BeamRcsM2 <= 0.0 ||
+            !double.IsFinite(t.Rcs.TailRcsM2) || t.Rcs.TailRcsM2 <= 0.0 ||
+            !double.IsFinite(t.PhysicalLengthM) || t.PhysicalLengthM < 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(t));
+        }
+    }
+
+    private static void ValidateAntenna(RfAntennaPattern antenna, string paramName)
+    {
+        if (!double.IsFinite(antenna.MainlobeGainLin) || antenna.MainlobeGainLin <= 0.0 ||
+            !double.IsFinite(antenna.HalfBeamwidthRad) ||
+            antenna.HalfBeamwidthRad < 0.0 || antenna.HalfBeamwidthRad > Math.PI ||
+            !double.IsFinite(antenna.SidelobeGainLin) ||
+            antenna.SidelobeGainLin < 0.0 ||
+            antenna.SidelobeGainLin > antenna.MainlobeGainLin)
+        {
+            throw new ArgumentOutOfRangeException(paramName);
         }
     }
 
     private static Vec3d RotateWorldToBody(Quatd bodyToWorld, Vec3d v)
     {
-        // Inverse of unit quaternion (x, y, z, w) is conjugate (-x, -y, -z, w).
         double x = -bodyToWorld.X;
         double y = -bodyToWorld.Y;
         double z = -bodyToWorld.Z;
         double w = bodyToWorld.W;
-        if (x == 0.0 && y == 0.0 && z == 0.0 && (w == 0.0 || w == 1.0))
-        {
-            return v;
-        }
-
         double tx = 2.0 * ((y * v.Z) - (z * v.Y));
         double ty = 2.0 * ((z * v.X) - (x * v.Z));
         double tz = 2.0 * ((x * v.Y) - (y * v.X));
@@ -337,6 +433,15 @@ public static class RfCulling
     private static void RequireFinite(Vec3d v, string name)
     {
         if (!IsFinite(v))
+        {
+            throw new ArgumentOutOfRangeException(name);
+        }
+    }
+
+    private static void RequireFiniteNonZero(Vec3d v, string name)
+    {
+        RequireFinite(v, name);
+        if ((v.X * v.X) + (v.Y * v.Y) + (v.Z * v.Z) <= 0.0)
         {
             throw new ArgumentOutOfRangeException(name);
         }

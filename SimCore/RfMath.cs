@@ -27,12 +27,18 @@ public static class RfMath
     /// <summary>
     /// Computes the 4/3-Earth effective radio line-of-sight horizon distance (meters)
     /// between heights <paramref name="height1M"/> and <paramref name="height2M"/> above MSL.
+    /// Negative heights are clamped to 0 m MSL.
     /// </summary>
     public static double ComputeRadioHorizonM(double height1M, double height2M)
     {
-        if (!double.IsFinite(height1M) || !double.IsFinite(height2M))
+        if (!double.IsFinite(height1M))
         {
             throw new ArgumentOutOfRangeException(nameof(height1M));
+        }
+
+        if (!double.IsFinite(height2M))
+        {
+            throw new ArgumentOutOfRangeException(nameof(height2M));
         }
 
         double h1 = Math.Max(0.0, height1M);
@@ -326,13 +332,13 @@ public static class RfMath
     }
 
     /// <summary>
-    /// Evaluates aspect- and band-dependent RCS (m^2) using local target-frame transmitter/receiver directions
+    /// Evaluates aspect- and band-dependent RCS (m^2) using non-zero local target-frame transmitter/receiver directions
     /// (pointing from target toward Tx/Rx; body +X is nose, +Y is starboard, +Z is up).
     /// </summary>
     public static double QueryRcsM2(in RcsProfile profile, Vec3d txDirLocal, Vec3d rxDirLocal, RfBand band)
     {
-        RequireFinite(txDirLocal, nameof(txDirLocal));
-        RequireFinite(rxDirLocal, nameof(rxDirLocal));
+        RequireFiniteNonZero(txDirLocal, nameof(txDirLocal));
+        RequireFiniteNonZero(rxDirLocal, nameof(rxDirLocal));
         if (!double.IsFinite(profile.NoseRcsM2) || profile.NoseRcsM2 <= 0.0 ||
             !double.IsFinite(profile.BeamRcsM2) || profile.BeamRcsM2 <= 0.0 ||
             !double.IsFinite(profile.TailRcsM2) || profile.TailRcsM2 <= 0.0)
@@ -361,26 +367,6 @@ public static class RfMath
             profile.BeamRcsM2);
 
         return baseRcs * BandResonanceMultiplier(band);
-    }
-
-    /// <summary>
-    /// World-backed RCS query signature locked in CONTRACTS.md.
-    /// Validates that the target handle is alive in the world before evaluating the RCS profile.
-    /// </summary>
-    public static double QueryRcsM2(in SimWorld world, EntityHandle target, Vec3d txDirLocal, Vec3d rxDirLocal, RfBand band)
-    {
-        if (!world.Entities.IsAlive(target))
-        {
-            throw new ArgumentException("Target entity handle is not alive.", nameof(target));
-        }
-
-        var defaultProfile = new RcsProfile
-        {
-            NoseRcsM2 = 1.5,
-            BeamRcsM2 = 12.0,
-            TailRcsM2 = 4.0,
-        };
-        return QueryRcsM2(in defaultProfile, txDirLocal, rxDirLocal, band);
     }
 
     private static double InterpolateLogClamped(double x, double[] xs, double[] ys)
@@ -447,6 +433,15 @@ public static class RfMath
     private static void RequireFinite(Vec3d v, string name)
     {
         if (!double.IsFinite(v.X) || !double.IsFinite(v.Y) || !double.IsFinite(v.Z))
+        {
+            throw new ArgumentOutOfRangeException(name);
+        }
+    }
+
+    private static void RequireFiniteNonZero(Vec3d v, string name)
+    {
+        RequireFinite(v, name);
+        if ((v.X * v.X) + (v.Y * v.Y) + (v.Z * v.Z) <= 0.0)
         {
             throw new ArgumentOutOfRangeException(name);
         }
