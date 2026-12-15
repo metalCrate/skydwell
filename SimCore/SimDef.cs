@@ -169,7 +169,7 @@ public static class SimDef
                         airframes.Add(pack.Key, airframe);
                         break;
                     case SimDefRole.Ordnance:
-                        ordnances.Add(pack.Key, ReadOrdnance(payload));
+                        ordnances.Add(pack.Key, ReadOrdnance(payload, schema));
                         break;
                     default:
                         throw new InvalidDataException("Unsupported production pack role.");
@@ -269,7 +269,9 @@ public static class SimDef
             ReadOnlySpan<byte> payload = body.Slice(SectionHeaderSize, (int)length);
             if (id == 1)
             {
-                if (flags != 1 || (version != 1 && (role != SimDefRole.Airframe || version is not (2 or 3 or 4 or 5 or 6 or 7 or 8 or 9 or 10))))
+                if (flags != 1 || (version != 1 && (role == SimDefRole.Airframe
+                        ? version is not (2 or 3 or 4 or 5 or 6 or 7 or 8 or 9 or 10)
+                        : role != SimDefRole.Ordnance || version != 2)))
                 {
                     throw new InvalidDataException("Incompatible definition section.");
                 }
@@ -585,7 +587,7 @@ public static class SimDef
             horizontalLagS, verticalLagS, thrustLagS, fuel, control, thrustTable, productXz, fullProductXz);
     }
 
-    private static OrdnanceDefinition ReadOrdnance(ReadOnlySpan<byte> payload)
+    private static OrdnanceDefinition ReadOrdnance(ReadOnlySpan<byte> payload, ushort schema)
     {
         const int prefixBytes = 10 * sizeof(double);
         if (payload.Length < prefixBytes + sizeof(uint))
@@ -632,8 +634,9 @@ public static class SimDef
 
             uint stageCount = BinaryPrimitives.ReadUInt32LittleEndian(payload);
             payload = payload[sizeof(uint)..];
-            if (stageCount is < 1 or > OrdnanceMotor.MaximumStages ||
-                payload.Length != (long)stageCount * (5 * sizeof(double)))
+            long expectedLength = ((long)stageCount * (5 * sizeof(double))) +
+                (schema == 2 ? 1 + (10 * sizeof(double)) : 0);
+            if (stageCount is < 1 or > OrdnanceMotor.MaximumStages || payload.Length != expectedLength)
             {
                 throw new InvalidDataException("Invalid ordnance motor stage count or length.");
             }
@@ -648,13 +651,28 @@ public static class SimDef
             motor = new OrdnanceMotor(stages);
         }
 
+        OrdnanceGuidance? guidance = null;
+        if (schema == 2)
+        {
+            if (payload.Length != 1 + (10 * sizeof(double)))
+            {
+                throw new InvalidDataException("Invalid ordnance guidance data length.");
+            }
+
+            var mode = (GuidanceMode)payload[0];
+            payload = payload[1..];
+            guidance = new OrdnanceGuidance(mode, ReadDouble(ref payload), ReadDouble(ref payload),
+                ReadDouble(ref payload), ReadDouble(ref payload), ReadDouble(ref payload), ReadDouble(ref payload),
+                ReadDouble(ref payload), ReadDouble(ref payload), ReadDouble(ref payload), ReadDouble(ref payload));
+        }
+
         if (!payload.IsEmpty)
         {
             throw new InvalidDataException("Trailing data in the ordnance definition.");
         }
 
         return new OrdnanceDefinition(mass, inertiaAxial, inertiaTransverse, referenceArea, referenceLength, cxK,
-            new OrdnanceDragCurve(knots), distance, damping, motor);
+            new OrdnanceDragCurve(knots), distance, damping, motor, guidance);
     }
 
     private static FuelSystem ReadFuel(ref ReadOnlySpan<byte> bytes) =>

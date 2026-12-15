@@ -15,6 +15,7 @@
     <None Update="PolarFixtures/extended-airframe.yaml" CopyToOutputDirectory="PreserveNewest" />
     <None Update="TailFixtures/lagged-airframe.yaml" CopyToOutputDirectory="PreserveNewest" />
     <None Update="OrdnanceFixtures/synthetic-ordnance.yaml" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="OrdnanceFixtures/guided-ordnance.yaml" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="../SimCore/SimCore.csproj" />
     <ProjectReference Include="../SimCli/SimCli.csproj" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />

@@ -116,12 +116,110 @@ public sealed class OrdnanceMotor
     public double TotalPropellantKg { get; }
 }
 
+public enum GuidanceMode : byte { Pn = 0, Apn = 1 }
+
+// Target track estimate consumed by the outer guidance law. It is not a ground-truth entity reference.
+public readonly record struct OrdnanceTargetTrack(Vec3d PositionM, Vec3d VelocityMps, Vec3d AccelerationMps2,
+    bool Valid);
+
+// Outer PN/APN guidance, gain-scheduled inner rate damping and thrust-vectoring authority.
+public sealed class OrdnanceGuidance
+{
+    public const double TerminalSwitchTimeToGoS = 2.0;
+
+    public OrdnanceGuidance(GuidanceMode mode, double navigationConstantLin, double maximumAccelerationMps2,
+        double midcourseRateHz, double terminalRateHz, double tvcMaximumAngleRad, double tvcSlewRateRadPerS,
+        double tvcLeverM, double rateDampingGainS, double dynamicPressureReferencePa, double thrustReferenceN)
+    {
+        if (mode is not (GuidanceMode.Pn or GuidanceMode.Apn))
+        {
+            throw new ArgumentException("Guidance mode must be pn or apn.", nameof(mode));
+        }
+
+        if (!Positive(navigationConstantLin))
+        {
+            throw new ArgumentOutOfRangeException(nameof(navigationConstantLin), "The navigation constant must be finite and positive.");
+        }
+
+        if (!Positive(maximumAccelerationMps2))
+        {
+            throw new ArgumentOutOfRangeException(nameof(maximumAccelerationMps2), "Maximum acceleration must be finite and positive.");
+        }
+
+        if (!(midcourseRateHz >= 20 && midcourseRateHz <= 30) || !double.IsFinite(midcourseRateHz))
+        {
+            throw new ArgumentOutOfRangeException(nameof(midcourseRateHz), "The midcourse guidance rate must be between 20 and 30 Hz.");
+        }
+
+        if (!(terminalRateHz >= 50 && terminalRateHz <= 100) || !double.IsFinite(terminalRateHz))
+        {
+            throw new ArgumentOutOfRangeException(nameof(terminalRateHz), "The terminal guidance rate must be between 50 and 100 Hz.");
+        }
+
+        if (!Positive(tvcMaximumAngleRad) || !(tvcMaximumAngleRad < Math.PI / 2))
+        {
+            throw new ArgumentOutOfRangeException(nameof(tvcMaximumAngleRad), "TVC maximum angle must be finite, positive and below a right angle.");
+        }
+
+        if (!Positive(tvcSlewRateRadPerS))
+        {
+            throw new ArgumentOutOfRangeException(nameof(tvcSlewRateRadPerS), "TVC slew rate must be finite and positive.");
+        }
+
+        if (!Positive(tvcLeverM))
+        {
+            throw new ArgumentOutOfRangeException(nameof(tvcLeverM), "TVC lever arm must be finite and positive.");
+        }
+
+        if (!double.IsFinite(rateDampingGainS) || rateDampingGainS < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(rateDampingGainS), "Rate damping gain must be finite and nonnegative.");
+        }
+
+        if (!Positive(dynamicPressureReferencePa))
+        {
+            throw new ArgumentOutOfRangeException(nameof(dynamicPressureReferencePa), "Dynamic-pressure reference must be finite and positive.");
+        }
+
+        if (!Positive(thrustReferenceN))
+        {
+            throw new ArgumentOutOfRangeException(nameof(thrustReferenceN), "Thrust reference must be finite and positive.");
+        }
+
+        Mode = mode;
+        NavigationConstantLin = navigationConstantLin;
+        MaximumAccelerationMps2 = maximumAccelerationMps2;
+        MidcourseRateHz = midcourseRateHz;
+        TerminalRateHz = terminalRateHz;
+        TvcMaximumAngleRad = tvcMaximumAngleRad;
+        TvcSlewRateRadPerS = tvcSlewRateRadPerS;
+        TvcLeverM = tvcLeverM;
+        RateDampingGainS = rateDampingGainS;
+        DynamicPressureReferencePa = dynamicPressureReferencePa;
+        ThrustReferenceN = thrustReferenceN;
+    }
+
+    public GuidanceMode Mode { get; }
+    public double NavigationConstantLin { get; }
+    public double MaximumAccelerationMps2 { get; }
+    public double MidcourseRateHz { get; }
+    public double TerminalRateHz { get; }
+    public double TvcMaximumAngleRad { get; }
+    public double TvcSlewRateRadPerS { get; }
+    public double TvcLeverM { get; }
+    public double RateDampingGainS { get; }
+    public double DynamicPressureReferencePa { get; }
+    public double ThrustReferenceN { get; }
+
+    private static bool Positive(double value) => double.IsFinite(value) && value > 0;
+}
+
 // Axisymmetric rigid body. MassKg, inertia and motor propellant are the launch values. Body axes are FRD.
 public sealed class OrdnanceDefinition
 {
     public OrdnanceDefinition(double massKg, double inertiaAxialKgM2, double inertiaTransverseKgM2,
         double referenceAreaM2, double referenceLengthM, double cxKLin, OrdnanceDragCurve dragCurve,
-        double distFromCmToStabM, Vec3d wdkLin, OrdnanceMotor? motor)
+        double distFromCmToStabM, Vec3d wdkLin, OrdnanceMotor? motor, OrdnanceGuidance? guidance = null)
     {
         ArgumentNullException.ThrowIfNull(dragCurve);
         if (!double.IsFinite(massKg) || massKg <= 0)
@@ -162,6 +260,11 @@ public sealed class OrdnanceDefinition
             throw new ArgumentException("Total motor propellant must leave a positive dry mass.", nameof(motor));
         }
 
+        if (guidance is not null && motor is null)
+        {
+            throw new ArgumentException("Guidance needs a motor for thrust-vectoring authority.", nameof(guidance));
+        }
+
         MassKg = massKg;
         InertiaAxialKgM2 = inertiaAxialKgM2;
         InertiaTransverseKgM2 = inertiaTransverseKgM2;
@@ -172,6 +275,7 @@ public sealed class OrdnanceDefinition
         DistFromCmToStabM = distFromCmToStabM;
         WdkLin = wdkLin;
         Motor = motor;
+        Guidance = guidance;
     }
 
     public double MassKg { get; }
@@ -189,6 +293,7 @@ public sealed class OrdnanceDefinition
     // Dimensionless 3-axis angular damping multipliers.
     public Vec3d WdkLin { get; }
     public OrdnanceMotor? Motor { get; }
+    public OrdnanceGuidance? Guidance { get; }
 }
 
 public readonly record struct OrdnanceState(Vec3d PositionM, Vec3d VelocityMps, Quatd BodyToWorld,
@@ -196,4 +301,11 @@ public readonly record struct OrdnanceState(Vec3d PositionM, Vec3d VelocityMps, 
 {
     // Time since launch. The motor schedule and current mass are derived from it.
     public double ElapsedS { get; init; }
+
+    // Guided state. Unguided worlds keep these at their default values.
+    public Vec3d CommandedAccelerationMps2 { get; init; }
+    public double NextGuidanceTimeS { get; init; }
+    public bool TvcInitialized { get; init; }
+    public double TvcPitchRad { get; init; }
+    public double TvcYawRad { get; init; }
 }

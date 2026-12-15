@@ -111,7 +111,7 @@ public static class ConfigBaker
                 break;
             case "ordnance":
                 ValidateProvenance(fields.Mapping("meta"));
-                WriteOrdnance(encoding, fields);
+                schema = WriteOrdnance(encoding, fields);
                 break;
         }
 
@@ -685,7 +685,7 @@ public static class ConfigBaker
     private static readonly string[] RateNames = ["none", "roll", "pitch", "yaw"];
     private static readonly string[] VariableNames = ["alpha", "beta", "elevator", "aileron", "rudder", "mach"];
 
-    private static void WriteOrdnance(BinaryWriter writer, Fields fields)
+    private static ushort WriteOrdnance(BinaryWriter writer, Fields fields)
     {
         double mass = fields.Number("mass_kg");
         Fields inertia = fields.Mapping("inertia");
@@ -704,11 +704,13 @@ public static class ConfigBaker
         dampingFields.Finish();
         Fields? motorFields = fields.OptionalMapping("motor");
         OrdnanceMotor? motor = motorFields is null ? null : ReadMotor(motorFields);
+        Fields? guidanceFields = fields.OptionalMapping("guidance");
+        OrdnanceGuidance? guidance = guidanceFields is null ? null : ReadGuidance(guidanceFields);
         OrdnanceDefinition definition;
         try
         {
             definition = new OrdnanceDefinition(mass, axial, transverse, area, length, cxK, curve, distance, damping,
-                motor);
+                motor, guidance);
         }
         catch (ArgumentException error)
         {
@@ -747,6 +749,57 @@ public static class ConfigBaker
                 writer.Write(stage.ThrustSeaLevelN);
                 writer.Write(stage.ThrustVacuumN);
             }
+        }
+
+        if (definition.Guidance is not { } guided)
+        {
+            return 1;
+        }
+
+        writer.Write((byte)guided.Mode);
+        writer.Write(guided.NavigationConstantLin);
+        writer.Write(guided.MaximumAccelerationMps2);
+        writer.Write(guided.MidcourseRateHz);
+        writer.Write(guided.TerminalRateHz);
+        writer.Write(guided.TvcMaximumAngleRad);
+        writer.Write(guided.TvcSlewRateRadPerS);
+        writer.Write(guided.TvcLeverM);
+        writer.Write(guided.RateDampingGainS);
+        writer.Write(guided.DynamicPressureReferencePa);
+        writer.Write(guided.ThrustReferenceN);
+        return 2;
+    }
+
+    private static OrdnanceGuidance ReadGuidance(Fields fields)
+    {
+        string modeText = fields.Text("mode");
+        GuidanceMode mode = modeText switch
+        {
+            "pn" => GuidanceMode.Pn,
+            "apn" => GuidanceMode.Apn,
+            _ => throw new InvalidDataException($"Unknown guidance mode '{modeText}'.")
+        };
+        double navigation = fields.Number("navigation_constant_lin");
+        double maximumAcceleration = fields.Number("maximum_acceleration_mps2");
+        double midcourseRate = fields.Number("midcourse_rate_hz");
+        double terminalRate = fields.Number("terminal_rate_hz");
+        Fields tvc = fields.Mapping("tvc");
+        double maximumAngle = tvc.AngleRad("maximum_angle");
+        double slewRate = tvc.Number("slew_rate_rad_per_s");
+        double lever = tvc.LengthM("lever");
+        double rateDamping = tvc.TimeS("rate_damping");
+        double pressureReference = tvc.Number("dynamic_pressure_reference_pa");
+        double thrustReference = tvc.Number("thrust_reference_n");
+        tvc.Finish();
+        fields.Finish();
+        try
+        {
+            return new OrdnanceGuidance(mode, navigation, maximumAcceleration, midcourseRate, terminalRate,
+                maximumAngle, slewRate, lever, rateDamping, pressureReference, thrustReference);
+        }
+        catch (ArgumentException error)
+        {
+            throw new InvalidDataException(error.Message, error);
         }
     }
 

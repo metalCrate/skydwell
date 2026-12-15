@@ -27,6 +27,7 @@ public sealed class SimWorld
     private const uint FuelFlightSchemaVersion = 5;
     private const uint ControlFlightSchemaVersion = 6;
     private const uint OrdnanceSnapshotSchemaVersion = 8;
+    private const uint GuidedOrdnanceSnapshotSchemaVersion = 9;
 #if SIM_INVARIANTS
     private const uint BuildId = 2;
 #else
@@ -38,6 +39,7 @@ public sealed class SimWorld
     private PlayerInput input;
     private FlightState state;
     private OrdnanceState ordnanceState;
+    private OrdnanceTargetTrack targetTrack;
 
     public SimWorld(double dt, ulong seed, int entityCapacity, int eventCapacity, ulong configSetHash)
         : this(dt, seed, entityCapacity, eventCapacity, configSetHash, null, default)
@@ -72,7 +74,7 @@ public sealed class SimWorld
         this.flight = flight;
         this.ordnance = ordnance;
         state = flight is null ? default : FlightDynamics.Prepare(initial);
-        ordnanceState = ordnance is null ? default : OrdnanceDynamics.Prepare(ordnanceInitial);
+        ordnanceState = ordnance is null ? default : OrdnanceDynamics.Prepare(ordnance.Definition, ordnanceInitial);
         Dt = dt;
         ConfigSetHash = configSetHash;
         Entities = new EntityPool(entityCapacity);
@@ -116,7 +118,28 @@ public sealed class SimWorld
         ? throw new InvalidOperationException("The world has no configured ordnance.")
         : ordnanceState;
 
-    private uint SnapshotSchemaVersion => ordnance is not null ? OrdnanceSnapshotSchemaVersion
+    public OrdnanceTargetTrack TargetTrack => ordnance?.Definition.Guidance is null
+        ? throw new InvalidOperationException("The world has no guided ordnance.")
+        : targetTrack;
+
+    public void SetOrdnanceTargetTrack(in OrdnanceTargetTrack track)
+    {
+        if (ordnance?.Definition.Guidance is null)
+        {
+            throw new InvalidOperationException("The world has no guided ordnance.");
+        }
+
+        if (!AtmosphereService.IsFinite(track.PositionM) || !AtmosphereService.IsFinite(track.VelocityMps) ||
+            !AtmosphereService.IsFinite(track.AccelerationMps2))
+        {
+            throw new ArgumentOutOfRangeException(nameof(track), "Track values must be finite.");
+        }
+
+        targetTrack = track;
+    }
+
+    private uint SnapshotSchemaVersion => ordnance is not null
+        ? ordnance.Definition.Guidance is null ? OrdnanceSnapshotSchemaVersion : GuidedOrdnanceSnapshotSchemaVersion
         : flight is null ? ScaffoldSchemaVersion
         : flight.Definition.Gear is not null ? 7u
         : flight.Definition.Control is not null ? ControlFlightSchemaVersion
@@ -170,6 +193,16 @@ public sealed class SimWorld
         return new SimWorld(dt, seed, entityCapacity, eventCapacity, assets.ConfigSetHash, null, default, setup, in initial);
     }
 
+    public static SimWorld CreateOrdnance(double dt, ulong seed, int entityCapacity, int eventCapacity,
+        SimDefSet assets, string ordnancePath, string atmospherePath, in OrdnanceState initial,
+        in OrdnanceTargetTrack track)
+    {
+        SimWorld world = CreateOrdnance(dt, seed, entityCapacity, eventCapacity, assets, ordnancePath, atmospherePath,
+            initial);
+        world.SetOrdnanceTargetTrack(track);
+        return world;
+    }
+
     public static void AdvanceSteps(ref SimWorld world, in PlayerInput input, int steps, double dt)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(steps);
@@ -206,7 +239,7 @@ public sealed class SimWorld
 
         if (ordnance is not null)
         {
-            ordnanceState = OrdnanceDynamics.Step(ordnance, ordnanceState, Tick * Dt, Dt);
+            ordnanceState = OrdnanceDynamics.Step(ordnance, ordnanceState, Tick * Dt, Dt, targetTrack);
             return;
         }
 
@@ -285,6 +318,7 @@ public sealed class SimWorld
         destination.Tick = Tick;
         destination.state = state;
         destination.ordnanceState = ordnanceState;
+        destination.targetTrack = targetTrack;
         destination.input = input;
         destination.LastAerodynamicRanges = LastAerodynamicRanges;
         random.CopyTo(destination.random, 0);
@@ -426,6 +460,18 @@ public sealed class SimWorld
             writer.Write(attitude.W);
             WriteVector(writer, world.ordnanceState.BodyRatesRadps);
             writer.Write(world.ordnanceState.ElapsedS);
+            if (world.ordnance.Definition.Guidance is not null)
+            {
+                WriteVector(writer, world.ordnanceState.CommandedAccelerationMps2);
+                writer.Write(world.ordnanceState.NextGuidanceTimeS);
+                writer.Write(world.ordnanceState.TvcInitialized);
+                writer.Write(world.ordnanceState.TvcPitchRad);
+                writer.Write(world.ordnanceState.TvcYawRad);
+                WriteVector(writer, world.targetTrack.PositionM);
+                WriteVector(writer, world.targetTrack.VelocityMps);
+                WriteVector(writer, world.targetTrack.AccelerationMps2);
+                writer.Write(world.targetTrack.Valid);
+            }
         }
 
         SHA256.HashData(buffer.GetBuffer().AsSpan(0, (int)buffer.Length), destination);
