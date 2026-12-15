@@ -69,17 +69,17 @@ public sealed class TerminalLethalityTests
         Assert.True(behind.Armed);
         Assert.False(behind.Detonated);
 
-        // Closer CPA inside 60-deg forward cone yields higher frag density than farther CPA.
+        // Closer CPA inside annular blast belt (90 deg off-boresight) yields higher frag density than farther CPA.
         LethalityOutcome closeHit = TerminalLethality.Evaluate(
             in DefaultWarhead,
             new Vec3d(0, 0, 1000), new Vec3d(10, 0, 1000), new Vec3d(1, 0, 0),
-            new Vec3d(12, 1.5, 1000), new Vec3d(12, 1.5, 1000),
+            new Vec3d(5, 2.5, 1000), new Vec3d(5, 2.5, 1000),
             flightTimeStartS: 2.0, dt: 1.0 / 120.0, closingSpeedMps: 800.0, ref rng);
 
         LethalityOutcome farHit = TerminalLethality.Evaluate(
             in DefaultWarhead,
             new Vec3d(0, 0, 1000), new Vec3d(10, 0, 1000), new Vec3d(1, 0, 0),
-            new Vec3d(15, 4.0, 1000), new Vec3d(15, 4.0, 1000),
+            new Vec3d(5, 8.0, 1000), new Vec3d(5, 8.0, 1000),
             flightTimeStartS: 2.0, dt: 1.0 / 120.0, closingSpeedMps: 800.0, ref rng);
 
         Assert.True(closeHit.Detonated);
@@ -94,16 +94,16 @@ public sealed class TerminalLethalityTests
         var rngA = Xoroshiro128Plus.FromSeed(99);
         var rngB = Xoroshiro128Plus.FromSeed(99);
 
-        // Target at (12, 2.0, 1000) is 45 deg ahead-right of weapon end (10, 0, 1000), inside 60-deg cone.
+        // Target at (5, 2.5, 1000) is at true CPA s*=0.5, 90 deg off-boresight (center of annular blast belt).
         LethalityOutcome outA = TerminalLethality.Evaluate(
             in DefaultWarhead,
             new Vec3d(0, 0, 1000), new Vec3d(10, 0, 1000), new Vec3d(1, 0, 0),
-            new Vec3d(12, 2.0, 1000), new Vec3d(12, 2.0, 1000),
+            new Vec3d(5, 2.5, 1000), new Vec3d(5, 2.5, 1000),
             flightTimeStartS: 2.0, dt: 1.0 / 120.0, closingSpeedMps: 600.0, ref rngA);
         LethalityOutcome outB = TerminalLethality.Evaluate(
             in DefaultWarhead,
             new Vec3d(0, 0, 1000), new Vec3d(10, 0, 1000), new Vec3d(1, 0, 0),
-            new Vec3d(12, 2.0, 1000), new Vec3d(12, 2.0, 1000),
+            new Vec3d(5, 2.5, 1000), new Vec3d(5, 2.5, 1000),
             flightTimeStartS: 2.0, dt: 1.0 / 120.0, closingSpeedMps: 600.0, ref rngB);
 
         Assert.True(outA.Detonated);
@@ -118,7 +118,7 @@ public sealed class TerminalLethalityTests
             _ = TerminalLethality.Evaluate(
                 in DefaultWarhead,
                 new Vec3d(0, 0, 1000), new Vec3d(10, 0, 1000), new Vec3d(1, 0, 0),
-                new Vec3d(12, 2.0, 1000), new Vec3d(12, 2.0, 1000),
+                new Vec3d(5, 2.5, 1000), new Vec3d(5, 2.5, 1000),
                 flightTimeStartS: 2.0, dt: 1.0 / 120.0, closingSpeedMps: 600.0, ref rngA);
         }
 
@@ -217,7 +217,7 @@ public sealed class TerminalLethalityTests
             using var hitStream = new MemoryStream();
             LethalityOutcome hit = TerminalLethality.EvaluateShotAndDumpOnFailure(
                 in DefaultWarhead, in wBefore, in wAfter,
-                new Vec3d(12, 2.0, 1000), new Vec3d(12, 2.0, 1000),
+                new Vec3d(5, 2.5, 1000), new Vec3d(5, 2.5, 1000),
                 1.0 / 120.0, 600.0, 0x123456789abcdef0UL, 240, ref rngA, hitStream);
             Assert.True(hit.Detonated);
             Assert.Equal(0L, hitStream.Length);
@@ -347,7 +347,7 @@ public sealed class TerminalLethalityTests
             SimWorld hitWorld = SimWorld.CreateOrdnance(1.0 / 120.0, 11, 4, 8, assets, "ord.simdef", "air.simdef", in initial);
             using var hitStream = new MemoryStream();
             LethalityOutcome hitOutcome = TerminalLethality.RunShot(
-                ref hitWorld, in DefaultWarhead, new Vec3d(12, 2.0, 5000), default, default, 5, ref rng, hitStream);
+                ref hitWorld, in DefaultWarhead, new Vec3d(8, 1.5, 5000), default, default, 5, ref rng, hitStream);
             Assert.True(hitOutcome.Detonated);
             Assert.Equal(0L, hitStream.Length);
         }
@@ -355,5 +355,58 @@ public sealed class TerminalLethalityTests
         {
             Directory.Delete(tempDir, recursive: true);
         }
+    }
+
+    [Theory]
+    [InlineData(0.03)]
+    [InlineData(3.0)]
+    public void ProximityAndDirectHitMissDistancesAreInvariantAcrossTimesteps(double lateralOffsetM)
+    {
+        double[] dts = [1.0 / 120.0, 1.0 / 60.0, 1.0 / 25.0];
+        double[] misses = new double[dts.Length];
+
+        for (int idx = 0; idx < dts.Length; idx++)
+        {
+            double dt = dts[idx];
+            var rng = Xoroshiro128Plus.FromSeed(42);
+            double wSpeed = 1200.0;
+            double tSpeed = -400.0;
+            double wX = 0.0;
+            double tX = 200.0;
+            LethalityOutcome triggered = default;
+
+            for (int step = 0; step < 200; step++)
+            {
+                double nextWX = wX + wSpeed * dt;
+                double nextTX = tX + tSpeed * dt;
+                LethalityOutcome o = TerminalLethality.Evaluate(
+                    in DefaultWarhead,
+                    new Vec3d(wX, 0, 5000),
+                    new Vec3d(nextWX, 0, 5000),
+                    new Vec3d(1, 0, 0),
+                    new Vec3d(tX, lateralOffsetM, 5000),
+                    new Vec3d(nextTX, lateralOffsetM, 5000),
+                    flightTimeStartS: 1.0 + step * dt,
+                    dt: dt,
+                    closingSpeedMps: 1600.0,
+                    ref rng);
+
+                if (o.Detonated)
+                {
+                    triggered = o;
+                    break;
+                }
+
+                wX = nextWX;
+                tX = nextTX;
+            }
+
+            Assert.True(triggered.Detonated, $"Expected detonation for offset={lateralOffsetM} m at dt={dt}.");
+            misses[idx] = triggered.Cpa.MissDistanceM;
+        }
+
+        Assert.Equal(lateralOffsetM, misses[0], 6);
+        Assert.Equal(misses[0], misses[1], 6);
+        Assert.Equal(misses[0], misses[2], 6);
     }
 }

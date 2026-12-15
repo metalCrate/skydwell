@@ -106,7 +106,9 @@ public static class TerminalLethality
 
         SweptCpaResult cpa = ComputeSweptCpa(weaponStartM, weaponEndM, targetStartM, targetEndM, flightTimeStartS, dt);
         bool armed = cpa.FlightTimeS >= warhead.ArmingDelayS;
-        if (!armed || cpa.MissDistanceM > warhead.ProximityRadiusM)
+        bool directHit = cpa.MissDistanceM <= warhead.TargetRadiusM;
+        // Proximity fuzing must wait for true CPA (s* < 1) rather than firing prematurely on an approaching tick endpoint.
+        if (!armed || cpa.MissDistanceM > warhead.ProximityRadiusM || (!directHit && cpa.FractionS >= 1.0 - 1e-12))
         {
             return new LethalityOutcome(armed, false, cpa, 0.0, 0.0, SubsystemKills.None);
         }
@@ -115,22 +117,23 @@ public static class TerminalLethality
         double rEff = Math.Max(cpa.MissDistanceM, 0.25);
 
         double coneFactor = 1.0;
-        if (cpa.MissDistanceM > 1e-6)
+        if (!directHit && cpa.MissDistanceM > 1e-6)
         {
             Vec3d fwd = SimMath.SafeNormalize(weaponForwardWorld);
             Vec3d dir = SimMath.SafeNormalize(toTarget);
             double cosAngle = Dot(fwd, dir);
             double angle = SimMath.SafeAcos(cosAngle);
-            if (angle > warhead.FragConeHalfAngleRad)
+            double radialOffset = Math.Abs(angle - Math.PI * 0.5);
+            if (radialOffset > warhead.FragConeHalfAngleRad)
             {
                 return new LethalityOutcome(armed, false, cpa, 0.0, 0.0, SubsystemKills.None);
             }
 
-            double normalized = SimMath.SafeDiv(angle, warhead.FragConeHalfAngleRad, 1.0);
+            double normalized = SimMath.SafeDiv(radialOffset, warhead.FragConeHalfAngleRad, 1.0);
             coneFactor = SimMath.SafeCos(normalized * (Math.PI * 0.5));
         }
 
-        double solidAngle = 2.0 * Math.PI * (1.0 - SimMath.SafeCos(warhead.FragConeHalfAngleRad));
+        double solidAngle = 4.0 * Math.PI * Math.Sin(warhead.FragConeHalfAngleRad);
         double areaAtRange = Math.Max(solidAngle * rEff * rEff, 1e-3);
         double fragDensity = SimMath.SafeDiv(warhead.FragMassKg * coneFactor, areaAtRange, 0.0);
 

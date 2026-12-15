@@ -42,11 +42,17 @@ public sealed class DlzTests
                 Assert.True(cell.RNeM <= cell.RMaxM);
             }
 
-            // Head-on (aspect = 0) at 5000 m, Mach 1.2 must have substantial R_max > R_ne > 0.
+            // Head-on (aspect = 0) at 5000 m, Mach 1.2 must have substantial R_max > R_ne > 0, and M1.2 >= M0.6.
             DlzRangeBracket headOn = table.Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            DlzRangeBracket lowMachLowAlt = table.Evaluate(1000.0, 0.6, 1000.0, 0.8, 0.0);
+            DlzRangeBracket highMachLowAlt = table.Evaluate(1000.0, 1.2, 1000.0, 0.8, 0.0);
             DlzRangeBracket beam = table.Evaluate(5000.0, 1.2, 5000.0, 0.8, Math.PI * 0.5);
             Assert.True(headOn.RMaxM > 2000.0, $"Expected head-on R_max > 2000 m, got {headOn.RMaxM:F1} m.");
             Assert.True(headOn.RNeM >= headOn.RMinM && headOn.RNeM <= headOn.RMaxM);
+            Assert.True(highMachLowAlt.RMaxM >= lowMachLowAlt.RMaxM,
+                $"Expected monotonic M1.2 >= M0.6 head-on R_max at 1000 m (M1.2={highMachLowAlt.RMaxM:F1}, M0.6={lowMachLowAlt.RMaxM:F1}).");
+            Assert.True(highMachLowAlt.RNeM >= lowMachLowAlt.RNeM,
+                $"Expected monotonic M1.2 >= M0.6 head-on R_ne at 1000 m (M1.2={highMachLowAlt.RNeM:F1}, M0.6={lowMachLowAlt.RNeM:F1}).");
             // Evading target turn depends on initial aspect, so head-on vs beam R_ne differ.
             Assert.NotEqual(headOn.RNeM, beam.RNeM);
 
