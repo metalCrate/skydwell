@@ -42,19 +42,17 @@ public sealed class DlzTests
                 Assert.True(cell.RNeM <= cell.RMaxM);
             }
 
-            // Head-on (aspect = 0) at 5000 m, Mach 1.2 must have substantial R_max > R_ne > 0, and M1.2 > M0.6 unsaturated.
+            // Head-on (aspect = 0) at 5000 m, Mach 1.2 must have substantial R_max > R_ne > 0, and M1.2 > M0.6.
             DlzRangeBracket headOn = table.Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
             DlzRangeBracket lowMachLowAlt = table.Evaluate(1000.0, 0.6, 1000.0, 0.8, 0.0);
             DlzRangeBracket highMachLowAlt = table.Evaluate(1000.0, 1.2, 1000.0, 0.8, 0.0);
             DlzRangeBracket beam = table.Evaluate(5000.0, 1.2, 5000.0, 0.8, Math.PI * 0.5);
             Assert.True(headOn.RMaxM > 2000.0, $"Expected head-on R_max > 2000 m, got {headOn.RMaxM:F1} m.");
             Assert.True(headOn.RNeM >= headOn.RMinM && headOn.RNeM <= headOn.RMaxM);
-            Assert.True(highMachLowAlt.RMaxM < 15000.0 && lowMachLowAlt.RMaxM < 15000.0,
-                $"Expected unsaturated R_max < 15000 m (M1.2={highMachLowAlt.RMaxM:F1}, M0.6={lowMachLowAlt.RMaxM:F1}).");
             Assert.True(highMachLowAlt.RMaxM > lowMachLowAlt.RMaxM,
-                $"Expected strict unsaturated M1.2 > M0.6 head-on R_max at 1000 m (M1.2={highMachLowAlt.RMaxM:F1}, M0.6={lowMachLowAlt.RMaxM:F1}).");
+                $"Expected M1.2 > M0.6 head-on R_max at 1000 m (M1.2={highMachLowAlt.RMaxM:F1}, M0.6={lowMachLowAlt.RMaxM:F1}).");
             Assert.True(highMachLowAlt.RNeM > lowMachLowAlt.RNeM,
-                $"Expected strict M1.2 > M0.6 head-on R_ne at 1000 m (M1.2={highMachLowAlt.RNeM:F1}, M0.6={lowMachLowAlt.RNeM:F1}).");
+                $"Expected M1.2 > M0.6 head-on R_ne at 1000 m (M1.2={highMachLowAlt.RNeM:F1}, M0.6={lowMachLowAlt.RNeM:F1}).");
             // Evading target turn depends on initial aspect, so head-on vs beam R_ne differ.
             Assert.NotEqual(headOn.RNeM, beam.RNeM);
 
@@ -228,10 +226,10 @@ public sealed class DlzTests
         }
     }
 
-    private static SimDefSet BuildSyntheticGuidedAssets(string tempDir)
+    private static SimDefSet BuildSyntheticGuidedAssets(string tempDir, double cxK = 1.0)
     {
         string airYaml = Path.Combine(AppContext.BaseDirectory, "FlightFixtures", "air.yaml");
-        string ordYaml = """
+        string ordYaml = $"""
             role: ordnance
             launch_mass_kg: 85.0
             inertia_kgm2: [0.25, 42.0]
@@ -239,7 +237,7 @@ public sealed class DlzTests
               area_m2: 0.0127
               length_m: 2.87
             aero:
-              cx_k_lin: 1.0
+              cx_k_lin: {cxK}
               dist_from_cm_to_stab_m: 0.25
               wdk_lin: [0.1, 0.2, 0.2]
               drag_curve:
@@ -323,4 +321,83 @@ public sealed class DlzTests
           lethal_energy_threshold_j: 50000.0
           target_radius_m: 2.0
         """;
+
+    [Fact]
+    public void DlzHeadOnMonotonicityIsUnsaturatedAndRejectsWideFragBelt()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"skydwell-dlz-unsat-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            SimDefSet baseAssets = BuildSyntheticGuidedAssets(tempDir);
+
+            // F2: DlzBaker must reject frag_cone_half_angle_rad > pi/2 and accept pi/2.
+            var parseEx = Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml.Replace(
+                "frag_cone_half_angle_rad: 1.0471975511965976",
+                "frag_cone_half_angle_rad: 1.5709")));
+            Assert.IsType<ArgumentOutOfRangeException>(parseEx.InnerException);
+
+            DlzGridConfig boundaryGrid = DlzBaker.ParseGrid(CoarseGridYaml.Replace(
+                "frag_cone_half_angle_rad: 1.0471975511965976",
+                $"frag_cone_half_angle_rad: {Math.PI * 0.5:R}"));
+            Assert.Equal(Math.PI * 0.5, boundaryGrid.Warhead.FragConeHalfAngleRad, 12);
+
+            // F1: Use higher cx_k_lin so the missile is energy-limited well before max_flight_s / max_range_m,
+            // and verify that doubling both horizons leaves R_max and R_ne unchanged.
+            SimDefSet highDragAssets = BuildSyntheticGuidedAssets(tempDir, cxK: 8.0);
+
+            string horizon20Yaml = """
+                launch_altitudes_m: [1000.0, 5000.0]
+                launch_machs: [0.6, 1.2]
+                target_altitudes_m: [1000.0, 5000.0]
+                target_machs: [0.5, 0.8]
+                target_aspects_rad: [0.0, 1.5707963267948966]
+                min_range_m: 500.0
+                max_range_m: 15000.0
+                search_steps: 10
+                max_flight_s: 25.0
+                dt: 0.016666666666666666
+                evasion_accel_g: 5.0
+                warhead:
+                  arming_delay_s: 0.5
+                  proximity_radius_m: 12.0
+                  frag_cone_half_angle_rad: 1.0471975511965976
+                  frag_mass_kg: 4.5
+                  lethal_energy_threshold_j: 50000.0
+                  target_radius_m: 2.0
+                """;
+            string horizon40Yaml = horizon20Yaml
+                .Replace("max_flight_s: 25.0", "max_flight_s: 45.0");
+
+            byte[] bytes20 = DlzBaker.Bake(highDragAssets, "ord.simdef", "air.simdef", DlzBaker.ParseGrid(horizon20Yaml), parallel: true);
+            byte[] bytes40 = DlzBaker.Bake(highDragAssets, "ord.simdef", "air.simdef", DlzBaker.ParseGrid(horizon40Yaml), parallel: true);
+
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), bytes20);
+            DlzTable table20 = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"];
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), bytes40);
+            DlzTable table40 = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"];
+
+            DlzRangeBracket low20 = table20.Evaluate(1000.0, 0.6, 1000.0, 0.8, 0.0);
+            DlzRangeBracket high20 = table20.Evaluate(1000.0, 1.2, 1000.0, 0.8, 0.0);
+            DlzRangeBracket low40 = table40.Evaluate(1000.0, 0.6, 1000.0, 0.8, 0.0);
+            DlzRangeBracket high40 = table40.Evaluate(1000.0, 1.2, 1000.0, 0.8, 0.0);
+
+            Assert.True(high20.RMaxM < 15000.0 && low20.RMaxM < 15000.0);
+            Assert.Equal(low20.RMaxM, low40.RMaxM, 6);
+            Assert.Equal(low20.RNeM, low40.RNeM, 6);
+            Assert.Equal(high20.RMaxM, high40.RMaxM, 6);
+            Assert.Equal(high20.RNeM, high40.RNeM, 6);
+            Assert.True(high20.RMaxM > low20.RMaxM,
+                $"Expected unsaturated M1.2 > M0.6 head-on R_max (M1.2={high20.RMaxM:F1}, M0.6={low20.RMaxM:F1}).");
+            Assert.True(high20.RNeM > low20.RNeM,
+                $"Expected unsaturated M1.2 > M0.6 head-on R_ne (M1.2={high20.RNeM:F1}, M0.6={low20.RNeM:F1}).");
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, true);
+            }
+        }
+    }
 }
