@@ -387,7 +387,7 @@ public static class TerminalLethality
         BinaryPrimitives.WriteUInt64LittleEndian(bytes, rng.State0);
         BinaryPrimitives.WriteUInt64LittleEndian(bytes[8..], rng.State1);
         SHA256.HashData(bytes, digest);
-        return BinaryPrimitives.ReadUInt64LittleEndian(digest);
+        return BinaryPrimitives.ReadUInt64BigEndian(digest);
     }
 
     private static void WriteOrdnanceState(BinaryWriter writer, in OrdnanceState state)
