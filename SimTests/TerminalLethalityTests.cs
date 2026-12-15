@@ -284,17 +284,49 @@ public sealed class TerminalLethalityTests
             var initial = new OrdnanceState(new Vec3d(0, 0, 5000), new Vec3d(600, 0, 0), new Quatd(0, 0, 0, 1), default, 1.0);
             SimWorld missWorld = SimWorld.CreateOrdnance(1.0 / 120.0, 11, 4, 8, assets, "ord.simdef", "air.simdef", in initial);
             var rng = Xoroshiro128Plus.FromSeed(11);
+            var targetAccel = new Vec3d(0, 20.0, 0);
             LethalityOutcome missOutcome = TerminalLethality.RunShot(
-                ref missWorld, in DefaultWarhead, new Vec3d(10, 100, 5000), default, default, 5, ref rng, replayPath);
+                ref missWorld, in DefaultWarhead, new Vec3d(10, 100, 5000), new Vec3d(0, 10.0, 0), targetAccel, 5, ref rng, replayPath);
 
             Assert.False(missOutcome.Detonated);
             Assert.True(File.Exists(replayPath));
             using (var reader = new BinaryReader(File.OpenRead(replayPath), Encoding.UTF8))
             {
                 Assert.Equal("SKYDWELL_REPLAY_V1", Encoding.ASCII.GetString(reader.ReadBytes(18)));
-                _ = reader.ReadUInt64(); // configSetHash
+                Assert.Equal(missWorld.ConfigSetHash, reader.ReadUInt64());
                 ulong cpaTick = reader.ReadUInt64();
-                Assert.InRange(cpaTick, 1UL, 5UL);
+                Assert.Equal(1UL, cpaTick); // Pre-increment tick of the CPA segment (X=5..10 vs targetX=10)
+                double dtRead = reader.ReadDouble();
+                Assert.Equal(1.0 / 120.0, dtRead, 12);
+                Assert.NotEqual(0UL, reader.ReadUInt64()); // rngStateHash
+                for (int i = 0; i < 6; i++)
+                {
+                    _ = reader.ReadDouble(); // WarheadParameters
+                }
+
+                Assert.True(reader.ReadBoolean());  // Armed
+                Assert.False(reader.ReadBoolean()); // Detonated
+                Assert.Equal(missOutcome.Cpa.MissDistanceM, reader.ReadDouble(), 9);
+                Assert.Equal(missOutcome.Cpa.FlightTimeS, reader.ReadDouble(), 9);
+                Assert.Equal(0.0, reader.ReadDouble(), 9);
+                Assert.Equal(0u, reader.ReadUInt32());
+                for (int i = 0; i < 28; i++)
+                {
+                    _ = reader.ReadDouble(); // weaponBefore + weaponAfter
+                }
+
+                double tStartX = reader.ReadDouble();
+                double tStartY = reader.ReadDouble();
+                _ = reader.ReadDouble();
+                double tEndX = reader.ReadDouble();
+                double tEndY = reader.ReadDouble();
+                _ = reader.ReadDouble();
+                Assert.Equal(10.0, tStartX, 9);
+                // Verify exact p + v*dt + 0.5*a*dt^2 kinematic integration over tick 1 (t = 1*dt..2*dt).
+                double expectedDeltaY = (10.0 + 20.0 * (1.0 * dtRead)) * dtRead + 0.5 * 20.0 * dtRead * dtRead;
+                Assert.Equal(expectedDeltaY, tEndY - tStartY, 12);
+                Assert.Equal(0u, reader.ReadUInt32()); // eventCount
+                Assert.Equal("Shot missed without detonation", reader.ReadString());
             }
 
             // Direct hit must detonate and NOT emit a failure replay.

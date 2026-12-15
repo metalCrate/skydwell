@@ -200,19 +200,21 @@ public static class TerminalLethality
 
         for (int i = 0; i < maxSteps; i++)
         {
+            ulong tickBefore = world.Tick;
             OrdnanceState weaponBefore = world.OrdnanceState;
             Vec3d targetStart = targetPos;
-            world.SetOrdnanceTrack(new OrdnanceTrackEstimate(true, targetPos, targetVel, targetAccel));
+            Vec3d velBefore = targetVel;
+            world.SetOrdnanceTrack(new OrdnanceTrackEstimate(true, targetStart, velBefore, targetAccel));
             SimWorld.AdvanceSteps(ref world, default, 1, dt);
             OrdnanceState weaponAfter = world.OrdnanceState;
 
-            targetVel = Add(targetVel, Scale(targetAccel, dt));
-            Vec3d targetEnd = Add(targetPos, Scale(targetVel, dt));
+            Vec3d targetEnd = Add(targetStart, Add(Scale(velBefore, dt), Scale(targetAccel, 0.5 * dt * dt)));
+            targetVel = Add(velBefore, Scale(targetAccel, dt));
             targetPos = targetEnd;
 
             Vec3d los = Subtract(targetStart, weaponBefore.PositionM);
             double range = Length(los);
-            Vec3d relVel = Subtract(targetVel, weaponBefore.VelocityMps);
+            Vec3d relVel = Subtract(velBefore, weaponBefore.VelocityMps);
             double closingSpeed = range > 1e-6 ? Math.Max(-Dot(los, relVel) / range, 0.0) : 0.0;
 
             Vec3d weaponForward = FrameRotation.Rotate(weaponAfter.BodyToWorld, new Vec3d(1, 0, 0));
@@ -242,7 +244,7 @@ public static class TerminalLethality
                 bestAfter = weaponAfter;
                 bestTargetStart = targetStart;
                 bestTargetEnd = targetEnd;
-                bestTick = world.Tick;
+                bestTick = tickBefore;
                 bestRngHash = rngHashBefore;
             }
         }
@@ -385,10 +387,7 @@ public static class TerminalLethality
         BinaryPrimitives.WriteUInt64LittleEndian(bytes, rng.State0);
         BinaryPrimitives.WriteUInt64LittleEndian(bytes[8..], rng.State1);
         SHA256.HashData(bytes, digest);
-        return BinaryPrimitives.ReadUInt64BigEndian(digest) ^
-               BinaryPrimitives.ReadUInt64BigEndian(digest[8..]) ^
-               BinaryPrimitives.ReadUInt64BigEndian(digest[16..]) ^
-               BinaryPrimitives.ReadUInt64BigEndian(digest[24..]);
+        return BinaryPrimitives.ReadUInt64LittleEndian(digest);
     }
 
     private static void WriteOrdnanceState(BinaryWriter writer, in OrdnanceState state)
