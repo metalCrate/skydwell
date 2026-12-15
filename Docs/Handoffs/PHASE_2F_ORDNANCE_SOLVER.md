@@ -57,4 +57,10 @@ snapshot tests stayed green. Hosted CI and `VerifyAssetFileHandling.ps1` (needs 
 
 ## Independent review
 
-Pending.
+[Review #212](review-212-92a486ccaca64c83a9c483345b184f56.md) approved `07e712c5fd12b2b502a0d7284686d01b0010844c` with one open low finding:
+
+| ID | Severity | Owner | Finding |
+| --- | --- | --- | --- |
+| 2F-001 | Low | Pi | Nonfinite overflow in body rates could reach `Normalize` and throw `ArgumentOutOfRangeException` instead of the contracted `InvalidOperationException`. |
+
+Fix: `OrdnanceDynamics.Step` now rejects nonfinite or zero-attitude input, checks the rate magnitude and half angle before trigonometry, and checks the combined quaternion before normalization. Regression assertions for overflow and zero attitude were added to `StepIntegratesGravityFreeFallRatesAndAttitude`. Release tests 300 passed and 4 skipped, invariant build 302 passed and 4 skipped, format clean, `verify-configs` unchanged. Independent recheck pending.

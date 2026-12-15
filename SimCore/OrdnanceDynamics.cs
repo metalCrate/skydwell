@@ -67,27 +67,48 @@ internal static class OrdnanceDynamics
 
     internal static OrdnanceState Step(OrdnanceSetup setup, in OrdnanceState state, double timeS, double dt)
     {
+        if (!IsFinite(state) || !NonzeroQuaternion(state.BodyToWorld))
+        {
+            throw new InvalidOperationException("The ordnance tick requires a finite state.");
+        }
+
         OrdnanceLoads loads = Evaluate(setup.Definition, setup.Atmosphere, state, timeS);
         Vec3d acceleration = Add(Scale(FrameRotation.Rotate(state.BodyToWorld, loads.ForceBodyN), 1 / loads.MassKg),
             new Vec3d(0, 0, -GravityMps2));
         Vec3d velocity = Add(state.VelocityMps, Scale(acceleration, dt));
         Vec3d rates = AdvanceRates(loads.InertiaKgM2, state.BodyRatesRadps, loads.MomentBodyNm, dt);
         double rate = Length(rates);
+        if (!double.IsFinite(rate))
+        {
+            throw new InvalidOperationException("The ordnance tick produced a nonfinite state.");
+        }
+
         double halfAngle = 0;
         Quatd attitude = state.BodyToWorld;
         if (rate > 0)
         {
             halfAngle = rate * (dt * 0.5);
+            if (!double.IsFinite(halfAngle))
+            {
+                throw new InvalidOperationException("The ordnance tick produced a nonfinite state.");
+            }
+
             (double sine, double cosine) = Math.SinCos(halfAngle);
             var delta = new Quatd(sine * (rates.X / rate), sine * (rates.Y / rate), sine * (rates.Z / rate), cosine);
-            attitude = Normalize(FrameRotation.Multiply(attitude, delta));
+            Quatd combined = FrameRotation.Multiply(attitude, delta);
+            if (!FiniteQuaternion(combined) || !NonzeroQuaternion(combined))
+            {
+                throw new InvalidOperationException("The ordnance tick produced a nonfinite state.");
+            }
+
+            attitude = Normalize(combined);
         }
 
         var next = new OrdnanceState(Add(state.PositionM, Scale(velocity, dt)), velocity, attitude, rates)
         {
             ElapsedS = state.ElapsedS + dt,
         };
-        if (!IsFinite(next) || !double.IsFinite(halfAngle))
+        if (!IsFinite(next))
         {
             throw new InvalidOperationException("The ordnance tick produced a nonfinite state.");
         }
@@ -140,9 +161,13 @@ internal static class OrdnanceDynamics
 
     private static bool IsFinite(in OrdnanceState state) =>
         AtmosphereService.IsFinite(state.PositionM) && AtmosphereService.IsFinite(state.VelocityMps) &&
-        AtmosphereService.IsFinite(state.BodyRatesRadps) && double.IsFinite(state.BodyToWorld.X) &&
-        double.IsFinite(state.BodyToWorld.Y) && double.IsFinite(state.BodyToWorld.Z) &&
-        double.IsFinite(state.BodyToWorld.W) && double.IsFinite(state.ElapsedS);
+        AtmosphereService.IsFinite(state.BodyRatesRadps) && FiniteQuaternion(state.BodyToWorld) &&
+        double.IsFinite(state.ElapsedS);
+
+    private static bool FiniteQuaternion(Quatd q) =>
+        double.IsFinite(q.X) && double.IsFinite(q.Y) && double.IsFinite(q.Z) && double.IsFinite(q.W);
+
+    private static bool NonzeroQuaternion(Quatd q) => q.X != 0 || q.Y != 0 || q.Z != 0 || q.W != 0;
 
     private static Quatd Normalize(Quatd q)
     {

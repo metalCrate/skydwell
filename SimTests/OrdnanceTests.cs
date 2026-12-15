@@ -268,6 +268,13 @@ public sealed class OrdnanceTests
         Assert.Equal(Identity, launched.BodyToWorld);
         Near(default, launched.BodyRatesRadps);
         Near(0.5, launched.ElapsedS);
+
+        // Finite inputs whose rate overflow would previously fail in Normalize with the wrong exception type.
+        var overflowSetup = new OrdnanceSetup(passive, air, "o.simdef", "a.simdef");
+        var hugeRates = new OrdnanceState(V(0, 0, 1000), default, Identity, V(double.MaxValue, 0, 0));
+        Assert.Throws<InvalidOperationException>(() => OrdnanceDynamics.Step(overflowSetup, hugeRates, 0, 4.0));
+        var zeroAttitude = new OrdnanceState(V(0, 0, 1000), default, new Quatd(0, 0, 0, 0), default);
+        Assert.Throws<InvalidOperationException>(() => OrdnanceDynamics.Step(overflowSetup, zeroAttitude, 0, 0.01));
     }
 
     [Fact]
