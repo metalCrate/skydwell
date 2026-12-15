@@ -30,7 +30,8 @@ internal static class OrdnanceDynamics
         ArgumentNullException.ThrowIfNull(definition);
         OrdnanceState prepared = Prepare(state);
         if (definition.Guidance is { } guidance &&
-            (!(prepared.NextGuidanceTimeS >= 0) ||
+            (!double.IsFinite(prepared.NextGuidanceTimeS) || prepared.NextGuidanceTimeS < 0 ||
+             !AtmosphereService.IsFinite(prepared.CommandedAccelerationMps2) ||
              !(double.Hypot(prepared.TvcPitchRad, prepared.TvcYawRad) <=
                guidance.TvcMaximumAngleRad + 1e-12)))
         {
@@ -183,9 +184,8 @@ internal static class OrdnanceDynamics
         double pitch = pitchCommand;
         if (state.TvcInitialized)
         {
-            double step = guidance.TvcSlewRateRadPerS * dt;
-            yaw = state.TvcYawRad + Math.Clamp(yawCommand - state.TvcYawRad, -step, step);
-            pitch = state.TvcPitchRad + Math.Clamp(pitchCommand - state.TvcPitchRad, -step, step);
+            (yaw, pitch) = Slew(state.TvcYawRad, state.TvcPitchRad, yawCommand, pitchCommand,
+                guidance.TvcSlewRateRadPerS * dt);
         }
 
         return state with
@@ -196,6 +196,22 @@ internal static class OrdnanceDynamics
             TvcPitchRad = pitch,
             TvcYawRad = yaw,
         };
+    }
+
+    // Vector slew keeps every intermediate deflection on the segment between two disk-bounded vectors.
+    private static (double YawRad, double PitchRad) Slew(double yawRad, double pitchRad, double yawTargetRad,
+        double pitchTargetRad, double maximumStepRad)
+    {
+        double deltaYaw = yawTargetRad - yawRad;
+        double deltaPitch = pitchTargetRad - pitchRad;
+        double distance = double.Hypot(deltaYaw, deltaPitch);
+        if (distance <= maximumStepRad || distance == 0)
+        {
+            return (yawTargetRad, pitchTargetRad);
+        }
+
+        double scale = maximumStepRad / distance;
+        return (yawRad + (deltaYaw * scale), pitchRad + (deltaPitch * scale));
     }
 
     private static (Vec3d Command, bool Terminal) Guide(OrdnanceGuidance guidance, in OrdnanceState state,

@@ -152,8 +152,10 @@ public sealed class OrdnanceGuidanceTests
         Near(default, spent.ForceBodyN);
         Near(default, spent.MomentBodyNm);
         OrdnanceState coasted = OrdnanceDynamics.Step(new OrdnanceSetup(guided, air, "o", "a"), burnout, 0, 0.01);
-        Near(0.03, coasted.TvcYawRad, 1e-12);
-        Near(-0.08, coasted.TvcPitchRad, 1e-12);
+        double coastDistance = double.Hypot(0.05, 0.1);
+        double coastScale = 1 - (0.02 / coastDistance);
+        Near(0.05 * coastScale, coasted.TvcYawRad, 1e-12);
+        Near(-0.1 * coastScale, coasted.TvcPitchRad, 1e-12);
 
         OrdnanceDefinition passive = Definition(airMotor: Motor(1000, 1000, 20, 30));
         OrdnanceLoads ignored = Loads(passive, air, state);
@@ -184,8 +186,10 @@ public sealed class OrdnanceGuidanceTests
 
         var ramping = state with { TvcInitialized = true };
         OrdnanceState slewed = OrdnanceDynamics.Step(setup, ramping, 0, 0.001);
-        Near(Math.Sign(yaw) * Math.Min(Math.Abs(yaw), 0.002), slewed.TvcYawRad, 1e-12);
-        Near(Math.Sign(pitch) * Math.Min(Math.Abs(pitch), 0.002), slewed.TvcPitchRad, 1e-12);
+        double distance = double.Hypot(yaw, pitch);
+        double slewScale = distance <= 0.002 ? 1 : 0.002 / distance;
+        Near(yaw * slewScale, slewed.TvcYawRad, 1e-12);
+        Near(pitch * slewScale, slewed.TvcPitchRad, 1e-12);
 
         var dampingOnly = new OrdnanceGuidance(GuidanceMode.Pn, 4, 1.5, 25, 75, 0.5, 2, 1.5, 2.0, 5000, 1500);
         var fast = new OrdnanceState(V(0, 0, 1000), V(0, 50, 0), Identity, V(0, 1, 1))
@@ -223,6 +227,37 @@ public sealed class OrdnanceGuidanceTests
         Near(strongYaw, strongNext.TvcYawRad, 1e-12);
         Near(strongPitch, strongNext.TvcPitchRad, 1e-12);
         Assert.True(Math.Abs(strongPitch) < Math.Abs(fastPitch));
+    }
+
+    [Fact]
+    public void TvcVectorSlewStaysInsideTheDeflectionDisk()
+    {
+        TestAir air = AirAtPressure(SeaLevelPressure);
+        const double maximum = 0.2;
+        var guidance = new OrdnanceGuidance(GuidanceMode.Pn, 4, 1000, 25, 75, maximum, 2, 1.5, 0.8, 5000, 1500);
+        OrdnanceDefinition definition = GuidedDefinition(guidance, twist: false);
+        var setup = new OrdnanceSetup(definition, air, "o", "a");
+        double lateralAcceleration = 10 * Math.Tan(0.53);
+        var state = new OrdnanceState(V(0, 0, 1000), default, Identity, default)
+        {
+            NextGuidanceTimeS = 1e9,
+            CommandedAccelerationMps2 = V(0, lateralAcceleration, 0),
+            TvcInitialized = true,
+            TvcYawRad = 0.7 * maximum,
+            TvcPitchRad = 0.7 * maximum,
+        };
+        Assert.True(double.Hypot(state.TvcYawRad, state.TvcPitchRad) < maximum);
+        OrdnanceState next = OrdnanceDynamics.Step(setup, state, 0, 0.029);
+        Assert.True(double.Hypot(next.TvcYawRad, next.TvcPitchRad) <= maximum + 1e-12);
+
+        var zero = state with { TvcYawRad = 0, TvcPitchRad = 0, TvcInitialized = false };
+        OrdnanceState commandOnly = OrdnanceDynamics.Step(setup, zero, 0, 0.029);
+        double deltaYaw = commandOnly.TvcYawRad - state.TvcYawRad;
+        double deltaPitch = commandOnly.TvcPitchRad - state.TvcPitchRad;
+        double deltaDistance = double.Hypot(deltaYaw, deltaPitch);
+        double scale = 0.058 / deltaDistance;
+        Near(state.TvcYawRad + (deltaYaw * scale), next.TvcYawRad, 1e-12);
+        Near(state.TvcPitchRad + (deltaPitch * scale), next.TvcPitchRad, 1e-12);
     }
 
     [Fact]
@@ -312,6 +347,15 @@ public sealed class OrdnanceGuidanceTests
             new OrdnanceState(default, default, Identity, default) { TvcYawRad = -0.3 }));
         Assert.Throws<ArgumentOutOfRangeException>(() => OrdnanceDynamics.Prepare(guidedDef,
             new OrdnanceState(default, default, Identity, default) { TvcPitchRad = 0.15, TvcYawRad = 0.15 }));
+        Assert.Throws<ArgumentOutOfRangeException>(() => OrdnanceDynamics.Prepare(guidedDef,
+            new OrdnanceState(default, default, Identity, default) { NextGuidanceTimeS = double.PositiveInfinity }));
+        Assert.Throws<ArgumentOutOfRangeException>(() => OrdnanceDynamics.Prepare(guidedDef,
+            new OrdnanceState(default, default, Identity, default) { CommandedAccelerationMps2 = V(double.NaN, 0, 0) }));
+        Assert.Throws<ArgumentOutOfRangeException>(() => OrdnanceDynamics.Prepare(guidedDef,
+            new OrdnanceState(default, default, Identity, default)
+            {
+                CommandedAccelerationMps2 = V(double.PositiveInfinity, 0, 0),
+            }));
     }
 
     [Fact]
@@ -346,14 +390,19 @@ public sealed class OrdnanceGuidanceTests
         Assert.True(first.Ordnance.TvcInitialized);
         Assert.True(Math.Abs(first.Ordnance.TvcYawRad) > 0 || Math.Abs(first.Ordnance.TvcPitchRad) > 0);
 
+        OrdnanceState savedState = first.Ordnance;
+        OrdnanceTargetTrack savedTrack = first.TargetTrack;
         SimSnapshot snapshot = SimWorld.CaptureSnapshot(in first);
         Assert.Equal(9u, snapshot.Header.SchemaVersion);
+        Assert.Equal(savedState, snapshot.State.Ordnance);
+        Assert.Equal(savedTrack, snapshot.State.TargetTrack);
         SimWorld.AdvanceSteps(ref first, default, 30, Dt);
         byte[] later = Hash(first);
         SimWorld restored = SimWorld.CreateOrdnance(Dt, 7, 4, 4, assets, key, "air.simdef", initial,
             track with { Valid = false });
         Assert.True(SimWorld.TryRestoreSnapshot(in snapshot, ref restored));
-        Assert.Equal(track, restored.TargetTrack);
+        Assert.Equal(savedState, restored.Ordnance);
+        Assert.Equal(savedTrack, restored.TargetTrack);
         SimWorld.AdvanceSteps(ref restored, default, 30, Dt);
         Assert.Equal(later, Hash(restored));
 

@@ -31,7 +31,7 @@ schema 2 and snapshot schema 9. Stop before seekers, sensor-driven tracking, aer
    hold between updates.
 3. The autopilot converts the held command into body axes, applies feedforward and rate damping with gains scheduled
    inversely in dynamic pressure and instantaneous thrust, softly limits the vector deflection to the maximum angle,
-   initializes the actuator on the first tick and slews per axis thereafter. Thrust tilts by `(1, tan(yaw), tan(pitch))`
+   initializes the actuator on the first tick and slews the deflection vector along the straight segment toward its command, staying inside the maximum-angle disk, thereafter. Thrust tilts by `(1, tan(yaw), tan(pitch))`
    normalized times thrust with moment about the aft lever; zero thrust yields zero TVC force and moment.
 4. A world holds a target track estimate with finite position, velocity and acceleration plus a valid flag, settable
    only on guided worlds, copied by snapshots and scratch clones and included in the guided state hash. Guided worlds

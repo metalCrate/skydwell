@@ -23,8 +23,8 @@ Windows x64, 2026-12-15, local only.
 | --- | --- |
 | `dotnet format --verify-no-changes` | Pass with workspace loading warning |
 | `dotnet build -c Release` | Pass, 0 warnings, 0 errors |
-| `dotnet test -c Release --no-build` | 308 passed, 4 skipped, 0 failed |
-| `dotnet test -c Release -p:SimInvariants=true --artifacts-path <fresh temp>` | 310 passed, 4 skipped, 0 failed |
+| `dotnet test -c Release --no-build` | 309 passed, 4 skipped, 0 failed |
+| `dotnet test -c Release -p:SimInvariants=true --artifacts-path <fresh temp>` | 311 passed, 4 skipped, 0 failed |
 | `dotnet run --project SimCli -c Release -- verify-configs configs/` | `atmospheres=1 terrains=1 config-set-hash=0xff34a221fc8e9829 airframes=1 ordnances=0` (hash unchanged) |
 | Analyzer fixtures | `Verify.ps1` needs PowerShell 7, which is not installed; each fixture was built separately with the expected results as in Phase 2F |
 
@@ -40,12 +40,13 @@ tests stayed green. Hosted CI and `VerifyAssetFileHandling.ps1` (needs PowerShel
   range and receding cases.
 - TVC thrust direction and lever moment, reversed signs, zero thrust and unguided deflection ignored, slew to zero
   after burnout.
-- Autopilot feedforward, rate-damping signs, first-tick initialization, slew limit, inverse dynamic-pressure and
-  thrust gain scheduling, and combined deflection disk validation.
+- Autopilot feedforward, rate-damping signs, first-tick initialization, vector slew limit with a deflection-disk
+  regression, inverse dynamic-pressure and thrust gain scheduling, and combined deflection disk validation.
 - Guidance YAML value/range/unit/unknown-key rejection, guidance without a motor, guidance state bounds, corrupt or
   truncated schema 2 packs and unsupported schema 3.
-- Guided world schema 9, track getter/setter validation and hashing, snapshot/restore with track replacement, scratch
-  isolation, deterministic repeat runs and zero-allocation tick.
+- Guided world schema 9, track getter/setter validation and hashing, explicit guided-field and track snapshot
+  capture/restore assertions with track replacement, scratch isolation, deterministic repeat runs and zero-allocation
+  tick.
 - High-off-boresight TVC launch sweep from 0 to 150 degrees in 15-degree steps over 4 s with full aero: bounded peak
   rate, bounded tail rate and bounded tick-to-tick rate change, no uncontrolled wiggle.
 
@@ -58,6 +59,18 @@ tests stayed green. Hosted CI and `VerifyAssetFileHandling.ps1` (needs PowerShel
   from configured rates bounded to the canonical table, switching at estimated time to go below 2 s. (category:
   specification, files: SimCore/OrdnanceDynamics.cs, Docs/CONTRACTS.md)
 
+## Review fixes
+
+[Review #221](review-221-367d0cba920945318372c5cf70e3f88b.md) requested changes on `248377408068a4bb4433781d3af39195154c6299`:
+
+| ID | Severity | Owner | Fix |
+| --- | --- | --- | --- |
+| 2G-001 | High | Pi | Snapshot capture/restore is an in-memory copy of the complete mutable `SimWorld` state through `CopyTo`; `CaptureSnapshot` passes the guided `OrdnanceState` and `CopyTo` copies all guided fields and `TargetTrack`. Added a comment and explicit assertions that a snapshot carries every guided state field and track and that restore returns both to the captured values. |
+| 2G-002 | Medium | Pi | `Prepare(definition, state)` now explicitly rejects nonfinite `NextGuidanceTimeS` and `CommandedAccelerationMps2` in the guided bounds check, in addition to the finite-state `Prepare` check. Tests cover positive infinity, NaN and infinity. |
+| 2G-003 | Medium | Pi | TVC slew now moves the deflection vector along the straight segment toward its command by at most `slewRate * dt`; since the previous vector and softly limited command are both inside the maximum-angle disk, every result stays inside it. Regression test uses the reported `(0.7M, 0.7M)` transition; contract and task wording updated. |
+
+IDs and severities assigned by the author. Release tests 309 passed and 4 skipped, invariant build 311 passed and 4 skipped, format clean, `verify-configs` unchanged. Independent recheck pending.
+
 ## Independent review
 
-Pending.
+[Review #221](review-221-367d0cba920945318372c5cf70e3f88b.md) requested changes; see above. Recheck pending.

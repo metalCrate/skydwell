@@ -317,6 +317,8 @@ public sealed class SimWorld
     {
         destination.Tick = Tick;
         destination.state = state;
+        // Snapshots and scratch clones copy the whole mutable state. For ordnance this includes every guided
+        // field inside ordnanceState and the world-owned target track.
         destination.ordnanceState = ordnanceState;
         destination.targetTrack = targetTrack;
         destination.input = input;
