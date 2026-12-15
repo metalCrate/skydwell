@@ -30,6 +30,7 @@ public static class DlzBaker
 {
     private const double GravityMps2 = 9.80665;
     private const int BracketSamples = 16;
+    private const int MaxDlzCells = 500_000;
 
     public static DlzGridConfig ParseGrid(string yamlSource)
     {
@@ -125,11 +126,19 @@ public static class DlzBaker
         int n2 = grid.TargetAltitudesM.Length;
         int n3 = grid.TargetMachs.Length;
         int n4 = grid.TargetAspectsRad.Length;
-        int s3 = n4;
-        int s2 = n3 * s3;
-        int s1 = n2 * s2;
-        int s0 = n1 * s1;
-        int totalCells = checked(n0 * s0);
+        int s3;
+        int s2;
+        int s1;
+        int s0;
+        int totalCells;
+        checked
+        {
+            s3 = n4;
+            s2 = n3 * s3;
+            s1 = n2 * s2;
+            s0 = n1 * s1;
+            totalCells = n0 * s0;
+        }
 
         var cells = new DlzRangeBracket[totalCells];
         int maxSteps = Math.Max(1, (int)Math.Ceiling(grid.MaxFlightS / grid.Dt));
@@ -182,6 +191,25 @@ public static class DlzBaker
         ValidateAxis(grid.TargetAltitudesM, nameof(grid.TargetAltitudesM), double.NegativeInfinity, double.PositiveInfinity);
         ValidateAxis(grid.TargetMachs, nameof(grid.TargetMachs), 0.0, double.PositiveInfinity);
         ValidateAxis(grid.TargetAspectsRad, nameof(grid.TargetAspectsRad), 0.0, Math.PI);
+
+        long totalCells;
+        try
+        {
+            totalCells = checked((long)grid.LaunchAltitudesM.Length *
+                                 grid.LaunchMachs.Length *
+                                 grid.TargetAltitudesM.Length *
+                                 grid.TargetMachs.Length *
+                                 grid.TargetAspectsRad.Length);
+        }
+        catch (OverflowException ex)
+        {
+            throw new ArgumentException("DLZ grid cell count overflows supported bounds.", nameof(grid), ex);
+        }
+
+        if (totalCells > MaxDlzCells)
+        {
+            throw new ArgumentOutOfRangeException(nameof(grid), $"DLZ grid cell count {totalCells} exceeds maximum {MaxDlzCells}.");
+        }
 
         if (!double.IsFinite(grid.MinRangeM) || grid.MinRangeM < 0 ||
             !double.IsFinite(grid.MaxRangeM) || grid.MaxRangeM <= grid.MinRangeM ||

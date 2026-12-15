@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using SimCli;
 using SimCore;
 using Xunit;
@@ -58,7 +59,8 @@ public sealed class DlzTests
             DlzRangeBracket armingBracket = armingTable.Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
             Assert.True(armingBracket.RMinM > 150.0, $"Expected R_min > 150 m due to arming delay, got {armingBracket.RMinM:F1} m.");
             Assert.True(armingBracket.RMaxM > 2000.0, $"Expected R_max > 2000 m even when min_range_m is unarmed, got {armingBracket.RMaxM:F1} m.");
-            Assert.True(armingBracket.RNeM >= armingBracket.RMinM && armingBracket.RNeM <= armingBracket.RMaxM);
+            Assert.True(armingBracket.RNeM > armingBracket.RMinM, $"Expected evading R_ne > R_min, got RNe={armingBracket.RNeM:F1}, RMin={armingBracket.RMinM:F1}.");
+            Assert.True(armingBracket.RNeM <= armingBracket.RMaxM);
         }
         finally
         {
@@ -153,9 +155,64 @@ public sealed class DlzTests
                 ["dlz.simdef"] = overflowDlz,
             }));
 
-            // Invalid warhead fails upfront in ParseGrid/Bake (not AggregateException inside Parallel.For).
+            // Invalid warhead and oversized 5x100-axis grid fail upfront in ParseGrid (not OverflowException/AggregateException).
             string badGridYaml = CoarseGridYaml.Replace("proximity_radius_m: 12.0", "proximity_radius_m: -1.0");
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(badGridYaml));
+
+            string axis100 = "[" + string.Join(", ", System.Linq.Enumerable.Range(1, 100).Select(i => i.ToString(System.Globalization.CultureInfo.InvariantCulture))) + "]";
+            string aspect100 = "[" + string.Join(", ", System.Linq.Enumerable.Range(0, 100).Select(i => (i * 0.03).ToString(System.Globalization.CultureInfo.InvariantCulture))) + "]";
+            string hugeGridYaml = $"""
+                launch_altitudes_m: {axis100}
+                launch_machs: {axis100}
+                target_altitudes_m: {axis100}
+                target_machs: {axis100}
+                target_aspects_rad: {aspect100}
+                min_range_m: 500.0
+                max_range_m: 8000.0
+                search_steps: 10
+                max_flight_s: 12.0
+                dt: 0.016666666666666666
+                evasion_accel_g: 5.0
+                warhead:
+                  arming_delay_s: 0.5
+                  proximity_radius_m: 12.0
+                  frag_cone_half_angle_rad: 1.0471975511965976
+                  frag_mass_kg: 4.5
+                  lethal_energy_threshold_j: 50000.0
+                  target_radius_m: 2.0
+                """;
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(hugeGridYaml));
+
+            // End-to-end SimCli bake-dlz invocation and error-exit check.
+            string gridPath = Path.Combine(tempDir, "grid.yaml");
+            string dlzOutPath = Path.Combine(tempDir, "cli-dlz.simdef");
+            File.WriteAllText(gridPath, CoarseGridYaml);
+            string simCliDll = typeof(DlzBaker).Assembly.Location;
+            using var okProc = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "dotnet",
+                ArgumentList = { simCliDll, "bake-dlz", tempDir, "ord.simdef", "air.simdef", gridPath, dlzOutPath },
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false
+            })!;
+            okProc.WaitForExit();
+            Assert.Equal(0, okProc.ExitCode);
+            Assert.True(File.Exists(dlzOutPath));
+            Assert.Equal(validDlz, File.ReadAllBytes(dlzOutPath));
+
+            string badGridPath = Path.Combine(tempDir, "bad-grid.yaml");
+            File.WriteAllText(badGridPath, hugeGridYaml);
+            using var badProc = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "dotnet",
+                ArgumentList = { simCliDll, "bake-dlz", tempDir, "ord.simdef", "air.simdef", badGridPath, dlzOutPath },
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false
+            })!;
+            badProc.WaitForExit();
+            Assert.Equal(1, badProc.ExitCode);
         }
         finally
         {
