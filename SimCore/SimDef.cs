@@ -13,19 +13,21 @@ public enum SimDefRole : ushort
     Atmosphere = 1,
     Terrain = 2,
     Airframe = 3,
-    Ordnance = 4
+    Ordnance = 4,
+    Ballistic = 5
 }
 
 public sealed class SimDefSet
 {
     internal SimDefSet(Dictionary<string, AtmosphereService> atmospheres,
         Dictionary<string, PlanarTerrainService> terrains, Dictionary<string, AirframeDefinition> airframes,
-        Dictionary<string, OrdnanceDefinition> ordnances, ulong configSetHash)
+        Dictionary<string, OrdnanceDefinition> ordnances, Dictionary<string, BallisticDefinition> ballistics, ulong configSetHash)
     {
         Atmospheres = new ReadOnlyDictionary<string, AtmosphereService>(atmospheres);
         Terrains = new ReadOnlyDictionary<string, PlanarTerrainService>(terrains);
         Airframes = new ReadOnlyDictionary<string, AirframeDefinition>(airframes);
         Ordnances = new ReadOnlyDictionary<string, OrdnanceDefinition>(ordnances);
+        Ballistics = new ReadOnlyDictionary<string, BallisticDefinition>(ballistics);
         ConfigSetHash = configSetHash;
     }
 
@@ -33,6 +35,7 @@ public sealed class SimDefSet
     public IReadOnlyDictionary<string, PlanarTerrainService> Terrains { get; }
     public IReadOnlyDictionary<string, AirframeDefinition> Airframes { get; }
     public IReadOnlyDictionary<string, OrdnanceDefinition> Ordnances { get; }
+    public IReadOnlyDictionary<string, BallisticDefinition> Ballistics { get; }
     public ulong ConfigSetHash { get; }
 }
 
@@ -137,6 +140,7 @@ public static class SimDef
         var terrains = new Dictionary<string, PlanarTerrainService>(StringComparer.Ordinal);
         var airframes = new Dictionary<string, AirframeDefinition>(StringComparer.Ordinal);
         var ordnances = new Dictionary<string, OrdnanceDefinition>(StringComparer.Ordinal);
+        var ballistics = new Dictionary<string, BallisticDefinition>(StringComparer.Ordinal);
         foreach (var pack in ordered)
         {
             ReadOnlySpan<byte> payload = DefinitionPayload(pack.Value.Span, out SimDefRole role, out ushort schema,
@@ -171,6 +175,9 @@ public static class SimDef
                     case SimDefRole.Ordnance:
                         ordnances.Add(pack.Key, ReadOrdnance(payload, schema));
                         break;
+                    case SimDefRole.Ballistic:
+                        ballistics.Add(pack.Key, ReadBallistic(payload));
+                        break;
                     default:
                         throw new InvalidDataException("Unsupported production pack role.");
                 }
@@ -186,7 +193,7 @@ public static class SimDef
             BinaryPrimitives.ReadUInt64BigEndian(digest.AsSpan(8)) ^
             BinaryPrimitives.ReadUInt64BigEndian(digest.AsSpan(16)) ^
             BinaryPrimitives.ReadUInt64BigEndian(digest.AsSpan(24));
-        return new SimDefSet(atmospheres, terrains, airframes, ordnances, folded);
+        return new SimDefSet(atmospheres, terrains, airframes, ordnances, ballistics, folded);
     }
 
     public static byte[] ComputeConfigSetDigest(IReadOnlyDictionary<string, ReadOnlyMemory<byte>> packs) => Hash(Order(packs));
@@ -239,7 +246,7 @@ public static class SimDef
         }
 
         role = (SimDefRole)BinaryPrimitives.ReadUInt16LittleEndian(pack[12..]);
-        if (role is not (SimDefRole.Atmosphere or SimDefRole.Terrain or SimDefRole.Airframe or SimDefRole.Ordnance))
+        if (role is not (SimDefRole.Atmosphere or SimDefRole.Terrain or SimDefRole.Airframe or SimDefRole.Ordnance or SimDefRole.Ballistic))
         {
             throw new InvalidDataException("Unsupported production pack role.");
         }
@@ -394,6 +401,55 @@ public static class SimDef
 
         return new OrdnanceDefinition(launchMass, axialInertia, transverseInertia, area, length,
             cxK, distFromCmToStab, wdK, dragCurve, stages, guidance);
+    }
+
+    private static BallisticDefinition ReadBallistic(ReadOnlySpan<byte> payload)
+    {
+        if (payload.Length < 2 + 3 * sizeof(double) + sizeof(uint))
+        {
+            throw new InvalidDataException("Truncated ballistic payload.");
+        }
+
+        var kind = (BallisticKind)payload[0];
+        payload = payload[1..];
+        double massKg = ReadDouble(ref payload);
+        double caliberM = ReadDouble(ref payload);
+        double dispersionRad = ReadDouble(ref payload);
+        byte hasDecoy = payload[0];
+        payload = payload[1..];
+
+        BallisticDecoyParameters? decoy = null;
+        if (hasDecoy == 1)
+        {
+            if (payload.Length < 4 * sizeof(double) + sizeof(uint))
+            {
+                throw new InvalidDataException("Truncated ballistic decoy payload.");
+            }
+
+            decoy = new BallisticDecoyParameters(
+                ReadDouble(ref payload),
+                ReadDouble(ref payload),
+                ReadDouble(ref payload),
+                ReadDouble(ref payload));
+        }
+        else if (hasDecoy != 0)
+        {
+            throw new InvalidDataException("Invalid ballistic decoy flag.");
+        }
+
+        uint curveCount = ReadUInt32(ref payload);
+        if (curveCount < 2 || (ulong)curveCount * 2 * sizeof(double) != (ulong)payload.Length)
+        {
+            throw new InvalidDataException("Invalid ballistic drag curve payload.");
+        }
+
+        var cdCurve = new OrdnanceDragPoint[curveCount];
+        for (int i = 0; i < cdCurve.Length; i++)
+        {
+            cdCurve[i] = new OrdnanceDragPoint(ReadDouble(ref payload), ReadDouble(ref payload));
+        }
+
+        return new BallisticDefinition(kind, massKg, caliberM, dispersionRad, cdCurve, decoy);
     }
 
     private static AtmosphereService ReadAtmosphere(ReadOnlySpan<byte> payload)

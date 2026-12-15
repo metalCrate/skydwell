@@ -28,6 +28,7 @@ public sealed class SimWorld
     private const uint ControlFlightSchemaVersion = 6;
     private const uint OrdnanceSchemaVersion = 8;
     private const uint GuidedOrdnanceSchemaVersion = 9;
+    private const uint BallisticSchemaVersion = 10;
 #if SIM_INVARIANTS
     private const uint BuildId = 2;
 #else
@@ -36,11 +37,13 @@ public sealed class SimWorld
     private readonly Xoroshiro128Plus[] random = new Xoroshiro128Plus[2];
     private readonly FlightSetup? flight;
     private readonly OrdnanceSetup? ordnance;
+    private readonly BallisticSetup? ballistic;
     private PlayerInput input;
     private FlightState state;
     private OrdnanceState ordnanceState;
     private OrdnanceGuidanceState ordnanceGuidanceState;
     private OrdnanceTrackEstimate ordnanceTrack;
+    private BallisticState ballisticState;
 
     public SimWorld(double dt, ulong seed, int entityCapacity, int eventCapacity, ulong configSetHash)
         : this(dt, seed, entityCapacity, eventCapacity, configSetHash, null, default, null, default)
@@ -48,7 +51,8 @@ public sealed class SimWorld
     }
 
     internal SimWorld(double dt, ulong seed, int entityCapacity, int eventCapacity, ulong configSetHash,
-        FlightSetup? flight, in FlightState initial, OrdnanceSetup? ordnance = null, in OrdnanceState initialOrdnance = default)
+        FlightSetup? flight, in FlightState initial, OrdnanceSetup? ordnance = null, in OrdnanceState initialOrdnance = default,
+        BallisticSetup? ballistic = null, in BallisticState initialBallistic = default, bool applyBallisticDispersion = false)
     {
         if (!double.IsFinite(dt) || dt <= 0)
         {
@@ -63,6 +67,7 @@ public sealed class SimWorld
 
         this.flight = flight;
         this.ordnance = ordnance;
+        this.ballistic = ballistic;
         state = flight is null ? default : FlightDynamics.Prepare(initial);
         ordnanceState = ordnance is null ? default : OrdnanceDynamics.Prepare(in initialOrdnance);
         Dt = dt;
@@ -74,6 +79,10 @@ public sealed class SimWorld
         {
             random[index] = Xoroshiro128Plus.FromSeed(seeds.NextUInt64());
         }
+
+        ballisticState = ballistic is null
+            ? default
+            : BallisticDynamics.Prepare(ballistic.Definition, in initialBallistic, applyBallisticDispersion, ref random[0]);
     }
 
     public double Dt { get; }
@@ -83,10 +92,16 @@ public sealed class SimWorld
     public ulong Tick { get; private set; }
     public Vec3d Position
     {
-        get => ordnance is not null ? ordnanceState.PositionM : state.PositionM;
+        get => ballistic is not null ? ballisticState.PositionM
+            : ordnance is not null ? ordnanceState.PositionM
+            : state.PositionM;
         set
         {
-            if (ordnance is not null)
+            if (ballistic is not null)
+            {
+                ballisticState = ballisticState with { PositionM = value };
+            }
+            else if (ordnance is not null)
             {
                 ordnanceState = ordnanceState with { PositionM = value };
             }
@@ -116,6 +131,10 @@ public sealed class SimWorld
         ? throw new InvalidOperationException("The world has no configured guided ordnance.")
         : ordnanceTrack;
 
+    public BallisticState BallisticState => ballistic is null
+        ? throw new InvalidOperationException("The world has no configured ballistic object.")
+        : ballisticState;
+
     public void SetOrdnanceTrack(in OrdnanceTrackEstimate track)
     {
         if (ordnance?.Definition.Guidance is null)
@@ -134,7 +153,8 @@ public sealed class SimWorld
         ordnanceTrack = track;
     }
 
-    private uint SnapshotSchemaVersion => ordnance is not null
+    private uint SnapshotSchemaVersion => ballistic is not null ? BallisticSchemaVersion
+        : ordnance is not null
         ? (ordnance.Definition.Guidance is not null ? GuidedOrdnanceSchemaVersion : OrdnanceSchemaVersion)
         : flight is null ? ScaffoldSchemaVersion
         : flight.Definition.Gear is not null ? 7u
@@ -189,6 +209,23 @@ public sealed class SimWorld
         return new SimWorld(dt, seed, entityCapacity, eventCapacity, assets.ConfigSetHash, null, default, setup, in initial);
     }
 
+    public static SimWorld CreateBallistic(double dt, ulong seed, int entityCapacity, int eventCapacity,
+        SimDefSet assets, string ballisticPath, string atmospherePath, in BallisticState initial, bool applyDispersion = false)
+    {
+        ArgumentNullException.ThrowIfNull(assets);
+        string ballisticKey = SimDef.NormalizePackPath(ballisticPath);
+        string airKey = SimDef.NormalizePackPath(atmospherePath);
+        if (!assets.Ballistics.TryGetValue(ballisticKey, out var ballisticDef) ||
+            !assets.Atmospheres.TryGetValue(airKey, out var atmosphere))
+        {
+            throw new ArgumentException("The specified ballistic asset and atmosphere must be present in the loaded pack set.");
+        }
+
+        var setup = new BallisticSetup(ballisticDef, atmosphere, ballisticKey, airKey);
+        return new SimWorld(dt, seed, entityCapacity, eventCapacity, assets.ConfigSetHash,
+            null, default, null, default, setup, in initial, applyDispersion);
+    }
+
     public static void AdvanceSteps(ref SimWorld world, in PlayerInput input, int steps, double dt)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(steps);
@@ -216,6 +253,12 @@ public sealed class SimWorld
 
     private void StepAtmosphereAndKinematics()
     {
+        if (ballistic is not null)
+        {
+            ballisticState = BallisticDynamics.Step(ballistic, in ballisticState, Tick * Dt, Dt);
+            return;
+        }
+
         if (ordnance is not null)
         {
             if (ordnance.Definition.Guidance is not null)
@@ -266,7 +309,8 @@ public sealed class SimWorld
     public static SimSnapshot CaptureSnapshot(in SimWorld world)
     {
         var copy = new SimWorld(world.Dt, 0, world.Entities.Generations.Length, world.Events.Entries.Length,
-            world.ConfigSetHash, world.flight, world.state, world.ordnance, world.ordnanceState);
+            world.ConfigSetHash, world.flight, world.state, world.ordnance, world.ordnanceState,
+            world.ballistic, world.ballisticState);
         world.CopyTo(copy);
         return new SimSnapshot(new SimSnapshotHeader
         {
@@ -311,7 +355,9 @@ public sealed class SimWorld
         string.Equals(flight?.AtmospherePath, other.flight?.AtmospherePath, StringComparison.Ordinal) &&
         string.Equals(flight?.TerrainPath, other.flight?.TerrainPath, StringComparison.Ordinal) &&
         string.Equals(ordnance?.OrdnancePath, other.ordnance?.OrdnancePath, StringComparison.Ordinal) &&
-        string.Equals(ordnance?.AtmospherePath, other.ordnance?.AtmospherePath, StringComparison.Ordinal);
+        string.Equals(ordnance?.AtmospherePath, other.ordnance?.AtmospherePath, StringComparison.Ordinal) &&
+        string.Equals(ballistic?.BallisticPath, other.ballistic?.BallisticPath, StringComparison.Ordinal) &&
+        string.Equals(ballistic?.AtmospherePath, other.ballistic?.AtmospherePath, StringComparison.Ordinal);
 
     private void CopyTo(SimWorld destination)
     {
@@ -320,6 +366,7 @@ public sealed class SimWorld
         destination.ordnanceState = ordnanceState;
         destination.ordnanceGuidanceState = ordnanceGuidanceState;
         destination.ordnanceTrack = ordnanceTrack;
+        destination.ballisticState = ballisticState;
         destination.input = input;
         destination.LastAerodynamicRanges = LastAerodynamicRanges;
         random.CopyTo(destination.random, 0);
@@ -477,6 +524,17 @@ public sealed class SimWorld
                 WriteVector(writer, world.ordnanceTrack.VelocityMps);
                 WriteVector(writer, world.ordnanceTrack.AccelerationMps2);
             }
+        }
+        else if (world.ballistic is not null)
+        {
+            writer.Write(world.SnapshotSchemaVersion);
+            writer.Write(world.ballistic.BallisticPath);
+            writer.Write(world.ballistic.AtmospherePath);
+            WriteVector(writer, world.ballisticState.PositionM);
+            WriteVector(writer, world.ballisticState.VelocityMps);
+            writer.Write(world.ballisticState.FlightTimeS);
+            writer.Write(world.ballisticState.Active);
+            writer.Write(world.ballisticState.Intensity);
         }
 
         SHA256.HashData(buffer.GetBuffer().AsSpan(0, (int)buffer.Length), destination);

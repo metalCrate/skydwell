@@ -82,6 +82,7 @@ public static class ConfigBaker
             "terrain" => (ushort)SimDefRole.Terrain,
             "airframe" => (ushort)SimDefRole.Airframe,
             "ordnance" => (ushort)SimDefRole.Ordnance,
+            "ballistic" => (ushort)SimDefRole.Ballistic,
             _ => throw new InvalidDataException($"Unsupported asset role '{role}'.")
         });
         encoding.Write((ushort)1);
@@ -111,6 +112,9 @@ public static class ConfigBaker
                 break;
             case "ordnance":
                 schema = WriteOrdnance(encoding, fields);
+                break;
+            case "ballistic":
+                WriteBallistic(encoding, fields);
                 break;
         }
 
@@ -489,6 +493,84 @@ public static class ConfigBaker
         writer.Write(guidance.RateKp);
         writer.Write(guidance.AoaKp);
         return 2;
+    }
+
+    private static void WriteBallistic(BinaryWriter writer, Fields fields)
+    {
+        string kindText = fields.Text("kind");
+        BallisticKind kind = kindText switch
+        {
+            "projectile" => BallisticKind.Projectile,
+            "chaff" => BallisticKind.Chaff,
+            "flare" => BallisticKind.Flare,
+            _ => throw new InvalidDataException($"Unsupported ballistic kind '{kindText}'.")
+        };
+
+        double massKg = fields.Number("mass_kg");
+        double caliberM = fields.Number("caliber_m");
+        double dispersionRad = fields.Number("dispersion_rad");
+
+        YamlSequenceNode cdSequence = fields.OptionalSequence("cd_curve")
+            ?? throw new InvalidDataException("Missing key 'cd_curve'.");
+        var cdCurve = new OrdnanceDragPoint[cdSequence.Children.Count];
+        for (int i = 0; i < cdSequence.Children.Count; i++)
+        {
+            if (cdSequence.Children[i] is not YamlSequenceNode pair || pair.Children.Count != 2 ||
+                pair.Children[0] is not YamlScalarNode { Value: string machText } ||
+                pair.Children[1] is not YamlScalarNode { Value: string cdText } ||
+                !double.TryParse(machText, NumberStyles.Float, CultureInfo.InvariantCulture, out double mach) ||
+                !double.TryParse(cdText, NumberStyles.Float, CultureInfo.InvariantCulture, out double cd))
+            {
+                throw new InvalidDataException("Each 'cd_curve' entry must be a [mach, cd] number pair.");
+            }
+
+            cdCurve[i] = new OrdnanceDragPoint(mach, cd);
+        }
+
+        BallisticDecoyParameters? decoy = null;
+        Fields? decoyFields = fields.OptionalMapping("decoy");
+        if (decoyFields is not null)
+        {
+            decoy = new BallisticDecoyParameters(
+                decoyFields.Number("bloom_time_s"),
+                decoyFields.Number("bloom_area_multiplier"),
+                decoyFields.Number("burn_time_s"),
+                decoyFields.Number("peak_intensity"));
+            decoyFields.Finish();
+        }
+
+        try
+        {
+            _ = new BallisticDefinition(kind, massKg, caliberM, dispersionRad, cdCurve, decoy);
+        }
+        catch (ArgumentException error)
+        {
+            throw new InvalidDataException(error.Message, error);
+        }
+
+        writer.Write((byte)kind);
+        writer.Write(massKg);
+        writer.Write(caliberM);
+        writer.Write(dispersionRad);
+        if (decoy is { } d)
+        {
+            writer.Write((byte)1);
+            writer.Write(d.BloomTimeS);
+            writer.Write(d.BloomAreaMultiplier);
+            writer.Write(d.BurnTimeS);
+            writer.Write(d.PeakIntensity);
+        }
+        else
+        {
+            writer.Write((byte)0);
+        }
+
+        writer.Write((uint)cdCurve.Length);
+        foreach (OrdnanceDragPoint point in cdCurve)
+        {
+            writer.Write(point.Mach);
+            writer.Write(point.Cd);
+        }
     }
 
     private static void WriteAtmosphere(BinaryWriter writer, Fields fields)

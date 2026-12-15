@@ -90,3 +90,32 @@ guidance:
 - `pn_gain`, `cn_alpha_per_rad`, `cn_max`, `fin_rate_radps`, `tvc_rate_radps`, `max_accel_mps2`, `max_aoa_rad`, `max_rate_radps`, `rate_kp`, `aoa_kp`: positive finite values.
 - `apn_gain`, `induced_drag_k`, `fin_cn_per_rad`, `fin_arm_m`, `fin_max_rad`, `tvc_max_rad`, `tvc_arm_m`: nonnegative finite values.
 - `handoff_cone_rad`: finite angle in `(0, pi]`.
+
+# Ballistic YAML Schema (`role: ballistic`)
+
+A ballistic YAML asset (`role: ballistic`) defines a 3-DOF point-mass gun projectile, chaff cloud, or flare baked to production role ID `5`, section `1`, payload schema `1`.
+
+```yaml
+role: ballistic
+kind: projectile        # projectile | chaff | flare
+mass_kg: 0.102
+caliber_m: 0.020
+dispersion_rad: 0.0015
+cd_curve:
+  - [0.0, 0.25]
+  - [1.0, 0.45]
+  - [3.0, 0.32]
+# Optional for projectile; required for chaff and flare:
+decoy:
+  bloom_time_s: 0.4
+  bloom_area_multiplier: 12.0
+  burn_time_s: 4.0
+  peak_intensity: 1.0
+```
+
+- `kind`: `projectile`, `chaff`, or `flare`.
+- `mass_kg`: positive finite mass in kilograms.
+- `caliber_m`: positive finite diameter in meters (`area = pi * (caliber_m / 2)^2`).
+- `dispersion_rad`: nonnegative finite 1-sigma Gaussian angular spread at launch in radians.
+- `cd_curve`: at least two `[mach, cd]` pairs with strictly increasing nonnegative `mach` and nonnegative `cd`.
+- `decoy`: required for `chaff` and `flare` (forbidden for `projectile`): positive finite `bloom_time_s`, `burn_time_s`, `peak_intensity`, and finite `bloom_area_multiplier >= 1.0`.
