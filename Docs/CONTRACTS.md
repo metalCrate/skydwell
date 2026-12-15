@@ -302,9 +302,9 @@ Reject a snapshot before replacing world state if `SchemaVersion`, `BuildId` or 
 | --- | --- | --- |
 | Aircraft and missile rigid-body kinematics | 60–120 Hz | Fixed physics substep. Mach 4 closure covers about 11–23 m per substep at a reference sound speed of 340 m/s. |
 | Missile guidance and autopilot | 20–30 Hz boost and mid-course; 50–100 Hz terminal | Switch to the terminal rate when estimated time to go is below 2 s. |
-| Radar dwell processing, lock updates, and EW state | 5–10 Hz | Simulation update rate. Individual pulses and dwell details are represented in descriptors. |
+| Radar dwell processing, lock updates, and EW state | 5–10 Hz (search/TWS); 20–50+ Hz (STT / active terminal seeker) | `ApertureScheduler` schedules 5–10 Hz for search/TWS and midcourse datalink updates, and 20–50+ Hz dedicated dwells for STT locks and active terminal seekers (`t_go < 2 s`). |
 | Mechanical volume-search revisit | 0.1–1 Hz | Per-sector revisit determined by `ApertureScheduler` scan geometry. |
-| Sensor fusion and threat classification | Measurement-driven | Update when new observations arrive. |
+| Sensor fusion and threat classification | Measurement-driven + continuous extrapolation | Update filter state when new observations arrive; `TrackerAndFusion` extrapolates kinematic state (`pos + vel * dt + 0.5 * acc * dt^2`) when queried between dwells (never raw zero-order-hold into 50–100 Hz guidance). |
 
 ## Phase 1A world service contracts
 
@@ -593,3 +593,15 @@ The `SKYDWELL_REPLAY_V1` binary layout (little-endian, `BinaryWriter` 7-bit-enco
 ## Phase 2J offline DLZ table
 
 Production role ID `6` (`dlz`), section `1`, payload schema `1` encodes a 5D Dynamic Launch Zone lookup table (little-endian): five `u32` axis counts (`>= 2` each) followed by the strictly increasing `f64` axis arrays for `launch_altitudes_m`, `launch_machs`, `target_altitudes_m`, `target_machs`, and `target_aspects_rad` (`[0, pi]`, where `0` is hot/head-on, `pi/2` is beam, and `pi` is cold/tail-chase), and then the flattened row-major grid of `(r_min_m, r_ne_m, r_max_m)` (`f64`, `0 <= r_min_m <= r_ne_m <= r_max_m`). `SimCli bake-dlz` launches the missile level along `+X` (`Quatd(0, 0, 0, 1)`) at `(0, 0, launch_altitude_m)` and sweeps each grid cell using `OrdnanceDynamics` + `TerminalLethality.RunShot` binary-search flyouts for non-maneuvering `r_max_m`/`r_min_m` and constant-speed cold-turning flyouts (`TerminalLethality.Evaluate`) for `r_ne_m` into pre-indexed slots so parallel baking is bit-identical. `SimCore` evaluates `DlzTable.Evaluate` via edge-clamped 5D multilinear interpolation with zero allocations.
+
+## Phase 3A RF bus, math, and culling funnel
+
+Phase 3 RF & EW kernels are pure, zero-allocation span-based modules decoupled from single-body `SimWorld` ahead of multi-body SoA integration. `RfBand` is a `ushort` bitmask (`Vhf`, `Uhf`, `L`, `S`, `C`, `X`, `Ku`, `K`, `Ka`, `W`), paired with era-composable flags (`RfCoherenceMode`, `RfPrfRegime`, `RfAngleTrackerKind`, `RfSteeringKind`, `RfPolarization`, `RfEccmCapabilities`, and `RfWaveformKind`).
+
+`RfMath` implements pure, finite-validated equations anchored to NAWCWD TP 8347 and ITU-R P.676 / P.834:
+- **4/3-Earth RF horizon:** $R_{\text{LOS}} = \sqrt{2 R_e h_1} + \sqrt{2 R_e h_2}$ with $R_e = \frac{4}{3} \times 6371000\text{ m}$ (`ComputeRadioHorizonM`).
+- **Atmospheric attenuation (ITU-R P.676):** lightweight tabulated specific attenuation $\gamma(f, h)$ in dB/km (`ComputeSpecificAttenuationDbPerKm`) and linear path loss $L_{\text{atm}} = 10^{0.1 \cdot \text{legs} \cdot \gamma(f, h) \cdot R_{\text{km}}}$ (`ComputeAtmosphericLossLin`).
+- **Link budgets:** 1-way ($R^{-2}$), 2-way monostatic ($R^{-4}$), and bistatic ($R_{\text{tx}}^2 R_{\text{rx}}^2$) received power (`ComputeOneWayReceivedPowerW`, `ComputeTwoWayReceivedPowerW`, `ComputeBistaticReceivedPowerW`), plus path-gain helpers `ComputeOneWayPathGainLin` and `ComputePathLossLin`.
+- **Noise, jamming & ambiguities:** thermal noise floor $N_0 = k_B T_0 F_n B_n$ (`k_B = 1.380649e-23`, `T_0 = 290 K`), self-screening and stand-off $J/S$, burn-through range $R_{\text{BT}}$, and unambiguous range/velocity $R_{\text{unamb}} = c / (2 \cdot \text{PRF})$, $v_{\text{unamb}} = \lambda \cdot \text{PRF} / 2$.
+
+`RfCulling.FilterEmissions` runs the 5-step cheapest-first culling funnel over `ReadOnlySpan<RfEmission>` into a caller-owned `Span<int>` without allocations: (1) `Band` bitmask overlap, (2) 4/3-Earth RF horizon, (3) physical sensitivity range (1-way $R^{-2}$ for RWR/ESM/jammers, 2-way $R^{-4}$ for radar skin returns), (4) antenna-pattern + explicit sidelobe floor check (preserving off-boresight stand-off jammers and wide-angle RWR/ESM receivers), and (5) `ITerrainService.RaycastLos` (invoked only on pairs surviving steps 1–4).
