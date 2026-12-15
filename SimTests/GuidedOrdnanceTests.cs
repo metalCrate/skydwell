@@ -213,6 +213,35 @@ public sealed class GuidedOrdnanceTests
         SimWorld.AdvanceSteps(ref terminal, default, 2, Dt);
         // After 2 ticks (1/60 s = 0.016667 s > 0.0125 s), terminal clock must have fired and wrapped to ~0.004167 s.
         Assert.InRange(terminal.OrdnanceGuidanceState.GuidanceElapsedS, 0.003, 0.005);
+
+        // Coarse world dt (30 Hz > 80 Hz terminal period): elapsed must still wrap into [0, 0.0125).
+        double coarseDt = 1.0 / 30.0;
+        SimWorld coarse = SimWorld.CreateOrdnance(coarseDt, 1, 4, 8, assets, "ord.simdef", "air.simdef", in initial);
+        coarse.SetOrdnanceTrack(new OrdnanceTrackEstimate(true, new Vec3d(500, 0, 5000), default, default));
+        SimWorld.AdvanceSteps(ref coarse, default, 5, coarseDt);
+        Assert.InRange(coarse.OrdnanceGuidanceState.GuidanceElapsedS, 0.0, 0.0125);
+    }
+
+    [Fact]
+    public void ExcessAoaAboveLimitIsActivelyDrivenBackNotPinned()
+    {
+        SimDefSet assets = LoadGuidedAssets(hasMotor: false, maxAoaRad: 0.05);
+        // Pitch nose up by 0.12 rad (> max_aoa_rad = 0.05) while moving +X at 500 m/s, latched onto target ahead.
+        var initial = new OrdnanceState(
+            new Vec3d(0, 0, 5000),
+            new Vec3d(500, 0, 0),
+            QuatdFromAxisAngle(new Vec3d(0, 1, 0), -0.12),
+            default,
+            0.0);
+
+        SimWorld world = SimWorld.CreateOrdnance(Dt, 1, 4, 8, assets, "ord.simdef", "air.simdef", in initial);
+        world.SetOrdnanceTrack(new OrdnanceTrackEstimate(true, new Vec3d(2000, 0, 4800), default, default));
+        SimWorld.AdvanceSteps(ref world, default, 1, Dt);
+
+        Assert.True(world.OrdnanceGuidanceState.HobsLatched);
+        // Excess nose-up AoA (alphaZ < -0.05) must command positive pitch-down rate, not zero.
+        Assert.True(world.OrdnanceGuidanceState.CmdRatePitchRadps > 0.1,
+            $"Expected nonzero pitch-down rate command to recover excess AoA, got {world.OrdnanceGuidanceState.CmdRatePitchRadps:F4}.");
     }
 
     [Fact]

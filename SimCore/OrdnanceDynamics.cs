@@ -155,7 +155,15 @@ internal static class OrdnanceDynamics
 
         if (!guidanceState.GuidanceInitialized || elapsed + 1e-12 >= periodS)
         {
-            elapsed = guidanceState.GuidanceInitialized ? Math.Max(0.0, elapsed - periodS) : 0.0;
+            if (guidanceState.GuidanceInitialized)
+            {
+                double periods = Math.Floor((elapsed + 1e-12) / periodS);
+                elapsed = Math.Max(0.0, elapsed - periods * periodS);
+            }
+            else
+            {
+                elapsed = 0.0;
+            }
 
             if (!track.Valid || range <= 1e-6)
             {
@@ -219,19 +227,8 @@ internal static class OrdnanceDynamics
                     double alphaZ = speed > 1e-3 ? Math.Atan2(velRelBody.Z, uRef) : 0.0;
                     double alphaY = speed > 1e-3 ? Math.Atan2(velRelBody.Y, uRef) : 0.0;
 
-                    double alphaZErr = (Math.Abs(alphaZCmd) >= guidance.MaxAoaRad - 1e-6 &&
-                        Math.Sign(alphaZ) == Math.Sign(alphaZCmd) &&
-                        Math.Abs(alphaZ) > Math.Abs(alphaZCmd))
-                        ? 0.0
-                        : alphaZCmd - alphaZ;
-                    double alphaYErr = (Math.Abs(alphaYCmd) >= guidance.MaxAoaRad - 1e-6 &&
-                        Math.Sign(alphaY) == Math.Sign(alphaYCmd) &&
-                        Math.Abs(alphaY) > Math.Abs(alphaYCmd))
-                        ? 0.0
-                        : alphaYCmd - alphaY;
-
-                    cmdRatePitch = Math.Clamp(guidance.AoaKp * alphaZErr, -guidance.MaxRateRadps, guidance.MaxRateRadps);
-                    cmdRateYaw = Math.Clamp(-guidance.AoaKp * alphaYErr, -guidance.MaxRateRadps, guidance.MaxRateRadps);
+                    cmdRatePitch = Math.Clamp(guidance.AoaKp * (alphaZCmd - alphaZ), -guidance.MaxRateRadps, guidance.MaxRateRadps);
+                    cmdRateYaw = Math.Clamp(-guidance.AoaKp * (alphaYCmd - alphaY), -guidance.MaxRateRadps, guidance.MaxRateRadps);
                 }
             }
         }

@@ -9,7 +9,7 @@ sources:
 
 # Ordnance YAML Schema
 
-An ordnance YAML asset (`role: ordnance`) defines a 6-DOF axisymmetric rigid body (missile, rocket, or unguided bomb) baked to production role ID `4`, section `1`, payload schema `1`.
+An ordnance YAML asset (`role: ordnance`) defines a 6-DOF axisymmetric rigid body (missile, rocket, or unguided bomb) baked to production role ID `4`, section `1`, payload schema `1` (unguided) or payload schema `2` (when `guidance:` is present).
 
 ## Required fields
 
