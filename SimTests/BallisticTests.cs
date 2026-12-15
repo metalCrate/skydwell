@@ -58,6 +58,32 @@ public sealed class BallisticTests
             File.WriteAllText(Path.Combine(badDir, "bad-shell.yaml"), BuildProjectileYaml(massKg: -1.0));
             var ex = Assert.Throws<InvalidDataException>(() => ConfigBaker.BakeDirectory(badDir));
             Assert.Contains("bad-shell.yaml", ex.Message, StringComparison.Ordinal);
+
+            // Reject malformed/truncated binary ballistic payloads and unsupported schema version.
+            byte[] airBytes = File.ReadAllBytes(airPack);
+            byte[] truncated = projBytes[..(projBytes.Length - 8)];
+            Assert.Throws<InvalidDataException>(() => SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>>
+            {
+                ["air.simdef"] = airBytes,
+                ["ball.simdef"] = truncated,
+            }));
+
+            byte[] badSchema = (byte[])projBytes.Clone();
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(badSchema.AsSpan(SimDef.HeaderSize + 4), 2);
+            Assert.Throws<InvalidDataException>(() => SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>>
+            {
+                ["air.simdef"] = airBytes,
+                ["ball.simdef"] = badSchema,
+            }));
+
+            // Reject invalid cd_curve and invalid decoy bounds.
+            Assert.Throws<ArgumentException>(() => new BallisticDefinition(
+                BallisticKind.Projectile, 0.1, 0.02, 0.0,
+                new[] { new OrdnanceDragPoint(1.0, 0.2), new OrdnanceDragPoint(1.0, 0.3) }));
+            Assert.Throws<ArgumentOutOfRangeException>(() => new BallisticDefinition(
+                BallisticKind.Flare, 0.1, 0.05, 0.0,
+                new[] { new OrdnanceDragPoint(0.0, 0.5), new OrdnanceDragPoint(2.0, 0.5) },
+                new BallisticDecoyParameters(0.4, 0.5, 3.0, 1.0)));
         }
         finally
         {
@@ -159,6 +185,36 @@ public sealed class BallisticTests
         SimWorld.AdvanceSteps(ref world, default, 450, Dt);
         Assert.False(world.BallisticState.Active);
         Assert.Equal(0.0, world.BallisticState.Intensity, 9);
+    }
+
+    [Fact]
+    public void WindDriftAndMach15ChaffBloomDoNotOvershootOrFlipSign()
+    {
+        var chaffDef = new BallisticDefinition(
+            BallisticKind.Chaff, 0.05, 0.060, 0.0,
+            new[] { new OrdnanceDragPoint(0.0, 1.4), new OrdnanceDragPoint(2.0, 1.4) },
+            new BallisticDecoyParameters(0.1, 20.0, 4.0, 1.0));
+        var windAtmo = new FixedTemperatureAtmosphere(288.15, new Vec3d(0, 25.0, 0));
+        var setup = new BallisticSetup(chaffDef, windAtmo, "ball.simdef", "wind");
+
+        // Eject at Mach 1.5 (~510 m/s) along +X in a +25 m/s +Y crosswind, tested at both 120 Hz and coarse 25 Hz.
+        foreach (double stepDt in new[] { 1.0 / 120.0, 1.0 / 25.0 })
+        {
+            var state = new BallisticState(new Vec3d(0, 0, 1000), new Vec3d(510.0, 0.0, 0.0), 0.0, true, 0.2);
+            double prevVx = state.VelocityMps.X;
+            int steps = (int)Math.Round(1.0 / stepDt);
+            for (int i = 0; i < steps; i++)
+            {
+                state = BallisticDynamics.Step(setup, in state, i * stepDt, stepDt);
+                Assert.True(state.VelocityMps.X > 0.0, $"Velocity flipped sign or reached zero at step {i} (dt={stepDt}): Vx={state.VelocityMps.X}");
+                Assert.True(state.VelocityMps.X <= prevVx, $"Velocity overshot or increased at step {i} (dt={stepDt}): Vx={state.VelocityMps.X}");
+                prevVx = state.VelocityMps.X;
+            }
+
+            // Steady +Y wind must drift chaff in +Y toward the ambient wind speed.
+            Assert.InRange(state.VelocityMps.Y, 15.0, 25.0);
+            Assert.True(state.PositionM.Y > 5.0);
+        }
     }
 
     [Fact]
@@ -266,10 +322,12 @@ public sealed class BallisticTests
         private const double GasConstantAir = 287.05287;
         private const double Gamma = 1.4;
         private readonly double temperatureK;
+        private readonly Vec3d windMps;
 
-        public FixedTemperatureAtmosphere(double temperatureK)
+        public FixedTemperatureAtmosphere(double temperatureK, Vec3d windMps = default)
         {
             this.temperatureK = temperatureK;
+            this.windMps = windMps;
         }
 
         public AtmosphereSample Sample(Vec3d positionM, double simTimeS)
@@ -281,7 +339,7 @@ public sealed class BallisticTests
                 DensityKgM3 = density,
                 TemperatureK = temperatureK,
                 SpeedOfSoundMps = speedOfSound,
-                WindMps = default
+                WindMps = windMps
             };
         }
     }

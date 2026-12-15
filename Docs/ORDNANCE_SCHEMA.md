@@ -105,7 +105,19 @@ cd_curve:
   - [0.0, 0.25]
   - [1.0, 0.45]
   - [3.0, 0.32]
-# Optional for projectile; required for chaff and flare:
+```
+
+For `kind: chaff` or `kind: flare`, add the required `decoy:` block:
+
+```yaml
+role: ballistic
+kind: flare
+mass_kg: 0.20
+caliber_m: 0.050
+dispersion_rad: 0.01
+cd_curve:
+  - [0.0, 1.2]
+  - [2.0, 1.2]
 decoy:
   bloom_time_s: 0.4
   bloom_area_multiplier: 12.0

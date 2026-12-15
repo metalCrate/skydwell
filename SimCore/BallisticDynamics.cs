@@ -51,18 +51,18 @@ internal static class BallisticDynamics
 
         Vec3d velRel = Subtract(state.VelocityMps, air.WindMps);
         double speed = Length(velRel);
-        Vec3d accel = new(0, 0, -GravityMps2);
+        Vec3d velRelAfterDrag = velRel;
         if (speed > 0)
         {
             double mach = speed / air.SpeedOfSoundMps;
             double cd = definition.EvaluateCd(mach);
             double area = definition.EvaluateAreaM2(state.FlightTimeS);
-            double dragMag = 0.5 * air.DensityKgM3 * speed * speed * area * cd;
-            double dragAccelScale = -dragMag / (definition.MassKg * speed);
-            accel = Add(accel, Scale(velRel, dragAccelScale));
+            double k = 0.5 * air.DensityKgM3 * area * cd / definition.MassKg;
+            // Analytical quadratic-drag step prevents overshoot or sign-flip under stiff supersonic chaff bloom.
+            velRelAfterDrag = Scale(velRel, 1.0 / (1.0 + k * speed * dt));
         }
 
-        Vec3d nextVel = Add(state.VelocityMps, Scale(accel, dt));
+        Vec3d nextVel = Add(Add(air.WindMps, velRelAfterDrag), new Vec3d(0, 0, -GravityMps2 * dt));
         Vec3d nextPos = Add(state.PositionM, Scale(nextVel, dt));
         double nextTime = state.FlightTimeS + dt;
         bool nextActive = definition.EvaluateActive(nextTime);
