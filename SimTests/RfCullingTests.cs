@@ -43,7 +43,7 @@ public sealed class RfCullingTests
     public void RfMathMatchesAnalyticalReferenceEquations()
     {
         // 1. 4/3-Earth RF horizon: sqrt(2 * Re * h1) + sqrt(2 * Re * h2)
-        double re = (4.0 / 3.0) * 6_371_000.0;
+        double re = 8_495_000.0;
         double expectedHorizon = Math.Sqrt(2.0 * re * 100.0) + Math.Sqrt(2.0 * re * 10_000.0);
         Assert.Equal(expectedHorizon, RfMath.ComputeRadioHorizonM(100.0, 10_000.0), 6);
 
@@ -124,7 +124,7 @@ public sealed class RfCullingTests
     }
 
     [Fact]
-    public void CullingFunnelEnforcesAllFiveStagesPreservesSidelobeAndOneWayRwrAndAllocatesZeroBytes()
+    public void FilterEmissionsAndFilterTargetsEnforceAllFiveStagesAndAllocateZeroBytes()
     {
         var radarRx = new RfReceiverSpec
         {
@@ -140,7 +140,6 @@ public sealed class RfCullingTests
             NoiseFigureLin = 2.5,
             MinDetectableSignalW = 1e-13,
             SystemLossLin = 2.0,
-            ReferenceRcsM2 = 5.0,
             Antenna = new RfAntennaPattern
             {
                 MainlobeGainLin = 2000.0,
@@ -149,16 +148,27 @@ public sealed class RfCullingTests
             },
         };
 
-        // Low-altitude receiver at 10 m -> 4/3-Earth horizon to 10 m target is ~26.1 km
+        var radarTx = new RfEmission
+        {
+            Band = RfBand.X,
+            WaveformKind = RfWaveformKind.PulseDopplerMprf,
+            CenterFrequencyHz = 10e9,
+            PeakPowerW = 200_000.0,
+            SystemLossLin = 1.5,
+            Antenna = radarRx.Antenna,
+        };
+
         var lowPos = new Vec3d(0, 0, 10);
         var boresight = new Vec3d(1, 0, 0);
 
+        // --- Part A: 1-way RF bus emission culling (RWR/ESM + 1-way jammers) ---
         RfEmission[] emissions =
         [
             // 0: Wrong band (UHF) -> culled at step 1
             new RfEmission
             {
                 Band = RfBand.Uhf,
+                WaveformKind = RfWaveformKind.NoiseJammer,
                 PositionM = new Vec3d(5_000, 0, 10),
                 CenterFrequencyHz = 500e6,
                 ErpW = 1e6,
@@ -167,28 +177,30 @@ public sealed class RfCullingTests
             new RfEmission
             {
                 Band = RfBand.X,
+                WaveformKind = RfWaveformKind.NoiseJammer,
                 PositionM = new Vec3d(60_000, 0, 10),
                 CenterFrequencyHz = 10e9,
                 ErpW = 1e9,
             },
-            // 2: Inside horizon (high alt 5 km -> horizon > 290 km), 10 kW ERP: too weak for 2-way R^-4 -> culled at step 3,
-            //    yet strong enough for 1-way R^-2 RWR!
+            // 2: Inside horizon (high alt 5 km), 10 kW ERP: culled for jammer MDS if weak, OR survives 1-way RWR
             new RfEmission
             {
                 Band = RfBand.X,
+                WaveformKind = RfWaveformKind.PulseDopplerMprf,
                 PositionM = new Vec3d(200_000, 0, 5_000),
                 CenterFrequencyHz = 10e9,
                 ErpW = 1e4,
             },
-            // 3: Off-boresight (90 deg) emitter: passes 2-way mainlobe MDS, but sidelobe power < MDS -> culled at step 4
+            // 3: Off-boresight (90 deg) weak jammer: passes 1-way mainlobe MDS, but sidelobe power < MDS -> culled at step 3
             new RfEmission
             {
                 Band = RfBand.X,
+                WaveformKind = RfWaveformKind.NoiseJammer,
                 PositionM = new Vec3d(0, 20_000, 5_000),
                 CenterFrequencyHz = 10e9,
-                ErpW = 1e8,
+                ErpW = 5.0,
             },
-            // 4: Off-boresight (90 deg) strong stand-off jammer (1-way R^-2, sidelobe power >= MDS) -> MUST SURVIVE step 4!
+            // 4: Off-boresight (90 deg) strong stand-off jammer (1-way R^-2, sidelobe power >= MDS) -> MUST SURVIVE step 3!
             new RfEmission
             {
                 Band = RfBand.X,
@@ -202,38 +214,83 @@ public sealed class RfCullingTests
         Span<int> surviving = stackalloc int[emissions.Length];
         var clearTerrain = new CountingTerrainService(occlude: false);
 
-        int count = RfCulling.FilterEmissions(emissions, in radarRx, lowPos, boresight, clearTerrain, surviving, out RfCullStats stats);
-        Assert.Equal(1, count);
+        int jamCount = RfCulling.FilterEmissions(emissions, in radarRx, lowPos, boresight, clearTerrain, surviving, out RfCullStats jamStats);
+        Assert.Equal(1, jamCount);
         Assert.Equal(4, surviving[0]); // off-boresight stand-off jammer survives!
-        Assert.Equal(1, stats.CulledByBand);
-        Assert.Equal(1, stats.CulledByHorizon);
-        Assert.Equal(1, stats.CulledBySensitivityRange);
-        Assert.Equal(1, stats.CulledByAperture);
-        Assert.Equal(0, stats.CulledByTerrainLos);
-        Assert.Equal(1, stats.Survived);
-        // Only the 1 candidate surviving steps 1-4 triggered ITerrainService.RaycastLos
-        Assert.Equal(1, clearTerrain.RaycastCalls);
+        Assert.Equal(2, jamStats.CulledByBand); // #0 (UHF) + #2 (non-jammer emission on TwoWayRadar bus)
+        Assert.Equal(1, jamStats.CulledByRangeHorizonMds); // #1 (horizon)
+        Assert.Equal(1, jamStats.CulledByAperture); // #3 (weak sidelobe)
+        Assert.Equal(1, clearTerrain.RaycastCalls); // only #4 triggered RaycastLos
 
-        // 1-way RWR receiver must detect emission #2 far beyond 2-way radar range
+        // 1-way RWR receiver detects #2, #3, #4 (even #2 at 200 km far beyond 2-way radar range)
         RfReceiverSpec rwrRx = radarRx with
         {
             Role = RfReceiverRole.OneWayIntercept,
-            Antenna = new RfAntennaPattern { MainlobeGainLin = 2.0, HalfBeamwidthRad = Math.PI, SidelobeFloorLin = 1.0 },
+            Antenna = new RfAntennaPattern { MainlobeGainLin = 4.0, HalfBeamwidthRad = Math.PI, SidelobeFloorLin = 1.0 },
         };
         int rwrCount = RfCulling.FilterEmissions(emissions, in rwrRx, lowPos, boresight, clearTerrain, surviving, out RfCullStats rwrStats);
-        Assert.Equal(3, rwrCount); // emissions 2, 3, 4 survive 1-way RWR
-        Assert.Equal(0, rwrStats.CulledBySensitivityRange);
+        Assert.Equal(3, rwrCount);
+        Assert.Equal(1, rwrStats.CulledByBand);
+        Assert.Equal(1, rwrStats.CulledByRangeHorizonMds);
 
-        // Terrain masking culls surviving emitters at step 5
+        // Origin altitude offset lifts 10 m -> 2010 m MSL, extending 4/3-Earth horizon past 60 km so #1 survives!
+        int liftedCount = RfCulling.FilterEmissions(
+            emissions, in rwrRx, lowPos, boresight, clearTerrain, surviving, out RfCullStats liftedStats, originAltitudeM: 2000.0);
+        Assert.Equal(4, liftedCount);
+        Assert.Equal(0, liftedStats.CulledByRangeHorizonMds);
+
+        // --- Part B: 2-way radar target skin culling using target aspect/band RCS ---
+        RfTargetDescriptor[] targets =
+        [
+            // 0: Beyond 4/3-Earth horizon at 10 m MSL -> culled at step 2
+            new RfTargetDescriptor
+            {
+                PositionM = new Vec3d(60_000, 0, 10),
+                BodyToWorld = new Quatd(0, 0, 0, 1),
+                Rcs = new RcsProfile { NoseRcsM2 = 10.0, BeamRcsM2 = 20.0, TailRcsM2 = 10.0 },
+            },
+            // 1: Nose-on stealthy target at 120 km -> 2-way R^-4 below MDS -> culled at step 2
+            new RfTargetDescriptor
+            {
+                PositionM = new Vec3d(120_000, 0, 5_000),
+                BodyToWorld = new Quatd(0, 0, 0, 1),
+                Rcs = new RcsProfile { NoseRcsM2 = 0.001, BeamRcsM2 = 1.0, TailRcsM2 = 0.5 },
+            },
+            // 2: Off-boresight (90 deg) target -> culled by aperture/sidelobe at step 3
+            new RfTargetDescriptor
+            {
+                PositionM = new Vec3d(0, 30_000, 5_000),
+                BodyToWorld = new Quatd(0, 0, 0, 1),
+                Rcs = new RcsProfile { NoseRcsM2 = 5.0, BeamRcsM2 = 10.0, TailRcsM2 = 5.0 },
+            },
+            // 3: In-beam fighter at 40 km -> survives!
+            new RfTargetDescriptor
+            {
+                PositionM = new Vec3d(40_000, 0, 1_000),
+                BodyToWorld = new Quatd(0, 0, 0, 1),
+                Rcs = new RcsProfile { NoseRcsM2 = 3.0, BeamRcsM2 = 15.0, TailRcsM2 = 5.0 },
+            },
+        ];
+
+        var targetTerrain = new CountingTerrainService(occlude: false);
+        int tgtCount = RfCulling.FilterTargets(targets, in radarTx, in radarRx, lowPos, boresight, targetTerrain, surviving, out RfCullStats tgtStats);
+        Assert.Equal(1, tgtCount);
+        Assert.Equal(3, surviving[0]);
+        Assert.Equal(2, tgtStats.CulledByRangeHorizonMds);
+        Assert.Equal(1, tgtStats.CulledByAperture);
+        Assert.Equal(1, targetTerrain.RaycastCalls);
+
+        // Terrain masking culls surviving target at step 4
         var occludedTerrain = new CountingTerrainService(occlude: true);
-        int occludedCount = RfCulling.FilterEmissions(emissions, in radarRx, lowPos, boresight, occludedTerrain, surviving, out RfCullStats occludedStats);
+        int occludedCount = RfCulling.FilterTargets(targets, in radarTx, in radarRx, lowPos, boresight, occludedTerrain, surviving, out RfCullStats occludedStats);
         Assert.Equal(0, occludedCount);
         Assert.Equal(1, occludedStats.CulledByTerrainLos);
 
-        // Warmed zero-allocation and zero Gen-0 collection gate
+        // Warmed zero-allocation and zero Gen-0 collection gate for both FilterEmissions and FilterTargets
         for (int i = 0; i < 16; i++)
         {
             RfCulling.FilterEmissions(emissions, in radarRx, lowPos, boresight, clearTerrain, surviving, out _);
+            RfCulling.FilterTargets(targets, in radarTx, in radarRx, lowPos, boresight, targetTerrain, surviving, out _);
         }
 
         int gen0Before = GC.CollectionCount(0);
@@ -241,6 +298,7 @@ public sealed class RfCullingTests
         for (int i = 0; i < 200; i++)
         {
             RfCulling.FilterEmissions(emissions, in radarRx, lowPos, boresight, clearTerrain, surviving, out _);
+            RfCulling.FilterTargets(targets, in radarTx, in radarRx, lowPos, boresight, targetTerrain, surviving, out _);
         }
         long bytesAfter = GC.GetAllocatedBytesForCurrentThread();
         int gen0After = GC.CollectionCount(0);
@@ -257,15 +315,21 @@ public sealed class RfCullingTests
         Assert.Throws<ArgumentOutOfRangeException>(() => RfMath.ComputeUnambiguousRangeM(-100.0));
         Assert.Throws<ArgumentOutOfRangeException>(() => RfMath.ComputeUnambiguousVelocityMps(0.03, double.PositiveInfinity));
 
-        var badRx = new RfReceiverSpec
+        var badMdsRx = new RfReceiverSpec
         {
             Role = RfReceiverRole.OneWayIntercept,
             Passband = RfBand.X,
             MinDetectableSignalW = double.NaN,
+            SystemLossLin = 1.0,
             Antenna = new RfAntennaPattern { MainlobeGainLin = 10.0, HalfBeamwidthRad = 0.5, SidelobeFloorLin = 0.0 },
         };
         int[] surviving = new int[1];
         Assert.Throws<ArgumentOutOfRangeException>(() =>
-            RfCulling.FilterEmissions(ReadOnlySpan<RfEmission>.Empty, in badRx, new Vec3d(0, 0, 100), new Vec3d(1, 0, 0), new CountingTerrainService(), surviving, out _));
+            RfCulling.FilterEmissions(ReadOnlySpan<RfEmission>.Empty, in badMdsRx, new Vec3d(0, 0, 100), new Vec3d(1, 0, 0), new CountingTerrainService(), surviving, out _));
+
+        // F5: Invalid SystemLossLin must throw, never silently coerce to 1.0.
+        var badLossRx = badMdsRx with { MinDetectableSignalW = 1e-12, SystemLossLin = 0.0 };
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            RfCulling.FilterEmissions(ReadOnlySpan<RfEmission>.Empty, in badLossRx, new Vec3d(0, 0, 100), new Vec3d(1, 0, 0), new CountingTerrainService(), surviving, out _));
     }
 }

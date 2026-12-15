@@ -596,12 +596,103 @@ Production role ID `6` (`dlz`), section `1`, payload schema `1` encodes a 5D Dyn
 
 ## Phase 3A RF bus, math, and culling funnel
 
-Phase 3 RF & EW kernels are pure, zero-allocation span-based modules decoupled from single-body `SimWorld` ahead of multi-body SoA integration. `RfBand` is a `ushort` bitmask (`Vhf`, `Uhf`, `L`, `S`, `C`, `X`, `Ku`, `K`, `Ka`, `W`), paired with era-composable flags (`RfCoherenceMode`, `RfPrfRegime`, `RfAngleTrackerKind`, `RfSteeringKind`, `RfPolarization`, `RfEccmCapabilities`, and `RfWaveformKind`).
+Phase 3 RF & EW kernels are pure, zero-allocation span-based modules decoupled from single-body `SimWorld` ahead of multi-body SoA integration. All Phase 3 RF contract types live in `SimCore.Contracts`.
+
+```csharp
+namespace SimCore.Contracts;
+
+[Flags] public enum RfBand : ushort { None = 0, Vhf = 1 << 0, Uhf = 1 << 1, L = 1 << 2, S = 1 << 3, C = 1 << 4, X = 1 << 5, Ku = 1 << 6, K = 1 << 7, Ka = 1 << 8, W = 1 << 9 }
+public enum RfCoherenceMode : byte { NonCoherent = 0, CoherentPulseDoppler = 1 }
+public enum RfPrfRegime : byte { Lprf = 0, Mprf = 1, Hprf = 2, Cw = 3 }
+public enum RfAngleTrackerKind : byte { ConicalScan = 0, Monopulse = 1 }
+public enum RfSteeringKind : byte { Msa = 0, Esa = 1 }
+public enum RfPolarization : byte { Horizontal = 0, Vertical = 1, Circular = 2 }
+[Flags] public enum RfEccmCapabilities : uint { None = 0, SidelobeBlanking = 1 << 0, SidelobeCancellation = 1 << 1, LeadingEdge = 1 << 2, RangeDopplerConsistency = 1 << 3, PhaseAnomaly = 1 << 4, FrequencyAgility = 1 << 5, LpiWaveform = 1 << 6, PriJitter = 1 << 7, HomeOnJam = 1 << 8 }
+public enum RfReceiverRole : byte { OneWayIntercept = 0, TwoWayRadar = 1 }
+public enum RfWaveformKind : byte { NonCoherentPulse = 0, ContinuousWave = 1, PulseDopplerLprf = 2, PulseDopplerMprf = 3, PulseDopplerHprf = 4, LpiAgile = 5, NoiseJammer = 6, DrfmRepeater = 7, ReservedSar = 8, ReservedGmti = 9 }
+
+public readonly struct RfAntennaPattern { public double MainlobeGainLin { get; init; } public double HalfBeamwidthRad { get; init; } public double SidelobeFloorLin { get; init; } }
+public readonly struct RcsProfile { public double NoseRcsM2 { get; init; } public double BeamRcsM2 { get; init; } public double TailRcsM2 { get; init; } }
+
+public readonly struct RfEmission
+{
+    public EntityHandle Emitter { get; init; }
+    public RfBand Band { get; init; }
+    public RfWaveformKind WaveformKind { get; init; }
+    public RfCoherenceMode Coherence { get; init; }
+    public RfPrfRegime PrfRegime { get; init; }
+    public RfAngleTrackerKind AngleTracker { get; init; }
+    public RfSteeringKind Steering { get; init; }
+    public RfPolarization Polarization { get; init; }
+    public RfEccmCapabilities EccmFlags { get; init; }
+    public Vec3d PositionM { get; init; }
+    public Vec3d VelocityMps { get; init; }
+    public Vec3d BeamDirection { get; init; }
+    public double CenterFrequencyHz { get; init; }
+    public double BandwidthHz { get; init; }
+    public double PrfHz { get; init; }
+    public double PulseWidthS { get; init; }
+    public double DwellS { get; init; }
+    public double DutyCycleLin { get; init; }
+    public ushort HopSetSize { get; init; }
+    public double PeakPowerW { get; init; }
+    public RfAntennaPattern Antenna { get; init; }
+    public double SystemLossLin { get; init; }
+    public double ErpW { get; init; }
+    public double DrfmDeltaRangeM { get; init; }
+    public double DrfmDeltaVelocityMps { get; init; }
+    public double DrfmPhaseOffsetRad { get; init; }
+}
+
+public readonly struct PulseDescriptorWord
+{
+    public RfBand Band { get; init; }
+    public double CenterFrequencyHz { get; init; }
+    public double BandwidthHz { get; init; }
+    public double PriS { get; init; }
+    public double PulseWidthS { get; init; }
+    public double ReceivedPowerW { get; init; }
+    public double ArrivalTimeS { get; init; }
+    public double AzimuthRad { get; init; }
+    public double ElevationRad { get; init; }
+    public MeasurementMask Mask { get; init; }
+}
+
+public readonly struct RfReceiverSpec
+{
+    public RfReceiverRole Role { get; init; }
+    public RfBand Passband { get; init; }
+    public RfCoherenceMode Coherence { get; init; }
+    public RfAngleTrackerKind AngleTracker { get; init; }
+    public RfSteeringKind Steering { get; init; }
+    public RfPolarization Polarization { get; init; }
+    public RfEccmCapabilities EccmFlags { get; init; }
+    public double CenterFrequencyHz { get; init; }
+    public double BandwidthHz { get; init; }
+    public double NoiseFigureLin { get; init; }
+    public double MinDetectableSignalW { get; init; }
+    public double SystemLossLin { get; init; }
+    public RfAntennaPattern Antenna { get; init; }
+}
+
+public readonly struct RfTargetDescriptor
+{
+    public EntityHandle Target { get; init; }
+    public Vec3d PositionM { get; init; }
+    public Vec3d VelocityMps { get; init; }
+    public Quatd BodyToWorld { get; init; }
+    public RcsProfile Rcs { get; init; }
+    public double PhysicalLengthM { get; init; }
+    public byte SwerlingCase { get; init; }
+}
+```
 
 `RfMath` implements pure, finite-validated equations anchored to NAWCWD TP 8347 and ITU-R P.676 / P.834:
-- **4/3-Earth RF horizon:** $R_{\text{LOS}} = \sqrt{2 R_e h_1} + \sqrt{2 R_e h_2}$ with $R_e = \frac{4}{3} \times 6371000\text{ m}$ (`ComputeRadioHorizonM`).
+- **4/3-Earth RF horizon:** $R_{\text{LOS}} = \sqrt{2 R_e h_1} + \sqrt{2 R_e h_2}$ with $R_e = 8\,495\,000\text{ m}$ matching `PlanarTerrainService` (`ComputeRadioHorizonM`).
 - **Atmospheric attenuation (ITU-R P.676):** lightweight tabulated specific attenuation $\gamma(f, h)$ in dB/km (`ComputeSpecificAttenuationDbPerKm`) and linear path loss $L_{\text{atm}} = 10^{0.1 \cdot \text{legs} \cdot \gamma(f, h) \cdot R_{\text{km}}}$ (`ComputeAtmosphericLossLin`).
 - **Link budgets:** 1-way ($R^{-2}$), 2-way monostatic ($R^{-4}$), and bistatic ($R_{\text{tx}}^2 R_{\text{rx}}^2$) received power (`ComputeOneWayReceivedPowerW`, `ComputeTwoWayReceivedPowerW`, `ComputeBistaticReceivedPowerW`), plus path-gain helpers `ComputeOneWayPathGainLin` and `ComputePathLossLin`.
 - **Noise, jamming & ambiguities:** thermal noise floor $N_0 = k_B T_0 F_n B_n$ (`k_B = 1.380649e-23`, `T_0 = 290 K`), self-screening and stand-off $J/S$, burn-through range $R_{\text{BT}}$, and unambiguous range/velocity $R_{\text{unamb}} = c / (2 \cdot \text{PRF})$, $v_{\text{unamb}} = \lambda \cdot \text{PRF} / 2$.
 
-`RfCulling.FilterEmissions` runs the 5-step cheapest-first culling funnel over `ReadOnlySpan<RfEmission>` into a caller-owned `Span<int>` without allocations: (1) `Band` bitmask overlap, (2) 4/3-Earth RF horizon, (3) physical sensitivity range (1-way $R^{-2}$ for RWR/ESM/jammers, 2-way $R^{-4}$ for radar skin returns), (4) antenna-pattern + explicit sidelobe floor check (preserving off-boresight stand-off jammers and wide-angle RWR/ESM receivers), and (5) `ITerrainService.RaycastLos` (invoked only on pairs surviving steps 1–4).
+`RfCulling` runs the canonical 5-step cheapest-first culling funnel (`1. Band bitmask -> 2. Free-space range / 4/3-Earth horizon (using MSL height = world Z + originAltitudeM) / MDS -> 3. Aperture + sidelobe floor -> 4. Terrain LOS raycast -> 5. Stage 3 DSP`) with zero managed allocations:
+- `RfCulling.FilterEmissions` evaluates 1-way $R^{-2}$ RF bus emissions (`OneWayIntercept` RWR/ESM, and 1-way `NoiseJammer`/`DrfmRepeater` emissions entering a `TwoWayRadar` receiver), preserving off-boresight stand-off jammers and wide-angle RWR/ESM receivers via `SidelobeFloorLin`.
+- `RfCulling.FilterTargets` evaluates 2-way $R^{-4}$ monostatic radar skin returns against `ReadOnlySpan<RfTargetDescriptor>` using the radar's own `PeakPowerW`/`MainlobeGainLin` and each target's aspect/band RCS via `RfMath.QueryRcsM2`.

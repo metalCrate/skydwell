@@ -1,20 +1,21 @@
 using System;
 using System.Runtime.CompilerServices;
-using SimCore.Contracts;
 
-namespace SimCore;
+namespace SimCore.Contracts;
 
 /// <summary>
 /// Complex double-precision scalar used for coherent RF field amplitudes.
 /// </summary>
-public readonly struct ComplexD(double real, double imag)
+#pragma warning disable CA1051 // Locked contract layout in Docs/CONTRACTS.md
+public readonly struct ComplexD(double re, double im)
 {
-    public double Real { get; } = real;
-    public double Imag { get; } = imag;
+    public readonly double Re = re;
+    public readonly double Im = im;
 
-    public double MagnitudeSq => (Real * Real) + (Imag * Imag);
+    public double MagnitudeSq => (Re * Re) + (Im * Im);
     public double Magnitude => Math.Sqrt(MagnitudeSq);
 }
+#pragma warning restore CA1051
 
 /// <summary>
 /// Operating RF frequency band bitmask for 1-op spectral culling.
@@ -120,24 +121,13 @@ public struct RfArrivalBuffer
 /// <summary>
 /// Strictly Count == 1 in v1; Count 2..4 enabled post-v1 (Multipath / Terrain Bounce / Cross-Eye).
 /// </summary>
+#pragma warning disable CA1051 // Locked contract layout in Docs/CONTRACTS.md
 public struct RfArrivalCluster
 {
-    private RfArrivalBuffer _items;
-
-    public byte Count { get; set; }
-
-    public RfArrivalBuffer Items
-    {
-        readonly get => _items;
-        set => _items = value;
-    }
-
-    public RfArrival this[int index]
-    {
-        readonly get => _items[index];
-        set => _items[index] = value;
-    }
+    public byte Count;
+    public RfArrivalBuffer Items;
 }
+#pragma warning restore CA1051
 
 [Flags]
 public enum MeasurementMask : byte
@@ -277,7 +267,6 @@ public readonly struct RfReceiverSpec
     public double NoiseFigureLin { get; init; }
     public double MinDetectableSignalW { get; init; }
     public double SystemLossLin { get; init; }
-    public double ReferenceRcsM2 { get; init; }
     public RfAntennaPattern Antenna { get; init; }
 }
 
@@ -292,13 +281,14 @@ public readonly struct RcsProfile
 }
 
 /// <summary>
-/// Blittable target descriptor for decoupled RF receiver evaluation.
+/// Blittable target descriptor for decoupled 2-way radar culling and receiver evaluation.
 /// </summary>
 public readonly struct RfTargetDescriptor
 {
     public EntityHandle Target { get; init; }
     public Vec3d PositionM { get; init; }
     public Vec3d VelocityMps { get; init; }
+    public Quatd BodyToWorld { get; init; }
     public RcsProfile Rcs { get; init; }
     public double PhysicalLengthM { get; init; }
     public byte SwerlingCase { get; init; }

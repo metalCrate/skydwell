@@ -13,7 +13,7 @@ public static class RfMath
     public const double BoltzmannJPerK = 1.380649e-23;
     public const double ReferenceTemperatureK = 290.0;
     public const double EarthRadiusM = 6_371_000.0;
-    public const double EffectiveEarthRadiusM = (4.0 / 3.0) * EarthRadiusM; // ~8,494,666.67 m
+    public const double EffectiveEarthRadiusM = 8_495_000.0; // 4/3 * 6371 km rounded to match PlanarTerrainService
 
     private const double MinRangeM = 1e-3;
     private const double FourPi = 4.0 * Math.PI;
