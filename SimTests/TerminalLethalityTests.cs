@@ -162,15 +162,46 @@ public sealed class TerminalLethalityTests
             byte[] bytesB = File.ReadAllBytes(tempFileB);
             Assert.Equal(bytesA, bytesB);
 
-            // Parse and verify binary layout contents.
+            // Parse and verify full binary layout contents.
             using (var reader = new BinaryReader(new MemoryStream(bytesA), Encoding.UTF8))
             {
                 Assert.Equal("SKYDWELL_REPLAY_V1", Encoding.ASCII.GetString(reader.ReadBytes(18)));
                 Assert.Equal(0x123456789abcdef0UL, reader.ReadUInt64());
                 Assert.Equal(240UL, reader.ReadUInt64());
                 Assert.Equal(1.0 / 120.0, reader.ReadDouble(), 12);
-                Assert.NotEqual(0UL, reader.ReadUInt64()); // rngStateHash
+                Assert.NotEqual(0UL, reader.ReadUInt64()); // SHA-256 folded rngStateHash
                 Assert.Equal(DefaultWarhead.ArmingDelayS, reader.ReadDouble(), 12);
+                Assert.Equal(DefaultWarhead.ProximityRadiusM, reader.ReadDouble(), 12);
+                Assert.Equal(DefaultWarhead.FragConeHalfAngleRad, reader.ReadDouble(), 12);
+                Assert.Equal(DefaultWarhead.FragMassKg, reader.ReadDouble(), 12);
+                Assert.Equal(DefaultWarhead.LethalEnergyThresholdJ, reader.ReadDouble(), 12);
+                Assert.Equal(DefaultWarhead.TargetRadiusM, reader.ReadDouble(), 12);
+                Assert.True(reader.ReadBoolean());  // Armed
+                Assert.False(reader.ReadBoolean()); // Detonated
+                Assert.Equal(missA.Cpa.MissDistanceM, reader.ReadDouble(), 9);
+                Assert.Equal(missA.Cpa.FlightTimeS, reader.ReadDouble(), 9);
+                Assert.Equal(0.0, reader.ReadDouble(), 9); // DepositedEnergyJ
+                Assert.Equal(0u, reader.ReadUInt32());     // Kills
+                Assert.Equal(wBefore.PositionM.X, reader.ReadDouble(), 9);
+                for (int i = 0; i < 13; i++)
+                {
+                    _ = reader.ReadDouble();
+                }
+
+                Assert.Equal(wAfter.PositionM.X, reader.ReadDouble(), 9);
+                for (int i = 0; i < 13; i++)
+                {
+                    _ = reader.ReadDouble();
+                }
+
+                Assert.Equal(5.0, reader.ReadDouble(), 9);  // targetStartM.X
+                Assert.Equal(50.0, reader.ReadDouble(), 9); // targetStartM.Y
+                Assert.Equal(1000.0, reader.ReadDouble(), 9);
+                Assert.Equal(5.0, reader.ReadDouble(), 9);  // targetEndM.X
+                Assert.Equal(50.0, reader.ReadDouble(), 9); // targetEndM.Y
+                Assert.Equal(1000.0, reader.ReadDouble(), 9);
+                Assert.Equal(0u, reader.ReadUInt32());     // eventCount
+                Assert.Equal("Miss distance or cone exceeded", reader.ReadString());
             }
 
             // Successful shot must NOT emit a failure replay file.
@@ -201,11 +232,12 @@ public sealed class TerminalLethalityTests
     }
 
     [Fact]
-    public void SimWorldResolveFuzesAutomaticallyDumpsOnPassingCpaMiss()
+    public void RunShotAutomaticallyDumpsExactCpaSegmentOnFailureAndSkipsOnHit()
     {
         string tempDir = Path.Combine(Path.GetTempPath(), $"skydwell-world-replay-{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempDir);
         string replayPath = Path.Combine(tempDir, "missed-shot.replay");
+        string hitReplayPath = Path.Combine(tempDir, "hit-shot.replay");
         try
         {
             string airYaml = Path.Combine(AppContext.BaseDirectory, "FlightFixtures", "air.yaml");
@@ -250,14 +282,27 @@ public sealed class TerminalLethalityTests
             SimDefSet assets = SimDef.LoadDirectory(tempDir, ["air.simdef", "ord.simdef"]);
 
             var initial = new OrdnanceState(new Vec3d(0, 0, 5000), new Vec3d(600, 0, 0), new Quatd(0, 0, 0, 1), default, 1.0);
-            SimWorld world = SimWorld.CreateOrdnance(1.0 / 120.0, 11, 4, 8, assets, "ord.simdef", "air.simdef", in initial);
-            world.ConfigureLethalityMonitor(in DefaultWarhead, replayPath);
-            // Place target 100 m laterally at X=10 m so missile passes CPA within 3 ticks without detonating.
-            world.SetOrdnanceTrack(new OrdnanceTrackEstimate(true, new Vec3d(10, 100, 5000), default, default));
-            SimWorld.AdvanceSteps(ref world, default, 5, 1.0 / 120.0);
+            SimWorld missWorld = SimWorld.CreateOrdnance(1.0 / 120.0, 11, 4, 8, assets, "ord.simdef", "air.simdef", in initial);
+            var rng = Xoroshiro128Plus.FromSeed(11);
+            LethalityOutcome missOutcome = TerminalLethality.RunShot(
+                ref missWorld, in DefaultWarhead, new Vec3d(10, 100, 5000), default, default, 5, ref rng, replayPath);
 
-            Assert.False(world.LastLethalityOutcome.Detonated);
+            Assert.False(missOutcome.Detonated);
             Assert.True(File.Exists(replayPath));
+            using (var reader = new BinaryReader(File.OpenRead(replayPath), Encoding.UTF8))
+            {
+                Assert.Equal("SKYDWELL_REPLAY_V1", Encoding.ASCII.GetString(reader.ReadBytes(18)));
+                _ = reader.ReadUInt64(); // configSetHash
+                ulong cpaTick = reader.ReadUInt64();
+                Assert.InRange(cpaTick, 1UL, 5UL);
+            }
+
+            // Direct hit must detonate and NOT emit a failure replay.
+            SimWorld hitWorld = SimWorld.CreateOrdnance(1.0 / 120.0, 11, 4, 8, assets, "ord.simdef", "air.simdef", in initial);
+            LethalityOutcome hitOutcome = TerminalLethality.RunShot(
+                ref hitWorld, in DefaultWarhead, new Vec3d(12, 2.0, 5000), default, default, 5, ref rng, hitReplayPath);
+            Assert.True(hitOutcome.Detonated);
+            Assert.False(File.Exists(hitReplayPath));
         }
         finally
         {

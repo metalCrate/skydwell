@@ -1,5 +1,7 @@
 using System;
+using System.Buffers.Binary;
 using System.IO;
+using System.Security.Cryptography;
 using System.Text;
 using SimCore.Contracts;
 
@@ -172,6 +174,100 @@ public static class TerminalLethality
         return new LethalityOutcome(armed, true, cpa, fragDensity, depositedEnergyJ, kills);
     }
 
+    public static LethalityOutcome RunShot(
+        ref SimWorld world,
+        in WarheadParameters warhead,
+        Vec3d targetPos,
+        Vec3d targetVel,
+        Vec3d targetAccel,
+        int maxSteps,
+        ref Xoroshiro128Plus rng,
+        string? failureReplayPath = null)
+    {
+        ArgumentNullException.ThrowIfNull(world);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxSteps);
+        ValidateWarhead(in warhead);
+
+        double dt = world.Dt;
+        LethalityOutcome bestOutcome = default;
+        OrdnanceState bestBefore = default;
+        OrdnanceState bestAfter = default;
+        Vec3d bestTargetStart = default;
+        Vec3d bestTargetEnd = default;
+        ulong bestTick = 0;
+        ulong bestRngHash = 0;
+        double bestMiss = double.PositiveInfinity;
+
+        for (int i = 0; i < maxSteps; i++)
+        {
+            OrdnanceState weaponBefore = world.OrdnanceState;
+            Vec3d targetStart = targetPos;
+            world.SetOrdnanceTrack(new OrdnanceTrackEstimate(true, targetPos, targetVel, targetAccel));
+            SimWorld.AdvanceSteps(ref world, default, 1, dt);
+            OrdnanceState weaponAfter = world.OrdnanceState;
+
+            targetVel = Add(targetVel, Scale(targetAccel, dt));
+            Vec3d targetEnd = Add(targetPos, Scale(targetVel, dt));
+            targetPos = targetEnd;
+
+            Vec3d los = Subtract(targetStart, weaponBefore.PositionM);
+            double range = Length(los);
+            Vec3d relVel = Subtract(targetVel, weaponBefore.VelocityMps);
+            double closingSpeed = range > 1e-6 ? Math.Max(-Dot(los, relVel) / range, 0.0) : 0.0;
+
+            Vec3d weaponForward = FrameRotation.Rotate(weaponAfter.BodyToWorld, new Vec3d(1, 0, 0));
+            ulong rngHashBefore = ComputeRngHash(in rng);
+            LethalityOutcome outcome = Evaluate(
+                in warhead,
+                weaponBefore.PositionM,
+                weaponAfter.PositionM,
+                weaponForward,
+                targetStart,
+                targetEnd,
+                weaponBefore.FlightTimeS,
+                dt,
+                closingSpeed,
+                ref rng);
+
+            if (outcome.Detonated)
+            {
+                return outcome;
+            }
+
+            if (outcome.Cpa.MissDistanceM < bestMiss)
+            {
+                bestMiss = outcome.Cpa.MissDistanceM;
+                bestOutcome = outcome;
+                bestBefore = weaponBefore;
+                bestAfter = weaponAfter;
+                bestTargetStart = targetStart;
+                bestTargetEnd = targetEnd;
+                bestTick = world.Tick;
+                bestRngHash = rngHashBefore;
+            }
+        }
+
+        if (!string.IsNullOrEmpty(failureReplayPath))
+        {
+            WriteFailureReplay(
+                failureReplayPath,
+                world.ConfigSetHash,
+                bestTick,
+                dt,
+                bestRngHash,
+                in warhead,
+                in bestOutcome,
+                in bestBefore,
+                in bestAfter,
+                bestTargetStart,
+                bestTargetEnd,
+                ReadOnlySpan<CausalEvent>.Empty,
+                bestOutcome.Armed ? "Shot missed without detonation" : "Fuze unarmed at closest approach");
+        }
+
+        return bestOutcome;
+    }
+
     public static LethalityOutcome EvaluateShotAndDumpOnFailure(
         in WarheadParameters warhead,
         in OrdnanceState weaponBefore,
@@ -185,7 +281,7 @@ public static class TerminalLethality
         ref Xoroshiro128Plus rng,
         string? failureReplayPath)
     {
-        ulong rngHashBefore = rng.State0 ^ rng.State1;
+        ulong rngHashBefore = ComputeRngHash(in rng);
         Vec3d weaponForward = FrameRotation.Rotate(weaponAfter.BodyToWorld, new Vec3d(1, 0, 0));
         LethalityOutcome outcome = Evaluate(
             in warhead,
@@ -280,6 +376,19 @@ public static class TerminalLethality
         }
 
         writer.Write(reason ?? string.Empty);
+    }
+
+    internal static ulong ComputeRngHash(in Xoroshiro128Plus rng)
+    {
+        Span<byte> bytes = stackalloc byte[16];
+        Span<byte> digest = stackalloc byte[32];
+        BinaryPrimitives.WriteUInt64LittleEndian(bytes, rng.State0);
+        BinaryPrimitives.WriteUInt64LittleEndian(bytes[8..], rng.State1);
+        SHA256.HashData(bytes, digest);
+        return BinaryPrimitives.ReadUInt64BigEndian(digest) ^
+               BinaryPrimitives.ReadUInt64BigEndian(digest[8..]) ^
+               BinaryPrimitives.ReadUInt64BigEndian(digest[16..]) ^
+               BinaryPrimitives.ReadUInt64BigEndian(digest[24..]);
     }
 
     private static void WriteOrdnanceState(BinaryWriter writer, in OrdnanceState state)
