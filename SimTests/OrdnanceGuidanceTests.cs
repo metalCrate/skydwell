@@ -318,6 +318,14 @@ public sealed class OrdnanceGuidanceTests
             new OrdnanceState(default, default, Identity, default) { TvcPitchRad = 0.4 }));
         Assert.Throws<ArgumentOutOfRangeException>(() => OrdnanceDynamics.Prepare(guided,
             new OrdnanceState(default, default, Identity, default) { FinYawRad = 0.5 }));
+        Assert.Throws<ArgumentOutOfRangeException>(() => OrdnanceDynamics.Prepare(guided,
+            new OrdnanceState(default, default, Identity, default) { TvcPitchRad = double.NaN }));
+        Assert.Throws<ArgumentOutOfRangeException>(() => OrdnanceDynamics.Prepare(guided,
+            new OrdnanceState(default, default, Identity, default) { TvcYawRad = double.NaN }));
+        Assert.Throws<ArgumentOutOfRangeException>(() => OrdnanceDynamics.Prepare(guided,
+            new OrdnanceState(default, default, Identity, default) { FinPitchRad = double.NaN }));
+        Assert.Throws<ArgumentOutOfRangeException>(() => OrdnanceDynamics.Prepare(guided,
+            new OrdnanceState(default, default, Identity, default) { FinYawRad = double.NaN }));
 
         string valid = Fixture("OrdnanceFixtures/guided-ordnance.yaml").ReplaceLineEndings("\n");
         (string From, string To)[] cases =

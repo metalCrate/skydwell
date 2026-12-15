@@ -85,6 +85,16 @@ PowerShell 7) were not run.
   turn-in latches after positive closure within the handoff cone to prevent post-CPA loops. (category: specification,
   files: SimCore/OrdnanceDynamics.cs, Docs/CONTRACTS.md)
 
+## Review fixes
+
+[Review #228](review-228-ed77739f712d4101b63609f46463608a.md) requested changes on `e88b2cf2f33cfe43114f8b495f157ae9d954d9f8`:
+
+| ID | Severity | Owner | Fix |
+| --- | --- | --- | --- |
+| 2H-001 | Medium | Pi | Guided `Prepare` validation now checks finiteness of every TVC/fin angle explicitly and uses negated `<=` disk comparisons, so NaN angles cannot bypass bounds. Added NaN tests for TVC pitch/yaw and fin pitch/yaw. |
+
+IDs and severities assigned by the author. Release tests 314 passed and 4 skipped, invariant build 316 passed and 4 skipped, format clean, `verify-configs` unchanged. Independent recheck pending.
+
 ## Independent review
 
-Pending.
+[Review #228](review-228-ed77739f712d4101b63609f46463608a.md) requested changes; see above. Recheck pending.

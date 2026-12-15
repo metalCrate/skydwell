@@ -31,8 +31,12 @@ internal static class OrdnanceDynamics
         if (definition.Guidance is { } guidance && definition.Aerodynamics is { } aero &&
             (!double.IsFinite(prepared.NextGuidanceTimeS) || prepared.NextGuidanceTimeS < 0 ||
              !AtmosphereService.IsFinite(prepared.CommandedAccelerationMps2) ||
-             double.Hypot(prepared.TvcPitchRad, prepared.TvcYawRad) > guidance.TvcMaximumAngleRad + 1e-12 ||
-             double.Hypot(prepared.FinPitchRad, prepared.FinYawRad) > aero.FinControlLimitRad + 1e-12))
+             !double.IsFinite(prepared.TvcPitchRad) || !double.IsFinite(prepared.TvcYawRad) ||
+             !double.IsFinite(prepared.FinPitchRad) || !double.IsFinite(prepared.FinYawRad) ||
+             !(double.Hypot(prepared.TvcPitchRad, prepared.TvcYawRad) <=
+               guidance.TvcMaximumAngleRad + 1e-12) ||
+             !(double.Hypot(prepared.FinPitchRad, prepared.FinYawRad) <=
+               aero.FinControlLimitRad + 1e-12)))
         {
             throw new ArgumentOutOfRangeException(nameof(state), "Guidance state lies outside its configured bounds.");
         }
