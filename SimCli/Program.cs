@@ -54,7 +54,7 @@ internal static class Program
     }
 
     private static void PrintConfigSet(SimDefSet set) => Console.WriteLine(FormattableString.Invariant(
-        $"atmospheres={set.Atmospheres.Count} terrains={set.Terrains.Count} config-set-hash=0x{set.ConfigSetHash:x16} airframes={set.Airframes.Count} ordnances={set.Ordnances.Count}"));
+        $"atmospheres={set.Atmospheres.Count} terrains={set.Terrains.Count} config-set-hash=0x{set.ConfigSetHash:x16} airframes={set.Airframes.Count}"));
 
     private static void RunAirframe(string directory, string airframe, string atmosphere, string terrain, string count)
     {

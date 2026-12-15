@@ -12,27 +12,23 @@ public enum SimDefRole : ushort
 {
     Atmosphere = 1,
     Terrain = 2,
-    Airframe = 3,
-    Ordnance = 4
+    Airframe = 3
 }
 
 public sealed class SimDefSet
 {
     internal SimDefSet(Dictionary<string, AtmosphereService> atmospheres,
-        Dictionary<string, PlanarTerrainService> terrains, Dictionary<string, AirframeDefinition> airframes,
-        Dictionary<string, OrdnanceDefinition> ordnances, ulong configSetHash)
+        Dictionary<string, PlanarTerrainService> terrains, Dictionary<string, AirframeDefinition> airframes, ulong configSetHash)
     {
         Atmospheres = new ReadOnlyDictionary<string, AtmosphereService>(atmospheres);
         Terrains = new ReadOnlyDictionary<string, PlanarTerrainService>(terrains);
         Airframes = new ReadOnlyDictionary<string, AirframeDefinition>(airframes);
-        Ordnances = new ReadOnlyDictionary<string, OrdnanceDefinition>(ordnances);
         ConfigSetHash = configSetHash;
     }
 
     public IReadOnlyDictionary<string, AtmosphereService> Atmospheres { get; }
     public IReadOnlyDictionary<string, PlanarTerrainService> Terrains { get; }
     public IReadOnlyDictionary<string, AirframeDefinition> Airframes { get; }
-    public IReadOnlyDictionary<string, OrdnanceDefinition> Ordnances { get; }
     public ulong ConfigSetHash { get; }
 }
 
@@ -136,7 +132,6 @@ public static class SimDef
         var atmospheres = new Dictionary<string, AtmosphereService>(StringComparer.Ordinal);
         var terrains = new Dictionary<string, PlanarTerrainService>(StringComparer.Ordinal);
         var airframes = new Dictionary<string, AirframeDefinition>(StringComparer.Ordinal);
-        var ordnances = new Dictionary<string, OrdnanceDefinition>(StringComparer.Ordinal);
         foreach (var pack in ordered)
         {
             ReadOnlySpan<byte> payload = DefinitionPayload(pack.Value.Span, out SimDefRole role, out ushort schema,
@@ -168,9 +163,6 @@ public static class SimDef
 
                         airframes.Add(pack.Key, airframe);
                         break;
-                    case SimDefRole.Ordnance:
-                        ordnances.Add(pack.Key, ReadOrdnance(payload, schema));
-                        break;
                     default:
                         throw new InvalidDataException("Unsupported production pack role.");
                 }
@@ -186,7 +178,7 @@ public static class SimDef
             BinaryPrimitives.ReadUInt64BigEndian(digest.AsSpan(8)) ^
             BinaryPrimitives.ReadUInt64BigEndian(digest.AsSpan(16)) ^
             BinaryPrimitives.ReadUInt64BigEndian(digest.AsSpan(24));
-        return new SimDefSet(atmospheres, terrains, airframes, ordnances, folded);
+        return new SimDefSet(atmospheres, terrains, airframes, folded);
     }
 
     public static byte[] ComputeConfigSetDigest(IReadOnlyDictionary<string, ReadOnlyMemory<byte>> packs) => Hash(Order(packs));
@@ -239,7 +231,7 @@ public static class SimDef
         }
 
         role = (SimDefRole)BinaryPrimitives.ReadUInt16LittleEndian(pack[12..]);
-        if (role is not (SimDefRole.Atmosphere or SimDefRole.Terrain or SimDefRole.Airframe or SimDefRole.Ordnance))
+        if (role is not (SimDefRole.Atmosphere or SimDefRole.Terrain or SimDefRole.Airframe))
         {
             throw new InvalidDataException("Unsupported production pack role.");
         }
@@ -269,26 +261,7 @@ public static class SimDef
             ReadOnlySpan<byte> payload = body.Slice(SectionHeaderSize, (int)length);
             if (id == 1)
             {
-                bool validVersion;
-                if (role == SimDefRole.Airframe)
-                {
-                    validVersion = version is >= 1 and <= 10;
-                }
-                else if (role == SimDefRole.Ordnance)
-                {
-                    if (version == 2)
-                    {
-                        throw new InvalidDataException("Superseded ordnance schema 2.");
-                    }
-
-                    validVersion = version is 1 or 3;
-                }
-                else
-                {
-                    validVersion = version == 1;
-                }
-
-                if (flags != 1 || !validVersion)
+                if (flags != 1 || (version != 1 && (role != SimDefRole.Airframe || version is not (2 or 3 or 4 or 5 or 6 or 7 or 8 or 9 or 10))))
                 {
                     throw new InvalidDataException("Incompatible definition section.");
                 }
@@ -602,98 +575,6 @@ public static class SimDef
 
         return new AirframeDefinition(mass, inertia, thrust, wing, horizontal, vertical, fuselage,
             horizontalLagS, verticalLagS, thrustLagS, fuel, control, thrustTable, productXz, fullProductXz);
-    }
-
-    private static OrdnanceDefinition ReadOrdnance(ReadOnlySpan<byte> payload, ushort schema)
-    {
-        const int prefixBytes = 10 * sizeof(double);
-        if (payload.Length < prefixBytes + sizeof(uint))
-        {
-            throw new InvalidDataException("Invalid ordnance payload length.");
-        }
-
-        double mass = ReadDouble(ref payload);
-        double inertiaAxial = ReadDouble(ref payload);
-        double inertiaTransverse = ReadDouble(ref payload);
-        double referenceArea = ReadDouble(ref payload);
-        double referenceLength = ReadDouble(ref payload);
-        double cxK = ReadDouble(ref payload);
-        double distance = ReadDouble(ref payload);
-        var damping = new Contracts.Vec3d(ReadDouble(ref payload), ReadDouble(ref payload), ReadDouble(ref payload));
-        uint knotCount = BinaryPrimitives.ReadUInt32LittleEndian(payload);
-        payload = payload[sizeof(uint)..];
-        if (knotCount is < 2 or > OrdnanceDragCurve.MaximumKnots ||
-            payload.Length < (long)knotCount * (2 * sizeof(double)))
-        {
-            throw new InvalidDataException("Invalid ordnance drag curve length.");
-        }
-
-        var knots = new OrdnanceDragKnot[knotCount];
-        for (int index = 0; index < knots.Length; index++)
-        {
-            knots[index] = new OrdnanceDragKnot(ReadDouble(ref payload), ReadDouble(ref payload));
-        }
-
-        if (payload.IsEmpty || payload[0] > 1)
-        {
-            throw new InvalidDataException("Invalid ordnance motor flag.");
-        }
-
-        bool hasMotor = payload[0] == 1;
-        payload = payload[1..];
-        OrdnanceMotor? motor = null;
-        if (hasMotor)
-        {
-            if (payload.Length < sizeof(uint))
-            {
-                throw new InvalidDataException("Invalid ordnance motor data length.");
-            }
-
-            uint stageCount = BinaryPrimitives.ReadUInt32LittleEndian(payload);
-            payload = payload[sizeof(uint)..];
-            long expectedLength = ((long)stageCount * (5 * sizeof(double))) +
-                (schema == 3 ? (7 * sizeof(double)) + 1 + (9 * sizeof(double)) : 0);
-            if (stageCount is < 1 or > OrdnanceMotor.MaximumStages || payload.Length != expectedLength)
-            {
-                throw new InvalidDataException("Invalid ordnance motor stage count or length.");
-            }
-
-            var stages = new OrdnanceMotorStage[stageCount];
-            for (int index = 0; index < stages.Length; index++)
-            {
-                stages[index] = new OrdnanceMotorStage(ReadDouble(ref payload), ReadDouble(ref payload),
-                    ReadDouble(ref payload), ReadDouble(ref payload), ReadDouble(ref payload));
-            }
-
-            motor = new OrdnanceMotor(stages);
-        }
-
-        OrdnanceAerodynamics? aerodynamics = null;
-        OrdnanceGuidance? guidance = null;
-        if (schema == 3)
-        {
-            if (payload.Length != (7 * sizeof(double)) + 1 + (9 * sizeof(double)))
-            {
-                throw new InvalidDataException("Invalid ordnance schema 3 data length.");
-            }
-
-            aerodynamics = new OrdnanceAerodynamics(ReadDouble(ref payload), ReadDouble(ref payload),
-                ReadDouble(ref payload), ReadDouble(ref payload), ReadDouble(ref payload), ReadDouble(ref payload),
-                ReadDouble(ref payload));
-            var mode = (GuidanceMode)payload[0];
-            payload = payload[1..];
-            guidance = new OrdnanceGuidance(mode, ReadDouble(ref payload), ReadDouble(ref payload),
-                ReadDouble(ref payload), ReadDouble(ref payload), ReadDouble(ref payload), ReadDouble(ref payload),
-                ReadDouble(ref payload), ReadDouble(ref payload), ReadDouble(ref payload));
-        }
-
-        if (!payload.IsEmpty)
-        {
-            throw new InvalidDataException("Trailing data in the ordnance definition.");
-        }
-
-        return new OrdnanceDefinition(mass, inertiaAxial, inertiaTransverse, referenceArea, referenceLength, cxK,
-            new OrdnanceDragCurve(knots), distance, damping, motor, guidance, aerodynamics);
     }
 
     private static FuelSystem ReadFuel(ref ReadOnlySpan<byte> bytes) =>

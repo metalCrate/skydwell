@@ -131,7 +131,6 @@ public sealed class AtmosphereService : IAtmosphereService
         return new AtmosphereSample
         {
             TemperatureK = temperatureK,
-            PressurePa = pressurePa,
             DensityKgM3 = pressurePa / (GasConstant * temperatureK),
             SpeedOfSoundMps = Math.Sqrt(1.4 * GasConstant * temperatureK),
             WindMps = new Vec3d(wind.X + gustWind.X, wind.Y + gustWind.Y, wind.Z + gustWind.Z)

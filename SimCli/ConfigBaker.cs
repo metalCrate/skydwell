@@ -81,7 +81,6 @@ public static class ConfigBaker
             "atmosphere" => (ushort)SimDefRole.Atmosphere,
             "terrain" => (ushort)SimDefRole.Terrain,
             "airframe" => (ushort)SimDefRole.Airframe,
-            "ordnance" => (ushort)SimDefRole.Ordnance,
             _ => throw new InvalidDataException($"Unsupported asset role '{role}'.")
         });
         encoding.Write((ushort)1);
@@ -108,10 +107,6 @@ public static class ConfigBaker
                 groundEffect = ReadGroundEffect(fields);
                 gear = fields.OptionalMapping("landing_gear");
                 schema = WriteAirframe(encoding, fields);
-                break;
-            case "ordnance":
-                ValidateProvenance(fields.Mapping("meta"));
-                schema = WriteOrdnance(encoding, fields);
                 break;
         }
 
@@ -171,10 +166,6 @@ public static class ConfigBaker
         if (gear is not null)
         {
             SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>> { ["gear.simdef"] = result });
-        }
-        else if (role == "ordnance")
-        {
-            SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>> { ["ordnance.simdef"] = result });
         }
 
         return result;
@@ -684,196 +675,6 @@ public static class ConfigBaker
     private static readonly string[] CoefficientNames = ["cx", "cy", "cz", "cl", "cm", "cn"];
     private static readonly string[] RateNames = ["none", "roll", "pitch", "yaw"];
     private static readonly string[] VariableNames = ["alpha", "beta", "elevator", "aileron", "rudder", "mach"];
-
-    private static ushort WriteOrdnance(BinaryWriter writer, Fields fields)
-    {
-        double mass = fields.Number("mass_kg");
-        Fields inertia = fields.Mapping("inertia");
-        double axial = inertia.Number("axial_kg_m2");
-        double transverse = inertia.Number("transverse_kg_m2");
-        inertia.Finish();
-        double area = fields.Number("reference_area_m2");
-        double length = fields.LengthM("reference_length");
-        double cxK = fields.Number("cx_k_lin");
-        OrdnanceDragCurve curve = ReadDragCurve(fields.OptionalSequence("drag_curve") ??
-            throw new InvalidDataException("Missing key 'drag_curve'."));
-        double distance = fields.LengthM("dist_from_cm_to_stab");
-        Fields dampingFields = fields.Mapping("wdk");
-        var damping = new Vec3d(dampingFields.Number("x_lin"), dampingFields.Number("y_lin"),
-            dampingFields.Number("z_lin"));
-        dampingFields.Finish();
-        Fields? motorFields = fields.OptionalMapping("motor");
-        OrdnanceMotor? motor = motorFields is null ? null : ReadMotor(motorFields);
-        Fields? guidanceFields = fields.OptionalMapping("guidance");
-        OrdnanceGuidance? guidance = guidanceFields is null ? null : ReadGuidance(guidanceFields);
-        Fields? aerodynamicsFields = fields.OptionalMapping("aerodynamics");
-        OrdnanceAerodynamics? aerodynamics = aerodynamicsFields is null ? null : ReadAerodynamics(aerodynamicsFields);
-        OrdnanceDefinition definition;
-        try
-        {
-            definition = new OrdnanceDefinition(mass, axial, transverse, area, length, cxK, curve, distance, damping,
-                motor, guidance, aerodynamics);
-        }
-        catch (ArgumentException error)
-        {
-            throw new InvalidDataException(error.Message, error);
-        }
-
-        writer.Write(definition.MassKg);
-        writer.Write(definition.InertiaAxialKgM2);
-        writer.Write(definition.InertiaTransverseKgM2);
-        writer.Write(definition.ReferenceAreaM2);
-        writer.Write(definition.ReferenceLengthM);
-        writer.Write(definition.CxKLin);
-        writer.Write(definition.DistFromCmToStabM);
-        writer.Write(definition.WdkLin.X);
-        writer.Write(definition.WdkLin.Y);
-        writer.Write(definition.WdkLin.Z);
-        ReadOnlySpan<OrdnanceDragKnot> knots = definition.DragCurve.Knots;
-        writer.Write((uint)knots.Length);
-        for (int index = 0; index < knots.Length; index++)
-        {
-            writer.Write(knots[index].Mach);
-            writer.Write(knots[index].CdLin);
-        }
-
-        writer.Write(definition.Motor is null ? (byte)0 : (byte)1);
-        if (definition.Motor is { } burnedMotor)
-        {
-            ReadOnlySpan<OrdnanceMotorStage> stages = burnedMotor.Stages;
-            writer.Write((uint)stages.Length);
-            for (int index = 0; index < stages.Length; index++)
-            {
-                OrdnanceMotorStage stage = stages[index];
-                writer.Write(stage.DelayS);
-                writer.Write(stage.BurnTimeS);
-                writer.Write(stage.PropellantKg);
-                writer.Write(stage.ThrustSeaLevelN);
-                writer.Write(stage.ThrustVacuumN);
-            }
-        }
-
-        if (definition.Guidance is not { } guided || definition.Aerodynamics is not { } aero)
-        {
-            return 1;
-        }
-
-        writer.Write(aero.CnAlphaPerRad);
-        writer.Write(aero.CnMaxLin);
-        writer.Write(aero.InducedDragLin);
-        writer.Write(aero.CnDeltaPerRad);
-        writer.Write(aero.FinControlLimitRad);
-        writer.Write(aero.FinLeverM);
-        writer.Write(aero.FinSlewRateRadPerS);
-        writer.Write((byte)guided.Mode);
-        writer.Write(guided.NavigationConstantLin);
-        writer.Write(guided.MaximumAccelerationMps2);
-        writer.Write(guided.MidcourseRateHz);
-        writer.Write(guided.TerminalRateHz);
-        writer.Write(guided.AttitudeGainPerS);
-        writer.Write(guided.RateTimeConstantS);
-        writer.Write(guided.TvcMaximumAngleRad);
-        writer.Write(guided.TvcSlewRateRadPerS);
-        writer.Write(guided.TvcLeverM);
-        return 3;
-    }
-
-    private static OrdnanceAerodynamics ReadAerodynamics(Fields fields)
-    {
-        double cnAlpha = fields.Number("cn_alpha_per_rad");
-        double cnMax = fields.Number("cn_max_lin");
-        double inducedDrag = fields.Number("induced_drag_lin");
-        double cnDelta = fields.Number("cn_delta_per_rad");
-        double finLimit = fields.AngleRad("fin_control_limit");
-        double finLever = fields.LengthM("fin_lever");
-        double finSlew = fields.Number("fin_slew_rate_rad_per_s");
-        fields.Finish();
-        try
-        {
-            return new OrdnanceAerodynamics(cnAlpha, cnMax, inducedDrag, cnDelta, finLimit, finLever, finSlew);
-        }
-        catch (ArgumentException error)
-        {
-            throw new InvalidDataException(error.Message, error);
-        }
-    }
-
-    private static OrdnanceGuidance ReadGuidance(Fields fields)
-    {
-        string modeText = fields.Text("mode");
-        GuidanceMode mode = modeText switch
-        {
-            "pn" => GuidanceMode.Pn,
-            "apn" => GuidanceMode.Apn,
-            _ => throw new InvalidDataException($"Unknown guidance mode '{modeText}'.")
-        };
-        double navigation = fields.Number("navigation_constant_lin");
-        double maximumAcceleration = fields.Number("maximum_acceleration_mps2");
-        double midcourseRate = fields.Number("midcourse_rate_hz");
-        double terminalRate = fields.Number("terminal_rate_hz");
-        double attitudeGain = fields.Number("attitude_gain_per_s");
-        double rateTimeConstant = fields.TimeS("rate_time_constant");
-        Fields tvc = fields.Mapping("tvc");
-        double maximumAngle = tvc.AngleRad("maximum_angle");
-        double slewRate = tvc.Number("slew_rate_rad_per_s");
-        double lever = tvc.LengthM("lever");
-        tvc.Finish();
-        fields.Finish();
-        try
-        {
-            return new OrdnanceGuidance(mode, navigation, maximumAcceleration, midcourseRate, terminalRate,
-                attitudeGain, rateTimeConstant, maximumAngle, slewRate, lever);
-        }
-        catch (ArgumentException error)
-        {
-            throw new InvalidDataException(error.Message, error);
-        }
-    }
-
-    private static OrdnanceDragCurve ReadDragCurve(YamlSequenceNode nodes)
-    {
-        var knots = new OrdnanceDragKnot[nodes.Children.Count];
-        for (int index = 0; index < knots.Length; index++)
-        {
-            var knot = new Fields(nodes.Children[index]);
-            knots[index] = new OrdnanceDragKnot(knot.Number("mach"), knot.Number("cd_lin"));
-            knot.Finish();
-        }
-
-        try
-        {
-            return new OrdnanceDragCurve(knots);
-        }
-        catch (ArgumentException error)
-        {
-            throw new InvalidDataException(error.Message, error);
-        }
-    }
-
-    private static OrdnanceMotor ReadMotor(Fields motor)
-    {
-        YamlSequenceNode stages = motor.OptionalSequence("stages") ??
-            throw new InvalidDataException("A motor needs stages.");
-        motor.Finish();
-        var read = new OrdnanceMotorStage[stages.Children.Count];
-        for (int index = 0; index < read.Length; index++)
-        {
-            var stage = new Fields(stages.Children[index]);
-            read[index] = new OrdnanceMotorStage(stage.OptionalTimeS("delay"), stage.TimeS("burn_time"),
-                stage.Number("propellant_kg"), stage.Number("thrust_sea_level_n"),
-                stage.Number("thrust_vacuum_n"));
-            stage.Finish();
-        }
-
-        try
-        {
-            return new OrdnanceMotor(read);
-        }
-        catch (ArgumentException error)
-        {
-            throw new InvalidDataException(error.Message, error);
-        }
-    }
 
     private static void WriteFuel(BinaryWriter writer, Fields fuel)
     {
