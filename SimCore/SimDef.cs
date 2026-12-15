@@ -12,23 +12,27 @@ public enum SimDefRole : ushort
 {
     Atmosphere = 1,
     Terrain = 2,
-    Airframe = 3
+    Airframe = 3,
+    Ordnance = 4
 }
 
 public sealed class SimDefSet
 {
     internal SimDefSet(Dictionary<string, AtmosphereService> atmospheres,
-        Dictionary<string, PlanarTerrainService> terrains, Dictionary<string, AirframeDefinition> airframes, ulong configSetHash)
+        Dictionary<string, PlanarTerrainService> terrains, Dictionary<string, AirframeDefinition> airframes,
+        Dictionary<string, OrdnanceDefinition> ordnances, ulong configSetHash)
     {
         Atmospheres = new ReadOnlyDictionary<string, AtmosphereService>(atmospheres);
         Terrains = new ReadOnlyDictionary<string, PlanarTerrainService>(terrains);
         Airframes = new ReadOnlyDictionary<string, AirframeDefinition>(airframes);
+        Ordnances = new ReadOnlyDictionary<string, OrdnanceDefinition>(ordnances);
         ConfigSetHash = configSetHash;
     }
 
     public IReadOnlyDictionary<string, AtmosphereService> Atmospheres { get; }
     public IReadOnlyDictionary<string, PlanarTerrainService> Terrains { get; }
     public IReadOnlyDictionary<string, AirframeDefinition> Airframes { get; }
+    public IReadOnlyDictionary<string, OrdnanceDefinition> Ordnances { get; }
     public ulong ConfigSetHash { get; }
 }
 
@@ -132,6 +136,7 @@ public static class SimDef
         var atmospheres = new Dictionary<string, AtmosphereService>(StringComparer.Ordinal);
         var terrains = new Dictionary<string, PlanarTerrainService>(StringComparer.Ordinal);
         var airframes = new Dictionary<string, AirframeDefinition>(StringComparer.Ordinal);
+        var ordnances = new Dictionary<string, OrdnanceDefinition>(StringComparer.Ordinal);
         foreach (var pack in ordered)
         {
             ReadOnlySpan<byte> payload = DefinitionPayload(pack.Value.Span, out SimDefRole role, out ushort schema,
@@ -163,6 +168,9 @@ public static class SimDef
 
                         airframes.Add(pack.Key, airframe);
                         break;
+                    case SimDefRole.Ordnance:
+                        ordnances.Add(pack.Key, ReadOrdnance(payload));
+                        break;
                     default:
                         throw new InvalidDataException("Unsupported production pack role.");
                 }
@@ -178,7 +186,7 @@ public static class SimDef
             BinaryPrimitives.ReadUInt64BigEndian(digest.AsSpan(8)) ^
             BinaryPrimitives.ReadUInt64BigEndian(digest.AsSpan(16)) ^
             BinaryPrimitives.ReadUInt64BigEndian(digest.AsSpan(24));
-        return new SimDefSet(atmospheres, terrains, airframes, folded);
+        return new SimDefSet(atmospheres, terrains, airframes, ordnances, folded);
     }
 
     public static byte[] ComputeConfigSetDigest(IReadOnlyDictionary<string, ReadOnlyMemory<byte>> packs) => Hash(Order(packs));
@@ -231,7 +239,7 @@ public static class SimDef
         }
 
         role = (SimDefRole)BinaryPrimitives.ReadUInt16LittleEndian(pack[12..]);
-        if (role is not (SimDefRole.Atmosphere or SimDefRole.Terrain or SimDefRole.Airframe))
+        if (role is not (SimDefRole.Atmosphere or SimDefRole.Terrain or SimDefRole.Airframe or SimDefRole.Ordnance))
         {
             throw new InvalidDataException("Unsupported production pack role.");
         }
@@ -302,6 +310,55 @@ public static class SimDef
         }
 
         return definition;
+    }
+
+    private static OrdnanceDefinition ReadOrdnance(ReadOnlySpan<byte> payload)
+    {
+        if (payload.Length < 10 * sizeof(double) + 2 * sizeof(uint))
+        {
+            throw new InvalidDataException("Truncated ordnance payload.");
+        }
+
+        double launchMass = ReadDouble(ref payload);
+        double axialInertia = ReadDouble(ref payload);
+        double transverseInertia = ReadDouble(ref payload);
+        double area = ReadDouble(ref payload);
+        double length = ReadDouble(ref payload);
+        double cxK = ReadDouble(ref payload);
+        double distFromCmToStab = ReadDouble(ref payload);
+        Contracts.Vec3d wdK = ReadVector(ref payload);
+
+        uint curveCount = ReadUInt32(ref payload);
+        if (curveCount < 2 || (ulong)curveCount * 2 * sizeof(double) + sizeof(uint) > (ulong)payload.Length)
+        {
+            throw new InvalidDataException("Invalid ordnance drag curve count.");
+        }
+
+        var dragCurve = new OrdnanceDragPoint[curveCount];
+        for (int i = 0; i < dragCurve.Length; i++)
+        {
+            dragCurve[i] = new OrdnanceDragPoint(ReadDouble(ref payload), ReadDouble(ref payload));
+        }
+
+        uint stageCount = ReadUInt32(ref payload);
+        if ((ulong)stageCount * 5 * sizeof(double) != (ulong)payload.Length)
+        {
+            throw new InvalidDataException("Invalid ordnance motor stage payload.");
+        }
+
+        var stages = new OrdnanceMotorStage[stageCount];
+        for (int i = 0; i < stages.Length; i++)
+        {
+            stages[i] = new OrdnanceMotorStage(
+                ReadDouble(ref payload),
+                ReadDouble(ref payload),
+                ReadDouble(ref payload),
+                ReadDouble(ref payload),
+                ReadDouble(ref payload));
+        }
+
+        return new OrdnanceDefinition(launchMass, axialInertia, transverseInertia, area, length,
+            cxK, distFromCmToStab, wdK, dragCurve, stages);
     }
 
     private static AtmosphereService ReadAtmosphere(ReadOnlySpan<byte> payload)
@@ -696,6 +753,18 @@ public static class SimDef
 
     private static Contracts.Vec3d ReadVector(ref ReadOnlySpan<byte> bytes) =>
         new(ReadDouble(ref bytes), ReadDouble(ref bytes), ReadDouble(ref bytes));
+
+    private static uint ReadUInt32(ref ReadOnlySpan<byte> bytes)
+    {
+        if (bytes.Length < 4)
+        {
+            throw new InvalidDataException("Truncated 32-bit integer.");
+        }
+
+        uint value = BinaryPrimitives.ReadUInt32LittleEndian(bytes);
+        bytes = bytes[4..];
+        return value;
+    }
 
     private static double ReadDouble(ref ReadOnlySpan<byte> bytes)
     {

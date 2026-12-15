@@ -1,0 +1,27 @@
+role: ordnance
+launch_mass_kg: 85.0
+inertia_kgm2: [0.25, 42.0]
+reference:
+  area_m2: 0.0127
+  length_m: 2.87
+aero:
+  cx_k_lin: 1.0
+  dist_from_cm_to_stab_m: 0.25
+  wdk_lin: [0.1, 0.1, 0.1]
+  drag_curve:
+    - [0.0, 0.25]
+    - [0.8, 0.28]
+    - [1.2, 0.65]
+    - [3.0, 0.42]
+motor:
+  stages:
+    - delay_s: 0.0
+      burn_time_s: 2.0
+      propellant_mass_kg: 20.0
+      sea_level_thrust_n: 12000.0
+      vacuum_thrust_n: 13500.0
+    - delay_s: 2.0
+      burn_time_s: 3.0
+      propellant_mass_kg: 10.0
+      sea_level_thrust_n: 3000.0
+      vacuum_thrust_n: 3600.0

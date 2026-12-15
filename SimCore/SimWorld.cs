@@ -26,6 +26,7 @@ public sealed class SimWorld
     private const uint SpoolFlightSchemaVersion = 4;
     private const uint FuelFlightSchemaVersion = 5;
     private const uint ControlFlightSchemaVersion = 6;
+    private const uint OrdnanceSchemaVersion = 8;
 #if SIM_INVARIANTS
     private const uint BuildId = 2;
 #else
@@ -33,16 +34,18 @@ public sealed class SimWorld
 #endif
     private readonly Xoroshiro128Plus[] random = new Xoroshiro128Plus[2];
     private readonly FlightSetup? flight;
+    private readonly OrdnanceSetup? ordnance;
     private PlayerInput input;
     private FlightState state;
+    private OrdnanceState ordnanceState;
 
     public SimWorld(double dt, ulong seed, int entityCapacity, int eventCapacity, ulong configSetHash)
-        : this(dt, seed, entityCapacity, eventCapacity, configSetHash, null, default)
+        : this(dt, seed, entityCapacity, eventCapacity, configSetHash, null, default, null, default)
     {
     }
 
     internal SimWorld(double dt, ulong seed, int entityCapacity, int eventCapacity, ulong configSetHash,
-        FlightSetup? flight, in FlightState initial)
+        FlightSetup? flight, in FlightState initial, OrdnanceSetup? ordnance = null, in OrdnanceState initialOrdnance = default)
     {
         if (!double.IsFinite(dt) || dt <= 0)
         {
@@ -56,7 +59,9 @@ public sealed class SimWorld
         }
 
         this.flight = flight;
+        this.ordnance = ordnance;
         state = flight is null ? default : FlightDynamics.Prepare(initial);
+        ordnanceState = ordnance is null ? default : OrdnanceDynamics.Prepare(in initialOrdnance);
         Dt = dt;
         ConfigSetHash = configSetHash;
         Entities = new EntityPool(entityCapacity);
@@ -75,8 +80,18 @@ public sealed class SimWorld
     public ulong Tick { get; private set; }
     public Vec3d Position
     {
-        get => state.PositionM;
-        set => state = state with { PositionM = value };
+        get => ordnance is not null ? ordnanceState.PositionM : state.PositionM;
+        set
+        {
+            if (ordnance is not null)
+            {
+                ordnanceState = ordnanceState with { PositionM = value };
+            }
+            else
+            {
+                state = state with { PositionM = value };
+            }
+        }
     }
 
     // Table variables held at an edge in the last tick. Diagnostic only: not simulation state, not hashed.
@@ -86,7 +101,12 @@ public sealed class SimWorld
         ? throw new InvalidOperationException("The world has no configured airframe.")
         : state;
 
-    private uint SnapshotSchemaVersion => flight is null ? ScaffoldSchemaVersion
+    public OrdnanceState OrdnanceState => ordnance is null
+        ? throw new InvalidOperationException("The world has no configured ordnance.")
+        : ordnanceState;
+
+    private uint SnapshotSchemaVersion => ordnance is not null ? OrdnanceSchemaVersion
+        : flight is null ? ScaffoldSchemaVersion
         : flight.Definition.Gear is not null ? 7u
         : flight.Definition.Control is not null ? ControlFlightSchemaVersion
         : flight.Definition.Fuel is not null ? FuelFlightSchemaVersion
@@ -123,6 +143,22 @@ public sealed class SimWorld
         return new SimWorld(dt, seed, entityCapacity, eventCapacity, assets.ConfigSetHash, setup, in initial);
     }
 
+    public static SimWorld CreateOrdnance(double dt, ulong seed, int entityCapacity, int eventCapacity,
+        SimDefSet assets, string ordnancePath, string atmospherePath, in OrdnanceState initial)
+    {
+        ArgumentNullException.ThrowIfNull(assets);
+        string ordnanceKey = SimDef.NormalizePackPath(ordnancePath);
+        string airKey = SimDef.NormalizePackPath(atmospherePath);
+        if (!assets.Ordnances.TryGetValue(ordnanceKey, out var ordnanceDef) ||
+            !assets.Atmospheres.TryGetValue(airKey, out var atmosphere))
+        {
+            throw new ArgumentException("The specified ordnance and atmosphere must be present in the loaded pack set.");
+        }
+
+        var setup = new OrdnanceSetup(ordnanceDef, atmosphere, ordnanceKey, airKey);
+        return new SimWorld(dt, seed, entityCapacity, eventCapacity, assets.ConfigSetHash, null, default, setup, in initial);
+    }
+
     public static void AdvanceSteps(ref SimWorld world, in PlayerInput input, int steps, double dt)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(steps);
@@ -150,6 +186,12 @@ public sealed class SimWorld
 
     private void StepAtmosphereAndKinematics()
     {
+        if (ordnance is not null)
+        {
+            ordnanceState = OrdnanceDynamics.Step(ordnance, in ordnanceState, Tick * Dt, Dt);
+            return;
+        }
+
         if (flight is not null)
         {
             state = FlightDynamics.Step(flight, state, input, Tick * Dt, Dt, out AeroRanges outOfRange);
@@ -179,7 +221,7 @@ public sealed class SimWorld
     public static SimSnapshot CaptureSnapshot(in SimWorld world)
     {
         var copy = new SimWorld(world.Dt, 0, world.Entities.Generations.Length, world.Events.Entries.Length,
-            world.ConfigSetHash, world.flight, world.state);
+            world.ConfigSetHash, world.flight, world.state, world.ordnance, world.ordnanceState);
         world.CopyTo(copy);
         return new SimSnapshot(new SimSnapshotHeader
         {
@@ -222,12 +264,15 @@ public sealed class SimWorld
         Events.Entries.Length == other.Events.Entries.Length &&
         string.Equals(flight?.AirframePath, other.flight?.AirframePath, StringComparison.Ordinal) &&
         string.Equals(flight?.AtmospherePath, other.flight?.AtmospherePath, StringComparison.Ordinal) &&
-        string.Equals(flight?.TerrainPath, other.flight?.TerrainPath, StringComparison.Ordinal);
+        string.Equals(flight?.TerrainPath, other.flight?.TerrainPath, StringComparison.Ordinal) &&
+        string.Equals(ordnance?.OrdnancePath, other.ordnance?.OrdnancePath, StringComparison.Ordinal) &&
+        string.Equals(ordnance?.AtmospherePath, other.ordnance?.AtmospherePath, StringComparison.Ordinal);
 
     private void CopyTo(SimWorld destination)
     {
         destination.Tick = Tick;
         destination.state = state;
+        destination.ordnanceState = ordnanceState;
         destination.input = input;
         destination.LastAerodynamicRanges = LastAerodynamicRanges;
         random.CopyTo(destination.random, 0);
@@ -354,6 +399,20 @@ public sealed class SimWorld
                 writer.Write(control.PitchIntegralLin);
                 writer.Write(control.LoadFactorLin);
             }
+        }
+        else if (world.ordnance is not null)
+        {
+            writer.Write(world.SnapshotSchemaVersion);
+            writer.Write(world.ordnance.OrdnancePath);
+            writer.Write(world.ordnance.AtmospherePath);
+            WriteVector(writer, world.ordnanceState.VelocityMps);
+            Quatd attitude = world.ordnanceState.BodyToWorld;
+            writer.Write(attitude.X);
+            writer.Write(attitude.Y);
+            writer.Write(attitude.Z);
+            writer.Write(attitude.W);
+            WriteVector(writer, world.ordnanceState.BodyRatesRadps);
+            writer.Write(world.ordnanceState.FlightTimeS);
         }
 
         SHA256.HashData(buffer.GetBuffer().AsSpan(0, (int)buffer.Length), destination);

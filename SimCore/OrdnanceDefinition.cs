@@ -1,0 +1,234 @@
+using System;
+using SimCore.Contracts;
+
+namespace SimCore;
+
+public readonly record struct OrdnanceDragPoint(double Mach, double Cd);
+
+public readonly record struct OrdnanceMotorStage(
+    double DelayS,
+    double BurnTimeS,
+    double PropellantMassKg,
+    double SeaLevelThrustN,
+    double VacuumThrustN);
+
+public readonly record struct OrdnanceState(
+    Vec3d PositionM,
+    Vec3d VelocityMps,
+    Quatd BodyToWorld,
+    Vec3d BodyRatesRadps,
+    double FlightTimeS);
+
+public sealed class OrdnanceDefinition
+{
+    public const double StandardSeaLevelPressurePa = 101325.0;
+
+    private readonly OrdnanceDragPoint[] dragCurve;
+    private readonly OrdnanceMotorStage[] motorStages;
+
+    public OrdnanceDefinition(
+        double launchMassKg,
+        double axialInertiaKgM2,
+        double transverseInertiaKgM2,
+        double referenceAreaM2,
+        double referenceLengthM,
+        double cxK,
+        double distFromCmToStabM,
+        Vec3d wdK,
+        ReadOnlySpan<OrdnanceDragPoint> dragCurve,
+        ReadOnlySpan<OrdnanceMotorStage> motorStages)
+    {
+        if (!double.IsFinite(launchMassKg) || launchMassKg <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(launchMassKg));
+        }
+
+        if (!double.IsFinite(axialInertiaKgM2) || axialInertiaKgM2 <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(axialInertiaKgM2));
+        }
+
+        if (!double.IsFinite(transverseInertiaKgM2) || transverseInertiaKgM2 <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(transverseInertiaKgM2));
+        }
+
+        if (!double.IsFinite(referenceAreaM2) || referenceAreaM2 <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(referenceAreaM2));
+        }
+
+        if (!double.IsFinite(referenceLengthM) || referenceLengthM <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(referenceLengthM));
+        }
+
+        if (!double.IsFinite(cxK) || cxK < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(cxK));
+        }
+
+        if (!double.IsFinite(distFromCmToStabM))
+        {
+            throw new ArgumentOutOfRangeException(nameof(distFromCmToStabM));
+        }
+
+        if (!double.IsFinite(wdK.X) || wdK.X < 0 ||
+            !double.IsFinite(wdK.Y) || wdK.Y < 0 ||
+            !double.IsFinite(wdK.Z) || wdK.Z < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(wdK));
+        }
+
+        if (dragCurve.Length < 2)
+        {
+            throw new ArgumentException("Drag curve requires at least two points.", nameof(dragCurve));
+        }
+
+        var validatedCurve = new OrdnanceDragPoint[dragCurve.Length];
+        double previousMach = double.NegativeInfinity;
+        for (int i = 0; i < dragCurve.Length; i++)
+        {
+            OrdnanceDragPoint point = dragCurve[i];
+            if (!double.IsFinite(point.Mach) || point.Mach < 0 || point.Mach <= previousMach)
+            {
+                throw new ArgumentException("Drag curve Mach knots must be finite, nonnegative, and strictly increasing.", nameof(dragCurve));
+            }
+
+            if (!double.IsFinite(point.Cd) || point.Cd < 0)
+            {
+                throw new ArgumentException("Drag curve Cd values must be finite and nonnegative.", nameof(dragCurve));
+            }
+
+            validatedCurve[i] = point;
+            previousMach = point.Mach;
+        }
+
+        var validatedStages = new OrdnanceMotorStage[motorStages.Length];
+        double previousDelay = 0;
+        double totalPropellant = 0;
+        for (int i = 0; i < motorStages.Length; i++)
+        {
+            OrdnanceMotorStage stage = motorStages[i];
+            if (!double.IsFinite(stage.DelayS) || stage.DelayS < previousDelay)
+            {
+                throw new ArgumentException("Motor stage delays must be finite, nonnegative, and non-decreasing.", nameof(motorStages));
+            }
+
+            if (!double.IsFinite(stage.BurnTimeS) || stage.BurnTimeS <= 0)
+            {
+                throw new ArgumentException("Motor stage burn time must be finite and positive.", nameof(motorStages));
+            }
+
+            if (!double.IsFinite(stage.PropellantMassKg) || stage.PropellantMassKg <= 0)
+            {
+                throw new ArgumentException("Motor stage propellant mass must be finite and positive.", nameof(motorStages));
+            }
+
+            if (!double.IsFinite(stage.VacuumThrustN) || stage.VacuumThrustN <= 0 ||
+                !double.IsFinite(stage.SeaLevelThrustN) || stage.SeaLevelThrustN < 0 ||
+                stage.SeaLevelThrustN > stage.VacuumThrustN)
+            {
+                throw new ArgumentException("Motor stage thrust must satisfy 0 <= sea_level <= vacuum and vacuum > 0.", nameof(motorStages));
+            }
+
+            validatedStages[i] = stage;
+            previousDelay = stage.DelayS;
+            totalPropellant += stage.PropellantMassKg;
+        }
+
+        double dryMassKg = launchMassKg - totalPropellant;
+        if (!double.IsFinite(dryMassKg) || dryMassKg <= 0)
+        {
+            throw new ArgumentException("Total propellant mass must leave a positive dry mass.", nameof(motorStages));
+        }
+
+        LaunchMassKg = launchMassKg;
+        DryMassKg = dryMassKg;
+        AxialInertiaKgM2 = axialInertiaKgM2;
+        TransverseInertiaKgM2 = transverseInertiaKgM2;
+        ReferenceAreaM2 = referenceAreaM2;
+        ReferenceLengthM = referenceLengthM;
+        CxK = cxK;
+        DistFromCmToStabM = distFromCmToStabM;
+        WdK = wdK;
+        this.dragCurve = validatedCurve;
+        this.motorStages = validatedStages;
+    }
+
+    public double LaunchMassKg { get; }
+    public double DryMassKg { get; }
+    public double AxialInertiaKgM2 { get; }
+    public double TransverseInertiaKgM2 { get; }
+    public double ReferenceAreaM2 { get; }
+    public double ReferenceLengthM { get; }
+    public double CxK { get; }
+    public double DistFromCmToStabM { get; }
+    public Vec3d WdK { get; }
+    public ReadOnlySpan<OrdnanceDragPoint> DragCurve => dragCurve;
+    public ReadOnlySpan<OrdnanceMotorStage> MotorStages => motorStages;
+
+    public double EvaluateCd(double mach)
+    {
+        if (mach <= dragCurve[0].Mach)
+        {
+            return dragCurve[0].Cd;
+        }
+
+        int last = dragCurve.Length - 1;
+        if (mach >= dragCurve[last].Mach)
+        {
+            return dragCurve[last].Cd;
+        }
+
+        for (int i = 1; i < dragCurve.Length; i++)
+        {
+            if (mach <= dragCurve[i].Mach)
+            {
+                OrdnanceDragPoint low = dragCurve[i - 1];
+                OrdnanceDragPoint high = dragCurve[i];
+                double fraction = (mach - low.Mach) / (high.Mach - low.Mach);
+                return low.Cd + fraction * (high.Cd - low.Cd);
+            }
+        }
+
+        return dragCurve[last].Cd;
+    }
+
+    public double EvaluateMassKg(double flightTimeS)
+    {
+        double burned = 0;
+        for (int i = 0; i < motorStages.Length; i++)
+        {
+            OrdnanceMotorStage stage = motorStages[i];
+            if (flightTimeS > stage.DelayS)
+            {
+                double elapsed = flightTimeS - stage.DelayS;
+                double fraction = elapsed >= stage.BurnTimeS ? 1.0 : elapsed / stage.BurnTimeS;
+                burned += stage.PropellantMassKg * fraction;
+            }
+        }
+
+        return Math.Max(DryMassKg, LaunchMassKg - burned);
+    }
+
+    public double EvaluateThrustN(double flightTimeS, double pressurePa)
+    {
+        double total = 0;
+        double pressureRatio = pressurePa / StandardSeaLevelPressurePa;
+        for (int i = 0; i < motorStages.Length; i++)
+        {
+            OrdnanceMotorStage stage = motorStages[i];
+            if (flightTimeS >= stage.DelayS && flightTimeS < stage.DelayS + stage.BurnTimeS)
+            {
+                double thrust = stage.VacuumThrustN - (stage.VacuumThrustN - stage.SeaLevelThrustN) * pressureRatio;
+                if (thrust > 0)
+                {
+                    total += thrust;
+                }
+            }
+        }
+
+        return total;
+    }
+}

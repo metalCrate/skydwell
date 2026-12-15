@@ -81,6 +81,7 @@ public static class ConfigBaker
             "atmosphere" => (ushort)SimDefRole.Atmosphere,
             "terrain" => (ushort)SimDefRole.Terrain,
             "airframe" => (ushort)SimDefRole.Airframe,
+            "ordnance" => (ushort)SimDefRole.Ordnance,
             _ => throw new InvalidDataException($"Unsupported asset role '{role}'.")
         });
         encoding.Write((ushort)1);
@@ -107,6 +108,9 @@ public static class ConfigBaker
                 groundEffect = ReadGroundEffect(fields);
                 gear = fields.OptionalMapping("landing_gear");
                 schema = WriteAirframe(encoding, fields);
+                break;
+            case "ordnance":
+                WriteOrdnance(encoding, fields);
                 break;
         }
 
@@ -310,6 +314,107 @@ public static class ConfigBaker
         if (status != "draft" && sources.Length == 0)
         {
             throw new InvalidDataException("A calibrated or locked asset must cite at least one source.");
+        }
+    }
+
+    private static void WriteOrdnance(BinaryWriter writer, Fields fields)
+    {
+        double launchMass = fields.Number("launch_mass_kg");
+        double[] inertia = fields.Numbers("inertia_kgm2");
+        if (inertia.Length != 2)
+        {
+            throw new InvalidDataException("Expected two inertia values [Ixx, Iyy_Izz] for 'inertia_kgm2'.");
+        }
+
+        Fields reference = fields.Mapping("reference");
+        double area = reference.Number("area_m2");
+        double length = reference.Number("length_m");
+        reference.Finish();
+
+        Fields aero = fields.Mapping("aero");
+        double cxK = aero.Number("cx_k_lin");
+        double distFromCmToStab = aero.Number("dist_from_cm_to_stab_m");
+        double[] wdKValues = aero.Numbers("wdk_lin");
+        if (wdKValues.Length != 3)
+        {
+            throw new InvalidDataException("Expected three damping values [x, y, z] for 'wdk_lin'.");
+        }
+
+        var wdK = new Vec3d(wdKValues[0], wdKValues[1], wdKValues[2]);
+        YamlSequenceNode dragSequence = aero.OptionalSequence("drag_curve")
+            ?? throw new InvalidDataException("Missing key 'drag_curve'.");
+        var dragCurve = new OrdnanceDragPoint[dragSequence.Children.Count];
+        for (int i = 0; i < dragSequence.Children.Count; i++)
+        {
+            if (dragSequence.Children[i] is not YamlSequenceNode pair || pair.Children.Count != 2 ||
+                pair.Children[0] is not YamlScalarNode { Value: string machText } ||
+                pair.Children[1] is not YamlScalarNode { Value: string cdText } ||
+                !double.TryParse(machText, NumberStyles.Float, CultureInfo.InvariantCulture, out double mach) ||
+                !double.TryParse(cdText, NumberStyles.Float, CultureInfo.InvariantCulture, out double cd))
+            {
+                throw new InvalidDataException("Each 'drag_curve' entry must be a [mach, cd] number pair.");
+            }
+
+            dragCurve[i] = new OrdnanceDragPoint(mach, cd);
+        }
+
+        aero.Finish();
+
+        OrdnanceMotorStage[] stages = [];
+        Fields? motor = fields.OptionalMapping("motor");
+        if (motor is not null)
+        {
+            YamlSequenceNode stageSequence = motor.OptionalSequence("stages")
+                ?? throw new InvalidDataException("Missing key 'stages' in 'motor'.");
+            if (stageSequence.Children.Count == 0)
+            {
+                throw new InvalidDataException("Ordnance 'motor.stages' must not be empty.");
+            }
+
+            stages = new OrdnanceMotorStage[stageSequence.Children.Count];
+            for (int i = 0; i < stageSequence.Children.Count; i++)
+            {
+                var stage = new Fields(stageSequence.Children[i]);
+                stages[i] = new OrdnanceMotorStage(
+                    stage.Number("delay_s"),
+                    stage.Number("burn_time_s"),
+                    stage.Number("propellant_mass_kg"),
+                    stage.Number("sea_level_thrust_n"),
+                    stage.Number("vacuum_thrust_n"));
+                stage.Finish();
+            }
+
+            motor.Finish();
+        }
+
+        _ = new OrdnanceDefinition(launchMass, inertia[0], inertia[1], area, length,
+            cxK, distFromCmToStab, wdK, dragCurve, stages);
+
+        writer.Write(launchMass);
+        writer.Write(inertia[0]);
+        writer.Write(inertia[1]);
+        writer.Write(area);
+        writer.Write(length);
+        writer.Write(cxK);
+        writer.Write(distFromCmToStab);
+        writer.Write(wdK.X);
+        writer.Write(wdK.Y);
+        writer.Write(wdK.Z);
+        writer.Write((uint)dragCurve.Length);
+        foreach (OrdnanceDragPoint point in dragCurve)
+        {
+            writer.Write(point.Mach);
+            writer.Write(point.Cd);
+        }
+
+        writer.Write((uint)stages.Length);
+        foreach (OrdnanceMotorStage stage in stages)
+        {
+            writer.Write(stage.DelayS);
+            writer.Write(stage.BurnTimeS);
+            writer.Write(stage.PropellantMassKg);
+            writer.Write(stage.SeaLevelThrustN);
+            writer.Write(stage.VacuumThrustN);
         }
     }
 
