@@ -7,6 +7,7 @@ public static class SimMath
 {
     public static double SafeAcos(double value) => Math.Acos(Math.Clamp(value, -1, 1));
     public static double SafeAsin(double value) => Math.Asin(Math.Clamp(value, -1, 1));
+    public static double SafeCos(double radians) => double.IsFinite(radians) ? Math.Cos(radians) : double.NaN;
 
     public static double SafeDiv(double numerator, double denominator, double fallback)
     {

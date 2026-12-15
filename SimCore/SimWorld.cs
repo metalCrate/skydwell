@@ -44,6 +44,12 @@ public sealed class SimWorld
     private OrdnanceGuidanceState ordnanceGuidanceState;
     private OrdnanceTrackEstimate ordnanceTrack;
     private BallisticState ballisticState;
+    private OrdnanceState prevOrdnanceState;
+    private WarheadParameters? warheadConfig;
+    private string? failureReplayPath;
+    private bool lethalityResolved;
+    private double prevClosingSpeedMps;
+    private bool hasPrevClosingSpeed;
 
     public SimWorld(double dt, ulong seed, int entityCapacity, int eventCapacity, ulong configSetHash)
         : this(dt, seed, entityCapacity, eventCapacity, configSetHash, null, default, null, default)
@@ -134,6 +140,23 @@ public sealed class SimWorld
     public BallisticState BallisticState => ballistic is null
         ? throw new InvalidOperationException("The world has no configured ballistic object.")
         : ballisticState;
+
+    public LethalityOutcome LastLethalityOutcome { get; private set; }
+
+    public void ConfigureLethalityMonitor(in WarheadParameters warhead, string? failureReplayPath = null)
+    {
+        if (ordnance?.Definition.Guidance is null)
+        {
+            throw new InvalidOperationException("Lethality monitoring requires configured guided ordnance.");
+        }
+
+        warheadConfig = warhead;
+        this.failureReplayPath = failureReplayPath;
+        lethalityResolved = false;
+        hasPrevClosingSpeed = false;
+        prevClosingSpeedMps = 0.0;
+        LastLethalityOutcome = default;
+    }
 
     public void SetOrdnanceTrack(in OrdnanceTrackEstimate track)
     {
@@ -242,7 +265,7 @@ public sealed class SimWorld
         {
             world.IngestInputsAndAI(in input);
             world.StepAtmosphereAndKinematics();
-            ResolveFuzesAndLethality();
+            world.ResolveFuzesAndLethality();
             PublishSignalBuses();
             StepSensorsAndTrackers();
             world.FlushLifecycleAndLog();
@@ -261,6 +284,7 @@ public sealed class SimWorld
 
         if (ordnance is not null)
         {
+            prevOrdnanceState = ordnanceState;
             if (ordnance.Definition.Guidance is not null)
             {
                 ordnanceState = OrdnanceDynamics.StepGuided(
@@ -291,7 +315,108 @@ public sealed class SimWorld
         Position = new Vec3d(Position.X + (input.ThrottleLin + sample) * Dt, Position.Y, Position.Z);
     }
 
-    private static void ResolveFuzesAndLethality() { }
+    private void ResolveFuzesAndLethality()
+    {
+        if (warheadConfig is not { } warhead || lethalityResolved ||
+            ordnance?.Definition.Guidance is null || !ordnanceTrack.Valid)
+        {
+            return;
+        }
+
+        Vec3d targetStart = ordnanceTrack.PositionM;
+        Vec3d targetEnd = new(
+            targetStart.X + ordnanceTrack.VelocityMps.X * Dt + 0.5 * ordnanceTrack.AccelerationMps2.X * Dt * Dt,
+            targetStart.Y + ordnanceTrack.VelocityMps.Y * Dt + 0.5 * ordnanceTrack.AccelerationMps2.Y * Dt * Dt,
+            targetStart.Z + ordnanceTrack.VelocityMps.Z * Dt + 0.5 * ordnanceTrack.AccelerationMps2.Z * Dt * Dt);
+
+        Vec3d los = new(
+            targetStart.X - prevOrdnanceState.PositionM.X,
+            targetStart.Y - prevOrdnanceState.PositionM.Y,
+            targetStart.Z - prevOrdnanceState.PositionM.Z);
+        double range = Math.Sqrt(los.X * los.X + los.Y * los.Y + los.Z * los.Z);
+        Vec3d relVel = new(
+            ordnanceTrack.VelocityMps.X - prevOrdnanceState.VelocityMps.X,
+            ordnanceTrack.VelocityMps.Y - prevOrdnanceState.VelocityMps.Y,
+            ordnanceTrack.VelocityMps.Z - prevOrdnanceState.VelocityMps.Z);
+        double closingSpeed = range > 1e-6
+            ? -(los.X * relVel.X + los.Y * relVel.Y + los.Z * relVel.Z) / range
+            : 0.0;
+
+        double evalClosing = Math.Max(closingSpeed, 0.0);
+        Vec3d fwd = FrameRotation.Rotate(ordnanceState.BodyToWorld, new Vec3d(1, 0, 0));
+        ulong rngHashBefore = ComputeRngStateHash();
+        LethalityOutcome outcome = TerminalLethality.Evaluate(
+            in warhead,
+            prevOrdnanceState.PositionM,
+            ordnanceState.PositionM,
+            fwd,
+            targetStart,
+            targetEnd,
+            prevOrdnanceState.FlightTimeS,
+            Dt,
+            evalClosing,
+            ref random[1]);
+        LastLethalityOutcome = outcome;
+
+        if (outcome.Detonated)
+        {
+            lethalityResolved = true;
+            Events.TryAppend(new CausalEvent
+            {
+                Tick = Tick,
+                Code = EventCode.FuzeTriggered,
+                Reason = ReasonCode.SweptCpa,
+                Subject = new EntityHandle(1),
+                Target = new EntityHandle(2)
+            });
+            if ((outcome.Kills & SubsystemKills.AirframeDestroyed) != 0)
+            {
+                Events.TryAppend(new CausalEvent
+                {
+                    Tick = Tick,
+                    Code = EventCode.EntityDestroyed,
+                    Reason = ReasonCode.SweptCpa,
+                    Subject = new EntityHandle(1),
+                    Target = new EntityHandle(2)
+                });
+            }
+            else if (outcome.Kills != SubsystemKills.None)
+            {
+                Events.TryAppend(new CausalEvent
+                {
+                    Tick = Tick,
+                    Code = EventCode.SubsystemDisabled,
+                    Reason = ReasonCode.SweptCpa,
+                    Subject = new EntityHandle(1),
+                    Target = new EntityHandle(2)
+                });
+            }
+        }
+        else if (hasPrevClosingSpeed && prevClosingSpeedMps > 0.0 && closingSpeed <= 0.0)
+        {
+            lethalityResolved = true;
+            if (!string.IsNullOrEmpty(failureReplayPath))
+            {
+                TerminalLethality.WriteFailureReplay(
+                    failureReplayPath,
+                    ConfigSetHash,
+                    Tick,
+                    Dt,
+                    rngHashBefore,
+                    in warhead,
+                    in outcome,
+                    in prevOrdnanceState,
+                    in ordnanceState,
+                    targetStart,
+                    targetEnd,
+                    Events.Entries.AsSpan(0, Events.Count),
+                    outcome.Armed ? "Shot passed CPA without detonation" : "Fuze unarmed at CPA");
+            }
+        }
+
+        prevClosingSpeedMps = closingSpeed;
+        hasPrevClosingSpeed = true;
+    }
     private static void PublishSignalBuses() { }
     private static void StepSensorsAndTrackers() { }
 

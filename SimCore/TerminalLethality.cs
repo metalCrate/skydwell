@@ -125,16 +125,15 @@ public static class TerminalLethality
             }
 
             double normalized = SimMath.SafeDiv(angle, warhead.FragConeHalfAngleRad, 1.0);
-            coneFactor = Math.Cos(normalized * (Math.PI * 0.5));
+            coneFactor = SimMath.SafeCos(normalized * (Math.PI * 0.5));
         }
 
-        double solidAngle = 2.0 * Math.PI * (1.0 - Math.Cos(warhead.FragConeHalfAngleRad));
+        double solidAngle = 2.0 * Math.PI * (1.0 - SimMath.SafeCos(warhead.FragConeHalfAngleRad));
         double areaAtRange = Math.Max(solidAngle * rEff * rEff, 1e-3);
         double fragDensity = SimMath.SafeDiv(warhead.FragMassKg * coneFactor, areaAtRange, 0.0);
 
         double targetArea = Math.PI * warhead.TargetRadiusM * warhead.TargetRadiusM;
-        double effectiveSpeed = Math.Max(closingSpeedMps, 300.0);
-        double depositedEnergyJ = 0.5 * fragDensity * targetArea * effectiveSpeed * effectiveSpeed;
+        double depositedEnergyJ = 0.5 * fragDensity * targetArea * closingSpeedMps * closingSpeedMps;
 
         SubsystemKills kills = SubsystemKills.None;
         double ratio = SimMath.SafeDiv(depositedEnergyJ, warhead.LethalEnergyThresholdJ, 0.0);
@@ -186,6 +185,7 @@ public static class TerminalLethality
         ref Xoroshiro128Plus rng,
         string? failureReplayPath)
     {
+        ulong rngHashBefore = rng.State0 ^ rng.State1;
         Vec3d weaponForward = FrameRotation.Rotate(weaponAfter.BodyToWorld, new Vec3d(1, 0, 0));
         LethalityOutcome outcome = Evaluate(
             in warhead,
@@ -201,27 +201,19 @@ public static class TerminalLethality
 
         if (!outcome.Detonated && !string.IsNullOrEmpty(failureReplayPath))
         {
-            Span<CausalEvent> events = stackalloc CausalEvent[1];
-            events[0] = new CausalEvent
-            {
-                Tick = tick,
-                Code = EventCode.FuzeTriggered,
-                Reason = ReasonCode.SweptCpa,
-                Subject = new EntityHandle(1),
-                Target = new EntityHandle(2)
-            };
             WriteFailureReplay(
                 failureReplayPath,
                 configSetHash,
                 tick,
                 dt,
-                0UL,
+                rngHashBefore,
                 in warhead,
                 in outcome,
+                in weaponBefore,
                 in weaponAfter,
                 targetStartM,
                 targetEndM,
-                events,
+                ReadOnlySpan<CausalEvent>.Empty,
                 outcome.Armed ? "Miss distance or cone exceeded" : "Fuze unarmed at CPA");
         }
 
@@ -236,7 +228,8 @@ public static class TerminalLethality
         ulong rngStateHash,
         in WarheadParameters warhead,
         in LethalityOutcome outcome,
-        in OrdnanceState weaponState,
+        in OrdnanceState weaponBefore,
+        in OrdnanceState weaponAfter,
         Vec3d targetStartM,
         Vec3d targetEndM,
         ReadOnlySpan<CausalEvent> events,
@@ -268,20 +261,8 @@ public static class TerminalLethality
         writer.Write(outcome.Cpa.FlightTimeS);
         writer.Write(outcome.DepositedEnergyJ);
         writer.Write((uint)outcome.Kills);
-        writer.Write(weaponState.PositionM.X);
-        writer.Write(weaponState.PositionM.Y);
-        writer.Write(weaponState.PositionM.Z);
-        writer.Write(weaponState.VelocityMps.X);
-        writer.Write(weaponState.VelocityMps.Y);
-        writer.Write(weaponState.VelocityMps.Z);
-        writer.Write(weaponState.BodyToWorld.X);
-        writer.Write(weaponState.BodyToWorld.Y);
-        writer.Write(weaponState.BodyToWorld.Z);
-        writer.Write(weaponState.BodyToWorld.W);
-        writer.Write(weaponState.BodyRatesRadps.X);
-        writer.Write(weaponState.BodyRatesRadps.Y);
-        writer.Write(weaponState.BodyRatesRadps.Z);
-        writer.Write(weaponState.FlightTimeS);
+        WriteOrdnanceState(writer, in weaponBefore);
+        WriteOrdnanceState(writer, in weaponAfter);
         writer.Write(targetStartM.X);
         writer.Write(targetStartM.Y);
         writer.Write(targetStartM.Z);
@@ -299,6 +280,24 @@ public static class TerminalLethality
         }
 
         writer.Write(reason ?? string.Empty);
+    }
+
+    private static void WriteOrdnanceState(BinaryWriter writer, in OrdnanceState state)
+    {
+        writer.Write(state.PositionM.X);
+        writer.Write(state.PositionM.Y);
+        writer.Write(state.PositionM.Z);
+        writer.Write(state.VelocityMps.X);
+        writer.Write(state.VelocityMps.Y);
+        writer.Write(state.VelocityMps.Z);
+        writer.Write(state.BodyToWorld.X);
+        writer.Write(state.BodyToWorld.Y);
+        writer.Write(state.BodyToWorld.Z);
+        writer.Write(state.BodyToWorld.W);
+        writer.Write(state.BodyRatesRadps.X);
+        writer.Write(state.BodyRatesRadps.Y);
+        writer.Write(state.BodyRatesRadps.Z);
+        writer.Write(state.FlightTimeS);
     }
 
     private static void ValidateWarhead(in WarheadParameters warhead)

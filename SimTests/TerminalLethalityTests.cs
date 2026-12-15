@@ -138,28 +138,130 @@ public sealed class TerminalLethalityTests
             new Vec3d(5, 0, 1000), new Vec3d(5, 0, 1000),
             flightTimeStartS: 2.0, dt: 1.0 / 120.0, closingSpeedMps: 500.0, ref rng));
 
-        string tempFile = Path.Combine(Path.GetTempPath(), $"skydwell-fail-{Guid.NewGuid():N}.replay");
+        string tempFileA = Path.Combine(Path.GetTempPath(), $"skydwell-fail-a-{Guid.NewGuid():N}.replay");
+        string tempFileB = Path.Combine(Path.GetTempPath(), $"skydwell-fail-b-{Guid.NewGuid():N}.replay");
+        string tempSuccess = Path.Combine(Path.GetTempPath(), $"skydwell-hit-{Guid.NewGuid():N}.replay");
         try
         {
             var wBefore = new OrdnanceState(new Vec3d(0, 0, 1000), new Vec3d(1200, 0, 0), new Quatd(0, 0, 0, 1), default, 2.0);
             var wAfter = new OrdnanceState(new Vec3d(10, 0, 1000), new Vec3d(1200, 0, 0), new Quatd(0, 0, 0, 1), default, 2.0 + 1.0 / 120.0);
-            LethalityOutcome miss = TerminalLethality.EvaluateShotAndDumpOnFailure(
+            var rngA = Xoroshiro128Plus.FromSeed(5);
+            var rngB = Xoroshiro128Plus.FromSeed(5);
+            LethalityOutcome missA = TerminalLethality.EvaluateShotAndDumpOnFailure(
                 in DefaultWarhead, in wBefore, in wAfter,
                 new Vec3d(5, 50, 1000), new Vec3d(5, 50, 1000),
-                1.0 / 120.0, 500.0, 0x123456789abcdef0UL, 240, ref rng, tempFile);
+                1.0 / 120.0, 500.0, 0x123456789abcdef0UL, 240, ref rngA, tempFileA);
+            LethalityOutcome missB = TerminalLethality.EvaluateShotAndDumpOnFailure(
+                in DefaultWarhead, in wBefore, in wAfter,
+                new Vec3d(5, 50, 1000), new Vec3d(5, 50, 1000),
+                1.0 / 120.0, 500.0, 0x123456789abcdef0UL, 240, ref rngB, tempFileB);
 
-            Assert.False(miss.Detonated);
-            Assert.True(File.Exists(tempFile));
-            byte[] bytes = File.ReadAllBytes(tempFile);
-            Assert.True(bytes.Length > 128);
-            Assert.Equal("SKYDWELL_REPLAY_V1", Encoding.ASCII.GetString(bytes, 0, 18));
+            Assert.False(missA.Detonated);
+            Assert.True(File.Exists(tempFileA));
+            byte[] bytesA = File.ReadAllBytes(tempFileA);
+            byte[] bytesB = File.ReadAllBytes(tempFileB);
+            Assert.Equal(bytesA, bytesB);
+
+            // Parse and verify binary layout contents.
+            using (var reader = new BinaryReader(new MemoryStream(bytesA), Encoding.UTF8))
+            {
+                Assert.Equal("SKYDWELL_REPLAY_V1", Encoding.ASCII.GetString(reader.ReadBytes(18)));
+                Assert.Equal(0x123456789abcdef0UL, reader.ReadUInt64());
+                Assert.Equal(240UL, reader.ReadUInt64());
+                Assert.Equal(1.0 / 120.0, reader.ReadDouble(), 12);
+                Assert.NotEqual(0UL, reader.ReadUInt64()); // rngStateHash
+                Assert.Equal(DefaultWarhead.ArmingDelayS, reader.ReadDouble(), 12);
+            }
+
+            // Successful shot must NOT emit a failure replay file.
+            LethalityOutcome hit = TerminalLethality.EvaluateShotAndDumpOnFailure(
+                in DefaultWarhead, in wBefore, in wAfter,
+                new Vec3d(12, 2.0, 1000), new Vec3d(12, 2.0, 1000),
+                1.0 / 120.0, 600.0, 0x123456789abcdef0UL, 240, ref rngA, tempSuccess);
+            Assert.True(hit.Detonated);
+            Assert.False(File.Exists(tempSuccess));
         }
         finally
         {
-            if (File.Exists(tempFile))
+            if (File.Exists(tempFileA))
             {
-                File.Delete(tempFile);
+                File.Delete(tempFileA);
             }
+
+            if (File.Exists(tempFileB))
+            {
+                File.Delete(tempFileB);
+            }
+
+            if (File.Exists(tempSuccess))
+            {
+                File.Delete(tempSuccess);
+            }
+        }
+    }
+
+    [Fact]
+    public void SimWorldResolveFuzesAutomaticallyDumpsOnPassingCpaMiss()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"skydwell-world-replay-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        string replayPath = Path.Combine(tempDir, "missed-shot.replay");
+        try
+        {
+            string airYaml = Path.Combine(AppContext.BaseDirectory, "FlightFixtures", "air.yaml");
+            string ordYaml = """
+                role: ordnance
+                launch_mass_kg: 85.0
+                inertia_kgm2: [0.25, 42.0]
+                reference:
+                  area_m2: 0.0127
+                  length_m: 2.87
+                aero:
+                  cx_k_lin: 1.0
+                  dist_from_cm_to_stab_m: 0.25
+                  wdk_lin: [0.1, 0.2, 0.2]
+                  drag_curve:
+                    - [0.0, 0.25]
+                    - [2.0, 0.25]
+                guidance:
+                  midcourse_hz: 25.0
+                  terminal_hz: 80.0
+                  pn_gain: 4.0
+                  apn_gain: 0.0
+                  cn_alpha_per_rad: 18.0
+                  cn_max: 6.0
+                  induced_drag_k: 0.03
+                  fin_cn_per_rad: 3.5
+                  fin_arm_m: 1.1
+                  fin_max_rad: 0.35
+                  fin_rate_radps: 8.0
+                  tvc_max_rad: 0.0
+                  tvc_rate_radps: 8.0
+                  tvc_arm_m: 1.3
+                  max_accel_mps2: 400.0
+                  max_aoa_rad: 0.45
+                  max_rate_radps: 6.0
+                  handoff_cone_rad: 1.0471975511965976
+                  rate_kp: 12.0
+                  aoa_kp: 5.0
+                """;
+            File.WriteAllBytes(Path.Combine(tempDir, "air.simdef"), SimCli.ConfigBaker.Bake(File.ReadAllText(airYaml)));
+            File.WriteAllBytes(Path.Combine(tempDir, "ord.simdef"), SimCli.ConfigBaker.Bake(ordYaml));
+            SimDefSet assets = SimDef.LoadDirectory(tempDir, ["air.simdef", "ord.simdef"]);
+
+            var initial = new OrdnanceState(new Vec3d(0, 0, 5000), new Vec3d(600, 0, 0), new Quatd(0, 0, 0, 1), default, 1.0);
+            SimWorld world = SimWorld.CreateOrdnance(1.0 / 120.0, 11, 4, 8, assets, "ord.simdef", "air.simdef", in initial);
+            world.ConfigureLethalityMonitor(in DefaultWarhead, replayPath);
+            // Place target 100 m laterally at X=10 m so missile passes CPA within 3 ticks without detonating.
+            world.SetOrdnanceTrack(new OrdnanceTrackEstimate(true, new Vec3d(10, 100, 5000), default, default));
+            SimWorld.AdvanceSteps(ref world, default, 5, 1.0 / 120.0);
+
+            Assert.False(world.LastLethalityOutcome.Detonated);
+            Assert.True(File.Exists(replayPath));
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
         }
     }
 }
