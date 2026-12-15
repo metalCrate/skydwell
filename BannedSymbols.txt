@@ -1,4 +1,5 @@
 N:System.Linq;Banned in SimCore hot paths: use explicit indexed loops.
+T:System.Linq.Enumerable;Banned in SimCore hot paths: use explicit indexed loops.
 T:System.Random;Non-portable across .NET versions: use SimCore.Math.Xoroshiro128Plus.
 M:System.Guid.NewGuid;Non-deterministic: use generational EntityHandle.
 M:System.String.Format(System.String,System.Object);Heap allocation banned in SimCore.

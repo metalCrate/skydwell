@@ -233,7 +233,7 @@ public sealed class SimWorld
         ArgumentOutOfRangeException.ThrowIfNegative(steps);
         ArgumentOutOfRangeException.ThrowIfNotEqual(dt, world.Dt);
 
-        if (steps > 0 && world.flight is not null &&
+        if (steps > 0 &&
             (!double.IsFinite(input.BrakeLin) || !double.IsFinite(input.ThrottleLin) || !double.IsFinite(input.PitchLin) ||
             !double.IsFinite(input.RollLin) || !double.IsFinite(input.YawLin)))
         {
@@ -289,8 +289,9 @@ public sealed class SimWorld
             return;
         }
 
+        double clampedThrottle = Math.Clamp(input.ThrottleLin, 0.0, 1.0);
         double sample = (random[0].NextUInt64() >> 11) * (1.0 / (1UL << 53));
-        Position = new Vec3d(Position.X + (input.ThrottleLin + sample) * Dt, Position.Y, Position.Z);
+        Position = new Vec3d(Position.X + (clampedThrottle + sample) * Dt, Position.Y, Position.Z);
     }
 
     private static void ResolveFuzesAndLethality() { }
@@ -304,9 +305,89 @@ public sealed class SimWorld
         {
             throw new InvalidOperationException("Nonfinite synthetic position.");
         }
+
+        if (flight is not null)
+        {
+            RequireFiniteVec3(state.PositionM, "Nonfinite flight position.");
+            RequireFiniteVec3(state.VelocityMps, "Nonfinite flight velocity.");
+            RequireUnitQuat(state.BodyToWorld, "Invalid flight attitude quaternion.");
+            RequireFiniteVec3(state.BodyRatesRadps, "Nonfinite flight body rates.");
+            if (!double.IsFinite(state.FuelBurnedKg) || state.FuelBurnedKg < 0.0 ||
+                FlightDynamics.Mass(flight.Definition, state.FuelBurnedKg).MassKg <= 0.0)
+            {
+                throw new InvalidOperationException("Invalid flight mass or fuel state.");
+            }
+
+            if (!double.IsFinite(state.Thrust.ThrottleLin))
+            {
+                throw new InvalidOperationException("Nonfinite flight thrust state.");
+            }
+        }
+
+        if (ordnance is not null)
+        {
+            RequireFiniteVec3(ordnanceState.PositionM, "Nonfinite ordnance position.");
+            RequireFiniteVec3(ordnanceState.VelocityMps, "Nonfinite ordnance velocity.");
+            RequireUnitQuat(ordnanceState.BodyToWorld, "Invalid ordnance attitude quaternion.");
+            RequireFiniteVec3(ordnanceState.BodyRatesRadps, "Nonfinite ordnance body rates.");
+            if (!double.IsFinite(ordnanceState.FlightTimeS) || ordnanceState.FlightTimeS < 0.0 ||
+                ordnance.Definition.EvaluateMassKg(ordnanceState.FlightTimeS) <= 0.0)
+            {
+                throw new InvalidOperationException("Invalid ordnance mass or flight time.");
+            }
+
+            if (ordnance.Definition.Guidance is not null &&
+                (!double.IsFinite(ordnanceGuidanceState.FinPitchRad) ||
+                 !double.IsFinite(ordnanceGuidanceState.FinYawRad) ||
+                 !double.IsFinite(ordnanceGuidanceState.TvcPitchRad) ||
+                 !double.IsFinite(ordnanceGuidanceState.TvcYawRad) ||
+                 !double.IsFinite(ordnanceGuidanceState.GuidanceElapsedS)))
+            {
+                throw new InvalidOperationException("Nonfinite ordnance guidance state.");
+            }
+        }
+
+        if (ballistic is not null)
+        {
+            RequireFiniteVec3(ballisticState.PositionM, "Nonfinite ballistic position.");
+            RequireFiniteVec3(ballisticState.VelocityMps, "Nonfinite ballistic velocity.");
+            if (!double.IsFinite(ballisticState.FlightTimeS) || ballisticState.FlightTimeS < 0.0 ||
+                !double.IsFinite(ballisticState.Intensity) || ballisticState.Intensity < 0.0 ||
+                ballistic.Definition.MassKg <= 0.0)
+            {
+                throw new InvalidOperationException("Invalid ballistic state.");
+            }
+        }
 #endif
         Tick++;
     }
+
+#if SIM_INVARIANTS
+    internal void SetFlightStateForTest(in FlightState next) => state = next;
+    internal void FlushLifecycleAndLogForTest() => FlushLifecycleAndLog();
+
+    private static void RequireFiniteVec3(Vec3d v, string message)
+    {
+        if (!double.IsFinite(v.X) || !double.IsFinite(v.Y) || !double.IsFinite(v.Z))
+        {
+            throw new InvalidOperationException(message);
+        }
+    }
+
+    private static void RequireUnitQuat(Quatd q, string message)
+    {
+        if (!double.IsFinite(q.X) || !double.IsFinite(q.Y) || !double.IsFinite(q.Z) || !double.IsFinite(q.W))
+        {
+            throw new InvalidOperationException(message);
+        }
+
+        double normSq = (q.X * q.X) + (q.Y * q.Y) + (q.Z * q.Z) + (q.W * q.W);
+        if (Math.Abs(normSq - 1.0) > 1e-6)
+        {
+            throw new InvalidOperationException(message);
+        }
+    }
+#endif
 
     public static SimSnapshot CaptureSnapshot(in SimWorld world)
     {

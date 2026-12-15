@@ -127,11 +127,16 @@ public sealed class AirframeTests
         Assert.True(world.Position.Y > 0);
         Assert.Equal(assets.ConfigSetHash, world.ConfigSetHash);
 
-        string bad = File.ReadAllText(Path.Combine(configRoot, "synthetic-airframe.yaml"))
-            .Replace("mass_kg: 1000", "mass_kg: -1", StringComparison.Ordinal);
+        string validYaml = File.ReadAllText(Path.Combine(configRoot, "synthetic-airframe.yaml"));
+        string bad = validYaml.Replace("mass_kg: 1000", "mass_kg: -1", StringComparison.Ordinal);
+        Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(bad));
+
+        // Raw-binary SimDef.Load rejection tested separately by mutating zero_fuel_mass_kg in baked bytes.
+        byte[] rawBytes = ConfigBaker.Bake(validYaml);
+        BitConverter.TryWriteBytes(rawBytes.AsSpan(SimDef.HeaderSize + SimDef.SectionHeaderSize, sizeof(double)), -1.0);
         Assert.Throws<InvalidDataException>(() => SimDef.Load(new System.Collections.Generic.Dictionary<string, ReadOnlyMemory<byte>>
         {
-            ["bad.simdef"] = ConfigBaker.Bake(bad)
+            ["bad_raw.simdef"] = rawBytes
         }));
     }
 

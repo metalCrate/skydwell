@@ -20,7 +20,7 @@ Phase 0 begins with an independent documentation review, followed by a runnable 
 | --- | --- | --- | --- |
 | **0A. Documentation review** | Independent review of the current MilSim specification | No | No reproducible P0 or P1 contradiction remains open. |
 | **0B. Headless bootstrap** | C# scaffold, core primitives, tick shell and verification harness | No (CLI) | All Phase 0B checks in the implementation checklist pass. |
-| **1. World & Flight Model** | YAML→`.simdef` baker, `Atmosphere` + `ITerrainService` ($4/3$-Earth), intact 6-DOF airframe, FBW/Instructor, basic gear/WIGE. | No (CLI) | Headless EM ($P_s$) & turn-rate curves match targets; wind crabbing verified; zero tail-wobble in step-response tests. |
+| **1. World & Flight Model (Synthetic FM Complete)** | YAML→`.simdef` baker, `Atmosphere` + `ITerrainService` ($4/3$-Earth), intact 6-DOF airframe, SAS/FBW, basic gear/WIGE. | No (CLI) | Synthetic FM stack & shared mechanisms verified; real-aircraft calibration (P-51D / F-16A) & control compression deferred to Calibration milestone; Virtual Instructor deferred to Phase 6 client. |
 | **2. Ordnance & Lethality** | 6-DOF missiles, 3-DOF bullets/chaff/flares, gain-scheduled TVC + PN/APN, swept CPA fuzing, frag-cone kills, DLZ baker. | No (CLI) | Mach 5 head-on CPA error `< 1e-3 m`; TVC sweep oscillation-free; baked DLZ tables generated headlessly. |
 | **3. RF & EW Pipeline (v1)** | `RfEmission` bus, 5-step culling funnel, 5-stage pipeline (Gen 1–6 radars), RWR/ESM, chaff, noise & DRFM jamming, Kalman TWS. | No (CLI) | Monte Carlo $P_k$ matrices show beaming/chaff/RGPO/burn-through emerging from math; `MeasurementMask` & `CausalEvent` ring pass `0L` alloc. |
 | **4. EO/IR & Sensor Fusion** | `ThermalSource` bus, CPU 3D cloud grid, Gen 1–3 IR seekers, deterministic 64×64 CPU `IIirRasterizer`, IRST/MAWS, flares, DIRCM, multi-sensor fusion. | No (CLI) | Spectral & kinematic flare rejection passes; cloud opacity attenuates EO/IR identically to config; passive tracks cue active radar. |
@@ -40,21 +40,21 @@ Assign one reviewer to [Ticket 0A](Tasks/PHASE_0A_DOC_REVIEW.md). Review the liv
 
 After 0A closes, assign [Ticket 0B](Tasks/PHASE_0B_BOOTSTRAP.md) to one implementation agent. Keep the scope to the scaffold, core primitives, tick shell and synthetic verification fixtures. Complete the [Phase 0B acceptance checks](../AGENTS.md#phase-0b-acceptance-checks) before opening Phase 1 feature work.
 
-### Phase 1: World Foundation, Asset Baking & Flight Model
+### Phase 1: World Foundation, Asset Baking & Flight Model (Synthetic FM Complete)
 
-Deliver a flyable, calibrated aircraft physics engine with strict single-atmosphere parity.
+Deliver a deterministic, zero-allocation aircraft physics engine with strict single-atmosphere parity on synthetic fixtures; historical aircraft calibration (`p51d`, `f16a`) and control compression (`g(v_IAS)`) are deferred to a dedicated Calibration milestone, and the Virtual Instructor (Mouse-Aim / spin suppression) is deferred to the Phase 6 playable client layer.
 
 Start Phase 1 only after both Phase 0 tickets have passed. First approve the atmosphere and terrain service contracts and the versioned `.simdef` format, including compatibility checks and hash rules. Then parallelize the service and baker implementations. Airframe work may proceed against test doubles that implement those approved interfaces.
 
 * **Deliverables:**
 * **Asset pipeline (`SimCli`):** Role-discriminated YAML schema validator + authoring-unit-to-SI converter baking versioned binary `*.simdef` packs and `ConfigSetHash` (keeping `SimCore` zero-NuGet).
 * **World services:** `IAtmosphereService` (ISA lapse rate, density, speed of sound, winds aloft, gust model) and `ITerrainService` (`TerrainRayHit` + `SampleSurface` with analytical flat/sloped mocks and $4/3$-Earth horizon drop).
-* **Intact 6-DOF airframe:** One [aerodynamic representation](CONTRACTS.md#aerodynamic-representations) per aircraft, station-based or table-based. The station-based one has left/right mirrored wing stations, H-stab, V-stab, fuselage; air-mass-relative station velocity $\vec{v}_i = (\vec{v}_{\text{CG}} - \vec{v}_{\text{wind}}) + \vec{\omega} \times \vec{r}_i$; piecewise polars, Mach curves `1`–`6`, tail `FlowInertia`, control compression, fuel-burn CG/inertia scaling, and jet/propulsion lag.
-* **Control laws & ground ops:** Direct mechanical, SAS rate-damped, FBW G/AoA-command, and smoothly saturated Virtual Instructor (`tanh` barrier); substepped landing gear struts and simple WIGE ground-effect factor.
-* **Initial assets:** Two calibrated reference airframes (one WWII prop fighter + one 4th-gen supersonic jet) with `meta:` provenance blocks.
+* **Intact 6-DOF airframe:** One [aerodynamic representation](CONTRACTS.md#aerodynamic-representations) per aircraft, station-based or table-based. The station-based one has left/right mirrored wing stations, H-stab, V-stab, fuselage; air-mass-relative station velocity $\vec{v}_i = (\vec{v}_{\text{CG}} - \vec{v}_{\text{wind}}) + \vec{\omega} \times \vec{r}_i$; piecewise polars, Mach curves `1`–`6`, tail `FlowInertia`, fuel-burn CG/inertia scaling, and jet/propulsion lag.
+* **Control laws & ground ops:** Direct mechanical, SAS rate-damped, FBW G/AoA-command; substepped landing gear struts and simple WIGE ground-effect factor. *(Control compression and Virtual Instructor deferred to Calibration and Phase 6 client milestones respectively.)*
+* **Calibration assets (Deferred):** Two calibrated reference airframes (P-51D prop fighter + F-16A supersonic jet) with `meta:` provenance blocks remain frozen/draft in the dedicated Calibration milestone.
 
 
-* **Exit Gates:** `SimCli` generates EM ($P_s$) diagrams and level-speed/climb envelopes within target tolerances; steady crosswind produces exact geometric crab angle; pitch/roll step-response tests show zero limit-cycle wobble across Mach 0.25–2.0; `0L` allocation and bit-exact determinism hold. The check up to Mach 2 needs supersonic aerodynamic data; the F-16 research reference cannot supply it.
+* **Exit Gates:** Steady crosswind produces exact geometric crab angle; pitch/roll step-response tests show zero limit-cycle wobble across Mach 0.25–2.0 on the scheduled synthetic jet fixture (and re-run per production airframe when calibrated airframes are added); `0L` allocation and bit-exact determinism hold. Real-aircraft EM ($P_s$) and turn-rate closure gates apply to the Calibration milestone.
 
 **Shared mechanism verification.** [Phase 1S](Handoffs/PHASE_1S_SHARED_CHECKS.md) checks synthetic and isolated experimental series separately. Aircraft acceptance remains deferred. Keep the P-51D frozen and the F-16A in draft with further research suspended.
 

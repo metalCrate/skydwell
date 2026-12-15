@@ -171,9 +171,9 @@ public static class ConfigBaker
         }
 
         byte[] result = pack.ToArray();
-        if (gear is not null)
+        if (role is "airframe" or "ordnance" or "ballistic" || gear is not null)
         {
-            SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>> { ["gear.simdef"] = result });
+            SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>> { [$"{role}.simdef"] = result });
         }
 
         return result;

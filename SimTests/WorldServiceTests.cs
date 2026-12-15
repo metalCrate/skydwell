@@ -94,4 +94,21 @@ public sealed class WorldServiceTests
         Assert.Equal(0, used);
         Assert.True(total > 0);
     }
+
+    [Fact]
+    public void RaycastLosOccludesExactGrazingTangency()
+    {
+        const double effectiveRadiusM = 8_495_000.0;
+        const double distanceM = 20_000.0;
+        // At equal heights h = D^2 / (8 * Re), the midpoint clearance over 4/3-Earth curvature is 0.0 m.
+        double h = (distanceM * distanceM) / (8.0 * effectiveRadiusM);
+        var ground = new PlanarTerrainService(new TerrainBounds(-1000, -1000, 30_000, 1000),
+            0, 0, 0, SurfaceMaterialId.Grassland, 0);
+
+        TerrainRayHit tangentHit = ground.RaycastLos(new Vec3d(0, 0, h), new Vec3d(distanceM, 0, h));
+        Assert.True(tangentHit.Occluded);
+
+        TerrainRayHit clearHit = ground.RaycastLos(new Vec3d(0, 0, h + 1e-3), new Vec3d(distanceM, 0, h + 1e-3));
+        Assert.False(clearHit.Occluded);
+    }
 }

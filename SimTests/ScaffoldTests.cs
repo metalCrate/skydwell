@@ -169,7 +169,43 @@ public sealed class ScaffoldTests(ITestOutputHelper output)
         world.Position = new Vec3d(double.NaN, 0, 0);
         Assert.Throws<InvalidOperationException>(() => SimWorld.AdvanceSteps(ref world, in input, 1, Dt));
     }
+
+    [Fact]
+    public void InvariantSweepRejectsNonfiniteFlightVelocityAndNonUnitQuaternion()
+    {
+        string configRoot = System.IO.Path.Combine(AppContext.BaseDirectory, "FlightFixtures");
+        SimDefSet assets = SimCli.ConfigBaker.VerifyDirectory(configRoot);
+        var initial = new FlightState(
+            new Vec3d(0, 0, 1000),
+            new Vec3d(120, 0, 0),
+            new Quatd(0, 0, 0, 1),
+            default);
+
+        SimWorld velWorld = SimWorld.CreateFlight(Dt, 7, 4, 4, assets, "synthetic-airframe.simdef", "air.simdef", in initial);
+        SimWorld.AdvanceSteps(ref velWorld, default, 1, Dt);
+        velWorld.SetFlightStateForTest(initial with { VelocityMps = new Vec3d(double.NaN, 0, 0) });
+        Assert.Throws<InvalidOperationException>(() => SimWorld.AdvanceSteps(ref velWorld, default, 1, Dt));
+
+        SimWorld quatWorld = SimWorld.CreateFlight(Dt, 7, 4, 4, assets, "synthetic-airframe.simdef", "air.simdef", in initial);
+        SimWorld.AdvanceSteps(ref quatWorld, default, 1, Dt);
+        quatWorld.SetFlightStateForTest(initial with { BodyToWorld = new Quatd(0, 0, 0, 2.0) });
+        Assert.Throws<InvalidOperationException>(() => quatWorld.FlushLifecycleAndLogForTest());
+    }
 #endif
+
+    [Fact]
+    public void ScaffoldRejectsNonfinitePlayerInputAndClampsThrottle()
+    {
+        SimWorld world = NewWorld();
+        var badInput = new PlayerInput { ThrottleLin = double.NaN };
+        Assert.Throws<ArgumentOutOfRangeException>(() => SimWorld.AdvanceSteps(ref world, in badInput, 1, Dt));
+
+        SimWorld worldA = NewWorld();
+        SimWorld worldB = NewWorld();
+        SimWorld.AdvanceSteps(ref worldA, new PlayerInput { ThrottleLin = 1.0 }, 2, Dt);
+        SimWorld.AdvanceSteps(ref worldB, new PlayerInput { ThrottleLin = 50.0 }, 2, Dt);
+        Assert.Equal(worldA.Position, worldB.Position);
+    }
 
     [Theory]
     [InlineData(0)]

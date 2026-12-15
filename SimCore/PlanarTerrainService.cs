@@ -8,6 +8,7 @@ public readonly record struct TerrainBounds(double MinXM, double MinYM, double M
 public sealed class PlanarTerrainService : ITerrainService
 {
     private const double EffectiveRadiusM = 8_495_000;
+    private const double TangencyToleranceM = 1e-9;
     private readonly TerrainBounds bounds;
     private readonly double originHeightM;
     private readonly double slopeX;
@@ -87,11 +88,11 @@ public sealed class PlanarTerrainService : ITerrainService
         }
 
         double u = 0;
-        if (start > 0)
+        if (start > TangencyToleranceM)
         {
             // Clearance is convex. Find its minimum, then bisect only the descending limb.
             double high = curvature == 0 ? 1 : Math.Clamp(-0.5 * (slope / curvature), 0, 1);
-            if (Clearance(start, end, curvature, high) > 0)
+            if (Clearance(start, end, curvature, high) > TangencyToleranceM)
             {
                 return default;
             }
