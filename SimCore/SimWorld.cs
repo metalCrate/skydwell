@@ -27,7 +27,7 @@ public sealed class SimWorld
     private const uint FuelFlightSchemaVersion = 5;
     private const uint ControlFlightSchemaVersion = 6;
     private const uint OrdnanceSnapshotSchemaVersion = 8;
-    private const uint GuidedOrdnanceSnapshotSchemaVersion = 9;
+    private const uint GuidedOrdnanceSnapshotSchemaVersion = 10;
 #if SIM_INVARIANTS
     private const uint BuildId = 2;
 #else
@@ -469,6 +469,10 @@ public sealed class SimWorld
                 writer.Write(world.ordnanceState.TvcInitialized);
                 writer.Write(world.ordnanceState.TvcPitchRad);
                 writer.Write(world.ordnanceState.TvcYawRad);
+                writer.Write(world.ordnanceState.FinInitialized);
+                writer.Write(world.ordnanceState.FinPitchRad);
+                writer.Write(world.ordnanceState.FinYawRad);
+                writer.Write(world.ordnanceState.TurnInLatched);
                 WriteVector(writer, world.targetTrack.PositionM);
                 WriteVector(writer, world.targetTrack.VelocityMps);
                 WriteVector(writer, world.targetTrack.AccelerationMps2);

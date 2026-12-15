@@ -269,9 +269,26 @@ public static class SimDef
             ReadOnlySpan<byte> payload = body.Slice(SectionHeaderSize, (int)length);
             if (id == 1)
             {
-                if (flags != 1 || (version != 1 && (role == SimDefRole.Airframe
-                        ? version is not (2 or 3 or 4 or 5 or 6 or 7 or 8 or 9 or 10)
-                        : role != SimDefRole.Ordnance || version != 2)))
+                bool validVersion;
+                if (role == SimDefRole.Airframe)
+                {
+                    validVersion = version is >= 1 and <= 10;
+                }
+                else if (role == SimDefRole.Ordnance)
+                {
+                    if (version == 2)
+                    {
+                        throw new InvalidDataException("Superseded ordnance schema 2.");
+                    }
+
+                    validVersion = version is 1 or 3;
+                }
+                else
+                {
+                    validVersion = version == 1;
+                }
+
+                if (flags != 1 || !validVersion)
                 {
                     throw new InvalidDataException("Incompatible definition section.");
                 }
@@ -635,7 +652,7 @@ public static class SimDef
             uint stageCount = BinaryPrimitives.ReadUInt32LittleEndian(payload);
             payload = payload[sizeof(uint)..];
             long expectedLength = ((long)stageCount * (5 * sizeof(double))) +
-                (schema == 2 ? 1 + (10 * sizeof(double)) : 0);
+                (schema == 3 ? (7 * sizeof(double)) + 1 + (9 * sizeof(double)) : 0);
             if (stageCount is < 1 or > OrdnanceMotor.MaximumStages || payload.Length != expectedLength)
             {
                 throw new InvalidDataException("Invalid ordnance motor stage count or length.");
@@ -651,19 +668,23 @@ public static class SimDef
             motor = new OrdnanceMotor(stages);
         }
 
+        OrdnanceAerodynamics? aerodynamics = null;
         OrdnanceGuidance? guidance = null;
-        if (schema == 2)
+        if (schema == 3)
         {
-            if (payload.Length != 1 + (10 * sizeof(double)))
+            if (payload.Length != (7 * sizeof(double)) + 1 + (9 * sizeof(double)))
             {
-                throw new InvalidDataException("Invalid ordnance guidance data length.");
+                throw new InvalidDataException("Invalid ordnance schema 3 data length.");
             }
 
+            aerodynamics = new OrdnanceAerodynamics(ReadDouble(ref payload), ReadDouble(ref payload),
+                ReadDouble(ref payload), ReadDouble(ref payload), ReadDouble(ref payload), ReadDouble(ref payload),
+                ReadDouble(ref payload));
             var mode = (GuidanceMode)payload[0];
             payload = payload[1..];
             guidance = new OrdnanceGuidance(mode, ReadDouble(ref payload), ReadDouble(ref payload),
                 ReadDouble(ref payload), ReadDouble(ref payload), ReadDouble(ref payload), ReadDouble(ref payload),
-                ReadDouble(ref payload), ReadDouble(ref payload), ReadDouble(ref payload), ReadDouble(ref payload));
+                ReadDouble(ref payload), ReadDouble(ref payload), ReadDouble(ref payload));
         }
 
         if (!payload.IsEmpty)
@@ -672,7 +693,7 @@ public static class SimDef
         }
 
         return new OrdnanceDefinition(mass, inertiaAxial, inertiaTransverse, referenceArea, referenceLength, cxK,
-            new OrdnanceDragCurve(knots), distance, damping, motor, guidance);
+            new OrdnanceDragCurve(knots), distance, damping, motor, guidance, aerodynamics);
     }
 
     private static FuelSystem ReadFuel(ref ReadOnlySpan<byte> bytes) =>

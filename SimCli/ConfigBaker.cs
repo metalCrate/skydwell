@@ -706,11 +706,13 @@ public static class ConfigBaker
         OrdnanceMotor? motor = motorFields is null ? null : ReadMotor(motorFields);
         Fields? guidanceFields = fields.OptionalMapping("guidance");
         OrdnanceGuidance? guidance = guidanceFields is null ? null : ReadGuidance(guidanceFields);
+        Fields? aerodynamicsFields = fields.OptionalMapping("aerodynamics");
+        OrdnanceAerodynamics? aerodynamics = aerodynamicsFields is null ? null : ReadAerodynamics(aerodynamicsFields);
         OrdnanceDefinition definition;
         try
         {
             definition = new OrdnanceDefinition(mass, axial, transverse, area, length, cxK, curve, distance, damping,
-                motor, guidance);
+                motor, guidance, aerodynamics);
         }
         catch (ArgumentException error)
         {
@@ -751,23 +753,49 @@ public static class ConfigBaker
             }
         }
 
-        if (definition.Guidance is not { } guided)
+        if (definition.Guidance is not { } guided || definition.Aerodynamics is not { } aero)
         {
             return 1;
         }
 
+        writer.Write(aero.CnAlphaPerRad);
+        writer.Write(aero.CnMaxLin);
+        writer.Write(aero.InducedDragLin);
+        writer.Write(aero.CnDeltaPerRad);
+        writer.Write(aero.FinControlLimitRad);
+        writer.Write(aero.FinLeverM);
+        writer.Write(aero.FinSlewRateRadPerS);
         writer.Write((byte)guided.Mode);
         writer.Write(guided.NavigationConstantLin);
         writer.Write(guided.MaximumAccelerationMps2);
         writer.Write(guided.MidcourseRateHz);
         writer.Write(guided.TerminalRateHz);
+        writer.Write(guided.AttitudeGainPerS);
+        writer.Write(guided.RateTimeConstantS);
         writer.Write(guided.TvcMaximumAngleRad);
         writer.Write(guided.TvcSlewRateRadPerS);
         writer.Write(guided.TvcLeverM);
-        writer.Write(guided.RateDampingGainS);
-        writer.Write(guided.DynamicPressureReferencePa);
-        writer.Write(guided.ThrustReferenceN);
-        return 2;
+        return 3;
+    }
+
+    private static OrdnanceAerodynamics ReadAerodynamics(Fields fields)
+    {
+        double cnAlpha = fields.Number("cn_alpha_per_rad");
+        double cnMax = fields.Number("cn_max_lin");
+        double inducedDrag = fields.Number("induced_drag_lin");
+        double cnDelta = fields.Number("cn_delta_per_rad");
+        double finLimit = fields.AngleRad("fin_control_limit");
+        double finLever = fields.LengthM("fin_lever");
+        double finSlew = fields.Number("fin_slew_rate_rad_per_s");
+        fields.Finish();
+        try
+        {
+            return new OrdnanceAerodynamics(cnAlpha, cnMax, inducedDrag, cnDelta, finLimit, finLever, finSlew);
+        }
+        catch (ArgumentException error)
+        {
+            throw new InvalidDataException(error.Message, error);
+        }
     }
 
     private static OrdnanceGuidance ReadGuidance(Fields fields)
@@ -783,19 +811,18 @@ public static class ConfigBaker
         double maximumAcceleration = fields.Number("maximum_acceleration_mps2");
         double midcourseRate = fields.Number("midcourse_rate_hz");
         double terminalRate = fields.Number("terminal_rate_hz");
+        double attitudeGain = fields.Number("attitude_gain_per_s");
+        double rateTimeConstant = fields.TimeS("rate_time_constant");
         Fields tvc = fields.Mapping("tvc");
         double maximumAngle = tvc.AngleRad("maximum_angle");
         double slewRate = tvc.Number("slew_rate_rad_per_s");
         double lever = tvc.LengthM("lever");
-        double rateDamping = tvc.TimeS("rate_damping");
-        double pressureReference = tvc.Number("dynamic_pressure_reference_pa");
-        double thrustReference = tvc.Number("thrust_reference_n");
         tvc.Finish();
         fields.Finish();
         try
         {
             return new OrdnanceGuidance(mode, navigation, maximumAcceleration, midcourseRate, terminalRate,
-                maximumAngle, slewRate, lever, rateDamping, pressureReference, thrustReference);
+                attitudeGain, rateTimeConstant, maximumAngle, slewRate, lever);
         }
         catch (ArgumentException error)
         {

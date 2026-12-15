@@ -12,8 +12,7 @@ internal readonly record struct OrdnanceLoads(Vec3d ForceBodyN, Vec3d MomentBody
 internal static class OrdnanceDynamics
 {
     private const double GravityMps2 = 9.80665;
-    private const double GasConstant = 287.05287;
-    private const double SeaLevelPressurePa = 101325;
+    private const double StandardSeaLevelPressurePa = 101325;
 
     internal static OrdnanceState Prepare(in OrdnanceState state)
     {
@@ -29,11 +28,11 @@ internal static class OrdnanceDynamics
     {
         ArgumentNullException.ThrowIfNull(definition);
         OrdnanceState prepared = Prepare(state);
-        if (definition.Guidance is { } guidance &&
+        if (definition.Guidance is { } guidance && definition.Aerodynamics is { } aero &&
             (!double.IsFinite(prepared.NextGuidanceTimeS) || prepared.NextGuidanceTimeS < 0 ||
              !AtmosphereService.IsFinite(prepared.CommandedAccelerationMps2) ||
-             !(double.Hypot(prepared.TvcPitchRad, prepared.TvcYawRad) <=
-               guidance.TvcMaximumAngleRad + 1e-12)))
+             double.Hypot(prepared.TvcPitchRad, prepared.TvcYawRad) > guidance.TvcMaximumAngleRad + 1e-12 ||
+             double.Hypot(prepared.FinPitchRad, prepared.FinYawRad) > aero.FinControlLimitRad + 1e-12))
         {
             throw new ArgumentOutOfRangeException(nameof(state), "Guidance state lies outside its configured bounds.");
         }
@@ -60,7 +59,7 @@ internal static class OrdnanceDynamics
             Subtract(state.VelocityMps, air.WindMps));
         double speed = Length(flow);
         ComputeLoads(definition, air, state.BodyRatesRadps, flow, speed, thrust, state.TvcPitchRad,
-            state.TvcYawRad, out Vec3d force, out Vec3d moment);
+            state.TvcYawRad, state.FinPitchRad, state.FinYawRad, out Vec3d force, out Vec3d moment);
         return new OrdnanceLoads(force, moment, mass, inertia);
     }
 
@@ -93,13 +92,15 @@ internal static class OrdnanceDynamics
         double speed = Length(flow);
         double dynamicPressure = 0.5 * air.DensityKgM3 * speed * speed;
         OrdnanceState controlled = state;
-        if (definition.Guidance is { } guidance)
+        if (definition.Guidance is { } guidance && definition.Aerodynamics is { } aerodynamics)
         {
-            controlled = UpdateGuidance(guidance, state, track, mass, thrust, dynamicPressure, dt);
+            controlled = UpdateGuidance(definition, guidance, aerodynamics, state, track, mass, thrust,
+                inertia, air, speed, dynamicPressure, dt);
         }
 
         ComputeLoads(definition, air, state.BodyRatesRadps, flow, speed, thrust, controlled.TvcPitchRad,
-            controlled.TvcYawRad, out Vec3d forceBody, out Vec3d momentBody);
+            controlled.TvcYawRad, controlled.FinPitchRad, controlled.FinYawRad, out Vec3d forceBody,
+            out Vec3d momentBody);
         Vec3d acceleration = Add(Scale(FrameRotation.Rotate(state.BodyToWorld, forceBody), 1 / mass),
             new Vec3d(0, 0, -GravityMps2));
         Vec3d velocity = Add(state.VelocityMps, Scale(acceleration, dt));
@@ -147,45 +148,186 @@ internal static class OrdnanceDynamics
         return next;
     }
 
-    private static OrdnanceState UpdateGuidance(OrdnanceGuidance guidance, in OrdnanceState state,
-        in OrdnanceTargetTrack track, double massKg, double thrustN, double dynamicPressurePa, double dt)
+    private static OrdnanceState UpdateGuidance(OrdnanceDefinition definition, OrdnanceGuidance guidance,
+        OrdnanceAerodynamics aero, in OrdnanceState state, in OrdnanceTargetTrack track, double massKg,
+        double thrustN, Vec3d inertia, in AtmosphereSample air, double speed, double dynamicPressure, double dt)
     {
         Vec3d commanded = state.CommandedAccelerationMps2;
         double nextTime = state.NextGuidanceTimeS;
+        bool latched = state.TurnInLatched;
         if (state.ElapsedS >= state.NextGuidanceTimeS)
         {
+            double interval;
             if (track.Valid)
             {
-                (commanded, bool terminal) = Guide(guidance, state, track);
-                nextTime = state.ElapsedS +
-                    (1 / (terminal ? guidance.TerminalRateHz : guidance.MidcourseRateHz));
+                Vec3d relativePosition = Subtract(track.PositionM, state.PositionM);
+                double range = Length(relativePosition);
+                if (range > 0)
+                {
+                    Vec3d relativeVelocity = Subtract(track.VelocityMps, state.VelocityMps);
+                    double closing = -Dot(relativePosition, relativeVelocity) / range;
+                    Vec3d losUnit = Scale(relativePosition, 1 / range);
+                    Vec3d bodyForward = SimMath.SafeNormalize(
+                        FrameRotation.Rotate(state.BodyToWorld, new Vec3d(1, 0, 0)));
+                    Vec3d velocityDirection = SimMath.SafeNormalize(state.VelocityMps);
+                    if (Length(velocityDirection) == 0)
+                    {
+                        velocityDirection = bodyForward;
+                    }
+
+                    if (!latched && !(closing > 0 && Dot(velocityDirection, losUnit) >= 0.5))
+                    {
+                        Vec3d perpendicular = Subtract(losUnit, Scale(bodyForward, Dot(bodyForward, losUnit)));
+                        double magnitude = Length(perpendicular);
+                        Vec3d turnDirection = magnitude > 1e-9
+                            ? Scale(perpendicular, 1 / magnitude)
+                            : SimMath.SafeNormalize(FrameRotation.Rotate(state.BodyToWorld, new Vec3d(0, 0, 1)));
+                        if (Length(turnDirection) == 0)
+                        {
+                            turnDirection = new Vec3d(0, 0, 1);
+                        }
+
+                        commanded = Scale(turnDirection, guidance.MaximumAccelerationMps2);
+                        interval = 1 / guidance.MidcourseRateHz;
+                    }
+                    else if (closing > 0)
+                    {
+                        latched = true;
+                        Vec3d losRate = Scale(Cross(relativePosition, relativeVelocity), 1 / (range * range));
+                        Vec3d raw = Scale(Cross(losRate, losUnit), guidance.NavigationConstantLin * closing);
+                        if (guidance.Mode == GuidanceMode.Apn)
+                        {
+                            Vec3d targetAcceleration = track.AccelerationMps2;
+                            Vec3d perpendicular = Subtract(targetAcceleration,
+                                Scale(losUnit, Dot(targetAcceleration, losUnit)));
+                            raw = Add(raw, Scale(perpendicular, guidance.NavigationConstantLin * 0.5));
+                        }
+
+                        commanded = SoftLimit(raw, guidance.MaximumAccelerationMps2);
+                        bool terminal = range / closing < OrdnanceGuidance.TerminalSwitchTimeToGoS;
+                        interval = 1 / (terminal ? guidance.TerminalRateHz : guidance.MidcourseRateHz);
+                    }
+                    else
+                    {
+                        commanded = default;
+                        interval = 1 / guidance.MidcourseRateHz;
+                    }
+                }
+                else
+                {
+                    commanded = default;
+                    interval = 1 / guidance.MidcourseRateHz;
+                }
             }
             else
             {
                 commanded = default;
-                nextTime = state.ElapsedS + (1 / guidance.MidcourseRateHz);
+                interval = 1 / guidance.MidcourseRateHz;
+            }
+
+            nextTime = AdvanceSchedule(state.NextGuidanceTimeS, state.ElapsedS, interval);
+        }
+
+        Vec3d bodyForwardWorld = SimMath.SafeNormalize(
+            FrameRotation.Rotate(state.BodyToWorld, new Vec3d(1, 0, 0)));
+        Vec3d airVelocityWorld = Subtract(state.VelocityMps, air.WindMps);
+        Vec3d vHat = speed > 0 ? Scale(airVelocityWorld, 1 / speed) : bodyForwardWorld;
+        Vec3d forceAcceleration = Add(commanded, new Vec3d(0, 0, GravityMps2));
+        Vec3d aLateral = Subtract(forceAcceleration, Scale(vHat, Dot(vHat, forceAcceleration)));
+        double aMagnitude = Length(aLateral);
+        double sinAlphaDesired = 0;
+        if (aMagnitude > 0 && dynamicPressure > 0 && aero.CnAlphaPerRad > 0)
+        {
+            double cnRequired = massKg * aMagnitude / (dynamicPressure * definition.ReferenceAreaM2);
+            sinAlphaDesired = Math.Min(1,
+                (aero.CnMaxLin / aero.CnAlphaPerRad) * Math.Tanh(cnRequired / aero.CnMaxLin));
+        }
+
+        Vec3d desiredForward = vHat;
+        if (sinAlphaDesired > 0)
+        {
+            double cosAlpha = Math.Sqrt(Math.Max(0, 1 - (sinAlphaDesired * sinAlphaDesired)));
+            desiredForward = Add(Scale(vHat, cosAlpha), Scale(Scale(aLateral, 1 / aMagnitude), sinAlphaDesired));
+        }
+
+        Vec3d errorWorld = Cross(bodyForwardWorld, desiredForward);
+        Vec3d errorBody = FrameRotation.Rotate(FrameRotation.Inverse(state.BodyToWorld), errorWorld);
+        double omegaDesiredY = guidance.AttitudeGainPerS * errorBody.Y;
+        double omegaDesiredZ = guidance.AttitudeGainPerS * errorBody.Z;
+        Vec3d rates = state.BodyRatesRadps;
+        Vec3d gyro = Cross(rates, new Vec3d(inertia.X * rates.X, inertia.Y * rates.Y, inertia.Z * rates.Z));
+        double momentDesiredY = (inertia.Y * (omegaDesiredY - rates.Y) / guidance.RateTimeConstantS) + gyro.Y;
+        double momentDesiredZ = (inertia.Z * (omegaDesiredZ - rates.Z) / guidance.RateTimeConstantS) + gyro.Z;
+        if (aMagnitude > 0 && dynamicPressure > 0 && aero.CnAlphaPerRad > 0)
+        {
+            double cnDesired = aero.CnMaxLin * Math.Tanh(aero.CnAlphaPerRad * sinAlphaDesired / aero.CnMaxLin);
+            Vec3d normalDirectionBody = FrameRotation.Rotate(FrameRotation.Inverse(state.BodyToWorld),
+                Scale(aLateral, 1 / aMagnitude));
+            Vec3d desiredNormalForce = Scale(normalDirectionBody,
+                dynamicPressure * definition.ReferenceAreaM2 * cnDesired);
+            Vec3d trimMoment = Cross(new Vec3d(-definition.DistFromCmToStabM, 0, 0), desiredNormalForce);
+            momentDesiredY -= trimMoment.Y;
+            momentDesiredZ -= trimMoment.Z;
+        }
+
+        double finYawRaw = 0;
+        double finPitchRaw = 0;
+        double finAuthority = dynamicPressure * definition.ReferenceAreaM2 * aero.CnDeltaPerRad;
+        if (finAuthority > 0)
+        {
+            double forceY = -momentDesiredZ / aero.FinLeverM;
+            double forceZ = momentDesiredY / aero.FinLeverM;
+            double forceMagnitude = double.Hypot(forceY, forceZ);
+            if (forceMagnitude > 0)
+            {
+                double ratio = Math.Min(1, forceMagnitude / finAuthority);
+                double rawAngle = Math.Asin(ratio);
+                double angle = aero.FinControlLimitRad * Math.Tanh(rawAngle / aero.FinControlLimitRad);
+                finYawRaw = angle * (forceY / forceMagnitude);
+                finPitchRaw = angle * (forceZ / forceMagnitude);
             }
         }
 
-        double yawCommand = 0;
-        double pitchCommand = 0;
-        if (thrustN > 0)
+        double finYaw;
+        double finPitch;
+        if (state.FinInitialized)
         {
-            Vec3d desiredBody = FrameRotation.Rotate(FrameRotation.Inverse(state.BodyToWorld), commanded);
-            double schedule = (guidance.DynamicPressureReferencePa / (dynamicPressurePa + guidance.DynamicPressureReferencePa)) *
-                (guidance.ThrustReferenceN / (thrustN + guidance.ThrustReferenceN));
-            double gain = guidance.RateDampingGainS * schedule;
-            double yawRaw = Math.Atan2(massKg * desiredBody.Y, thrustN) + (gain * state.BodyRatesRadps.Z);
-            double pitchRaw = Math.Atan2(massKg * desiredBody.Z, thrustN) - (gain * state.BodyRatesRadps.Y);
-            (yawCommand, pitchCommand) = SoftLimit(yawRaw, pitchRaw, guidance.TvcMaximumAngleRad);
+            (finYaw, finPitch) = Slew(state.FinYawRad, state.FinPitchRad, finYawRaw, finPitchRaw,
+                aero.FinSlewRateRadPerS * dt);
+        }
+        else
+        {
+            finYaw = finYawRaw;
+            finPitch = finPitchRaw;
         }
 
-        double yaw = yawCommand;
-        double pitch = pitchCommand;
+        Vec3d finCoefficient = FinCoefficient(aero, finYaw, finPitch);
+        Vec3d finForce = Scale(finCoefficient, dynamicPressure * definition.ReferenceAreaM2);
+        Vec3d finMoment = Cross(new Vec3d(-aero.FinLeverM, 0, 0), finForce);
+        double residualY = momentDesiredY - finMoment.Y;
+        double residualZ = momentDesiredZ - finMoment.Z;
+
+        double tvcYawRaw = 0;
+        double tvcPitchRaw = 0;
+        if (thrustN > 0)
+        {
+            double forceY = -residualZ / guidance.TvcLeverM;
+            double forceZ = residualY / guidance.TvcLeverM;
+            (tvcYawRaw, tvcPitchRaw) = SoftLimit(Math.Atan2(forceY, thrustN), Math.Atan2(forceZ, thrustN),
+                guidance.TvcMaximumAngleRad);
+        }
+
+        double tvcYaw;
+        double tvcPitch;
         if (state.TvcInitialized)
         {
-            (yaw, pitch) = Slew(state.TvcYawRad, state.TvcPitchRad, yawCommand, pitchCommand,
+            (tvcYaw, tvcPitch) = Slew(state.TvcYawRad, state.TvcPitchRad, tvcYawRaw, tvcPitchRaw,
                 guidance.TvcSlewRateRadPerS * dt);
+        }
+        else
+        {
+            tvcYaw = tvcYawRaw;
+            tvcPitch = tvcPitchRaw;
         }
 
         return state with
@@ -193,85 +335,98 @@ internal static class OrdnanceDynamics
             CommandedAccelerationMps2 = commanded,
             NextGuidanceTimeS = nextTime,
             TvcInitialized = true,
-            TvcPitchRad = pitch,
-            TvcYawRad = yaw,
+            TvcPitchRad = tvcPitch,
+            TvcYawRad = tvcYaw,
+            FinInitialized = true,
+            FinPitchRad = finPitch,
+            FinYawRad = finYaw,
+            TurnInLatched = latched,
         };
     }
 
-    // Vector slew keeps every intermediate deflection on the segment between two disk-bounded vectors.
-    private static (double YawRad, double PitchRad) Slew(double yawRad, double pitchRad, double yawTargetRad,
-        double pitchTargetRad, double maximumStepRad)
+    private static double AdvanceSchedule(double scheduledTimeS, double elapsedS, double intervalS)
     {
-        double deltaYaw = yawTargetRad - yawRad;
-        double deltaPitch = pitchTargetRad - pitchRad;
-        double distance = double.Hypot(deltaYaw, deltaPitch);
-        if (distance <= maximumStepRad || distance == 0)
+        double next = scheduledTimeS + intervalS;
+        if (next <= elapsedS)
         {
-            return (yawTargetRad, pitchTargetRad);
+            double missed = Math.Floor((elapsedS - next) / intervalS) + 1;
+            next += missed * intervalS;
         }
 
-        double scale = maximumStepRad / distance;
-        return (yawRad + (deltaYaw * scale), pitchRad + (deltaPitch * scale));
+        return next;
     }
 
-    private static (Vec3d Command, bool Terminal) Guide(OrdnanceGuidance guidance, in OrdnanceState state,
-        in OrdnanceTargetTrack track)
+    private static Vec3d FinCoefficient(OrdnanceAerodynamics aero, double finYawRad, double finPitchRad)
     {
-        Vec3d relativePosition = Subtract(track.PositionM, state.PositionM);
-        double range = Length(relativePosition);
-        if (range == 0)
+        double angle = double.Hypot(finYawRad, finPitchRad);
+        if (angle == 0)
         {
-            return (default, false);
+            return default;
         }
 
-        Vec3d relativeVelocity = Subtract(track.VelocityMps, state.VelocityMps);
-        double closing = -Dot(relativePosition, relativeVelocity) / range;
-        if (!(closing > 0))
-        {
-            return (default, false);
-        }
-
-        Vec3d losUnit = Scale(relativePosition, 1 / range);
-        Vec3d losRate = Scale(Cross(relativePosition, relativeVelocity), 1 / (range * range));
-        Vec3d raw = Scale(Cross(losRate, losUnit), guidance.NavigationConstantLin * closing);
-        if (guidance.Mode == GuidanceMode.Apn)
-        {
-            Vec3d targetAcceleration = track.AccelerationMps2;
-            Vec3d perpendicular = Subtract(targetAcceleration,
-                Scale(losUnit, Dot(targetAcceleration, losUnit)));
-            raw = Add(raw, Scale(perpendicular, guidance.NavigationConstantLin * 0.5));
-        }
-
-        Vec3d command = SoftLimit(raw, guidance.MaximumAccelerationMps2);
-        bool terminal = range / closing < OrdnanceGuidance.TerminalSwitchTimeToGoS;
-        return (command, terminal);
+        double factor = aero.CnDeltaPerRad * Math.Sin(angle) / angle;
+        return new Vec3d(0, finYawRad * factor, finPitchRad * factor);
     }
 
     private static void ComputeLoads(OrdnanceDefinition definition, in AtmosphereSample air, Vec3d rates,
-        Vec3d flow, double speed, double thrustN, double tvcPitchRad, double tvcYawRad, out Vec3d force,
-        out Vec3d moment)
+        Vec3d flow, double speed, double thrustN, double tvcPitchRad, double tvcYawRad, double finPitchRad,
+        double finYawRad, out Vec3d force, out Vec3d moment)
     {
-        moment = default;
-        if (definition.Guidance is not null)
+        if (definition.Aerodynamics is { } aero && definition.Guidance is { } guidance)
         {
+            force = default;
+            moment = default;
             if (thrustN > 0)
             {
                 Vec3d direction = SimMath.SafeNormalize(
                     new Vec3d(1, Math.Tan(tvcYawRad), Math.Tan(tvcPitchRad)));
                 Vec3d thrustForce = Scale(direction, thrustN);
                 force = thrustForce;
-                moment = Cross(new Vec3d(-definition.Guidance.TvcLeverM, 0, 0), thrustForce);
+                moment = Cross(new Vec3d(-guidance.TvcLeverM, 0, 0), thrustForce);
             }
-            else
+
+            if (speed > 0)
             {
-                force = default;
+                double mach = speed / air.SpeedOfSoundMps;
+                double pressure = 0.5 * air.DensityKgM3 * speed * speed;
+                double pressureArea = pressure * definition.ReferenceAreaM2;
+                Vec3d flowUnit = Scale(flow, 1 / speed);
+                double lateralMagnitude = double.Hypot(flow.Y, flow.Z);
+                double sinAlpha = Math.Min(1, lateralMagnitude / speed);
+                Vec3d cnBody = default;
+                if (lateralMagnitude > 0)
+                {
+                    double cnBodyMagnitude = aero.CnMaxLin *
+                        Math.Tanh(aero.CnAlphaPerRad * sinAlpha / aero.CnMaxLin);
+                    cnBody = new Vec3d(0, -flow.Y * cnBodyMagnitude / lateralMagnitude,
+                        -flow.Z * cnBodyMagnitude / lateralMagnitude);
+                }
+
+                Vec3d cnFin = FinCoefficient(aero, finYawRad, finPitchRad);
+                Vec3d cnTotal = Add(cnBody, cnFin);
+                double inducedDrag = aero.InducedDragLin *
+                    ((cnTotal.Y * cnTotal.Y) + (cnTotal.Z * cnTotal.Z));
+                double axialDrag = definition.CxKLin * definition.DragCurve.Evaluate(mach);
+                Vec3d dragForce = Scale(flowUnit, -pressureArea * (axialDrag + inducedDrag));
+                Vec3d bodyNormalForce = Scale(cnBody, pressureArea);
+                Vec3d finNormalForce = Scale(cnFin, pressureArea);
+                var centerArm = new Vec3d(-definition.DistFromCmToStabM, 0, 0);
+                var finArm = new Vec3d(-aero.FinLeverM, 0, 0);
+                double dampingScale = 0.5 * air.DensityKgM3 * speed * definition.ReferenceAreaM2 *
+                    definition.ReferenceLengthM * definition.ReferenceLengthM;
+                Vec3d damping = new(definition.WdkLin.X * rates.X, definition.WdkLin.Y * rates.Y,
+                    definition.WdkLin.Z * rates.Z);
+                force = Add(force, Add(dragForce, Add(bodyNormalForce, finNormalForce)));
+                moment = Add(moment, Add(Cross(centerArm, Add(dragForce, bodyNormalForce)),
+                    Cross(finArm, finNormalForce)));
+                moment = Subtract(moment, Scale(damping, dampingScale));
             }
-        }
-        else
-        {
-            force = new Vec3d(thrustN, 0, 0);
+
+            return;
         }
 
+        force = new Vec3d(thrustN, 0, 0);
+        moment = default;
         if (speed > 0)
         {
             double mach = speed / air.SpeedOfSoundMps;
@@ -284,8 +439,7 @@ internal static class OrdnanceDynamics
                 definition.ReferenceLengthM * definition.ReferenceLengthM;
             Vec3d damping = new(definition.WdkLin.X * rates.X, definition.WdkLin.Y * rates.Y,
                 definition.WdkLin.Z * rates.Z);
-            Vec3d aeroMoment = Subtract(Cross(arm, dragForce), Scale(damping, dampingScale));
-            moment = definition.Guidance is null ? aeroMoment : Add(moment, aeroMoment);
+            moment = Subtract(Cross(arm, dragForce), Scale(damping, dampingScale));
             force = Add(force, dragForce);
         }
     }
@@ -313,9 +467,10 @@ internal static class OrdnanceDynamics
             {
                 double progress = (elapsedS - start) / stage.BurnTimeS;
                 burned += stage.PropellantKg * progress;
-                double pressurePa = air.DensityKgM3 * GasConstant * air.TemperatureK;
-                double pressureFraction = Math.Clamp(pressurePa / SeaLevelPressurePa, 0, 1);
-                thrustN = double.Lerp(stage.ThrustSeaLevelN, stage.ThrustVacuumN, 1 - pressureFraction);
+                double pressureRatio = air.PressurePa / StandardSeaLevelPressurePa;
+                double rawThrust = stage.ThrustVacuumN -
+                    ((stage.ThrustVacuumN - stage.ThrustSeaLevelN) * pressureRatio);
+                thrustN = Math.Max(0, rawThrust);
             }
 
             return burned;
@@ -356,12 +511,28 @@ internal static class OrdnanceDynamics
         return (yawRad * scale, pitchRad * scale);
     }
 
+    // Vector slew keeps every intermediate deflection on the segment between two disk-bounded vectors.
+    private static (double YawRad, double PitchRad) Slew(double yawRad, double pitchRad, double yawTargetRad,
+        double pitchTargetRad, double maximumStepRad)
+    {
+        double deltaYaw = yawTargetRad - yawRad;
+        double deltaPitch = pitchTargetRad - pitchRad;
+        double distance = double.Hypot(deltaYaw, deltaPitch);
+        if (distance <= maximumStepRad || distance == 0)
+        {
+            return (yawTargetRad, pitchTargetRad);
+        }
+
+        double scale = maximumStepRad / distance;
+        return (yawRad + (deltaYaw * scale), pitchRad + (deltaPitch * scale));
+    }
+
     private static bool IsFinite(in OrdnanceState state) =>
         AtmosphereService.IsFinite(state.PositionM) && AtmosphereService.IsFinite(state.VelocityMps) &&
         AtmosphereService.IsFinite(state.BodyRatesRadps) && FiniteQuaternion(state.BodyToWorld) &&
         double.IsFinite(state.ElapsedS) && AtmosphereService.IsFinite(state.CommandedAccelerationMps2) &&
         double.IsFinite(state.NextGuidanceTimeS) && double.IsFinite(state.TvcPitchRad) &&
-        double.IsFinite(state.TvcYawRad);
+        double.IsFinite(state.TvcYawRad) && double.IsFinite(state.FinPitchRad) && double.IsFinite(state.FinYawRad);
 
     private static bool FiniteQuaternion(Quatd q) =>
         double.IsFinite(q.X) && double.IsFinite(q.Y) && double.IsFinite(q.Z) && double.IsFinite(q.W);

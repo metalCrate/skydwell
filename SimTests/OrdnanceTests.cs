@@ -182,8 +182,11 @@ public sealed class OrdnanceTests
         Near(V(1100, 0, 0), halfPressure.ForceBodyN);
         OrdnanceLoads vacuumPressure = Loads(definition, vacuum, StateAt(default, elapsed: 0.5));
         Near(V(1200, 0, 0), vacuumPressure.ForceBodyN);
-        OrdnanceLoads clampedPressure = Loads(definition, dense, StateAt(default, elapsed: 0.5));
-        Near(V(1000, 0, 0), clampedPressure.ForceBodyN);
+        OrdnanceLoads densePressure = Loads(definition, dense, StateAt(default, elapsed: 0.5));
+        Near(V(800, 0, 0), densePressure.ForceBodyN);
+        OrdnanceLoads flooredPressure = Loads(definition, AirAtPressure(10 * SeaLevelPressure),
+            StateAt(default, elapsed: 0.5));
+        Near(default, flooredPressure.ForceBodyN);
 
         OrdnanceLoads burnout = Loads(definition, sea, StateAt(default, elapsed: 2.0));
         Near(default, burnout.ForceBodyN);
@@ -601,10 +604,11 @@ public sealed class OrdnanceTests
         Add(FrameRotation.Rotate(attitude, bodyFlow), wind);
 
     private static TestAir Air(double density = 1.2, double temperature = 288.15, double sound = 340,
-        Vec3d? wind = null) => new(density, temperature, sound, wind ?? default);
+        Vec3d? wind = null) => new(density, temperature, sound, density * GasConstant * temperature, wind ?? default);
 
     private static TestAir AirAtPressure(double pressurePa, double temperature = 288.15, double sound = 340,
-        Vec3d? wind = null) => new(pressurePa / (GasConstant * temperature), temperature, sound, wind ?? default);
+        Vec3d? wind = null) => new(pressurePa / (GasConstant * temperature), temperature, sound, pressurePa,
+        wind ?? default);
 
     private static (SimDefSet Assets, string Key) OrdnanceAssets(string key = "ordnance.simdef")
     {
@@ -654,12 +658,13 @@ public sealed class OrdnanceTests
         Near(expected.Z, actual.Z, tolerance);
     }
 
-    private sealed class TestAir(double density, double temperature, double sound, Vec3d wind) : IAtmosphereService
+    private sealed class TestAir(double density, double temperature, double sound, double pressurePa, Vec3d wind) : IAtmosphereService
     {
         public AtmosphereSample Sample(Vec3d positionM, double timeS) => new()
         {
             DensityKgM3 = density,
             TemperatureK = temperature,
+            PressurePa = pressurePa,
             SpeedOfSoundMps = sound,
             WindMps = wind
         };

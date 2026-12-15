@@ -6,29 +6,36 @@ meta:
   estimates:
     - "Every value is synthetic test data and describes no real weapon."
 mass_kg: 100
-inertia: { axial_kg_m2: 1.5, transverse_kg_m2: 12 }
-reference_area_m2: 0.02
+inertia: { axial_kg_m2: 1.5, transverse_kg_m2: 30 }
+reference_area_m2: 0.06
 reference_length_m: 2.0
 cx_k_lin: 1.0
 drag_curve:
   - { mach: 0, cd_lin: 0.3 }
   - { mach: 1, cd_lin: 0.4 }
   - { mach: 2, cd_lin: 0.5 }
-dist_from_cm_to_stab_m: 0.5
-wdk: { x_lin: 0.1, y_lin: 0.2, z_lin: 0.3 }
+dist_from_cm_to_stab_m: 0.2
+wdk: { x_lin: 0.1, y_lin: 1.0, z_lin: 1.0 }
 motor:
   stages:
     - { delay_s: 0, burn_time_s: 6.0, propellant_kg: 30, thrust_sea_level_n: 1000, thrust_vacuum_n: 1200 }
+aerodynamics:
+  cn_alpha_per_rad: 15
+  cn_max_lin: 8.0
+  induced_drag_lin: 0.02
+  cn_delta_per_rad: 2.5
+  fin_control_limit_deg: 15
+  fin_lever_m: 1.5
+  fin_slew_rate_rad_per_s: 4
 guidance:
   mode: pn
   navigation_constant_lin: 4
-  maximum_acceleration_mps2: 1.5
+  maximum_acceleration_mps2: 150
   midcourse_rate_hz: 25
   terminal_rate_hz: 75
+  attitude_gain_per_s: 10
+  rate_time_constant_s: 0.04
   tvc:
     maximum_angle_deg: 10
-    slew_rate_rad_per_s: 2
+    slew_rate_rad_per_s: 4
     lever_m: 1.5
-    rate_damping_s: 0.8
-    dynamic_pressure_reference_pa: 5000
-    thrust_reference_n: 1500

@@ -3,6 +3,7 @@ namespace SimCore.Contracts;
 public readonly struct AtmosphereSample
 {
     public double TemperatureK { get; init; }
+    public double PressurePa { get; init; }
     public double DensityKgM3 { get; init; }
     public double SpeedOfSoundMps { get; init; }
     public Vec3d WindMps { get; init; }

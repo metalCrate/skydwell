@@ -122,14 +122,14 @@ public enum GuidanceMode : byte { Pn = 0, Apn = 1 }
 public readonly record struct OrdnanceTargetTrack(Vec3d PositionM, Vec3d VelocityMps, Vec3d AccelerationMps2,
     bool Valid);
 
-// Outer PN/APN guidance, gain-scheduled inner rate damping and thrust-vectoring authority.
+// Outer PN/APN guidance and attitude/rate autopilot gains for the schema 3 guided ordnance.
 public sealed class OrdnanceGuidance
 {
     public const double TerminalSwitchTimeToGoS = 2.0;
 
     public OrdnanceGuidance(GuidanceMode mode, double navigationConstantLin, double maximumAccelerationMps2,
-        double midcourseRateHz, double terminalRateHz, double tvcMaximumAngleRad, double tvcSlewRateRadPerS,
-        double tvcLeverM, double rateDampingGainS, double dynamicPressureReferencePa, double thrustReferenceN)
+        double midcourseRateHz, double terminalRateHz, double attitudeGainPerS, double rateTimeConstantS,
+        double tvcMaximumAngleRad, double tvcSlewRateRadPerS, double tvcLeverM)
     {
         if (mode is not (GuidanceMode.Pn or GuidanceMode.Apn))
         {
@@ -146,14 +146,24 @@ public sealed class OrdnanceGuidance
             throw new ArgumentOutOfRangeException(nameof(maximumAccelerationMps2), "Maximum acceleration must be finite and positive.");
         }
 
-        if (!(midcourseRateHz >= 20 && midcourseRateHz <= 30) || !double.IsFinite(midcourseRateHz))
+        if (!double.IsFinite(midcourseRateHz) || midcourseRateHz < 20 || midcourseRateHz > 30)
         {
             throw new ArgumentOutOfRangeException(nameof(midcourseRateHz), "The midcourse guidance rate must be between 20 and 30 Hz.");
         }
 
-        if (!(terminalRateHz >= 50 && terminalRateHz <= 100) || !double.IsFinite(terminalRateHz))
+        if (!double.IsFinite(terminalRateHz) || terminalRateHz < 50 || terminalRateHz > 100)
         {
             throw new ArgumentOutOfRangeException(nameof(terminalRateHz), "The terminal guidance rate must be between 50 and 100 Hz.");
+        }
+
+        if (!Positive(attitudeGainPerS))
+        {
+            throw new ArgumentOutOfRangeException(nameof(attitudeGainPerS), "Attitude gain must be finite and positive.");
+        }
+
+        if (!Positive(rateTimeConstantS))
+        {
+            throw new ArgumentOutOfRangeException(nameof(rateTimeConstantS), "Rate time constant must be finite and positive.");
         }
 
         if (!Positive(tvcMaximumAngleRad) || !(tvcMaximumAngleRad < Math.PI / 2))
@@ -171,32 +181,16 @@ public sealed class OrdnanceGuidance
             throw new ArgumentOutOfRangeException(nameof(tvcLeverM), "TVC lever arm must be finite and positive.");
         }
 
-        if (!double.IsFinite(rateDampingGainS) || rateDampingGainS < 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(rateDampingGainS), "Rate damping gain must be finite and nonnegative.");
-        }
-
-        if (!Positive(dynamicPressureReferencePa))
-        {
-            throw new ArgumentOutOfRangeException(nameof(dynamicPressureReferencePa), "Dynamic-pressure reference must be finite and positive.");
-        }
-
-        if (!Positive(thrustReferenceN))
-        {
-            throw new ArgumentOutOfRangeException(nameof(thrustReferenceN), "Thrust reference must be finite and positive.");
-        }
-
         Mode = mode;
         NavigationConstantLin = navigationConstantLin;
         MaximumAccelerationMps2 = maximumAccelerationMps2;
         MidcourseRateHz = midcourseRateHz;
         TerminalRateHz = terminalRateHz;
+        AttitudeGainPerS = attitudeGainPerS;
+        RateTimeConstantS = rateTimeConstantS;
         TvcMaximumAngleRad = tvcMaximumAngleRad;
         TvcSlewRateRadPerS = tvcSlewRateRadPerS;
         TvcLeverM = tvcLeverM;
-        RateDampingGainS = rateDampingGainS;
-        DynamicPressureReferencePa = dynamicPressureReferencePa;
-        ThrustReferenceN = thrustReferenceN;
     }
 
     public GuidanceMode Mode { get; }
@@ -204,14 +198,75 @@ public sealed class OrdnanceGuidance
     public double MaximumAccelerationMps2 { get; }
     public double MidcourseRateHz { get; }
     public double TerminalRateHz { get; }
+    public double AttitudeGainPerS { get; }
+    public double RateTimeConstantS { get; }
     public double TvcMaximumAngleRad { get; }
     public double TvcSlewRateRadPerS { get; }
     public double TvcLeverM { get; }
-    public double RateDampingGainS { get; }
-    public double DynamicPressureReferencePa { get; }
-    public double ThrustReferenceN { get; }
 
     private static bool Positive(double value) => double.IsFinite(value) && value > 0;
+}
+
+// Bounded body normal force, induced drag and fin steering for guided schema 3 ordnance.
+public sealed class OrdnanceAerodynamics
+{
+    public OrdnanceAerodynamics(double cnAlphaPerRad, double cnMaxLin, double inducedDragLin,
+        double cnDeltaPerRad, double finControlLimitRad, double finLeverM, double finSlewRateRadPerS)
+    {
+        if (!Nonnegative(cnAlphaPerRad))
+        {
+            throw new ArgumentOutOfRangeException(nameof(cnAlphaPerRad), "Normal-force slope must be finite and nonnegative.");
+        }
+
+        if (!Positive(cnMaxLin))
+        {
+            throw new ArgumentOutOfRangeException(nameof(cnMaxLin), "Maximum normal coefficient must be finite and positive.");
+        }
+
+        if (!Nonnegative(inducedDragLin))
+        {
+            throw new ArgumentOutOfRangeException(nameof(inducedDragLin), "Induced-drag multiplier must be finite and nonnegative.");
+        }
+
+        if (!Nonnegative(cnDeltaPerRad))
+        {
+            throw new ArgumentOutOfRangeException(nameof(cnDeltaPerRad), "Fin normal-force slope must be finite and nonnegative.");
+        }
+
+        if (!Positive(finControlLimitRad) || !(finControlLimitRad < Math.PI / 2))
+        {
+            throw new ArgumentOutOfRangeException(nameof(finControlLimitRad), "Fin limit must be finite, positive and below a right angle.");
+        }
+
+        if (!Positive(finLeverM))
+        {
+            throw new ArgumentOutOfRangeException(nameof(finLeverM), "Fin lever arm must be finite and positive.");
+        }
+
+        if (!Positive(finSlewRateRadPerS))
+        {
+            throw new ArgumentOutOfRangeException(nameof(finSlewRateRadPerS), "Fin slew rate must be finite and positive.");
+        }
+
+        CnAlphaPerRad = cnAlphaPerRad;
+        CnMaxLin = cnMaxLin;
+        InducedDragLin = inducedDragLin;
+        CnDeltaPerRad = cnDeltaPerRad;
+        FinControlLimitRad = finControlLimitRad;
+        FinLeverM = finLeverM;
+        FinSlewRateRadPerS = finSlewRateRadPerS;
+    }
+
+    public double CnAlphaPerRad { get; }
+    public double CnMaxLin { get; }
+    public double InducedDragLin { get; }
+    public double CnDeltaPerRad { get; }
+    public double FinControlLimitRad { get; }
+    public double FinLeverM { get; }
+    public double FinSlewRateRadPerS { get; }
+
+    private static bool Positive(double value) => double.IsFinite(value) && value > 0;
+    private static bool Nonnegative(double value) => double.IsFinite(value) && value >= 0;
 }
 
 // Axisymmetric rigid body. MassKg, inertia and motor propellant are the launch values. Body axes are FRD.
@@ -219,7 +274,8 @@ public sealed class OrdnanceDefinition
 {
     public OrdnanceDefinition(double massKg, double inertiaAxialKgM2, double inertiaTransverseKgM2,
         double referenceAreaM2, double referenceLengthM, double cxKLin, OrdnanceDragCurve dragCurve,
-        double distFromCmToStabM, Vec3d wdkLin, OrdnanceMotor? motor, OrdnanceGuidance? guidance = null)
+        double distFromCmToStabM, Vec3d wdkLin, OrdnanceMotor? motor, OrdnanceGuidance? guidance = null,
+        OrdnanceAerodynamics? aerodynamics = null)
     {
         ArgumentNullException.ThrowIfNull(dragCurve);
         if (!double.IsFinite(massKg) || massKg <= 0)
@@ -262,7 +318,12 @@ public sealed class OrdnanceDefinition
 
         if (guidance is not null && motor is null)
         {
-            throw new ArgumentException("Guidance needs a motor for thrust-vectoring authority.", nameof(guidance));
+            throw new ArgumentException("Guidance needs a motor.", nameof(guidance));
+        }
+
+        if ((guidance is null) != (aerodynamics is null))
+        {
+            throw new ArgumentException("Guided ordnance requires both aerodynamics and guidance.", nameof(aerodynamics));
         }
 
         MassKg = massKg;
@@ -276,6 +337,7 @@ public sealed class OrdnanceDefinition
         WdkLin = wdkLin;
         Motor = motor;
         Guidance = guidance;
+        Aerodynamics = aerodynamics;
     }
 
     public double MassKg { get; }
@@ -294,6 +356,7 @@ public sealed class OrdnanceDefinition
     public Vec3d WdkLin { get; }
     public OrdnanceMotor? Motor { get; }
     public OrdnanceGuidance? Guidance { get; }
+    public OrdnanceAerodynamics? Aerodynamics { get; }
 }
 
 public readonly record struct OrdnanceState(Vec3d PositionM, Vec3d VelocityMps, Quatd BodyToWorld,
@@ -302,10 +365,14 @@ public readonly record struct OrdnanceState(Vec3d PositionM, Vec3d VelocityMps, 
     // Time since launch. The motor schedule and current mass are derived from it.
     public double ElapsedS { get; init; }
 
-    // Guided state. Unguided worlds keep these at their default values.
+    // Guided state. Unguided schema 1 worlds keep these at their default values.
     public Vec3d CommandedAccelerationMps2 { get; init; }
     public double NextGuidanceTimeS { get; init; }
     public bool TvcInitialized { get; init; }
     public double TvcPitchRad { get; init; }
     public double TvcYawRad { get; init; }
+    public bool FinInitialized { get; init; }
+    public double FinPitchRad { get; init; }
+    public double FinYawRad { get; init; }
+    public bool TurnInLatched { get; init; }
 }
