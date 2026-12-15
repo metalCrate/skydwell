@@ -69,8 +69,8 @@ tests stayed green. Hosted CI and `VerifyAssetFileHandling.ps1` (needs PowerShel
 | 2G-002 | Medium | Pi | `Prepare(definition, state)` now explicitly rejects nonfinite `NextGuidanceTimeS` and `CommandedAccelerationMps2` in the guided bounds check, in addition to the finite-state `Prepare` check. Tests cover positive infinity, NaN and infinity. |
 | 2G-003 | Medium | Pi | TVC slew now moves the deflection vector along the straight segment toward its command by at most `slewRate * dt`; since the previous vector and softly limited command are both inside the maximum-angle disk, every result stays inside it. Regression test uses the reported `(0.7M, 0.7M)` transition; contract and task wording updated. |
 
-IDs and severities assigned by the author. Release tests 309 passed and 4 skipped, invariant build 311 passed and 4 skipped, format clean, `verify-configs` unchanged. Independent recheck pending.
+IDs and severities assigned by the author. Release tests 309 passed and 4 skipped, invariant build 311 passed and 4 skipped, format clean, `verify-configs` unchanged. [Recheck #223](review-223-b8dac7a1755b4080bd8ad6d695b36098.md) approved `4a030042946a176a593d258365b6df1227f87879` and closed 2G-001 through 2G-003 with no open findings.
 
 ## Independent review
 
-[Review #221](review-221-367d0cba920945318372c5cf70e3f88b.md) requested changes; see above. Recheck pending.
+[Review #221](review-221-367d0cba920945318372c5cf70e3f88b.md) requested changes; [Recheck #223](review-223-b8dac7a1755b4080bd8ad6d695b36098.md) approved `4a030042946a176a593d258365b6df1227f87879` with no open findings.
