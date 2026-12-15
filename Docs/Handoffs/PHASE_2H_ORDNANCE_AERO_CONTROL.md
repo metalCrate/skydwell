@@ -93,8 +93,8 @@ PowerShell 7) were not run.
 | --- | --- | --- | --- |
 | 2H-001 | Medium | Pi | Guided `Prepare` validation now checks finiteness of every TVC/fin angle explicitly and uses negated `<=` disk comparisons, so NaN angles cannot bypass bounds. Added NaN tests for TVC pitch/yaw and fin pitch/yaw. |
 
-IDs and severities assigned by the author. Release tests 314 passed and 4 skipped, invariant build 316 passed and 4 skipped, format clean, `verify-configs` unchanged. Independent recheck pending.
+IDs and severities assigned by the author. Release tests 314 passed and 4 skipped, invariant build 316 passed and 4 skipped, format clean, `verify-configs` unchanged. [Recheck #230](review-230-e5edaea1d1e84690a4960fbe163b33a4.md) approved `fd6e9761ea7fc5231c2bb74e94dfc77af07741a7` and closed 2H-001 with no open findings.
 
 ## Independent review
 
-[Review #228](review-228-ed77739f712d4101b63609f46463608a.md) requested changes; see above. Recheck pending.
+[Review #228](review-228-ed77739f712d4101b63609f46463608a.md) requested changes; [Recheck #230](review-230-e5edaea1d1e84690a4960fbe163b33a4.md) approved `fd6e9761ea7fc5231c2bb74e94dfc77af07741a7` with no open findings.
