@@ -94,20 +94,23 @@ public sealed class TerminalLethalityTests
         var rngA = Xoroshiro128Plus.FromSeed(99);
         var rngB = Xoroshiro128Plus.FromSeed(99);
 
+        // Target at (12, 2.0, 1000) is 45 deg ahead-right of weapon end (10, 0, 1000), inside 60-deg cone.
         LethalityOutcome outA = TerminalLethality.Evaluate(
             in DefaultWarhead,
             new Vec3d(0, 0, 1000), new Vec3d(10, 0, 1000), new Vec3d(1, 0, 0),
-            new Vec3d(5, 4, 1000), new Vec3d(5, 4, 1000),
+            new Vec3d(12, 2.0, 1000), new Vec3d(12, 2.0, 1000),
             flightTimeStartS: 2.0, dt: 1.0 / 120.0, closingSpeedMps: 600.0, ref rngA);
         LethalityOutcome outB = TerminalLethality.Evaluate(
             in DefaultWarhead,
             new Vec3d(0, 0, 1000), new Vec3d(10, 0, 1000), new Vec3d(1, 0, 0),
-            new Vec3d(5, 4, 1000), new Vec3d(5, 4, 1000),
+            new Vec3d(12, 2.0, 1000), new Vec3d(12, 2.0, 1000),
             flightTimeStartS: 2.0, dt: 1.0 / 120.0, closingSpeedMps: 600.0, ref rngB);
 
+        Assert.True(outA.Detonated);
+        Assert.NotEqual(SubsystemKills.None, outA.Kills);
         Assert.Equal(outA, outB);
 
-        // Warmup then verify zero managed allocations.
+        // Warmup then verify zero managed allocations across the kill-evaluation path.
         int gen0Before = GC.CollectionCount(0);
         long allocBefore = GC.GetAllocatedBytesForCurrentThread();
         for (int i = 0; i < 100; i++)
@@ -115,7 +118,7 @@ public sealed class TerminalLethalityTests
             _ = TerminalLethality.Evaluate(
                 in DefaultWarhead,
                 new Vec3d(0, 0, 1000), new Vec3d(10, 0, 1000), new Vec3d(1, 0, 0),
-                new Vec3d(5, 4, 1000), new Vec3d(5, 4, 1000),
+                new Vec3d(12, 2.0, 1000), new Vec3d(12, 2.0, 1000),
                 flightTimeStartS: 2.0, dt: 1.0 / 120.0, closingSpeedMps: 600.0, ref rngA);
         }
 
@@ -126,26 +129,29 @@ public sealed class TerminalLethalityTests
     }
 
     [Fact]
-    public void FailingShotEmitsDeterministicReplayDump()
+    public void FailingShotEmitsDeterministicReplayDumpAndRejectsNonfiniteInputs()
     {
         var rng = Xoroshiro128Plus.FromSeed(5);
-        LethalityOutcome miss = TerminalLethality.Evaluate(
+        Assert.Throws<ArgumentOutOfRangeException>(() => TerminalLethality.Evaluate(
             in DefaultWarhead,
-            new Vec3d(0, 0, 1000), new Vec3d(10, 0, 1000), new Vec3d(1, 0, 0),
-            new Vec3d(5, 50, 1000), new Vec3d(5, 50, 1000),
-            flightTimeStartS: 2.0, dt: 1.0 / 120.0, closingSpeedMps: 500.0, ref rng);
-
-        Assert.False(miss.Detonated);
+            new Vec3d(double.NaN, 0, 1000), new Vec3d(10, 0, 1000), new Vec3d(1, 0, 0),
+            new Vec3d(5, 0, 1000), new Vec3d(5, 0, 1000),
+            flightTimeStartS: 2.0, dt: 1.0 / 120.0, closingSpeedMps: 500.0, ref rng));
 
         string tempFile = Path.Combine(Path.GetTempPath(), $"skydwell-fail-{Guid.NewGuid():N}.replay");
         try
         {
-            var state = new OrdnanceState(new Vec3d(10, 0, 1000), new Vec3d(1200, 0, 0), new Quatd(0, 0, 0, 1), default, 2.0);
-            TerminalLethality.WriteFailureReplay(tempFile, 0x123456789abcdef0UL, 240, in miss, in state, "Miss distance exceeded proximity radius");
+            var wBefore = new OrdnanceState(new Vec3d(0, 0, 1000), new Vec3d(1200, 0, 0), new Quatd(0, 0, 0, 1), default, 2.0);
+            var wAfter = new OrdnanceState(new Vec3d(10, 0, 1000), new Vec3d(1200, 0, 0), new Quatd(0, 0, 0, 1), default, 2.0 + 1.0 / 120.0);
+            LethalityOutcome miss = TerminalLethality.EvaluateShotAndDumpOnFailure(
+                in DefaultWarhead, in wBefore, in wAfter,
+                new Vec3d(5, 50, 1000), new Vec3d(5, 50, 1000),
+                1.0 / 120.0, 500.0, 0x123456789abcdef0UL, 240, ref rng, tempFile);
 
+            Assert.False(miss.Detonated);
             Assert.True(File.Exists(tempFile));
             byte[] bytes = File.ReadAllBytes(tempFile);
-            Assert.True(bytes.Length > 32);
+            Assert.True(bytes.Length > 128);
             Assert.Equal("SKYDWELL_REPLAY_V1", Encoding.ASCII.GetString(bytes, 0, 18));
         }
         finally
