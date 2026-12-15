@@ -56,6 +56,8 @@ Start Phase 1 only after both Phase 0 tickets have passed. First approve the atm
 
 * **Exit Gates:** `SimCli` generates EM ($P_s$) diagrams and level-speed/climb envelopes within target tolerances; steady crosswind produces exact geometric crab angle; pitch/roll step-response tests show zero limit-cycle wobble across Mach 0.25–2.0; `0L` allocation and bit-exact determinism hold. The check up to Mach 2 needs supersonic aerodynamic data; the F-16 research reference cannot supply it.
 
+**Shared mechanism verification.** [Phase 1S](Handoffs/PHASE_1S_SHARED_CHECKS.md) checks synthetic and isolated experimental series separately. Aircraft acceptance remains deferred. Keep the P-51D frozen and the F-16A in draft with further research suspended.
+
 ### Phase 2: Ordnance, Ballistics & Terminal Lethality
 
 Add weapons physics and automated endgame verification before introducing radar or IR seekers.
