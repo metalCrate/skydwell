@@ -110,7 +110,7 @@ public static class ConfigBaker
                 schema = WriteAirframe(encoding, fields);
                 break;
             case "ordnance":
-                WriteOrdnance(encoding, fields);
+                schema = WriteOrdnance(encoding, fields);
                 break;
         }
 
@@ -317,7 +317,7 @@ public static class ConfigBaker
         }
     }
 
-    private static void WriteOrdnance(BinaryWriter writer, Fields fields)
+    private static ushort WriteOrdnance(BinaryWriter writer, Fields fields)
     {
         double launchMass = fields.Number("launch_mass_kg");
         double[] inertia = fields.Numbers("inertia_kgm2");
@@ -387,8 +387,54 @@ public static class ConfigBaker
             motor.Finish();
         }
 
-        _ = new OrdnanceDefinition(launchMass, inertia[0], inertia[1], area, length,
-            cxK, distFromCmToStab, wdK, dragCurve, stages);
+        OrdnanceGuidanceDefinition? guidance = null;
+        Fields? guidanceFields = fields.OptionalMapping("guidance");
+        if (guidanceFields is not null)
+        {
+            double midcourseHz = guidanceFields.Number("midcourse_hz");
+            double terminalHz = guidanceFields.Number("terminal_hz");
+            double pnGain = guidanceFields.Number("pn_gain");
+            double apnGain = guidanceFields.Number("apn_gain");
+            double cnAlpha = guidanceFields.Number("cn_alpha_per_rad");
+            double cnMax = guidanceFields.Number("cn_max");
+            double inducedDragK = guidanceFields.Number("induced_drag_k");
+            double finCnPerRad = guidanceFields.Number("fin_cn_per_rad");
+            double finArmM = guidanceFields.Number("fin_arm_m");
+            double finMaxRad = guidanceFields.Number("fin_max_rad");
+            double finRateRadps = guidanceFields.Number("fin_rate_radps");
+            double tvcMaxRad = guidanceFields.Number("tvc_max_rad");
+            double tvcRateRadps = guidanceFields.Number("tvc_rate_radps");
+            double tvcArmM = guidanceFields.Number("tvc_arm_m");
+            double maxAccelMps2 = guidanceFields.Number("max_accel_mps2");
+            double maxAoaRad = guidanceFields.Number("max_aoa_rad");
+            double maxRateRadps = guidanceFields.Number("max_rate_radps");
+            double handoffConeRad = guidanceFields.Number("handoff_cone_rad");
+            double rateKp = guidanceFields.Number("rate_kp");
+            double aoaKp = guidanceFields.Number("aoa_kp");
+            guidanceFields.Finish();
+
+            try
+            {
+                guidance = new OrdnanceGuidanceDefinition(
+                    midcourseHz, terminalHz, pnGain, apnGain, cnAlpha, cnMax, inducedDragK,
+                    finCnPerRad, finArmM, finMaxRad, finRateRadps, tvcMaxRad, tvcRateRadps, tvcArmM,
+                    maxAccelMps2, maxAoaRad, maxRateRadps, handoffConeRad, rateKp, aoaKp);
+            }
+            catch (ArgumentException error)
+            {
+                throw new InvalidDataException(error.Message, error);
+            }
+        }
+
+        try
+        {
+            _ = new OrdnanceDefinition(launchMass, inertia[0], inertia[1], area, length,
+                cxK, distFromCmToStab, wdK, dragCurve, stages, guidance);
+        }
+        catch (ArgumentException error)
+        {
+            throw new InvalidDataException(error.Message, error);
+        }
 
         writer.Write(launchMass);
         writer.Write(inertia[0]);
@@ -416,6 +462,33 @@ public static class ConfigBaker
             writer.Write(stage.SeaLevelThrustN);
             writer.Write(stage.VacuumThrustN);
         }
+
+        if (guidance is null)
+        {
+            return 1;
+        }
+
+        writer.Write(guidance.MidcourseHz);
+        writer.Write(guidance.TerminalHz);
+        writer.Write(guidance.PnGain);
+        writer.Write(guidance.ApnGain);
+        writer.Write(guidance.CnAlphaPerRad);
+        writer.Write(guidance.CnMax);
+        writer.Write(guidance.InducedDragK);
+        writer.Write(guidance.FinCnPerRad);
+        writer.Write(guidance.FinArmM);
+        writer.Write(guidance.FinMaxRad);
+        writer.Write(guidance.FinRateRadps);
+        writer.Write(guidance.TvcMaxRad);
+        writer.Write(guidance.TvcRateRadps);
+        writer.Write(guidance.TvcArmM);
+        writer.Write(guidance.MaxAccelMps2);
+        writer.Write(guidance.MaxAoaRad);
+        writer.Write(guidance.MaxRateRadps);
+        writer.Write(guidance.HandoffConeRad);
+        writer.Write(guidance.RateKp);
+        writer.Write(guidance.AoaKp);
+        return 2;
     }
 
     private static void WriteAtmosphere(BinaryWriter writer, Fields fields)

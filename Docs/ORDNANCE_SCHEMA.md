@@ -56,3 +56,37 @@ motor:
 - `burn_time_s`: positive finite burn duration in seconds.
 - `propellant_mass_kg`: positive finite propellant mass in kilograms; total propellant across all stages must leave a positive dry mass.
 - `sea_level_thrust_n` and `vacuum_thrust_n`: finite Newtons with `0 <= sea_level_thrust_n <= vacuum_thrust_n` and `vacuum_thrust_n > 0`.
+
+## Optional guidance block (payload schema 2)
+
+Adding a `guidance:` mapping upgrades the baked `role: ordnance` pack from payload schema `1` to payload schema `2` (guided missile with bounded normal force, induced drag, fin steering, TVC, HOBS turn-in with anti-loop latch, and canonical PN/APN autopilot):
+
+```yaml
+guidance:
+  midcourse_hz: 25.0
+  terminal_hz: 80.0
+  pn_gain: 4.0
+  apn_gain: 0.5
+  cn_alpha_per_rad: 12.0
+  cn_max: 4.5
+  induced_drag_k: 0.12
+  fin_cn_per_rad: 2.5
+  fin_arm_m: 1.1
+  fin_max_rad: 0.35
+  fin_rate_radps: 6.0
+  tvc_max_rad: 0.20
+  tvc_rate_radps: 8.0
+  tvc_arm_m: 1.3
+  max_accel_mps2: 350.0
+  max_aoa_rad: 0.45
+  max_rate_radps: 6.0
+  handoff_cone_rad: 1.0471975511965976
+  rate_kp: 0.35
+  aoa_kp: 4.0
+```
+
+- `midcourse_hz`: finite frequency in `[20.0, 30.0]` Hz.
+- `terminal_hz`: finite frequency in `[50.0, 100.0]` Hz (active when estimated $t_{\text{go}} < 2.0\text{ s}$).
+- `pn_gain`, `cn_alpha_per_rad`, `cn_max`, `fin_rate_radps`, `tvc_rate_radps`, `max_accel_mps2`, `max_aoa_rad`, `max_rate_radps`, `rate_kp`, `aoa_kp`: positive finite values.
+- `apn_gain`, `induced_drag_k`, `fin_cn_per_rad`, `fin_arm_m`, `fin_max_rad`, `tvc_max_rad`, `tvc_arm_m`: nonnegative finite values.
+- `handoff_cone_rad`: finite angle in `(0, pi]`.

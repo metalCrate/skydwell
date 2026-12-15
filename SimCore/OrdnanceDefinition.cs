@@ -19,6 +19,140 @@ public readonly record struct OrdnanceState(
     Vec3d BodyRatesRadps,
     double FlightTimeS);
 
+public readonly record struct OrdnanceTrackEstimate(
+    bool Valid,
+    Vec3d PositionM,
+    Vec3d VelocityMps,
+    Vec3d AccelerationMps2);
+
+public readonly record struct OrdnanceGuidanceState(
+    double FinPitchRad,
+    double FinYawRad,
+    double TvcPitchRad,
+    double TvcYawRad,
+    double GuidanceElapsedS,
+    double CmdRatePitchRadps,
+    double CmdRateYawRadps,
+    bool GuidanceInitialized,
+    bool HobsLatched);
+
+public sealed class OrdnanceGuidanceDefinition
+{
+    public OrdnanceGuidanceDefinition(
+        double midcourseHz,
+        double terminalHz,
+        double pnGain,
+        double apnGain,
+        double cnAlphaPerRad,
+        double cnMax,
+        double inducedDragK,
+        double finCnPerRad,
+        double finArmM,
+        double finMaxRad,
+        double finRateRadps,
+        double tvcMaxRad,
+        double tvcRateRadps,
+        double tvcArmM,
+        double maxAccelMps2,
+        double maxAoaRad,
+        double maxRateRadps,
+        double handoffConeRad,
+        double rateKp,
+        double aoaKp)
+    {
+        if (!double.IsFinite(midcourseHz) || midcourseHz < 20.0 || midcourseHz > 30.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(midcourseHz));
+        }
+
+        if (!double.IsFinite(terminalHz) || terminalHz < 50.0 || terminalHz > 100.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(terminalHz));
+        }
+
+        RequirePositive(pnGain, nameof(pnGain));
+        RequireNonNegative(apnGain, nameof(apnGain));
+        RequirePositive(cnAlphaPerRad, nameof(cnAlphaPerRad));
+        RequirePositive(cnMax, nameof(cnMax));
+        RequireNonNegative(inducedDragK, nameof(inducedDragK));
+        RequireNonNegative(finCnPerRad, nameof(finCnPerRad));
+        RequireNonNegative(finArmM, nameof(finArmM));
+        RequireNonNegative(finMaxRad, nameof(finMaxRad));
+        RequirePositive(finRateRadps, nameof(finRateRadps));
+        RequireNonNegative(tvcMaxRad, nameof(tvcMaxRad));
+        RequirePositive(tvcRateRadps, nameof(tvcRateRadps));
+        RequireNonNegative(tvcArmM, nameof(tvcArmM));
+        RequirePositive(maxAccelMps2, nameof(maxAccelMps2));
+        RequirePositive(maxAoaRad, nameof(maxAoaRad));
+        RequirePositive(maxRateRadps, nameof(maxRateRadps));
+        if (!double.IsFinite(handoffConeRad) || handoffConeRad <= 0 || handoffConeRad > Math.PI)
+        {
+            throw new ArgumentOutOfRangeException(nameof(handoffConeRad));
+        }
+
+        RequirePositive(rateKp, nameof(rateKp));
+        RequirePositive(aoaKp, nameof(aoaKp));
+
+        MidcourseHz = midcourseHz;
+        TerminalHz = terminalHz;
+        PnGain = pnGain;
+        ApnGain = apnGain;
+        CnAlphaPerRad = cnAlphaPerRad;
+        CnMax = cnMax;
+        InducedDragK = inducedDragK;
+        FinCnPerRad = finCnPerRad;
+        FinArmM = finArmM;
+        FinMaxRad = finMaxRad;
+        FinRateRadps = finRateRadps;
+        TvcMaxRad = tvcMaxRad;
+        TvcRateRadps = tvcRateRadps;
+        TvcArmM = tvcArmM;
+        MaxAccelMps2 = maxAccelMps2;
+        MaxAoaRad = maxAoaRad;
+        MaxRateRadps = maxRateRadps;
+        HandoffConeRad = handoffConeRad;
+        RateKp = rateKp;
+        AoaKp = aoaKp;
+    }
+
+    public double MidcourseHz { get; }
+    public double TerminalHz { get; }
+    public double PnGain { get; }
+    public double ApnGain { get; }
+    public double CnAlphaPerRad { get; }
+    public double CnMax { get; }
+    public double InducedDragK { get; }
+    public double FinCnPerRad { get; }
+    public double FinArmM { get; }
+    public double FinMaxRad { get; }
+    public double FinRateRadps { get; }
+    public double TvcMaxRad { get; }
+    public double TvcRateRadps { get; }
+    public double TvcArmM { get; }
+    public double MaxAccelMps2 { get; }
+    public double MaxAoaRad { get; }
+    public double MaxRateRadps { get; }
+    public double HandoffConeRad { get; }
+    public double RateKp { get; }
+    public double AoaKp { get; }
+
+    private static void RequirePositive(double value, string name)
+    {
+        if (!double.IsFinite(value) || value <= 0)
+        {
+            throw new ArgumentOutOfRangeException(name);
+        }
+    }
+
+    private static void RequireNonNegative(double value, string name)
+    {
+        if (!double.IsFinite(value) || value < 0)
+        {
+            throw new ArgumentOutOfRangeException(name);
+        }
+    }
+}
+
 public sealed class OrdnanceDefinition
 {
     public const double StandardSeaLevelPressurePa = 101325.0;
@@ -36,7 +170,8 @@ public sealed class OrdnanceDefinition
         double distFromCmToStabM,
         Vec3d wdK,
         ReadOnlySpan<OrdnanceDragPoint> dragCurve,
-        ReadOnlySpan<OrdnanceMotorStage> motorStages)
+        ReadOnlySpan<OrdnanceMotorStage> motorStages,
+        OrdnanceGuidanceDefinition? guidance = null)
     {
         if (!double.IsFinite(launchMassKg) || launchMassKg <= 0)
         {
@@ -154,6 +289,7 @@ public sealed class OrdnanceDefinition
         WdK = wdK;
         this.dragCurve = validatedCurve;
         this.motorStages = validatedStages;
+        Guidance = guidance;
     }
 
     public double LaunchMassKg { get; }
@@ -165,6 +301,7 @@ public sealed class OrdnanceDefinition
     public double CxK { get; }
     public double DistFromCmToStabM { get; }
     public Vec3d WdK { get; }
+    public OrdnanceGuidanceDefinition? Guidance { get; }
     public ReadOnlySpan<OrdnanceDragPoint> DragCurve => dragCurve;
     public ReadOnlySpan<OrdnanceMotorStage> MotorStages => motorStages;
 

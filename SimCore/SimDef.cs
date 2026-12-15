@@ -169,7 +169,7 @@ public static class SimDef
                         airframes.Add(pack.Key, airframe);
                         break;
                     case SimDefRole.Ordnance:
-                        ordnances.Add(pack.Key, ReadOrdnance(payload));
+                        ordnances.Add(pack.Key, ReadOrdnance(payload, schema));
                         break;
                     default:
                         throw new InvalidDataException("Unsupported production pack role.");
@@ -269,7 +269,9 @@ public static class SimDef
             ReadOnlySpan<byte> payload = body.Slice(SectionHeaderSize, (int)length);
             if (id == 1)
             {
-                if (flags != 1 || (version != 1 && (role != SimDefRole.Airframe || version is not (2 or 3 or 4 or 5 or 6 or 7 or 8 or 9 or 10))))
+                if (flags != 1 || (version != 1 &&
+                    (role != SimDefRole.Airframe || version is not (2 or 3 or 4 or 5 or 6 or 7 or 8 or 9 or 10)) &&
+                    (role != SimDefRole.Ordnance || version != 2)))
                 {
                     throw new InvalidDataException("Incompatible definition section.");
                 }
@@ -312,8 +314,13 @@ public static class SimDef
         return definition;
     }
 
-    private static OrdnanceDefinition ReadOrdnance(ReadOnlySpan<byte> payload)
+    private static OrdnanceDefinition ReadOrdnance(ReadOnlySpan<byte> payload, ushort schema)
     {
+        if (schema is not (1 or 2))
+        {
+            throw new InvalidDataException("Unsupported ordnance payload schema.");
+        }
+
         if (payload.Length < 10 * sizeof(double) + 2 * sizeof(uint))
         {
             throw new InvalidDataException("Truncated ordnance payload.");
@@ -341,7 +348,9 @@ public static class SimDef
         }
 
         uint stageCount = ReadUInt32(ref payload);
-        if ((ulong)stageCount * 5 * sizeof(double) != (ulong)payload.Length)
+        ulong stageBytes = (ulong)stageCount * 5 * sizeof(double);
+        ulong expectedRemaining = schema == 2 ? stageBytes + 20 * sizeof(double) : stageBytes;
+        if (expectedRemaining != (ulong)payload.Length)
         {
             throw new InvalidDataException("Invalid ordnance motor stage payload.");
         }
@@ -357,8 +366,34 @@ public static class SimDef
                 ReadDouble(ref payload));
         }
 
+        OrdnanceGuidanceDefinition? guidance = null;
+        if (schema == 2)
+        {
+            guidance = new OrdnanceGuidanceDefinition(
+                ReadDouble(ref payload),
+                ReadDouble(ref payload),
+                ReadDouble(ref payload),
+                ReadDouble(ref payload),
+                ReadDouble(ref payload),
+                ReadDouble(ref payload),
+                ReadDouble(ref payload),
+                ReadDouble(ref payload),
+                ReadDouble(ref payload),
+                ReadDouble(ref payload),
+                ReadDouble(ref payload),
+                ReadDouble(ref payload),
+                ReadDouble(ref payload),
+                ReadDouble(ref payload),
+                ReadDouble(ref payload),
+                ReadDouble(ref payload),
+                ReadDouble(ref payload),
+                ReadDouble(ref payload),
+                ReadDouble(ref payload),
+                ReadDouble(ref payload));
+        }
+
         return new OrdnanceDefinition(launchMass, axialInertia, transverseInertia, area, length,
-            cxK, distFromCmToStab, wdK, dragCurve, stages);
+            cxK, distFromCmToStab, wdK, dragCurve, stages, guidance);
     }
 
     private static AtmosphereService ReadAtmosphere(ReadOnlySpan<byte> payload)

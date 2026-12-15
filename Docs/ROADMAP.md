@@ -69,7 +69,7 @@ Add weapons physics and automated endgame verification before introducing radar 
 * **Terminal lethality:** Analytical swept CPA fuzing, arming delay, directional proximity cone, frag-cone density model, and discrete non-deforming subsystem kill flags (`airframe_destroyed`, `engine_failed`, `radar_offline`, `ew_offline`, `pilot_incapacitated`).
 * **Offline DLZ baker (`SimCli`):** Sweeps missile configs across altitude/Mach/aspect grids into compact lookup tables for HUD shoot cues.
 
-**Implementation status.** [Ordnance schema](ORDNANCE_SCHEMA.md) and Phase 2F implement the unguided 6-DOF axisymmetric ordnance solver (role `4`, payload schema `1`, snapshot schema `8`: `CxK` Mach-drag, `distFromCmToStab` stability, `WdK` damping, staged pressure-scaled motor, mass/inertia burn). Guidance/autopilot/TVC, 3-DOF projectiles, decoys, terminal lethality, and DLZ baking remain subsequent Phase 2 slices.
+**Implementation status.** [Ordnance schema](ORDNANCE_SCHEMA.md) and Phases 2F–2G implement the 6-DOF axisymmetric ordnance solver (role `4`, payload schema `1`, snapshot schema `8` for unguided; payload schema `2`, snapshot schema `9` for guided: bounded normal force, induced drag, fin steering, TVC, HOBS turn-in with anti-loop latch, canonical midcourse/terminal guidance clocks, and PN/APN autopilot over a world-owned track estimate). 3-DOF projectiles, decoys, terminal lethality, and DLZ baking remain subsequent Phase 2 slices.
 
 * **Exit Gates:** Swept CPA hits Mach 5 head-on target within `1e-3 m` at both `120 Hz` and `25 Hz`; TVC high-off-boresight launch sweep shows zero uncontrolled wiggle; cold vs. hot air bullet drop matches ballistic reference; failing shots automatically emit a `.replay` dump.
 
