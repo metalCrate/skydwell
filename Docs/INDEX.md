@@ -43,6 +43,7 @@ Asset calibration statuses are separate from document statuses.
 ## Asset authoring
 
 - [Airframe YAML schema](AIRFRAME_SCHEMA.md)
+- [Ordnance YAML schema](ORDNANCE_SCHEMA.md)
 
 ## Domain and research notes
 
