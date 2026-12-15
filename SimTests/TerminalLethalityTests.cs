@@ -442,4 +442,68 @@ public sealed class TerminalLethalityTests
         Assert.True(accepted.Detonated);
         Assert.True(double.IsFinite(accepted.DepositedEnergyJ) && accepted.DepositedEnergyJ > 0.0);
     }
+
+    [Fact]
+    public void NearZeroMissUsesQuarterMeterSingularityFloorAndUnguidedRunShotWorks()
+    {
+        // F2: 0.0 m and 0.1 m direct hits both clamp to the 0.25 m range floor, yielding identical finite density/energy.
+        var rngA = Xoroshiro128Plus.FromSeed(55);
+        var rngB = Xoroshiro128Plus.FromSeed(55);
+        LethalityOutcome zeroMiss = TerminalLethality.Evaluate(
+            in DefaultWarhead, new Vec3d(0, 0, 5000), new Vec3d(10, 0, 5000), new Vec3d(1, 0, 0),
+            new Vec3d(5, 0, 5000), new Vec3d(5, 0, 5000), 1.0, 1.0 / 120.0, 1000.0, ref rngA);
+        LethalityOutcome subQuarterMiss = TerminalLethality.Evaluate(
+            in DefaultWarhead, new Vec3d(0, 0, 5000), new Vec3d(10, 0, 5000), new Vec3d(1, 0, 0),
+            new Vec3d(5, 0.1, 5000), new Vec3d(5, 0.1, 5000), 1.0, 1.0 / 120.0, 1000.0, ref rngB);
+        Assert.True(zeroMiss.Detonated && subQuarterMiss.Detonated);
+        Assert.Equal(zeroMiss.FragDensityPerM2, subQuarterMiss.FragDensityPerM2, 12);
+        Assert.Equal(zeroMiss.DepositedEnergyJ, subQuarterMiss.DepositedEnergyJ, 9);
+
+        // F7: TerminalLethality.RunShot must work on unguided ordnance without throwing.
+        string tempDir = Path.Combine(Path.GetTempPath(), $"skydwell-unguided-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            string airYaml = Path.Combine(AppContext.BaseDirectory, "FlightFixtures", "air.yaml");
+            string unguidedOrdYaml = """
+                role: ordnance
+                launch_mass_kg: 85.0
+                inertia_kgm2: [0.25, 42.0]
+                reference:
+                  area_m2: 0.0127
+                  length_m: 2.87
+                aero:
+                  cx_k_lin: 1.0
+                  dist_from_cm_to_stab_m: 0.25
+                  wdk_lin: [0.1, 0.2, 0.2]
+                  drag_curve:
+                    - [0.0, 0.25]
+                    - [2.0, 0.25]
+                """;
+            File.WriteAllBytes(Path.Combine(tempDir, "air.simdef"), SimCli.ConfigBaker.Bake(File.ReadAllText(airYaml)));
+            File.WriteAllBytes(Path.Combine(tempDir, "ord.simdef"), SimCli.ConfigBaker.Bake(unguidedOrdYaml));
+            SimDefSet assets = SimDef.LoadDirectory(tempDir, ["air.simdef", "ord.simdef"]);
+
+            var initial = new OrdnanceState(new Vec3d(0, 0, 5000), new Vec3d(600, 0, 0), new Quatd(0, 0, 0, 1), default, 1.0);
+            SimWorld unguidedWorld = SimWorld.CreateOrdnance(1.0 / 120.0, 11, 4, 8, assets, "ord.simdef", "air.simdef", in initial);
+            var rng = Xoroshiro128Plus.FromSeed(11);
+            LethalityOutcome hit = TerminalLethality.RunShot(
+                ref unguidedWorld, in DefaultWarhead, new Vec3d(5, 0, 5000), default, default, 5, ref rng);
+            Assert.True(hit.Detonated);
+
+            // F8: Nonfinite inputs on OrdnanceDefinition Evaluate* throw ArgumentOutOfRangeException.
+            OrdnanceDefinition ordDef = assets.Ordnances["ord.simdef"];
+            Assert.Throws<ArgumentOutOfRangeException>(() => ordDef.EvaluateCd(double.NaN));
+            Assert.Throws<ArgumentOutOfRangeException>(() => ordDef.EvaluateMassKg(double.PositiveInfinity));
+            Assert.Throws<ArgumentOutOfRangeException>(() => ordDef.EvaluateThrustN(double.NaN, 101325.0));
+            Assert.Throws<ArgumentOutOfRangeException>(() => ordDef.EvaluateThrustN(0.0, double.NegativeInfinity));
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, true);
+            }
+        }
+    }
 }

@@ -401,4 +401,92 @@ public sealed class DlzTests
             }
         }
     }
+
+    [Fact]
+    public void DlzStrictParsingAdaptiveNarrowWindowAndReadDlzCellCapWork()
+    {
+        // F4: Strict ParseGrid rejects unknown keys, float search_steps, aliases, and excessive flyout steps.
+        Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nextra_unknown_key: 1.0\n"));
+        Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml.Replace("target_radius_m: 2.0", "target_radius_m: 2.0\n  unknown_warhead_key: 1.0")));
+        Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml.Replace("search_steps: 10", "search_steps: 10.5")));
+        Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml.Replace("min_range_m: 500.0", "min_range_m: &mr 500.0") + "\n"));
+        var excessStepsEx = Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml.Replace("max_flight_s: 15.0", "max_flight_s: 10000.0")));
+        Assert.IsType<ArgumentOutOfRangeException>(excessStepsEx.InnerException);
+
+        // F5: SimDef.ReadDlz enforces DlzTable.MaxCells = 500_000 on crafted binary payloads.
+        string tempDir = Path.Combine(Path.GetTempPath(), $"skydwell-dlz-cap-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            // Craft a minimal valid SimDef header + section 1 DLZ header whose axis product is 10*10*10*10*6 = 600_000 > 500_000.
+            // Even with truncated payload, ReadDlz must reject cellCount > DlzTable.MaxCells before reading cells.
+            using (var ms = new MemoryStream())
+            using (var bw = new BinaryWriter(ms))
+            {
+                bw.Write(SimDef.Magic);
+                bw.Write((ushort)1);
+                bw.Write((ushort)0);
+                bw.Write((ushort)SimDefRole.Dlz);
+                bw.Write((ushort)1);
+                bw.Write(0u);
+                bw.Write((ushort)1);
+                bw.Write((ushort)1);
+                bw.Write((ushort)1);
+                bw.Write((ushort)0);
+                bw.Write(0u);
+                bw.Write(10u);
+                bw.Write(10u);
+                bw.Write(10u);
+                bw.Write(10u);
+                bw.Write(60u);
+                bw.Flush();
+                uint totalLen = checked((uint)ms.Length);
+                ms.Position = 16;
+                bw.Write(totalLen - SimDef.HeaderSize);
+                ms.Position = SimDef.HeaderSize + 8;
+                bw.Write(totalLen - SimDef.HeaderSize - SimDef.SectionHeaderSize);
+                bw.Flush();
+                File.WriteAllBytes(Path.Combine(tempDir, "huge_dlz.simdef"), ms.ToArray());
+            }
+
+            var capEx = Assert.Throws<InvalidDataException>(() => SimDef.LoadDirectory(tempDir, ["huge_dlz.simdef"]));
+            Assert.Contains("DLZ cell count exceeds maximum", capEx.Message, StringComparison.Ordinal);
+
+            // F3: Adaptive probe finds a narrow firing window inside a wide [0, 100 km] range bound (does not bake 0/0/0).
+            SimDefSet highDragAssets = BuildSyntheticGuidedAssets(tempDir, cxK: 8.0);
+            string wideGridYaml = """
+                launch_altitudes_m: [1000.0, 5000.0]
+                launch_machs: [0.6, 1.2]
+                target_altitudes_m: [1000.0, 5000.0]
+                target_machs: [0.5, 0.8]
+                target_aspects_rad: [0.0, 1.5707963267948966]
+                min_range_m: 0.0
+                max_range_m: 100000.0
+                search_steps: 10
+                max_flight_s: 25.0
+                dt: 0.016666666666666666
+                evasion_accel_g: 5.0
+                warhead:
+                  arming_delay_s: 2.0
+                  proximity_radius_m: 12.0
+                  frag_cone_half_angle_rad: 1.0471975511965976
+                  frag_mass_kg: 4.5
+                  lethal_energy_threshold_j: 50000.0
+                  target_radius_m: 2.0
+                """;
+            byte[] wideDlz = DlzBaker.Bake(highDragAssets, "ord.simdef", "air.simdef", DlzBaker.ParseGrid(wideGridYaml), parallel: true);
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), wideDlz);
+            DlzTable wideTable = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"];
+            DlzRangeBracket narrowCell = wideTable.Evaluate(1000.0, 0.6, 1000.0, 0.8, 0.0);
+            Assert.True(narrowCell.RMaxM > narrowCell.RMinM && narrowCell.RMaxM < 10_000.0,
+                $"Expected narrow window inside 0..100 km to be bracketed, got ({narrowCell.RMinM:F1}, {narrowCell.RNeM:F1}, {narrowCell.RMaxM:F1}).");
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, true);
+            }
+        }
+    }
 }

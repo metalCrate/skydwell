@@ -53,7 +53,7 @@ internal static class OrdnanceDynamics
         if (speed > 0)
         {
             double mach = speed / air.SpeedOfSoundMps;
-            double cd = definition.EvaluateCd(mach);
+            double cd = definition.EvaluateCdUnchecked(mach);
             double qBar = 0.5 * air.DensityKgM3 * speed * speed;
             double dragMag = qBar * definition.ReferenceAreaM2 * definition.CxK * cd;
             Vec3d dragBody = Scale(velRelBody, -dragMag / speed);
@@ -242,7 +242,7 @@ internal static class OrdnanceDynamics
         if (speed > 0)
         {
             double mach = speed / air.SpeedOfSoundMps;
-            cd0 = definition.EvaluateCd(mach);
+            cd0 = definition.EvaluateCdUnchecked(mach);
 
             double vPerp = Math.Sqrt(velRelBody.Y * velRelBody.Y + velRelBody.Z * velRelBody.Z);
             double sinAlpha = Math.Clamp(vPerp / speed, 0.0, 1.0);
@@ -290,22 +290,26 @@ internal static class OrdnanceDynamics
         double finYaw = Slew(guidanceState.FinYawRad, finYawTarget, guidance.FinRateRadps * dt, guidance.FinMaxRad);
         double tvcPitch = Slew(guidanceState.TvcPitchRad, tvcPitchTarget, guidance.TvcRateRadps * dt, guidance.TvcMaxRad);
         double tvcYaw = Slew(guidanceState.TvcYawRad, tvcYawTarget, guidance.TvcRateRadps * dt, guidance.TvcMaxRad);
+        double tvcAngle = Math.Sqrt(tvcPitch * tvcPitch + tvcYaw * tvcYaw);
+        if (tvcAngle > guidance.TvcMaxRad && tvcAngle > 0)
+        {
+            double tvcScale = guidance.TvcMaxRad / tvcAngle;
+            tvcPitch *= tvcScale;
+            tvcYaw *= tvcScale;
+            tvcAngle = guidance.TvcMaxRad;
+        }
 
         Vec3d forceBodyN = default;
         Vec3d momentBodyNm = default;
 
         if (thrustN > 0)
         {
-            double tvcAngle = Math.Sqrt(tvcPitch * tvcPitch + tvcYaw * tvcYaw);
-            double clampedAngle = Math.Min(tvcAngle, guidance.TvcMaxRad);
-            double pitchEff = tvcAngle > clampedAngle && tvcAngle > 0 ? tvcPitch * (clampedAngle / tvcAngle) : tvcPitch;
-            double yawEff = tvcAngle > clampedAngle && tvcAngle > 0 ? tvcYaw * (clampedAngle / tvcAngle) : tvcYaw;
-            double sinFactor = clampedAngle > 1e-9 ? Math.Sin(clampedAngle) / clampedAngle : 1.0;
+            double sinFactor = tvcAngle > 1e-9 ? Math.Sin(tvcAngle) / tvcAngle : 1.0;
 
             var thrustBody = new Vec3d(
-                thrustN * Math.Cos(clampedAngle),
-                -thrustN * yawEff * sinFactor,
-                thrustN * pitchEff * sinFactor);
+                thrustN * Math.Cos(tvcAngle),
+                -thrustN * tvcYaw * sinFactor,
+                thrustN * tvcPitch * sinFactor);
             forceBodyN = Add(forceBodyN, thrustBody);
             momentBodyNm = Add(momentBodyNm, Cross(new Vec3d(-guidance.TvcArmM, 0, 0), thrustBody));
         }

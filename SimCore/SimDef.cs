@@ -472,9 +472,7 @@ public static class SimDef
         uint n2 = ReadUInt32(ref payload);
         uint n3 = ReadUInt32(ref payload);
         uint n4 = ReadUInt32(ref payload);
-        ulong maxDoubles = (ulong)payload.Length / sizeof(double);
-        if (n0 < 2 || n1 < 2 || n2 < 2 || n3 < 2 || n4 < 2 ||
-            n0 > maxDoubles || n1 > maxDoubles || n2 > maxDoubles || n3 > maxDoubles || n4 > maxDoubles)
+        if (n0 < 2 || n1 < 2 || n2 < 2 || n3 < 2 || n4 < 2)
         {
             throw new InvalidDataException("Invalid DLZ axis breakpoint counts.");
         }
@@ -485,6 +483,17 @@ public static class SimDef
         {
             ulong axisCount = checked((ulong)n0 + n1 + n2 + n3 + n4);
             ulong cellCount = checked((ulong)n0 * n1 * n2 * n3 * n4);
+            if (cellCount > DlzTable.MaxCells)
+            {
+                throw new InvalidDataException("DLZ cell count exceeds maximum supported size.");
+            }
+
+            ulong maxDoubles = (ulong)payload.Length / sizeof(double);
+            if (n0 > maxDoubles || n1 > maxDoubles || n2 > maxDoubles || n3 > maxDoubles || n4 > maxDoubles)
+            {
+                throw new InvalidDataException("Invalid DLZ axis breakpoint counts.");
+            }
+
             expectedBytes = checked(axisCount * sizeof(double) + cellCount * 3 * sizeof(double));
             totalCells = checked((int)cellCount);
         }

@@ -6,6 +6,8 @@ using System.Text;
 using System.Threading.Tasks;
 using SimCore;
 using SimCore.Contracts;
+using YamlDotNet.Core;
+using YamlDotNet.Core.Events;
 using YamlDotNet.RepresentationModel;
 
 namespace SimCli;
@@ -29,12 +31,28 @@ public sealed class DlzGridConfig
 public static class DlzBaker
 {
     private const double GravityMps2 = 9.80665;
-    private const int BracketSamples = 16;
-    private const int MaxDlzCells = 500_000;
+    private const int MinBracketSamples = 16;
+    private const int MaxLinearBracketSamples = 128;
+    private const int LogBracketSamples = 24;
+    private const double TargetLinearProbeStepM = 1000.0;
+    private const int MaxFlightSteps = 100_000;
+
+    private static readonly string[] RootKeys =
+    [
+        "launch_altitudes_m", "launch_machs", "target_altitudes_m", "target_machs", "target_aspects_rad",
+        "min_range_m", "max_range_m", "search_steps", "max_flight_s", "dt", "evasion_accel_g", "warhead"
+    ];
+
+    private static readonly string[] WarheadKeys =
+    [
+        "arming_delay_s", "proximity_radius_m", "frag_cone_half_angle_rad",
+        "frag_mass_kg", "lethal_energy_threshold_j", "target_radius_m"
+    ];
 
     public static DlzGridConfig ParseGrid(string yamlSource)
     {
         ArgumentNullException.ThrowIfNull(yamlSource);
+        ValidateYamlStructure(yamlSource);
         var yaml = new YamlStream();
         using var reader = new StringReader(yamlSource);
         yaml.Load(reader);
@@ -42,6 +60,8 @@ public static class DlzBaker
         {
             throw new InvalidDataException("DLZ grid YAML must have a single mapping document.");
         }
+
+        RejectUnknownKeys(root, RootKeys, "DLZ grid root");
 
         double[] launchAlts = ReadNumbers(root, "launch_altitudes_m");
         double[] launchMachs = ReadNumbers(root, "launch_machs");
@@ -51,7 +71,7 @@ public static class DlzBaker
 
         double minRange = ReadNumber(root, "min_range_m");
         double maxRange = ReadNumber(root, "max_range_m");
-        int searchSteps = (int)Math.Round(ReadNumber(root, "search_steps"));
+        int searchSteps = ReadExactInt(root, "search_steps");
         double maxFlightS = ReadNumber(root, "max_flight_s");
         double dt = ReadNumber(root, "dt");
         double evasionG = ReadNumber(root, "evasion_accel_g");
@@ -61,6 +81,8 @@ public static class DlzBaker
         {
             throw new InvalidDataException("Missing 'warhead' mapping in DLZ grid YAML.");
         }
+
+        RejectUnknownKeys(warheadMap, WarheadKeys, "warhead");
 
         var warhead = new WarheadParameters(
             ReadNumber(warheadMap, "arming_delay_s"),
@@ -141,7 +163,8 @@ public static class DlzBaker
         }
 
         var cells = new DlzRangeBracket[totalCells];
-        int maxSteps = Math.Max(1, (int)Math.Ceiling(grid.MaxFlightS / grid.Dt));
+        double exactSteps = Math.Ceiling(grid.MaxFlightS / grid.Dt);
+        int maxSteps = Math.Max(1, checked((int)exactSteps));
 
         void ComputeSlot(int flat)
         {
@@ -206,9 +229,9 @@ public static class DlzBaker
             throw new ArgumentException("DLZ grid cell count overflows supported bounds.", nameof(grid), ex);
         }
 
-        if (totalCells > MaxDlzCells)
+        if (totalCells > DlzTable.MaxCells)
         {
-            throw new ArgumentOutOfRangeException(nameof(grid), $"DLZ grid cell count {totalCells} exceeds maximum {MaxDlzCells}.");
+            throw new ArgumentOutOfRangeException(nameof(grid), $"DLZ grid cell count {totalCells} exceeds maximum {DlzTable.MaxCells}.");
         }
 
         if (!double.IsFinite(grid.MinRangeM) || grid.MinRangeM < 0 ||
@@ -219,6 +242,12 @@ public static class DlzBaker
             !double.IsFinite(grid.EvasionAccelG) || grid.EvasionAccelG < 0)
         {
             throw new ArgumentOutOfRangeException(nameof(grid), "Invalid DLZ grid search parameters.");
+        }
+
+        double stepCount = Math.Ceiling(grid.MaxFlightS / grid.Dt);
+        if (!double.IsFinite(stepCount) || stepCount > MaxFlightSteps)
+        {
+            throw new ArgumentOutOfRangeException(nameof(grid), $"DLZ flyout step count {stepCount} exceeds maximum {MaxFlightSteps}.");
         }
 
         WarheadParameters w = grid.Warhead;
@@ -367,13 +396,60 @@ public static class DlzBaker
             return false;
         }
 
-        double FindFirstAndLastHit(double lowBound, double highBound, bool evading, out double firstHit, out double lastHit)
+        double FindFirstAndLastHit(
+            double lowBound,
+            double highBound,
+            bool evading,
+            out double firstHit,
+            out double lastHit,
+            out double nextUpperMiss)
         {
             firstHit = double.NaN;
             lastHit = double.NaN;
-            for (int i = 0; i <= BracketSamples; i++)
+            nextUpperMiss = highBound;
+
+            int linearSamples = Math.Clamp(
+                (int)Math.Ceiling((highBound - lowBound) / TargetLinearProbeStepM),
+                MinBracketSamples,
+                MaxLinearBracketSamples);
+
+            // Merge log-dense short-range probes with linear probes in sorted order.
+            double logLow = Math.Max(lowBound, 100.0);
+            bool useLog = highBound > logLow * 1.05;
+            double logRatio = useLog ? Math.Pow(highBound / logLow, 1.0 / LogBracketSamples) : 1.0;
+
+            int linIdx = 0;
+            int logIdx = useLog ? 0 : LogBracketSamples + 1;
+            double prevR = -1.0;
+            bool recordNextMiss = false;
+
+            while (linIdx <= linearSamples || logIdx <= LogBracketSamples)
             {
-                double r = lowBound + (highBound - lowBound) * (i / (double)BracketSamples);
+                double rLin = linIdx <= linearSamples
+                    ? lowBound + (highBound - lowBound) * (linIdx / (double)linearSamples)
+                    : double.PositiveInfinity;
+                double rLog = logIdx <= LogBracketSamples
+                    ? Math.Min(highBound, logLow * Math.Pow(logRatio, logIdx))
+                    : double.PositiveInfinity;
+
+                double r;
+                if (rLin <= rLog)
+                {
+                    r = rLin;
+                    linIdx++;
+                }
+                else
+                {
+                    r = rLog;
+                    logIdx++;
+                }
+
+                if (r - prevR < 1e-6)
+                {
+                    continue;
+                }
+
+                prevR = r;
                 if (TryHit(r, evading))
                 {
                     if (double.IsNaN(firstHit))
@@ -382,6 +458,12 @@ public static class DlzBaker
                     }
 
                     lastHit = r;
+                    recordNextMiss = true;
+                }
+                else if (recordNextMiss)
+                {
+                    nextUpperMiss = r;
+                    recordNextMiss = false;
                 }
             }
 
@@ -391,12 +473,12 @@ public static class DlzBaker
         // 1. R_max: probe [MinRangeM, MaxRangeM] then binary-search upward from the furthest hitting probe.
         double rMax = 0.0;
         double firstNonEvadingHit = double.NaN;
-        double lastNonEvadingHit = FindFirstAndLastHit(grid.MinRangeM, grid.MaxRangeM, evading: false, out firstNonEvadingHit, out _);
+        double lastNonEvadingHit = FindFirstAndLastHit(
+            grid.MinRangeM, grid.MaxRangeM, evading: false, out firstNonEvadingHit, out _, out double upperNonEvadingMiss);
         if (!double.IsNaN(lastNonEvadingHit))
         {
-            double stepSpan = (grid.MaxRangeM - grid.MinRangeM) / BracketSamples;
             double lo = lastNonEvadingHit;
-            double hi = Math.Min(grid.MaxRangeM, lastNonEvadingHit + stepSpan);
+            double hi = Math.Min(grid.MaxRangeM, upperNonEvadingMiss);
             if (lo >= grid.MaxRangeM || TryHit(hi, evading: false))
             {
                 rMax = hi;
@@ -424,12 +506,12 @@ public static class DlzBaker
         double rNe = 0.0;
         if (rMax >= grid.MinRangeM)
         {
-            double lastEvadingHit = FindFirstAndLastHit(grid.MinRangeM, rMax, evading: true, out _, out _);
+            double lastEvadingHit = FindFirstAndLastHit(
+                grid.MinRangeM, rMax, evading: true, out _, out _, out double upperEvadingMiss);
             if (!double.IsNaN(lastEvadingHit))
             {
-                double stepSpan = (rMax - grid.MinRangeM) / BracketSamples;
                 double lo = lastEvadingHit;
-                double hi = Math.Min(rMax, lastEvadingHit + stepSpan);
+                double hi = Math.Min(rMax, upperEvadingMiss);
                 if (lo >= rMax || TryHit(hi, evading: true))
                 {
                     rNe = hi;
@@ -571,5 +653,58 @@ public static class DlzBaker
         }
 
         return v;
+    }
+
+    private static int ReadExactInt(YamlMappingNode map, string key)
+    {
+        if (!map.Children.TryGetValue(new YamlScalarNode(key), out YamlNode? node) ||
+            node is not YamlScalarNode { Value: string text } ||
+            !int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int v))
+        {
+            throw new InvalidDataException($"Missing or invalid integer '{key}' in DLZ grid YAML.");
+        }
+
+        return v;
+    }
+
+    private static void RejectUnknownKeys(YamlMappingNode map, string[] allowedKeys, string context)
+    {
+        foreach (YamlNode keyNode in map.Children.Keys)
+        {
+            if (keyNode is not YamlScalarNode { Value: string keyName })
+            {
+                throw new InvalidDataException($"Non-scalar key in {context}.");
+            }
+
+            if (Array.IndexOf(allowedKeys, keyName) < 0)
+            {
+                throw new InvalidDataException($"Unknown key '{keyName}' in {context}.");
+            }
+        }
+    }
+
+    private static void ValidateYamlStructure(string source)
+    {
+        var parser = new Parser(new StringReader(source));
+        int depth = 0;
+        while (parser.MoveNext())
+        {
+            switch (parser.Current)
+            {
+                case AnchorAlias:
+                case NodeEvent node when !node.Anchor.IsEmpty || !node.Tag.IsEmpty:
+                    throw new InvalidDataException("YAML aliases, anchors and explicit tags are unsupported.");
+                case MappingStart or SequenceStart:
+                    if (++depth > 16)
+                    {
+                        throw new InvalidDataException("YAML nesting exceeds the supported depth.");
+                    }
+
+                    break;
+                case MappingEnd or SequenceEnd:
+                    depth--;
+                    break;
+            }
+        }
     }
 }

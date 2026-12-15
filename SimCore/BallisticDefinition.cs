@@ -119,6 +119,11 @@ public sealed class BallisticDefinition
 
     public double EvaluateCd(double mach)
     {
+        if (!double.IsFinite(mach))
+        {
+            throw new ArgumentOutOfRangeException(nameof(mach));
+        }
+
         if (mach <= cdCurve[0].Mach)
         {
             return cdCurve[0].Cd;
@@ -146,6 +151,11 @@ public sealed class BallisticDefinition
 
     public double EvaluateAreaM2(double flightTimeS)
     {
+        if (!double.IsFinite(flightTimeS))
+        {
+            throw new ArgumentOutOfRangeException(nameof(flightTimeS));
+        }
+
         if (Decoy is not { } d)
         {
             return ReferenceAreaM2;
@@ -155,11 +165,23 @@ public sealed class BallisticDefinition
         return ReferenceAreaM2 * (1.0 + (d.BloomAreaMultiplier - 1.0) * bloom);
     }
 
-    public bool EvaluateActive(double flightTimeS) =>
-        Decoy is not { } d || flightTimeS < d.BurnTimeS;
+    public bool EvaluateActive(double flightTimeS)
+    {
+        if (!double.IsFinite(flightTimeS))
+        {
+            throw new ArgumentOutOfRangeException(nameof(flightTimeS));
+        }
+
+        return Decoy is not { } d || flightTimeS < d.BurnTimeS;
+    }
 
     public double EvaluateIntensity(double flightTimeS)
     {
+        if (!double.IsFinite(flightTimeS))
+        {
+            throw new ArgumentOutOfRangeException(nameof(flightTimeS));
+        }
+
         if (Decoy is not { } d)
         {
             return 0.0;

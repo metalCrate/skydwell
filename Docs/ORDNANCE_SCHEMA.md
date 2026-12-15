@@ -128,7 +128,7 @@ decoy:
 - `kind`: `projectile`, `chaff`, or `flare`.
 - `mass_kg`: positive finite mass in kilograms.
 - `caliber_m`: positive finite diameter in meters (`area = pi * (caliber_m / 2)^2`).
-- `dispersion_rad`: nonnegative finite 1-sigma Gaussian angular spread at launch in radians.
+- `dispersion_rad`: nonnegative finite **per-axis** 1-sigma Gaussian angular spread at launch in radians (for orthogonal pitch/yaw Gaussian samples, radial RMS angle is `sqrt(2) * dispersion_rad` and 50% CEP is approximately `1.1774 * dispersion_rad`).
 - `cd_curve`: at least two `[mach, cd]` pairs with strictly increasing nonnegative `mach` and nonnegative `cd`.
 - `decoy`: required for `chaff` and `flare` (forbidden for `projectile`): positive finite `bloom_time_s`, `burn_time_s`, `peak_intensity`, and finite `bloom_area_multiplier >= 1.0`.
 

@@ -119,6 +119,8 @@ public sealed class SimWorld
         ? throw new InvalidOperationException("The world has no configured airframe.")
         : state;
 
+    internal bool HasGuidedOrdnance => ordnance?.Definition.Guidance is not null;
+
     public OrdnanceState OrdnanceState => ordnance is null
         ? throw new InvalidOperationException("The world has no configured ordnance.")
         : ordnanceState;

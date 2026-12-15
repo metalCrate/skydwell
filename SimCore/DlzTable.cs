@@ -6,6 +6,8 @@ public readonly record struct DlzRangeBracket(double RMinM, double RNeM, double 
 
 public sealed class DlzTable
 {
+    public const int MaxCells = 500_000;
+
     private readonly double[] launchAltitudesM;
     private readonly double[] launchMachs;
     private readonly double[] targetAltitudesM;

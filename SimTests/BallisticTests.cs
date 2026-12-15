@@ -110,7 +110,7 @@ public sealed class BallisticTests
         Assert.Equal(1000.0, speed, 9);
 
         double sumSqAngle = 0.0;
-        const int shots = 64;
+        const int shots = 128;
         for (ulong seed = 1; seed <= shots; seed++)
         {
             SimWorld w = SimWorld.CreateBallistic(Dt, seed, 4, 8, assets, "ball.simdef", "air.simdef", in initial, applyDispersion: true);
@@ -121,7 +121,8 @@ public sealed class BallisticTests
         }
 
         double rmsAngle = Math.Sqrt(sumSqAngle / shots);
-        Assert.InRange(rmsAngle, 0.003, 0.010);
+        // Per-axis 1-sigma = 0.005 -> radial RMS = sqrt(2) * 0.005 ~= 0.00707 rad.
+        Assert.InRange(rmsAngle, 0.0055, 0.0088);
     }
 
     [Fact]
@@ -342,5 +343,18 @@ public sealed class BallisticTests
                 WindMps = windMps
             };
         }
+    }
+
+    [Fact]
+    public void BallisticDefinitionEvaluateMethodsRejectNonfiniteInputs()
+    {
+        var def = new BallisticDefinition(
+            BallisticKind.Chaff, 0.25, 0.05, 0.0,
+            [new OrdnanceDragPoint(0.0, 1.0), new OrdnanceDragPoint(2.0, 1.5)],
+            new BallisticDecoyParameters(1.0, 5.0, 4.0, 10.0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => def.EvaluateCd(double.NaN));
+        Assert.Throws<ArgumentOutOfRangeException>(() => def.EvaluateAreaM2(double.PositiveInfinity));
+        Assert.Throws<ArgumentOutOfRangeException>(() => def.EvaluateActive(double.NegativeInfinity));
+        Assert.Throws<ArgumentOutOfRangeException>(() => def.EvaluateIntensity(double.NaN));
     }
 }

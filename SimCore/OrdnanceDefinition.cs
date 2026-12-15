@@ -307,6 +307,16 @@ public sealed class OrdnanceDefinition
 
     public double EvaluateCd(double mach)
     {
+        if (!double.IsFinite(mach))
+        {
+            throw new ArgumentOutOfRangeException(nameof(mach));
+        }
+
+        return EvaluateCdUnchecked(mach);
+    }
+
+    internal double EvaluateCdUnchecked(double mach)
+    {
         if (mach <= dragCurve[0].Mach)
         {
             return dragCurve[0].Cd;
@@ -334,6 +344,11 @@ public sealed class OrdnanceDefinition
 
     public double EvaluateMassKg(double flightTimeS)
     {
+        if (!double.IsFinite(flightTimeS))
+        {
+            throw new ArgumentOutOfRangeException(nameof(flightTimeS));
+        }
+
         double burned = 0;
         for (int i = 0; i < motorStages.Length; i++)
         {
@@ -351,6 +366,16 @@ public sealed class OrdnanceDefinition
 
     public double EvaluateThrustN(double flightTimeS, double pressurePa)
     {
+        if (!double.IsFinite(flightTimeS))
+        {
+            throw new ArgumentOutOfRangeException(nameof(flightTimeS));
+        }
+
+        if (!double.IsFinite(pressurePa))
+        {
+            throw new ArgumentOutOfRangeException(nameof(pressurePa));
+        }
+
         double total = 0;
         double pressureRatio = pressurePa / StandardSeaLevelPressurePa;
         for (int i = 0; i < motorStages.Length; i++)

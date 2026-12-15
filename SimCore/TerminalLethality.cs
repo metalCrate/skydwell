@@ -207,7 +207,10 @@ public static class TerminalLethality
             OrdnanceState weaponBefore = world.OrdnanceState;
             Vec3d targetStart = targetPos;
             Vec3d velBefore = targetVel;
-            world.SetOrdnanceTrack(new OrdnanceTrackEstimate(true, targetStart, velBefore, targetAccel));
+            if (world.HasGuidedOrdnance)
+            {
+                world.SetOrdnanceTrack(new OrdnanceTrackEstimate(true, targetStart, velBefore, targetAccel));
+            }
             SimWorld.AdvanceSteps(ref world, default, 1, dt);
             OrdnanceState weaponAfter = world.OrdnanceState;
 

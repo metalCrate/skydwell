@@ -446,4 +446,23 @@ public sealed class GuidedOrdnanceTests
               aoa_kp: 5.0
             """;
     }
+
+    [Fact]
+    public void StoredTvcDeflectionIsRadiallyClampedToTvcMaxDisk()
+    {
+        // F6: Diagonal pitch+yaw demand must never store a TVC corner magnitude > TvcMaxRad.
+        const double tvcMax = 0.20;
+        SimDefSet assets = LoadGuidedAssets(finMaxRad: 0.0, tvcMaxRad: tvcMax, hasMotor: true);
+        var initial = new OrdnanceState(new Vec3d(0, 0, 5000), new Vec3d(20, 0, 0), new Quatd(0, 0, 0, 1), default, 0.0);
+        SimWorld world = SimWorld.CreateOrdnance(Dt, 7, 4, 8, assets, "ord.simdef", "air.simdef", in initial);
+        world.SetOrdnanceTrack(new OrdnanceTrackEstimate(true, new Vec3d(-500, 1500, 3500), default, default));
+
+        for (int step = 0; step < 120; step++)
+        {
+            SimWorld.AdvanceSteps(ref world, default, 1, Dt);
+            OrdnanceGuidanceState g = world.OrdnanceGuidanceState;
+            double mag = Math.Sqrt(g.TvcPitchRad * g.TvcPitchRad + g.TvcYawRad * g.TvcYawRad);
+            Assert.True(mag <= tvcMax + 1e-12, $"TVC magnitude {mag:F6} exceeded TvcMaxRad={tvcMax:F6} at step {step}.");
+        }
+    }
 }

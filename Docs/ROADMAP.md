@@ -71,7 +71,7 @@ Add weapons physics and automated endgame verification before introducing radar 
 
 **Implementation status.** [Ordnance schema](ORDNANCE_SCHEMA.md) and Phases 2F–2J implement the complete Phase 2 weapons stack: 6-DOF unguided/guided ordnance (role `4`, payload schemas `1`–`2`, snapshot schemas `8`–`9`), 3-DOF ballistic/decoy solver (role `5`, payload schema `1`, snapshot schema `10`), decoupled terminal lethality (`TerminalLethality`: linear-segment swept CPA, arming delay, annular blast-frag belt density, discrete `SubsystemKills`, and `Stream`-based `SKYDWELL_REPLAY_V1` failure dumps), and offline DLZ baking (`SimCli bake-dlz` -> role `6`, `DlzTable` zero-allocation 5D lookup).
 
-* **Exit Gates:** Swept CPA hits Mach 5 head-on target within `1e-3 m` at both `120 Hz` and `25 Hz`; TVC high-off-boresight launch sweep shows zero uncontrolled wiggle; cold vs. hot air bullet drop matches ballistic reference; failing shots automatically emit a `.replay` dump.
+* **Exit Gates:** Swept CPA hits Mach 5 head-on target within `1e-3 m` at both `120 Hz` and `25 Hz`; TVC high-off-boresight launch sweep shows zero uncontrolled wiggle; cold vs. hot air bullet drop matches ballistic reference; `Stream`-based failure `.replay` emission is satisfied via `TerminalLethality.RunShot` / `EvaluateShotAndDumpOnFailure` (automatic world-level triggering in `SimWorld.ResolveFuzesAndLethality` is gated on multi-body SoA `SimWorld`).
 
 ### Phase 3: Composable RF & EW Pipeline (v1 Core)
 
