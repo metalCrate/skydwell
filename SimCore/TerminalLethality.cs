@@ -416,7 +416,7 @@ public static class TerminalLethality
             throw new ArgumentOutOfRangeException(nameof(warhead));
         }
 
-        if (!double.IsFinite(warhead.FragConeHalfAngleRad) || warhead.FragConeHalfAngleRad <= 0 || warhead.FragConeHalfAngleRad > Math.PI)
+        if (!double.IsFinite(warhead.FragConeHalfAngleRad) || warhead.FragConeHalfAngleRad <= 0 || warhead.FragConeHalfAngleRad > Math.PI * 0.5)
         {
             throw new ArgumentOutOfRangeException(nameof(warhead));
         }

@@ -409,4 +409,37 @@ public sealed class TerminalLethalityTests
         Assert.Equal(misses[0], misses[1], 6);
         Assert.Equal(misses[0], misses[2], 6);
     }
+
+    [Fact]
+    public void RejectsFragConeHalfAngleAboveHalfPiAndAcceptsHalfPi()
+    {
+        WarheadParameters tooWide = DefaultWarhead with { FragConeHalfAngleRad = (Math.PI * 0.5) + 1e-4 };
+        var rng = Xoroshiro128Plus.FromSeed(99);
+        Assert.Throws<ArgumentOutOfRangeException>(() => TerminalLethality.Evaluate(
+            in tooWide,
+            new Vec3d(0, 0, 5000),
+            new Vec3d(10, 0, 5000),
+            new Vec3d(1, 0, 0),
+            new Vec3d(5, 4, 5000),
+            new Vec3d(5, 4, 5000),
+            flightTimeStartS: 1.0,
+            dt: 1.0 / 120.0,
+            closingSpeedMps: 1000.0,
+            ref rng));
+
+        WarheadParameters fullSphere = DefaultWarhead with { FragConeHalfAngleRad = Math.PI * 0.5 };
+        LethalityOutcome accepted = TerminalLethality.Evaluate(
+            in fullSphere,
+            new Vec3d(0, 0, 5000),
+            new Vec3d(10, 0, 5000),
+            new Vec3d(1, 0, 0),
+            new Vec3d(5, 4, 5000),
+            new Vec3d(5, 4, 5000),
+            flightTimeStartS: 1.0,
+            dt: 1.0 / 120.0,
+            closingSpeedMps: 1000.0,
+            ref rng);
+        Assert.True(accepted.Detonated);
+        Assert.True(double.IsFinite(accepted.DepositedEnergyJ) && accepted.DepositedEnergyJ > 0.0);
+    }
 }

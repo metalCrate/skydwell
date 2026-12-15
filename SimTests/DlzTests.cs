@@ -42,17 +42,19 @@ public sealed class DlzTests
                 Assert.True(cell.RNeM <= cell.RMaxM);
             }
 
-            // Head-on (aspect = 0) at 5000 m, Mach 1.2 must have substantial R_max > R_ne > 0, and M1.2 >= M0.6.
+            // Head-on (aspect = 0) at 5000 m, Mach 1.2 must have substantial R_max > R_ne > 0, and M1.2 > M0.6 unsaturated.
             DlzRangeBracket headOn = table.Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
             DlzRangeBracket lowMachLowAlt = table.Evaluate(1000.0, 0.6, 1000.0, 0.8, 0.0);
             DlzRangeBracket highMachLowAlt = table.Evaluate(1000.0, 1.2, 1000.0, 0.8, 0.0);
             DlzRangeBracket beam = table.Evaluate(5000.0, 1.2, 5000.0, 0.8, Math.PI * 0.5);
             Assert.True(headOn.RMaxM > 2000.0, $"Expected head-on R_max > 2000 m, got {headOn.RMaxM:F1} m.");
             Assert.True(headOn.RNeM >= headOn.RMinM && headOn.RNeM <= headOn.RMaxM);
-            Assert.True(highMachLowAlt.RMaxM >= lowMachLowAlt.RMaxM,
-                $"Expected monotonic M1.2 >= M0.6 head-on R_max at 1000 m (M1.2={highMachLowAlt.RMaxM:F1}, M0.6={lowMachLowAlt.RMaxM:F1}).");
-            Assert.True(highMachLowAlt.RNeM >= lowMachLowAlt.RNeM,
-                $"Expected monotonic M1.2 >= M0.6 head-on R_ne at 1000 m (M1.2={highMachLowAlt.RNeM:F1}, M0.6={lowMachLowAlt.RNeM:F1}).");
+            Assert.True(highMachLowAlt.RMaxM < 15000.0 && lowMachLowAlt.RMaxM < 15000.0,
+                $"Expected unsaturated R_max < 15000 m (M1.2={highMachLowAlt.RMaxM:F1}, M0.6={lowMachLowAlt.RMaxM:F1}).");
+            Assert.True(highMachLowAlt.RMaxM > lowMachLowAlt.RMaxM,
+                $"Expected strict unsaturated M1.2 > M0.6 head-on R_max at 1000 m (M1.2={highMachLowAlt.RMaxM:F1}, M0.6={lowMachLowAlt.RMaxM:F1}).");
+            Assert.True(highMachLowAlt.RNeM > lowMachLowAlt.RNeM,
+                $"Expected strict M1.2 > M0.6 head-on R_ne at 1000 m (M1.2={highMachLowAlt.RNeM:F1}, M0.6={lowMachLowAlt.RNeM:F1}).");
             // Evading target turn depends on initial aspect, so head-on vs beam R_ne differ.
             Assert.NotEqual(headOn.RNeM, beam.RNeM);
 
@@ -287,9 +289,9 @@ public sealed class DlzTests
         target_machs: [0.5, 0.8]
         target_aspects_rad: [0.0, 1.5707963267948966]
         min_range_m: 500.0
-        max_range_m: 8000.0
+        max_range_m: 15000.0
         search_steps: 10
-        max_flight_s: 12.0
+        max_flight_s: 15.0
         dt: 0.016666666666666666
         evasion_accel_g: 5.0
         warhead:
@@ -308,9 +310,9 @@ public sealed class DlzTests
         target_machs: [0.5, 0.8]
         target_aspects_rad: [0.0, 1.5707963267948966]
         min_range_m: 150.0
-        max_range_m: 8000.0
+        max_range_m: 15000.0
         search_steps: 10
-        max_flight_s: 12.0
+        max_flight_s: 15.0
         dt: 0.016666666666666666
         evasion_accel_g: 5.0
         warhead:
