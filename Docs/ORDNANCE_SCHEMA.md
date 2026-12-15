@@ -125,6 +125,31 @@ decoy:
   peak_intensity: 1.0
 ```
 
+# DLZ Grid YAML Schema (`SimCli bake-dlz`)
+
+A DLZ grid YAML configures offline Dynamic Launch Zone baking from an ordnance `.simdef` and atmosphere `.simdef` into a `role: dlz` pack (production role ID `6`, section `1`, payload schema `1`):
+
+```yaml
+launch_altitudes_m: [1000.0, 5000.0]
+launch_machs: [0.6, 1.2]
+target_altitudes_m: [1000.0, 5000.0]
+target_machs: [0.5, 1.0]
+target_aspects_rad: [0.0, 1.5707963267948966, 3.141592653589793]
+min_range_m: 300.0
+max_range_m: 12000.0
+search_steps: 12
+max_flight_s: 20.0
+dt: 0.016666666666666666
+evasion_accel_g: 5.0
+warhead:
+  arming_delay_s: 0.5
+  proximity_radius_m: 12.0
+  frag_cone_half_angle_rad: 1.0471975511965976
+  frag_mass_kg: 4.5
+  lethal_energy_threshold_j: 50000.0
+  target_radius_m: 2.0
+```
+
 - `kind`: `projectile`, `chaff`, or `flare`.
 - `mass_kg`: positive finite mass in kilograms.
 - `caliber_m`: positive finite diameter in meters (`area = pi * (caliber_m / 2)^2`).

@@ -41,8 +41,11 @@ internal static class Program
                 case ["roll", string packs, string airframe, string mass, string altitude, string cas, string load, string angle, "trace"]:
                     PrintRoll(packs, airframe, mass, altitude, cas, load, angle, trace: true);
                     return 0;
+                case ["bake-dlz", string packDir, string ordnanceKey, string atmosphereKey, string gridYaml, string outputPack]:
+                    BakeDlz(packDir, ordnanceKey, atmosphereKey, gridYaml, outputPack);
+                    return 0;
                 default:
-                    Console.Error.WriteLine("Usage: SimCli [verify-configs <yaml-directory> | bake-configs <yaml-directory> <new-output-directory> | run-airframe <pack-directory> <airframe> <atmosphere> <terrain> <steps> | performance <pack-directory> <airframe> <gross_mass_kg> <altitude_m[@climb_cas_mps]>... | em <pack-directory> <airframe> <gross_mass_kg> <altitude_m> | roll <pack-directory> <airframe> <gross_mass_kg> <altitude_m> <cas_mps> <load_factor> <angle_deg> [trace]]");
+                    Console.Error.WriteLine("Usage: SimCli [verify-configs <yaml-directory> | bake-configs <yaml-directory> <new-output-directory> | run-airframe <pack-directory> <airframe> <atmosphere> <terrain> <steps> | performance <pack-directory> <airframe> <gross_mass_kg> <altitude_m[@climb_cas_mps]>... | em <pack-directory> <airframe> <gross_mass_kg> <altitude_m> | roll <pack-directory> <airframe> <gross_mass_kg> <altitude_m> <cas_mps> <load_factor> <angle_deg> [trace] | bake-dlz <pack-directory> <ordnance> <atmosphere> <grid-yaml> <output-simdef>]");
                     return 2;
             }
         }
@@ -55,6 +58,15 @@ internal static class Program
 
     private static void PrintConfigSet(SimDefSet set) => Console.WriteLine(FormattableString.Invariant(
         $"atmospheres={set.Atmospheres.Count} terrains={set.Terrains.Count} config-set-hash=0x{set.ConfigSetHash:x16} airframes={set.Airframes.Count}"));
+
+    private static void BakeDlz(string packDir, string ordnanceKey, string atmosphereKey, string gridYaml, string outputPack)
+    {
+        SimDefSet assets = SimDef.LoadDirectory(packDir, [ordnanceKey, atmosphereKey]);
+        DlzGridConfig grid = DlzBaker.ParseGrid(File.ReadAllText(gridYaml));
+        byte[] bytes = DlzBaker.Bake(assets, ordnanceKey, atmosphereKey, grid, parallel: true);
+        File.WriteAllBytes(outputPack, bytes);
+        Console.WriteLine(FormattableString.Invariant($"dlz_bytes={bytes.Length}"));
+    }
 
     private static void RunAirframe(string directory, string airframe, string atmosphere, string terrain, string count)
     {

@@ -1,0 +1,200 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using SimCli;
+using SimCore;
+using Xunit;
+
+namespace SimTests;
+
+public sealed class DlzTests
+{
+    private static readonly string[] PackFiles = ["air.simdef", "ord.simdef", "dlz.simdef"];
+
+    [Fact]
+    public void DlzBakeLoadAndParallelDeterminismMatchSequential()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"skydwell-dlz-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            SimDefSet baseAssets = BuildSyntheticGuidedAssets(tempDir);
+            DlzGridConfig grid = DlzBaker.ParseGrid(CoarseGridYaml);
+
+            byte[] seqBytes = DlzBaker.Bake(baseAssets, "ord.simdef", "air.simdef", grid, parallel: false);
+            byte[] parBytesA = DlzBaker.Bake(baseAssets, "ord.simdef", "air.simdef", grid, parallel: true);
+            byte[] parBytesB = DlzBaker.Bake(baseAssets, "ord.simdef", "air.simdef", grid, parallel: true);
+
+            Assert.Equal(seqBytes, parBytesA);
+            Assert.Equal(parBytesA, parBytesB);
+
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), parBytesA);
+            SimDefSet loaded = SimDef.LoadDirectory(tempDir, PackFiles);
+            Assert.True(loaded.DlzTables.TryGetValue("dlz.simdef", out DlzTable? table));
+            Assert.Equal(2, table.LaunchAltitudesM.Length);
+            Assert.Equal(32, table.Cells.Length);
+
+            foreach (DlzRangeBracket cell in table.Cells)
+            {
+                Assert.True(cell.RMinM >= 0.0);
+                Assert.True(cell.RMinM <= cell.RNeM);
+                Assert.True(cell.RNeM <= cell.RMaxM);
+            }
+
+            // Head-on (aspect = 0) at 5000 m, Mach 1.2 must have substantial R_max > R_ne > 0.
+            DlzRangeBracket headOn = table.Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            Assert.True(headOn.RMaxM > 2000.0, $"Expected head-on R_max > 2000 m, got {headOn.RMaxM:F1} m.");
+            Assert.True(headOn.RNeM >= headOn.RMinM && headOn.RNeM <= headOn.RMaxM);
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void DlzMultilinearInterpolationClampingAndZeroAllocation()
+    {
+        double[] a0 = [1000.0, 5000.0];
+        double[] a1 = [0.6, 1.2];
+        double[] a2 = [1000.0, 5000.0];
+        double[] a3 = [0.5, 1.0];
+        double[] a4 = [0.0, Math.PI];
+
+        var cells = new DlzRangeBracket[32];
+        for (int i = 0; i < 32; i++)
+        {
+            cells[i] = new DlzRangeBracket(500.0 + i * 10.0, 2000.0 + i * 50.0, 4000.0 + i * 100.0);
+        }
+
+        var table = new DlzTable(a0, a1, a2, a3, a4, cells);
+
+        // Exact corner and out-of-bounds clamping.
+        DlzRangeBracket lowCorner = table.Evaluate(1000.0, 0.6, 1000.0, 0.5, 0.0);
+        Assert.Equal(cells[0], lowCorner);
+        Assert.Equal(cells[0], table.Evaluate(0.0, 0.1, 0.0, 0.0, -1.0));
+        Assert.Equal(cells[31], table.Evaluate(20000.0, 3.0, 20000.0, 3.0, 5.0));
+
+        // Center midpoint equals average of all 32 corners.
+        DlzRangeBracket mid = table.Evaluate(3000.0, 0.9, 3000.0, 0.75, Math.PI * 0.5);
+        double avgMin = 0, avgNe = 0, avgMax = 0;
+        for (int i = 0; i < 32; i++)
+        {
+            avgMin += cells[i].RMinM / 32.0;
+            avgNe += cells[i].RNeM / 32.0;
+            avgMax += cells[i].RMaxM / 32.0;
+        }
+
+        Assert.Equal(avgMin, mid.RMinM, 9);
+        Assert.Equal(avgNe, mid.RNeM, 9);
+        Assert.Equal(avgMax, mid.RMaxM, 9);
+
+        // Warmup then verify zero managed allocations in Evaluate.
+        _ = table.Evaluate(3000.0, 0.9, 3000.0, 0.75, 1.0);
+        int gen0Before = GC.CollectionCount(0);
+        long allocBefore = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 1000; i++)
+        {
+            _ = table.Evaluate(2500.0, 0.85, 4000.0, 0.7, 0.5);
+        }
+
+        long allocAfter = GC.GetAllocatedBytesForCurrentThread();
+        int gen0After = GC.CollectionCount(0);
+        Assert.Equal(0L, allocAfter - allocBefore);
+        Assert.Equal(gen0Before, gen0After);
+    }
+
+    [Fact]
+    public void DlzValidationRejectsNonMonotonicAxesAndInvalidBrackets()
+    {
+        double[] valid = [1.0, 2.0];
+        double[] validAspect = [0.0, 1.0];
+        var cells = new DlzRangeBracket[32];
+        for (int i = 0; i < 32; i++)
+        {
+            cells[i] = new DlzRangeBracket(100.0, 500.0, 1000.0);
+        }
+
+        Assert.Throws<ArgumentException>(() => new DlzTable([1.0], valid, valid, valid, validAspect, cells));
+        Assert.Throws<ArgumentException>(() => new DlzTable([2.0, 1.0], valid, valid, valid, validAspect, cells));
+
+        var badCells = (DlzRangeBracket[])cells.Clone();
+        badCells[0] = new DlzRangeBracket(600.0, 500.0, 1000.0);
+        Assert.Throws<ArgumentException>(() => new DlzTable(valid, valid, valid, valid, validAspect, badCells));
+    }
+
+    private static SimDefSet BuildSyntheticGuidedAssets(string tempDir)
+    {
+        string airYaml = Path.Combine(AppContext.BaseDirectory, "FlightFixtures", "air.yaml");
+        string ordYaml = """
+            role: ordnance
+            launch_mass_kg: 85.0
+            inertia_kgm2: [0.25, 42.0]
+            reference:
+              area_m2: 0.0127
+              length_m: 2.87
+            aero:
+              cx_k_lin: 1.0
+              dist_from_cm_to_stab_m: 0.25
+              wdk_lin: [0.1, 0.2, 0.2]
+              drag_curve:
+                - [0.0, 0.25]
+                - [0.8, 0.28]
+                - [1.2, 0.65]
+                - [3.0, 0.42]
+            motor:
+              stages:
+                - delay_s: 0.0
+                  burn_time_s: 3.0
+                  propellant_mass_kg: 27.0
+                  sea_level_thrust_n: 12000.0
+                  vacuum_thrust_n: 13500.0
+            guidance:
+              midcourse_hz: 25.0
+              terminal_hz: 80.0
+              pn_gain: 4.0
+              apn_gain: 2.0
+              cn_alpha_per_rad: 24.0
+              cn_max: 10.0
+              induced_drag_k: 0.03
+              fin_cn_per_rad: 6.0
+              fin_arm_m: 1.1
+              fin_max_rad: 0.35
+              fin_rate_radps: 8.0
+              tvc_max_rad: 0.20
+              tvc_rate_radps: 8.0
+              tvc_arm_m: 1.3
+              max_accel_mps2: 400.0
+              max_aoa_rad: 0.45
+              max_rate_radps: 6.0
+              handoff_cone_rad: 1.0471975511965976
+              rate_kp: 12.0
+              aoa_kp: 5.0
+            """;
+
+        File.WriteAllBytes(Path.Combine(tempDir, "air.simdef"), ConfigBaker.Bake(File.ReadAllText(airYaml)));
+        File.WriteAllBytes(Path.Combine(tempDir, "ord.simdef"), ConfigBaker.Bake(ordYaml));
+        return SimDef.LoadDirectory(tempDir, ["air.simdef", "ord.simdef"]);
+    }
+
+    private const string CoarseGridYaml = """
+        launch_altitudes_m: [1000.0, 5000.0]
+        launch_machs: [0.6, 1.2]
+        target_altitudes_m: [1000.0, 5000.0]
+        target_machs: [0.5, 0.8]
+        target_aspects_rad: [0.0, 1.5707963267948966]
+        min_range_m: 500.0
+        max_range_m: 8000.0
+        search_steps: 10
+        max_flight_s: 12.0
+        dt: 0.016666666666666666
+        evasion_accel_g: 5.0
+        warhead:
+          arming_delay_s: 0.5
+          proximity_radius_m: 12.0
+          frag_cone_half_angle_rad: 1.0471975511965976
+          frag_mass_kg: 4.5
+          lethal_energy_threshold_j: 50000.0
+          target_radius_m: 2.0
+        """;
+}

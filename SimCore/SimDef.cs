@@ -14,20 +14,23 @@ public enum SimDefRole : ushort
     Terrain = 2,
     Airframe = 3,
     Ordnance = 4,
-    Ballistic = 5
+    Ballistic = 5,
+    Dlz = 6
 }
 
 public sealed class SimDefSet
 {
     internal SimDefSet(Dictionary<string, AtmosphereService> atmospheres,
         Dictionary<string, PlanarTerrainService> terrains, Dictionary<string, AirframeDefinition> airframes,
-        Dictionary<string, OrdnanceDefinition> ordnances, Dictionary<string, BallisticDefinition> ballistics, ulong configSetHash)
+        Dictionary<string, OrdnanceDefinition> ordnances, Dictionary<string, BallisticDefinition> ballistics,
+        Dictionary<string, DlzTable> dlzTables, ulong configSetHash)
     {
         Atmospheres = new ReadOnlyDictionary<string, AtmosphereService>(atmospheres);
         Terrains = new ReadOnlyDictionary<string, PlanarTerrainService>(terrains);
         Airframes = new ReadOnlyDictionary<string, AirframeDefinition>(airframes);
         Ordnances = new ReadOnlyDictionary<string, OrdnanceDefinition>(ordnances);
         Ballistics = new ReadOnlyDictionary<string, BallisticDefinition>(ballistics);
+        DlzTables = new ReadOnlyDictionary<string, DlzTable>(dlzTables);
         ConfigSetHash = configSetHash;
     }
 
@@ -36,6 +39,7 @@ public sealed class SimDefSet
     public IReadOnlyDictionary<string, AirframeDefinition> Airframes { get; }
     public IReadOnlyDictionary<string, OrdnanceDefinition> Ordnances { get; }
     public IReadOnlyDictionary<string, BallisticDefinition> Ballistics { get; }
+    public IReadOnlyDictionary<string, DlzTable> DlzTables { get; }
     public ulong ConfigSetHash { get; }
 }
 
@@ -141,6 +145,7 @@ public static class SimDef
         var airframes = new Dictionary<string, AirframeDefinition>(StringComparer.Ordinal);
         var ordnances = new Dictionary<string, OrdnanceDefinition>(StringComparer.Ordinal);
         var ballistics = new Dictionary<string, BallisticDefinition>(StringComparer.Ordinal);
+        var dlzTables = new Dictionary<string, DlzTable>(StringComparer.Ordinal);
         foreach (var pack in ordered)
         {
             ReadOnlySpan<byte> payload = DefinitionPayload(pack.Value.Span, out SimDefRole role, out ushort schema,
@@ -178,6 +183,9 @@ public static class SimDef
                     case SimDefRole.Ballistic:
                         ballistics.Add(pack.Key, ReadBallistic(payload));
                         break;
+                    case SimDefRole.Dlz:
+                        dlzTables.Add(pack.Key, ReadDlz(payload));
+                        break;
                     default:
                         throw new InvalidDataException("Unsupported production pack role.");
                 }
@@ -193,7 +201,7 @@ public static class SimDef
             BinaryPrimitives.ReadUInt64BigEndian(digest.AsSpan(8)) ^
             BinaryPrimitives.ReadUInt64BigEndian(digest.AsSpan(16)) ^
             BinaryPrimitives.ReadUInt64BigEndian(digest.AsSpan(24));
-        return new SimDefSet(atmospheres, terrains, airframes, ordnances, ballistics, folded);
+        return new SimDefSet(atmospheres, terrains, airframes, ordnances, ballistics, dlzTables, folded);
     }
 
     public static byte[] ComputeConfigSetDigest(IReadOnlyDictionary<string, ReadOnlyMemory<byte>> packs) => Hash(Order(packs));
@@ -246,7 +254,7 @@ public static class SimDef
         }
 
         role = (SimDefRole)BinaryPrimitives.ReadUInt16LittleEndian(pack[12..]);
-        if (role is not (SimDefRole.Atmosphere or SimDefRole.Terrain or SimDefRole.Airframe or SimDefRole.Ordnance or SimDefRole.Ballistic))
+        if (role is not (SimDefRole.Atmosphere or SimDefRole.Terrain or SimDefRole.Airframe or SimDefRole.Ordnance or SimDefRole.Ballistic or SimDefRole.Dlz))
         {
             throw new InvalidDataException("Unsupported production pack role.");
         }
@@ -450,6 +458,60 @@ public static class SimDef
         }
 
         return new BallisticDefinition(kind, massKg, caliberM, dispersionRad, cdCurve, decoy);
+    }
+
+    private static DlzTable ReadDlz(ReadOnlySpan<byte> payload)
+    {
+        if (payload.Length < 5 * sizeof(uint))
+        {
+            throw new InvalidDataException("Truncated DLZ payload.");
+        }
+
+        uint n0 = ReadUInt32(ref payload);
+        uint n1 = ReadUInt32(ref payload);
+        uint n2 = ReadUInt32(ref payload);
+        uint n3 = ReadUInt32(ref payload);
+        uint n4 = ReadUInt32(ref payload);
+        if (n0 < 2 || n1 < 2 || n2 < 2 || n3 < 2 || n4 < 2)
+        {
+            throw new InvalidDataException("DLZ axes require at least two breakpoints.");
+        }
+
+        ulong axisCount = (ulong)n0 + n1 + n2 + n3 + n4;
+        ulong cellCount = (ulong)n0 * n1 * n2 * n3 * n4;
+        ulong expectedBytes = axisCount * sizeof(double) + cellCount * 3 * sizeof(double);
+        if (expectedBytes != (ulong)payload.Length)
+        {
+            throw new InvalidDataException("Invalid DLZ payload length.");
+        }
+
+        double[] a0 = ReadDoubleArray(ref payload, (int)n0);
+        double[] a1 = ReadDoubleArray(ref payload, (int)n1);
+        double[] a2 = ReadDoubleArray(ref payload, (int)n2);
+        double[] a3 = ReadDoubleArray(ref payload, (int)n3);
+        double[] a4 = ReadDoubleArray(ref payload, (int)n4);
+
+        var cells = new DlzRangeBracket[checked((int)cellCount)];
+        for (int i = 0; i < cells.Length; i++)
+        {
+            cells[i] = new DlzRangeBracket(
+                ReadDouble(ref payload),
+                ReadDouble(ref payload),
+                ReadDouble(ref payload));
+        }
+
+        return new DlzTable(a0, a1, a2, a3, a4, cells);
+    }
+
+    private static double[] ReadDoubleArray(ref ReadOnlySpan<byte> payload, int count)
+    {
+        var values = new double[count];
+        for (int i = 0; i < count; i++)
+        {
+            values[i] = ReadDouble(ref payload);
+        }
+
+        return values;
     }
 
     private static AtmosphereService ReadAtmosphere(ReadOnlySpan<byte> payload)
