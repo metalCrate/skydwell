@@ -43,8 +43,22 @@ public sealed class DlzTests
 
             // Head-on (aspect = 0) at 5000 m, Mach 1.2 must have substantial R_max > R_ne > 0.
             DlzRangeBracket headOn = table.Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            DlzRangeBracket beam = table.Evaluate(5000.0, 1.2, 5000.0, 0.8, Math.PI * 0.5);
             Assert.True(headOn.RMaxM > 2000.0, $"Expected head-on R_max > 2000 m, got {headOn.RMaxM:F1} m.");
             Assert.True(headOn.RNeM >= headOn.RMinM && headOn.RNeM <= headOn.RMaxM);
+            // Evading target turn depends on initial aspect, so head-on vs beam R_ne differ.
+            Assert.NotEqual(headOn.RNeM, beam.RNeM);
+
+            // When min_range_m is inside arming distance, R_max and R_ne must not collapse to zero.
+            DlzGridConfig armingGrid = DlzBaker.ParseGrid(ArmingTestGridYaml);
+            byte[] armingBytes = DlzBaker.Bake(baseAssets, "ord.simdef", "air.simdef", armingGrid, parallel: true);
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), armingBytes);
+            SimDefSet armingLoaded = SimDef.LoadDirectory(tempDir, PackFiles);
+            DlzTable armingTable = armingLoaded.DlzTables["dlz.simdef"];
+            DlzRangeBracket armingBracket = armingTable.Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            Assert.True(armingBracket.RMinM > 150.0, $"Expected R_min > 150 m due to arming delay, got {armingBracket.RMinM:F1} m.");
+            Assert.True(armingBracket.RMaxM > 2000.0, $"Expected R_max > 2000 m even when min_range_m is unarmed, got {armingBracket.RMaxM:F1} m.");
+            Assert.True(armingBracket.RNeM >= armingBracket.RMinM && armingBracket.RNeM <= armingBracket.RMaxM);
         }
         finally
         {
@@ -121,6 +135,32 @@ public sealed class DlzTests
         var badCells = (DlzRangeBracket[])cells.Clone();
         badCells[0] = new DlzRangeBracket(600.0, 500.0, 1000.0);
         Assert.Throws<ArgumentException>(() => new DlzTable(valid, valid, valid, valid, validAspect, badCells));
+
+        // Reject malformed DLZ pack with overflowing axis counts cleanly via InvalidDataException.
+        string tempDir = Path.Combine(Path.GetTempPath(), $"skydwell-dlz-bad-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            SimDefSet baseAssets = BuildSyntheticGuidedAssets(tempDir);
+            byte[] validDlz = DlzBaker.Bake(baseAssets, "ord.simdef", "air.simdef", DlzBaker.ParseGrid(CoarseGridYaml), parallel: false);
+            byte[] overflowDlz = (byte[])validDlz.Clone();
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(overflowDlz.AsSpan(SimDef.HeaderSize + SimDef.SectionHeaderSize), 0x40000001u);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(overflowDlz.AsSpan(SimDef.HeaderSize + SimDef.SectionHeaderSize + 4), 0x40000001u);
+            Assert.Throws<InvalidDataException>(() => SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>>
+            {
+                ["air.simdef"] = File.ReadAllBytes(Path.Combine(tempDir, "air.simdef")),
+                ["ord.simdef"] = File.ReadAllBytes(Path.Combine(tempDir, "ord.simdef")),
+                ["dlz.simdef"] = overflowDlz,
+            }));
+
+            // Invalid warhead fails upfront in ParseGrid/Bake (not AggregateException inside Parallel.For).
+            string badGridYaml = CoarseGridYaml.Replace("proximity_radius_m: 12.0", "proximity_radius_m: -1.0");
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(badGridYaml));
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
     }
 
     private static SimDefSet BuildSyntheticGuidedAssets(string tempDir)
@@ -191,6 +231,27 @@ public sealed class DlzTests
         evasion_accel_g: 5.0
         warhead:
           arming_delay_s: 0.5
+          proximity_radius_m: 12.0
+          frag_cone_half_angle_rad: 1.0471975511965976
+          frag_mass_kg: 4.5
+          lethal_energy_threshold_j: 50000.0
+          target_radius_m: 2.0
+        """;
+
+    private const string ArmingTestGridYaml = """
+        launch_altitudes_m: [1000.0, 5000.0]
+        launch_machs: [0.8, 1.2]
+        target_altitudes_m: [1000.0, 5000.0]
+        target_machs: [0.5, 0.8]
+        target_aspects_rad: [0.0, 1.5707963267948966]
+        min_range_m: 150.0
+        max_range_m: 8000.0
+        search_steps: 10
+        max_flight_s: 12.0
+        dt: 0.016666666666666666
+        evasion_accel_g: 5.0
+        warhead:
+          arming_delay_s: 0.8
           proximity_radius_m: 12.0
           frag_cone_half_angle_rad: 1.0471975511965976
           frag_mass_kg: 4.5

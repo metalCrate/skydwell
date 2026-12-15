@@ -472,14 +472,27 @@ public static class SimDef
         uint n2 = ReadUInt32(ref payload);
         uint n3 = ReadUInt32(ref payload);
         uint n4 = ReadUInt32(ref payload);
-        if (n0 < 2 || n1 < 2 || n2 < 2 || n3 < 2 || n4 < 2)
+        ulong maxDoubles = (ulong)payload.Length / sizeof(double);
+        if (n0 < 2 || n1 < 2 || n2 < 2 || n3 < 2 || n4 < 2 ||
+            n0 > maxDoubles || n1 > maxDoubles || n2 > maxDoubles || n3 > maxDoubles || n4 > maxDoubles)
         {
-            throw new InvalidDataException("DLZ axes require at least two breakpoints.");
+            throw new InvalidDataException("Invalid DLZ axis breakpoint counts.");
         }
 
-        ulong axisCount = (ulong)n0 + n1 + n2 + n3 + n4;
-        ulong cellCount = (ulong)n0 * n1 * n2 * n3 * n4;
-        ulong expectedBytes = axisCount * sizeof(double) + cellCount * 3 * sizeof(double);
+        ulong expectedBytes;
+        int totalCells;
+        try
+        {
+            ulong axisCount = checked((ulong)n0 + n1 + n2 + n3 + n4);
+            ulong cellCount = checked((ulong)n0 * n1 * n2 * n3 * n4);
+            expectedBytes = checked(axisCount * sizeof(double) + cellCount * 3 * sizeof(double));
+            totalCells = checked((int)cellCount);
+        }
+        catch (OverflowException ex)
+        {
+            throw new InvalidDataException("DLZ payload dimensions overflow supported bounds.", ex);
+        }
+
         if (expectedBytes != (ulong)payload.Length)
         {
             throw new InvalidDataException("Invalid DLZ payload length.");
@@ -491,7 +504,7 @@ public static class SimDef
         double[] a3 = ReadDoubleArray(ref payload, (int)n3);
         double[] a4 = ReadDoubleArray(ref payload, (int)n4);
 
-        var cells = new DlzRangeBracket[checked((int)cellCount)];
+        var cells = new DlzRangeBracket[totalCells];
         for (int i = 0; i < cells.Length; i++)
         {
             cells[i] = new DlzRangeBracket(

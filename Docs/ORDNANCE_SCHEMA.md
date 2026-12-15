@@ -125,6 +125,13 @@ decoy:
   peak_intensity: 1.0
 ```
 
+- `kind`: `projectile`, `chaff`, or `flare`.
+- `mass_kg`: positive finite mass in kilograms.
+- `caliber_m`: positive finite diameter in meters (`area = pi * (caliber_m / 2)^2`).
+- `dispersion_rad`: nonnegative finite 1-sigma Gaussian angular spread at launch in radians.
+- `cd_curve`: at least two `[mach, cd]` pairs with strictly increasing nonnegative `mach` and nonnegative `cd`.
+- `decoy`: required for `chaff` and `flare` (forbidden for `projectile`): positive finite `bloom_time_s`, `burn_time_s`, `peak_intensity`, and finite `bloom_area_multiplier >= 1.0`.
+
 # DLZ Grid YAML Schema (`SimCli bake-dlz`)
 
 A DLZ grid YAML configures offline Dynamic Launch Zone baking from an ordnance `.simdef` and atmosphere `.simdef` into a `role: dlz` pack (production role ID `6`, section `1`, payload schema `1`):
@@ -150,9 +157,9 @@ warhead:
   target_radius_m: 2.0
 ```
 
-- `kind`: `projectile`, `chaff`, or `flare`.
-- `mass_kg`: positive finite mass in kilograms.
-- `caliber_m`: positive finite diameter in meters (`area = pi * (caliber_m / 2)^2`).
-- `dispersion_rad`: nonnegative finite 1-sigma Gaussian angular spread at launch in radians.
-- `cd_curve`: at least two `[mach, cd]` pairs with strictly increasing nonnegative `mach` and nonnegative `cd`.
-- `decoy`: required for `chaff` and `flare` (forbidden for `projectile`): positive finite `bloom_time_s`, `burn_time_s`, `peak_intensity`, and finite `bloom_area_multiplier >= 1.0`.
+- `launch_altitudes_m`, `launch_machs`, `target_altitudes_m`, `target_machs`, `target_aspects_rad`: strictly increasing finite axes with at least two breakpoints each (`launch_machs`/`target_machs >= 0`, `target_aspects_rad` in `[0, pi]`).
+- `min_range_m`, `max_range_m`: finite search bounds with `0 <= min_range_m < max_range_m`.
+- `search_steps`: binary-search iteration count in `[1, 32]`.
+- `max_flight_s`, `dt`: positive finite flyout horizon and simulation timestep.
+- `evasion_accel_g`: nonnegative finite lateral turn G-load for the $R_{\text{ne}}$ cold-turning target.
+- `warhead`: `arming_delay_s >= 0`, `proximity_radius_m > 0`, `0 < frag_cone_half_angle_rad <= pi`, `frag_mass_kg > 0`, `lethal_energy_threshold_j > 0`, `target_radius_m > 0`.

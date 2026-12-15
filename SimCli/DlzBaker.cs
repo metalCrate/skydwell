@@ -29,6 +29,7 @@ public sealed class DlzGridConfig
 public static class DlzBaker
 {
     private const double GravityMps2 = 9.80665;
+    private const int BracketSamples = 16;
 
     public static DlzGridConfig ParseGrid(string yamlSource)
     {
@@ -54,16 +55,6 @@ public static class DlzBaker
         double dt = ReadNumber(root, "dt");
         double evasionG = ReadNumber(root, "evasion_accel_g");
 
-        if (!double.IsFinite(minRange) || minRange < 0 ||
-            !double.IsFinite(maxRange) || maxRange <= minRange ||
-            searchSteps < 1 || searchSteps > 32 ||
-            !double.IsFinite(maxFlightS) || maxFlightS <= 0 ||
-            !double.IsFinite(dt) || dt <= 0 ||
-            !double.IsFinite(evasionG) || evasionG < 0)
-        {
-            throw new InvalidDataException("Invalid DLZ grid search parameters.");
-        }
-
         if (!root.Children.TryGetValue(new YamlScalarNode("warhead"), out YamlNode? warheadNode) ||
             warheadNode is not YamlMappingNode warheadMap)
         {
@@ -78,7 +69,7 @@ public static class DlzBaker
             ReadNumber(warheadMap, "lethal_energy_threshold_j"),
             ReadNumber(warheadMap, "target_radius_m"));
 
-        return new DlzGridConfig
+        var grid = new DlzGridConfig
         {
             LaunchAltitudesM = launchAlts,
             LaunchMachs = launchMachs,
@@ -93,6 +84,17 @@ public static class DlzBaker
             EvasionAccelG = evasionG,
             Warhead = warhead
         };
+
+        try
+        {
+            ValidateGrid(grid);
+        }
+        catch (ArgumentException ex)
+        {
+            throw new InvalidDataException(ex.Message, ex);
+        }
+
+        return grid;
     }
 
     public static byte[] Bake(
@@ -104,6 +106,7 @@ public static class DlzBaker
     {
         ArgumentNullException.ThrowIfNull(assets);
         ArgumentNullException.ThrowIfNull(grid);
+        ValidateGrid(grid);
 
         string ordKey = SimDef.NormalizePackPath(ordnanceKey);
         string airKey = SimDef.NormalizePackPath(atmosphereKey);
@@ -161,7 +164,6 @@ public static class DlzBaker
             }
         }
 
-        // Validate through DlzTable constructor before encoding.
         var table = new DlzTable(
             grid.LaunchAltitudesM,
             grid.LaunchMachs,
@@ -171,6 +173,56 @@ public static class DlzBaker
             cells);
 
         return EncodeDlzPack(table);
+    }
+
+    private static void ValidateGrid(DlzGridConfig grid)
+    {
+        ValidateAxis(grid.LaunchAltitudesM, nameof(grid.LaunchAltitudesM), double.NegativeInfinity, double.PositiveInfinity);
+        ValidateAxis(grid.LaunchMachs, nameof(grid.LaunchMachs), 0.0, double.PositiveInfinity);
+        ValidateAxis(grid.TargetAltitudesM, nameof(grid.TargetAltitudesM), double.NegativeInfinity, double.PositiveInfinity);
+        ValidateAxis(grid.TargetMachs, nameof(grid.TargetMachs), 0.0, double.PositiveInfinity);
+        ValidateAxis(grid.TargetAspectsRad, nameof(grid.TargetAspectsRad), 0.0, Math.PI);
+
+        if (!double.IsFinite(grid.MinRangeM) || grid.MinRangeM < 0 ||
+            !double.IsFinite(grid.MaxRangeM) || grid.MaxRangeM <= grid.MinRangeM ||
+            grid.SearchSteps < 1 || grid.SearchSteps > 32 ||
+            !double.IsFinite(grid.MaxFlightS) || grid.MaxFlightS <= 0 ||
+            !double.IsFinite(grid.Dt) || grid.Dt <= 0 ||
+            !double.IsFinite(grid.EvasionAccelG) || grid.EvasionAccelG < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(grid), "Invalid DLZ grid search parameters.");
+        }
+
+        WarheadParameters w = grid.Warhead;
+        if (!double.IsFinite(w.ArmingDelayS) || w.ArmingDelayS < 0 ||
+            !double.IsFinite(w.ProximityRadiusM) || w.ProximityRadiusM <= 0 ||
+            !double.IsFinite(w.FragConeHalfAngleRad) || w.FragConeHalfAngleRad <= 0 || w.FragConeHalfAngleRad > Math.PI ||
+            !double.IsFinite(w.FragMassKg) || w.FragMassKg <= 0 ||
+            !double.IsFinite(w.LethalEnergyThresholdJ) || w.LethalEnergyThresholdJ <= 0 ||
+            !double.IsFinite(w.TargetRadiusM) || w.TargetRadiusM <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(grid), "Invalid DLZ warhead parameters.");
+        }
+    }
+
+    private static void ValidateAxis(double[] axis, string name, double minAllowed, double maxAllowed)
+    {
+        if (axis is null || axis.Length < 2)
+        {
+            throw new ArgumentException("DLZ axis requires at least two breakpoints.", name);
+        }
+
+        double previous = double.NegativeInfinity;
+        for (int i = 0; i < axis.Length; i++)
+        {
+            double v = axis[i];
+            if (!double.IsFinite(v) || v < minAllowed || v > maxAllowed || v <= previous)
+            {
+                throw new ArgumentException("DLZ axis values must be finite, within bounds, and strictly increasing.", name);
+            }
+
+            previous = v;
+        }
     }
 
     private static DlzRangeBracket BakeCell(
@@ -207,15 +259,6 @@ public static class DlzBaker
 
             double dx = Math.Sqrt(horiz);
             var targetPos = new Vec3d(dx, 0.0, targetAltM);
-            Vec3d targetVel = nominalTargetVel;
-            Vec3d targetAccel = default;
-            if (evading)
-            {
-                // Turn cold (+X away from shooter) and pull evasion_accel_g.
-                targetVel = new Vec3d(targetSpeed, 0.0, 0.0);
-                targetAccel = new Vec3d(grid.EvasionAccelG * GravityMps2, 0.0, 0.0);
-            }
-
             var initial = new OrdnanceState(
                 new Vec3d(0.0, 0.0, launchAltM),
                 new Vec3d(launchSpeed, 0.0, 0.0),
@@ -225,18 +268,108 @@ public static class DlzBaker
             SimWorld world = SimWorld.CreateOrdnance(grid.Dt, cellSeed, 4, 8, assets, ordKey, airKey, in initial);
             var rng = Xoroshiro128Plus.FromSeed(cellSeed);
             WarheadParameters warhead = grid.Warhead;
-            LethalityOutcome outcome = TerminalLethality.RunShot(
-                ref world, in warhead, targetPos, targetVel, targetAccel, maxSteps, ref rng);
-            return outcome.Detonated;
+
+            if (!evading)
+            {
+                LethalityOutcome outcome = TerminalLethality.RunShot(
+                    ref world, in warhead, targetPos, nominalTargetVel, default, maxSteps, ref rng);
+                return outcome.Detonated;
+            }
+
+            // Evading target starts with its true aspect velocity and executes a constant-speed lateral turn toward cold (+X).
+            double dt = grid.Dt;
+            double maxTurnAccel = grid.EvasionAccelG * GravityMps2;
+            double headingRad = Math.Atan2(nominalTargetVel.Y, nominalTargetVel.X);
+            double turnRateMax = targetSpeed > 1.0 ? maxTurnAccel / targetSpeed : 0.0;
+
+            for (int step = 0; step < maxSteps; step++)
+            {
+                (double sinH, double cosH) = Math.SinCos(headingRad);
+                var vel = new Vec3d(targetSpeed * cosH, targetSpeed * sinH, 0.0);
+
+                // Shortest angular error to cold (+X, heading = 0 rad): -headingRad wrapped to [-pi, pi].
+                double err = -headingRad;
+                while (err > Math.PI)
+                {
+                    err -= 2.0 * Math.PI;
+                }
+
+                while (err < -Math.PI)
+                {
+                    err += 2.0 * Math.PI;
+                }
+
+                double maxDeltaH = turnRateMax * dt;
+                double deltaH = Math.Clamp(err, -maxDeltaH, maxDeltaH);
+                double nextHeading = headingRad + deltaH;
+                (double sinN, double cosN) = Math.SinCos(nextHeading);
+                var nextVel = new Vec3d(targetSpeed * cosN, targetSpeed * sinN, 0.0);
+                var accel = new Vec3d((nextVel.X - vel.X) / dt, (nextVel.Y - vel.Y) / dt, 0.0);
+
+                OrdnanceState wBefore = world.OrdnanceState;
+                Vec3d tStart = targetPos;
+                world.SetOrdnanceTrack(new OrdnanceTrackEstimate(true, tStart, vel, accel));
+                SimWorld.AdvanceSteps(ref world, default, 1, dt);
+                OrdnanceState wAfter = world.OrdnanceState;
+
+                var tEnd = new Vec3d(
+                    tStart.X + 0.5 * (vel.X + nextVel.X) * dt,
+                    tStart.Y + 0.5 * (vel.Y + nextVel.Y) * dt,
+                    tStart.Z);
+                targetPos = tEnd;
+                headingRad = nextHeading;
+
+                var los = new Vec3d(tStart.X - wBefore.PositionM.X, tStart.Y - wBefore.PositionM.Y, tStart.Z - wBefore.PositionM.Z);
+                double range = Math.Sqrt(los.X * los.X + los.Y * los.Y + los.Z * los.Z);
+                var relVel = new Vec3d(vel.X - wBefore.VelocityMps.X, vel.Y - wBefore.VelocityMps.Y, vel.Z - wBefore.VelocityMps.Z);
+                double closingSpeed = range > 1e-6
+                    ? Math.Max(-(los.X * relVel.X + los.Y * relVel.Y + los.Z * relVel.Z) / range, 0.0)
+                    : 0.0;
+
+                Vec3d fwd = FrameRotation.Rotate(wAfter.BodyToWorld, new Vec3d(1, 0, 0));
+                LethalityOutcome outcome = TerminalLethality.Evaluate(
+                    in warhead, wBefore.PositionM, wAfter.PositionM, fwd, tStart, tEnd,
+                    wBefore.FlightTimeS, dt, closingSpeed, ref rng);
+                if (outcome.Detonated)
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
-        // 1. R_max: furthest launch range that hits non-maneuvering target.
-        double rMax = 0.0;
-        if (TryHit(grid.MinRangeM, evading: false))
+        double FindFirstAndLastHit(double lowBound, double highBound, bool evading, out double firstHit, out double lastHit)
         {
-            double lo = grid.MinRangeM;
-            double hi = grid.MaxRangeM;
-            if (TryHit(hi, evading: false))
+            firstHit = double.NaN;
+            lastHit = double.NaN;
+            for (int i = 0; i <= BracketSamples; i++)
+            {
+                double r = lowBound + (highBound - lowBound) * (i / (double)BracketSamples);
+                if (TryHit(r, evading))
+                {
+                    if (double.IsNaN(firstHit))
+                    {
+                        firstHit = r;
+                    }
+
+                    lastHit = r;
+                }
+            }
+
+            return lastHit;
+        }
+
+        // 1. R_max: probe [MinRangeM, MaxRangeM] then binary-search upward from the furthest hitting probe.
+        double rMax = 0.0;
+        double firstNonEvadingHit = double.NaN;
+        double lastNonEvadingHit = FindFirstAndLastHit(grid.MinRangeM, grid.MaxRangeM, evading: false, out firstNonEvadingHit, out _);
+        if (!double.IsNaN(lastNonEvadingHit))
+        {
+            double stepSpan = (grid.MaxRangeM - grid.MinRangeM) / BracketSamples;
+            double lo = lastNonEvadingHit;
+            double hi = Math.Min(grid.MaxRangeM, lastNonEvadingHit + stepSpan);
+            if (lo >= grid.MaxRangeM || TryHit(hi, evading: false))
             {
                 rMax = hi;
             }
@@ -259,48 +392,52 @@ public static class DlzBaker
             }
         }
 
-        // 2. R_ne: furthest launch range in [MinRangeM, rMax] that hits an evading cold-turning target.
+        // 2. R_ne: probe [MinRangeM, rMax] with evading target, then binary-search upward.
         double rNe = 0.0;
-        if (rMax >= grid.MinRangeM && TryHit(grid.MinRangeM, evading: true))
+        if (rMax >= grid.MinRangeM)
         {
-            double lo = grid.MinRangeM;
-            double hi = rMax;
-            if (TryHit(hi, evading: true))
+            double lastEvadingHit = FindFirstAndLastHit(grid.MinRangeM, rMax, evading: true, out _, out _);
+            if (!double.IsNaN(lastEvadingHit))
             {
-                rNe = hi;
-            }
-            else
-            {
-                for (int s = 0; s < grid.SearchSteps; s++)
+                double stepSpan = (rMax - grid.MinRangeM) / BracketSamples;
+                double lo = lastEvadingHit;
+                double hi = Math.Min(rMax, lastEvadingHit + stepSpan);
+                if (lo >= rMax || TryHit(hi, evading: true))
                 {
-                    double mid = 0.5 * (lo + hi);
-                    if (TryHit(mid, evading: true))
-                    {
-                        lo = mid;
-                    }
-                    else
-                    {
-                        hi = mid;
-                    }
+                    rNe = hi;
                 }
+                else
+                {
+                    for (int s = 0; s < grid.SearchSteps; s++)
+                    {
+                        double mid = 0.5 * (lo + hi);
+                        if (TryHit(mid, evading: true))
+                        {
+                            lo = mid;
+                        }
+                        else
+                        {
+                            hi = mid;
+                        }
+                    }
 
-                rNe = lo;
+                    rNe = lo;
+                }
             }
         }
 
-        // 3. R_min: closest launch range in [MinRangeM, rNe] (or rMax if rNe == 0) that arms and hits.
+        // 3. R_min: binary-search [MinRangeM, firstNonEvadingHit] for closest arming/intercept range.
         double rMin = 0.0;
-        double upper = rNe > 0 ? rNe : rMax;
-        if (upper >= grid.MinRangeM)
+        if (!double.IsNaN(firstNonEvadingHit))
         {
-            if (TryHit(grid.MinRangeM, evading: false))
+            if (firstNonEvadingHit <= grid.MinRangeM + 1e-6)
             {
                 rMin = grid.MinRangeM;
             }
             else
             {
                 double lo = grid.MinRangeM;
-                double hi = upper;
+                double hi = firstNonEvadingHit;
                 for (int s = 0; s < grid.SearchSteps; s++)
                 {
                     double mid = 0.5 * (lo + hi);
@@ -314,7 +451,7 @@ public static class DlzBaker
                     }
                 }
 
-                rMin = Math.Min(hi, upper);
+                rMin = Math.Min(hi, rMax);
             }
         }
 

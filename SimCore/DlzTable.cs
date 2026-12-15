@@ -32,11 +32,20 @@ public sealed class DlzTable
         this.targetMachs = ValidateAxis(targetMachs, nameof(targetMachs), 0.0, double.PositiveInfinity);
         this.targetAspectsRad = ValidateAxis(targetAspectsRad, nameof(targetAspectsRad), 0.0, Math.PI);
 
-        long expectedCount = (long)this.launchAltitudesM.Length *
-                             this.launchMachs.Length *
-                             this.targetAltitudesM.Length *
-                             this.targetMachs.Length *
-                             this.targetAspectsRad.Length;
+        long expectedCount;
+        try
+        {
+            expectedCount = checked((long)this.launchAltitudesM.Length *
+                                    this.launchMachs.Length *
+                                    this.targetAltitudesM.Length *
+                                    this.targetMachs.Length *
+                                    this.targetAspectsRad.Length);
+        }
+        catch (OverflowException ex)
+        {
+            throw new ArgumentException("DLZ grid dimensions overflow supported size.", nameof(cells), ex);
+        }
+
         if (expectedCount != cells.Length)
         {
             throw new ArgumentException("DLZ cell count does not match axis product.", nameof(cells));
@@ -56,10 +65,13 @@ public sealed class DlzTable
         }
 
         this.cells = validatedCells;
-        s3 = this.targetAspectsRad.Length;
-        s2 = this.targetMachs.Length * s3;
-        s1 = this.targetAltitudesM.Length * s2;
-        s0 = this.launchMachs.Length * s1;
+        checked
+        {
+            s3 = this.targetAspectsRad.Length;
+            s2 = this.targetMachs.Length * s3;
+            s1 = this.targetAltitudesM.Length * s2;
+            s0 = this.launchMachs.Length * s1;
+        }
     }
 
     public ReadOnlySpan<double> LaunchAltitudesM => launchAltitudesM;
