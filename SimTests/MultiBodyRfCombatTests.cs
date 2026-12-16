@@ -737,7 +737,7 @@ public sealed class MultiBodyRfCombatTests
         Action a2 = a1 + a1;
         AssertTerrainHashesDiffer(assets, new DelegateTerrain(a1), new DelegateTerrain(a2));
 
-        // Same-named DynamicMethod delegates with different IL must produce distinct hashes
+        // Same-named DynamicMethod delegates: equal IL must hash identically, distinct IL must differ
         static Func<double> BuildDyn(double val)
         {
             var dm = new System.Reflection.Emit.DynamicMethod("Eval", typeof(double), Type.EmptyTypes);
@@ -746,6 +746,16 @@ public sealed class MultiBodyRfCombatTests
             il.Emit(System.Reflection.Emit.OpCodes.Ret);
             return (Func<double>)dm.CreateDelegate(typeof(Func<double>));
         }
+
+        SimWorld dynEqA = SimWorld.CreateMultiBody(Dt, 404UL, 8, 32, assets.ConfigSetHash);
+        SimWorld dynEqB = SimWorld.CreateMultiBody(Dt, 404UL, 8, 32, assets.ConfigSetHash);
+        dynEqA.SetMultiBodyTerrain(new DelegateTerrain(BuildDyn(1.0)));
+        dynEqB.SetMultiBodyTerrain(new DelegateTerrain(BuildDyn(1.0)));
+        Span<byte> hDynEqA = stackalloc byte[32];
+        Span<byte> hDynEqB = stackalloc byte[32];
+        SimWorld.ComputeStateHash(in dynEqA, hDynEqA);
+        SimWorld.ComputeStateHash(in dynEqB, hDynEqB);
+        Assert.Equal(hDynEqA.ToArray(), hDynEqB.ToArray());
 
         AssertTerrainHashesDiffer(assets, new DelegateTerrain(BuildDyn(1.0)), new DelegateTerrain(BuildDyn(2.0)));
 

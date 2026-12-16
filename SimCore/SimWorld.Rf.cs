@@ -280,9 +280,26 @@ public sealed partial class SimWorld
                                     ?? typeof(System.Reflection.Emit.DynamicMethod)
                                         .GetField("m_ilGenerator", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
                                         ?.GetValue(dyn);
-                                if (ilGen is not null)
+                                if (ilGen is System.Reflection.Emit.ILGenerator ig)
                                 {
-                                    stack.Push((null, ilGen));
+                                    int ilLen = ig.ILOffset;
+                                    state = MixU64(state, unchecked((uint)ilLen), fnvPrime);
+                                    byte[]? ilStream = null;
+                                    for (Type? igType = ig.GetType(); igType is not null && ilStream is null; igType = igType.BaseType)
+                                    {
+                                        ilStream = (byte[]?)(igType.GetField("m_ILStream", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.DeclaredOnly)?.GetValue(ig)
+                                            ?? igType.GetField("_ILStream", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.DeclaredOnly)?.GetValue(ig));
+                                    }
+
+                                    if (ilStream is not null)
+                                    {
+                                        int count = Math.Min(ilLen, ilStream.Length);
+                                        for (int b = 0; b < count; b++)
+                                        {
+                                            state ^= ilStream[b];
+                                            state *= fnvPrime;
+                                        }
+                                    }
                                 }
 
                                 object? resolver = typeof(System.Reflection.Emit.DynamicMethod)
@@ -293,7 +310,22 @@ public sealed partial class SimWorld
                                         ?.GetValue(dyn);
                                 if (resolver is not null)
                                 {
-                                    stack.Push((null, resolver));
+                                    byte[]? code = null;
+                                    for (Type? rType = resolver.GetType(); rType is not null && code is null; rType = rType.BaseType)
+                                    {
+                                        code = (byte[]?)(rType.GetField("m_code", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.DeclaredOnly)?.GetValue(resolver)
+                                            ?? rType.GetField("_code", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.DeclaredOnly)?.GetValue(resolver));
+                                    }
+
+                                    if (code is not null)
+                                    {
+                                        state = MixU64(state, unchecked((uint)code.Length), fnvPrime);
+                                        for (int b = 0; b < code.Length; b++)
+                                        {
+                                            state ^= code[b];
+                                            state *= fnvPrime;
+                                        }
+                                    }
                                 }
                             }
                             else
