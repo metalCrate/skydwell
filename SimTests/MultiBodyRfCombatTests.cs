@@ -12,8 +12,10 @@ public sealed class MultiBodyRfCombatTests
 {
     private const double Dt = 1.0 / 120.0;
 
-    private sealed class BlockingRidgeTerrain : ITerrainService
+    private sealed class BlockingRidgeTerrain : ITerrainService, IDeterministicTerrainDigest
     {
+        public ulong ComputeStateDigest() => 0x52494447455F3031UL;
+
         public TerrainRayHit RaycastLos(Vec3d aM, Vec3d bM) => new()
         {
             Occluded = true,
@@ -673,458 +675,77 @@ public sealed class MultiBodyRfCombatTests
         Assert.NotEqual(hashCustomA.ToArray(), hashCustomB.ToArray());
         Assert.Throws<ArgumentException>(() => SimWorld.CloneForScratch(in customA, ref customB));
 
-        // Same-type custom terrain differing only in a scalar parameter (below probe heights) and bounded custom terrain outside origin
-        SimWorld heightA = SimWorld.CreateMultiBody(Dt, 404UL, 8, 32, assets.ConfigSetHash);
-        SimWorld heightB = SimWorld.CreateMultiBody(Dt, 404UL, 8, 32, assets.ConfigSetHash);
-        heightA.SetMultiBodyTerrain(new FlatHeightCustomTerrain(0.0));
-        heightB.SetMultiBodyTerrain(new FlatHeightCustomTerrain(80.0));
-        Span<byte> hashHeightA = stackalloc byte[32];
-        Span<byte> hashHeightB = stackalloc byte[32];
-        SimWorld.ComputeStateHash(in heightA, hashHeightA);
-        SimWorld.ComputeStateHash(in heightB, hashHeightB);
-        Assert.NotEqual(hashHeightA.ToArray(), hashHeightB.ToArray());
-
-        SimWorld bounded = SimWorld.CreateMultiBody(Dt, 404UL, 8, 32, assets.ConfigSetHash);
-        bounded.SetMultiBodyTerrain(new BoundedCustomTerrain(100_000.0, 200_000.0));
-
-        // Large 1D array (> 64 elements), 2D array, and > 3-level nested custom terrain states
-        double[] arrA = new double[100];
-        double[] arrB = new double[100];
-        arrB[90] = 42.0;
-        AssertTerrainHashesDiffer(assets, new Array100Terrain(arrA), new Array100Terrain(arrB));
-
-        double[,] gridA = new double[4, 4];
-        double[,] gridB = new double[4, 4];
-        gridB[2, 2] = 75.0;
-        AssertTerrainHashesDiffer(assets, new Grid2DTerrain(gridA), new Grid2DTerrain(gridB));
-
-        AssertTerrainHashesDiffer(
-            assets,
-            new DeepNestedTerrain(new TerrainOuter(new TerrainMiddle(new TerrainLeaf(1.0)))),
-            new DeepNestedTerrain(new TerrainOuter(new TerrainMiddle(new TerrainLeaf(99.0)))));
-
-        // Shared-reference aliasing: H.Ref -> leafA vs H.Ref -> leafB
-        var sharedA = new TerrainLeaf(1.0);
-        var sharedB = new TerrainLeaf(2.0);
-        AssertTerrainHashesDiffer(
-            assets,
-            new AliasTerrain(sharedA, sharedB, new TerrainHolder(sharedA)),
-            new AliasTerrain(sharedA, sharedB, new TerrainHolder(sharedB)));
-
-        // Deep (> 32 levels) chain differing only at leaf
-        TerrainChainNode chainA = new(1.0, null);
-        TerrainChainNode chainB = new(2.0, null);
-        for (int i = 0; i < 40; i++)
-        {
-            chainA = new(0.0, chainA);
-            chainB = new(0.0, chainB);
-        }
-
-        AssertTerrainHashesDiffer(assets, new ChainTerrain(chainA), new ChainTerrain(chainB));
-
-        // IntPtr / Type fields must not infinite-loop and must distinguish both IntPtr and Type values
-        AssertTerrainHashesDiffer(assets, new IntPtrTerrain(new IntPtr(101), typeof(int)), new IntPtrTerrain(new IntPtr(202), typeof(int)));
-        AssertTerrainHashesDiffer(assets, new IntPtrTerrain(new IntPtr(101), typeof(int)), new IntPtrTerrain(new IntPtr(101), typeof(double)));
-
-        // ulong-backed enum with MSB set must not throw OverflowException
-        AssertTerrainHashesDiffer(assets, new UlongEnumTerrain(UlongMask.High), new UlongEnumTerrain(UlongMask.Low));
-
-        // Multicast & generic delegates must distinguish invocation count and type arguments
-        Func<int> f1 = GenericHelper<int>;
-        Func<double> f2 = GenericHelper<double>;
-        AssertTerrainHashesDiffer(assets, new DelegateTerrain(f1), new DelegateTerrain(f2));
-        Action a1 = static () => { };
-        Action a2 = a1 + a1;
-        AssertTerrainHashesDiffer(assets, new DelegateTerrain(a1), new DelegateTerrain(a2));
-
-        // Same-named DynamicMethod delegates: equal IL must hash identically, distinct IL must differ
-        static Func<double> BuildDyn(double val)
-        {
-            var dm = new System.Reflection.Emit.DynamicMethod("Eval", typeof(double), Type.EmptyTypes);
-            var il = dm.GetILGenerator();
-            il.Emit(System.Reflection.Emit.OpCodes.Ldc_R8, val);
-            il.Emit(System.Reflection.Emit.OpCodes.Ret);
-            return (Func<double>)dm.CreateDelegate(typeof(Func<double>));
-        }
-
-        SimWorld dynEqA = SimWorld.CreateMultiBody(Dt, 404UL, 8, 32, assets.ConfigSetHash);
-        SimWorld dynEqB = SimWorld.CreateMultiBody(Dt, 404UL, 8, 32, assets.ConfigSetHash);
-        dynEqA.SetMultiBodyTerrain(new DelegateTerrain(BuildDyn(1.0)));
-        dynEqB.SetMultiBodyTerrain(new DelegateTerrain(BuildDyn(1.0)));
-        Span<byte> hDynEqA = stackalloc byte[32];
-        Span<byte> hDynEqB = stackalloc byte[32];
-        SimWorld.ComputeStateHash(in dynEqA, hDynEqA);
-        SimWorld.ComputeStateHash(in dynEqB, hDynEqB);
-        Assert.Equal(hDynEqA.ToArray(), hDynEqB.ToArray());
-
-        AssertTerrainHashesDiffer(assets, new DelegateTerrain(BuildDyn(1.0)), new DelegateTerrain(BuildDyn(2.0)));
-
-        // DynamicMethod differing only in string literal or call target must produce distinct hashes
-        static Func<string> BuildDynStr(string s)
-        {
-            var dm = new System.Reflection.Emit.DynamicMethod("EvalStr", typeof(string), Type.EmptyTypes);
-            var il = dm.GetILGenerator();
-            il.Emit(System.Reflection.Emit.OpCodes.Ldstr, s);
-            il.Emit(System.Reflection.Emit.OpCodes.Ret);
-            return (Func<string>)dm.CreateDelegate(typeof(Func<string>));
-        }
-
-        static Func<double, double> BuildDynCall(System.Reflection.MethodInfo target)
-        {
-            var dm = new System.Reflection.Emit.DynamicMethod("EvalCall", typeof(double), [typeof(double)]);
-            var il = dm.GetILGenerator();
-            il.Emit(System.Reflection.Emit.OpCodes.Ldarg_0);
-            il.Emit(System.Reflection.Emit.OpCodes.Call, target);
-            il.Emit(System.Reflection.Emit.OpCodes.Ret);
-            return (Func<double, double>)dm.CreateDelegate(typeof(Func<double, double>));
-        }
-
-        AssertTerrainHashesDiffer(assets, new DelegateTerrain(BuildDynStr("alpha")), new DelegateTerrain(BuildDynStr("beta")));
-        AssertTerrainHashesDiffer(
-            assets,
-            new DelegateTerrain(BuildDynCall(typeof(Math).GetMethod(nameof(Math.Sin), [typeof(double)])!)),
-            new DelegateTerrain(BuildDynCall(typeof(Math).GetMethod(nameof(Math.Cos), [typeof(double)])!)));
-
-        // DynamicMethod InitLocals, overload selection, generic instantiation, and generic-type field access
-        static Func<double> BuildDynInitLocals(bool initLocals)
-        {
-            var dm = new System.Reflection.Emit.DynamicMethod("EvalInit", typeof(double), Type.EmptyTypes) { InitLocals = initLocals };
-            var il = dm.GetILGenerator();
-            il.Emit(System.Reflection.Emit.OpCodes.Ldc_R8, 1.0);
-            il.Emit(System.Reflection.Emit.OpCodes.Ret);
-            return (Func<double>)dm.CreateDelegate(typeof(Func<double>));
-        }
-
-        AssertTerrainHashesDiffer(assets, new DelegateTerrain(BuildDynInitLocals(true)), new DelegateTerrain(BuildDynInitLocals(false)));
-
-        static Func<double> BuildDynZeroArgCall(System.Reflection.MethodInfo target)
-        {
-            var dm = new System.Reflection.Emit.DynamicMethod("EvalGenericCall", typeof(double), Type.EmptyTypes);
-            var il = dm.GetILGenerator();
-            il.Emit(System.Reflection.Emit.OpCodes.Call, target);
-            il.Emit(System.Reflection.Emit.OpCodes.Ret);
-            return (Func<double>)dm.CreateDelegate(typeof(Func<double>));
-        }
-
-        System.Reflection.MethodInfo genBase = typeof(MultiBodyRfCombatTests).GetMethod(nameof(GenericSizeOf), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
-        AssertTerrainHashesDiffer(
-            assets,
-            new DelegateTerrain(BuildDynZeroArgCall(genBase.MakeGenericMethod(typeof(int)))),
-            new DelegateTerrain(BuildDynZeroArgCall(genBase.MakeGenericMethod(typeof(double)))));
-
-        static Func<double> BuildDynGenericField(Type boxType)
-        {
-            var dm = new System.Reflection.Emit.DynamicMethod("EvalGenericField", typeof(double), Type.EmptyTypes);
-            var il = dm.GetILGenerator();
-            il.Emit(System.Reflection.Emit.OpCodes.Ldsfld, boxType.GetField("Value")!);
-            il.Emit(System.Reflection.Emit.OpCodes.Ret);
-            return (Func<double>)dm.CreateDelegate(typeof(Func<double>));
-        }
-
-        AssertTerrainHashesDiffer(
-            assets,
-            new DelegateTerrain(BuildDynGenericField(typeof(GenericStaticBox<int>))),
-            new DelegateTerrain(BuildDynGenericField(typeof(GenericStaticBox<double>))));
-
-        // Overload selection & direct MethodInfo terrain field
-        static Func<double> BuildDynOverload(System.Reflection.MethodInfo target, System.Reflection.Emit.OpCode loadOp, object arg)
-        {
-            var dm = new System.Reflection.Emit.DynamicMethod("EvalOverload", typeof(double), Type.EmptyTypes);
-            var il = dm.GetILGenerator();
-            if (arg is int iv)
-            {
-                il.Emit(loadOp, iv);
-            }
-            else
-            {
-                il.Emit(loadOp, (double)arg);
-            }
-
-            il.Emit(System.Reflection.Emit.OpCodes.Call, target);
-            il.Emit(System.Reflection.Emit.OpCodes.Ret);
-            return (Func<double>)dm.CreateDelegate(typeof(Func<double>));
-        }
-
-        AssertTerrainHashesDiffer(
-            assets,
-            new DelegateTerrain(BuildDynOverload(typeof(OverloadTarget).GetMethod(nameof(OverloadTarget.Compute), [typeof(int)])!, System.Reflection.Emit.OpCodes.Ldc_I4, 5)),
-            new DelegateTerrain(BuildDynOverload(typeof(OverloadTarget).GetMethod(nameof(OverloadTarget.Compute), [typeof(double)])!, System.Reflection.Emit.OpCodes.Ldc_R8, 5.0)));
-
-        // Identical-IL overload selection (Ldnull + Call + Ret)
-        static Func<double> BuildDynNullOverload(System.Reflection.MethodInfo target)
-        {
-            var dm = new System.Reflection.Emit.DynamicMethod("EvalNullOverload", typeof(double), Type.EmptyTypes);
-            var il = dm.GetILGenerator();
-            il.Emit(System.Reflection.Emit.OpCodes.Ldnull);
-            il.Emit(System.Reflection.Emit.OpCodes.Call, target);
-            il.Emit(System.Reflection.Emit.OpCodes.Ret);
-            return (Func<double>)dm.CreateDelegate(typeof(Func<double>));
-        }
-
-        AssertTerrainHashesDiffer(
-            assets,
-            new DelegateTerrain(BuildDynNullOverload(typeof(OverloadTarget).GetMethod(nameof(OverloadTarget.ComputeRef), [typeof(object)])!)),
-            new DelegateTerrain(BuildDynNullOverload(typeof(OverloadTarget).GetMethod(nameof(OverloadTarget.ComputeRef), [typeof(string)])!)));
-
-        // Uncompiled DynamicMethod differing only in string literal (_resolver == null)
-        static System.Reflection.Emit.DynamicMethod BuildUncompiledDyn(string s)
-        {
-            var dm = new System.Reflection.Emit.DynamicMethod("Uncompiled", typeof(string), Type.EmptyTypes);
-            var il = dm.GetILGenerator();
-            il.Emit(System.Reflection.Emit.OpCodes.Ldstr, s);
-            il.Emit(System.Reflection.Emit.OpCodes.Ret);
-            return dm;
-        }
-
-        AssertTerrainHashesDiffer(
-            assets,
-            new MethodFieldTerrain(BuildUncompiledDyn("alpha")),
-            new MethodFieldTerrain(BuildUncompiledDyn("beta")));
-
-        // Assembly, Module, and same-signature ParameterInfo isolated tests + uncompiled DynamicMethod local/exception state
-        System.Reflection.ParameterInfo fixedParam = typeof(OverloadTarget).GetMethod(nameof(OverloadTarget.ComputeA), [typeof(int)])!.GetParameters()[0];
-        System.Reflection.ParameterInfo otherMethodSameSigParam = typeof(OverloadTarget).GetMethod(nameof(OverloadTarget.ComputeB), [typeof(int)])!.GetParameters()[0];
-        AssertTerrainHashesDiffer(
-            assets,
-            new ReflectionMetaTerrain(typeof(int).Assembly, typeof(int).Module, fixedParam),
-            new ReflectionMetaTerrain(typeof(SimWorld).Assembly, typeof(int).Module, fixedParam));
-        AssertTerrainHashesDiffer(
-            assets,
-            new ReflectionMetaTerrain(typeof(int).Assembly, typeof(int).Module, fixedParam),
-            new ReflectionMetaTerrain(typeof(int).Assembly, typeof(SimWorld).Module, fixedParam));
-        AssertTerrainHashesDiffer(
-            assets,
-            new ReflectionMetaTerrain(typeof(int).Assembly, typeof(int).Module, fixedParam),
-            new ReflectionMetaTerrain(typeof(int).Assembly, typeof(int).Module, otherMethodSameSigParam));
-
-        static System.Reflection.Emit.DynamicMethod BuildUncompiledLocalAndFinally(Type localType, bool useFinally)
-        {
-            var dm = new System.Reflection.Emit.DynamicMethod("UncompiledExc", typeof(void), Type.EmptyTypes);
-            var il = dm.GetILGenerator();
-            il.DeclareLocal(localType);
-            il.BeginExceptionBlock();
-            il.Emit(System.Reflection.Emit.OpCodes.Nop);
-            if (useFinally)
-            {
-                il.BeginFinallyBlock();
-            }
-            else
-            {
-                il.BeginFaultBlock();
-            }
-
-            il.Emit(System.Reflection.Emit.OpCodes.Nop);
-            il.EndExceptionBlock();
-            il.Emit(System.Reflection.Emit.OpCodes.Ret);
-            return dm;
-        }
-
-        AssertTerrainHashesDiffer(
-            assets,
-            new MethodFieldTerrain(BuildUncompiledLocalAndFinally(typeof(int), true)),
-            new MethodFieldTerrain(BuildUncompiledLocalAndFinally(typeof(double), true)));
-        AssertTerrainHashesDiffer(
-            assets,
-            new MethodFieldTerrain(BuildUncompiledLocalAndFinally(typeof(int), true)),
-            new MethodFieldTerrain(BuildUncompiledLocalAndFinally(typeof(int), false)));
-
-        AssertTerrainHashesDiffer(
-            assets,
-            new MethodFieldTerrain(typeof(Math).GetMethod(nameof(Math.Sin), [typeof(double)])!),
-            new MethodFieldTerrain(typeof(Math).GetMethod(nameof(Math.Cos), [typeof(double)])!));
-
-        // InlineArray elements beyond index 0 must be hashed
-        Inline4Double iaA = default;
-        Inline4Double iaB = default;
-        iaB[3] = 99.0;
-        AssertTerrainHashesDiffer(assets, new InlineArrayTerrain(iaA), new InlineArrayTerrain(iaB));
-
-        // Non-zero array lower bounds must be hashed
-        Array lbA = Array.CreateInstance(typeof(double), [4], [10]);
-        Array lbB = Array.CreateInstance(typeof(double), [4], [20]);
-        AssertTerrainHashesDiffer(assets, new LowerBoundArrayTerrain(lbA), new LowerBoundArrayTerrain(lbB));
     }
 
-    [System.Runtime.CompilerServices.InlineArray(4)]
-    private struct Inline4Double
+    [Fact]
+    public void UnhashableCustomTerrainThrowsAtomicallyWithoutMutatingState()
     {
-        private double _e0;
+        SimDefSet assets = LoadCombatAssets();
+        SimWorld world = SimWorld.CreateMultiBody(Dt, 404UL, 8, 32, assets.ConfigSetHash);
+        var initialTerrain = new ConfigurableCustomTerrain(true);
+        world.SetMultiBodyTerrain(initialTerrain);
+
+        Span<byte> hashBefore = stackalloc byte[32];
+        SimWorld.ComputeStateHash(in world, hashBefore);
+
+        Assert.Throws<ArgumentException>(() => world.SetMultiBodyTerrain(new UnhashableCustomTerrain()));
+
+        Span<byte> hashAfter = stackalloc byte[32];
+        SimWorld.ComputeStateHash(in world, hashAfter);
+        Assert.Equal(hashBefore.ToArray(), hashAfter.ToArray());
     }
 
-    private sealed class IntPtrTerrain(IntPtr handle, Type kind) : ITerrainService
+    [Fact]
+    public void DeterministicTerrainDigestFeedsStateHashWithZeroAllocation()
+    {
+        SimDefSet assets = LoadCombatAssets();
+        SimWorld worldA = SimWorld.CreateMultiBody(Dt, 404UL, 8, 32, assets.ConfigSetHash);
+        SimWorld worldB = SimWorld.CreateMultiBody(Dt, 404UL, 8, 32, assets.ConfigSetHash);
+        SimWorld worldC = SimWorld.CreateMultiBody(Dt, 404UL, 8, 32, assets.ConfigSetHash);
+
+        var tA = new DeterministicDigestTerrain(0x1122334455667788UL);
+        var tB = new DeterministicDigestTerrain(0x1122334455667788UL);
+        var tC = new DeterministicDigestTerrain(0x8877665544332211UL);
+
+        // Warmup before allocation measurement
+        worldA.SetMultiBodyTerrain(tA);
+        long allocBefore = GC.GetAllocatedBytesForCurrentThread();
+        worldA.SetMultiBodyTerrain(tA);
+        long allocBytes = GC.GetAllocatedBytesForCurrentThread() - allocBefore;
+        Assert.Equal(0, allocBytes);
+
+        worldB.SetMultiBodyTerrain(tB);
+        worldC.SetMultiBodyTerrain(tC);
+
+        Span<byte> hashA = stackalloc byte[32];
+        Span<byte> hashB = stackalloc byte[32];
+        Span<byte> hashC = stackalloc byte[32];
+        SimWorld.ComputeStateHash(in worldA, hashA);
+        SimWorld.ComputeStateHash(in worldB, hashB);
+        SimWorld.ComputeStateHash(in worldC, hashC);
+
+        Assert.Equal(hashA.ToArray(), hashB.ToArray());
+        Assert.NotEqual(hashA.ToArray(), hashC.ToArray());
+        Assert.Throws<ArgumentException>(() => SimWorld.CloneForScratch(in worldA, ref worldC));
+    }
+
+    private sealed class UnhashableCustomTerrain : ITerrainService
     {
         public TerrainRayHit RaycastLos(Vec3d aM, Vec3d bM) => new() { Occluded = false, MaterialId = SurfaceMaterialId.SoilDryFlat };
-        public SurfaceSample SampleSurface(double xM, double yM) => new() { HeightM = handle.ToInt64() + kind.Name.Length * 0.0, Normal = new Vec3d(0, 0, 1), MaterialId = SurfaceMaterialId.SoilDryFlat };
+        public SurfaceSample SampleSurface(double xM, double yM) => new() { HeightM = 0.0, Normal = new Vec3d(0, 0, 1), MaterialId = SurfaceMaterialId.SoilDryFlat };
     }
 
-    private sealed class InlineArrayTerrain(Inline4Double values) : ITerrainService
+    private sealed class DeterministicDigestTerrain(ulong digest) : ITerrainService, IDeterministicTerrainDigest
     {
+        public ulong ComputeStateDigest() => digest;
         public TerrainRayHit RaycastLos(Vec3d aM, Vec3d bM) => new() { Occluded = false, MaterialId = SurfaceMaterialId.SoilDryFlat };
-        public SurfaceSample SampleSurface(double xM, double yM) => new() { HeightM = values[3], Normal = new Vec3d(0, 0, 1), MaterialId = SurfaceMaterialId.SoilDryFlat };
+        public SurfaceSample SampleSurface(double xM, double yM) => new() { HeightM = 0.0, Normal = new Vec3d(0, 0, 1), MaterialId = SurfaceMaterialId.SoilDryFlat };
     }
 
-    private sealed class LowerBoundArrayTerrain(Array values) : ITerrainService
+    private sealed class ConfigurableCustomTerrain(bool occluded) : ITerrainService, IDeterministicTerrainDigest
     {
-        public TerrainRayHit RaycastLos(Vec3d aM, Vec3d bM) => new() { Occluded = false, MaterialId = SurfaceMaterialId.SoilDryFlat };
-        public SurfaceSample SampleSurface(double xM, double yM) => new() { HeightM = values.GetLowerBound(0), Normal = new Vec3d(0, 0, 1), MaterialId = SurfaceMaterialId.SoilDryFlat };
-    }
+        public ulong ComputeStateDigest() => occluded ? 1UL : 0UL;
 
-    private enum UlongMask : ulong
-    {
-        Low = 1UL,
-        High = 1UL << 63,
-    }
-
-    private sealed class UlongEnumTerrain(UlongMask mask) : ITerrainService
-    {
-        public TerrainRayHit RaycastLos(Vec3d aM, Vec3d bM) => new() { Occluded = false, MaterialId = SurfaceMaterialId.SoilDryFlat };
-        public SurfaceSample SampleSurface(double xM, double yM) => new() { HeightM = (double)(ulong)mask, Normal = new Vec3d(0, 0, 1), MaterialId = SurfaceMaterialId.SoilDryFlat };
-    }
-
-    private static T GenericHelper<T>() => default!;
-    private static double GenericSizeOf<T>() => typeof(T) == typeof(int) ? 4.0 : 8.0;
-
-    private static class OverloadTarget
-    {
-        public static double Compute(int x) => x;
-        public static double Compute(double x) => x * 2.0;
-        public static double ComputeA(int x) => x + 1.0;
-        public static double ComputeB(int x) => x + 2.0;
-        public static double ComputeRef(object? x) => x is null ? 1.0 : 2.0;
-        public static double ComputeRef(string? x) => x is null ? 3.0 : 4.0;
-    }
-
-    private sealed class MethodFieldTerrain(System.Reflection.MethodBase method) : ITerrainService
-    {
-        public TerrainRayHit RaycastLos(Vec3d aM, Vec3d bM) => new() { Occluded = false, MaterialId = SurfaceMaterialId.SoilDryFlat };
-        public SurfaceSample SampleSurface(double xM, double yM) => new() { HeightM = method.Name.Length, Normal = new Vec3d(0, 0, 1), MaterialId = SurfaceMaterialId.SoilDryFlat };
-    }
-
-    private sealed class ReflectionMetaTerrain(System.Reflection.Assembly asm, System.Reflection.Module mod, System.Reflection.ParameterInfo param) : ITerrainService
-    {
-        public TerrainRayHit RaycastLos(Vec3d aM, Vec3d bM) => new() { Occluded = false, MaterialId = SurfaceMaterialId.SoilDryFlat };
-        public SurfaceSample SampleSurface(double xM, double yM) => new() { HeightM = (asm.FullName?.Length ?? 0) + mod.MetadataToken + param.Position, Normal = new Vec3d(0, 0, 1), MaterialId = SurfaceMaterialId.SoilDryFlat };
-    }
-
-    private static class GenericStaticBox<T>
-    {
-        public static double Value = 1.0;
-    }
-
-    private sealed class DelegateTerrain(Delegate fn) : ITerrainService
-    {
-        public TerrainRayHit RaycastLos(Vec3d aM, Vec3d bM) => new() { Occluded = false, MaterialId = SurfaceMaterialId.SoilDryFlat };
-        public SurfaceSample SampleSurface(double xM, double yM) => new() { HeightM = fn.Method.Name.Length, Normal = new Vec3d(0, 0, 1), MaterialId = SurfaceMaterialId.SoilDryFlat };
-    }
-
-    private sealed record TerrainHolder(TerrainLeaf Ref);
-    private sealed class AliasTerrain(TerrainLeaf a, TerrainLeaf b, TerrainHolder holder) : ITerrainService
-    {
-        public TerrainRayHit RaycastLos(Vec3d aM, Vec3d bM) => new() { Occluded = false, MaterialId = SurfaceMaterialId.SoilDryFlat };
-        public SurfaceSample SampleSurface(double xM, double yM) => new() { HeightM = holder.Ref.HeightM + (a.HeightM * 0.0) + (b.HeightM * 0.0), Normal = new Vec3d(0, 0, 1), MaterialId = SurfaceMaterialId.SoilDryFlat };
-    }
-
-    private sealed record TerrainChainNode(double LeafHeightM, TerrainChainNode? Next);
-    private sealed class ChainTerrain(TerrainChainNode root) : ITerrainService
-    {
-        public TerrainRayHit RaycastLos(Vec3d aM, Vec3d bM) => new() { Occluded = false, MaterialId = SurfaceMaterialId.SoilDryFlat };
-        public SurfaceSample SampleSurface(double xM, double yM)
-        {
-            TerrainChainNode cur = root;
-            while (cur.Next is not null)
-            {
-                cur = cur.Next;
-            }
-
-            return new() { HeightM = cur.LeafHeightM, Normal = new Vec3d(0, 0, 1), MaterialId = SurfaceMaterialId.SoilDryFlat };
-        }
-    }
-
-    private static void AssertTerrainHashesDiffer(SimDefSet assets, ITerrainService tA, ITerrainService tB)
-    {
-        SimWorld wA = SimWorld.CreateMultiBody(Dt, 404UL, 8, 32, assets.ConfigSetHash);
-        SimWorld wB = SimWorld.CreateMultiBody(Dt, 404UL, 8, 32, assets.ConfigSetHash);
-        wA.SetMultiBodyTerrain(tA);
-        wB.SetMultiBodyTerrain(tB);
-        Span<byte> hA = stackalloc byte[32];
-        Span<byte> hB = stackalloc byte[32];
-        SimWorld.ComputeStateHash(in wA, hA);
-        SimWorld.ComputeStateHash(in wB, hB);
-        Assert.NotEqual(hA.ToArray(), hB.ToArray());
-    }
-
-    private sealed class Array100Terrain(double[] heights) : ITerrainService
-    {
-        public TerrainRayHit RaycastLos(Vec3d aM, Vec3d bM) => new() { Occluded = false, MaterialId = SurfaceMaterialId.SoilDryFlat };
-        public SurfaceSample SampleSurface(double xM, double yM) => new() { HeightM = heights[90], Normal = new Vec3d(0, 0, 1), MaterialId = SurfaceMaterialId.SoilDryFlat };
-    }
-
-    private sealed class Grid2DTerrain(double[,] grid) : ITerrainService
-    {
-        public TerrainRayHit RaycastLos(Vec3d aM, Vec3d bM) => new() { Occluded = false, MaterialId = SurfaceMaterialId.SoilDryFlat };
-        public SurfaceSample SampleSurface(double xM, double yM) => new() { HeightM = grid[2, 2], Normal = new Vec3d(0, 0, 1), MaterialId = SurfaceMaterialId.SoilDryFlat };
-    }
-
-    private sealed record TerrainLeaf(double HeightM);
-    private sealed record TerrainMiddle(TerrainLeaf Leaf);
-    private sealed record TerrainOuter(TerrainMiddle Middle);
-
-    private sealed class DeepNestedTerrain(TerrainOuter outer) : ITerrainService
-    {
-        public TerrainRayHit RaycastLos(Vec3d aM, Vec3d bM) => new() { Occluded = false, MaterialId = SurfaceMaterialId.SoilDryFlat };
-        public SurfaceSample SampleSurface(double xM, double yM) => new() { HeightM = outer.Middle.Leaf.HeightM, Normal = new Vec3d(0, 0, 1), MaterialId = SurfaceMaterialId.SoilDryFlat };
-    }
-
-    private sealed class FlatHeightCustomTerrain(double heightM) : ITerrainService
-    {
-        public TerrainRayHit RaycastLos(Vec3d aM, Vec3d bM)
-        {
-            bool occluded = aM.Z <= heightM || bM.Z <= heightM;
-            return new TerrainRayHit
-            {
-                Occluded = occluded,
-                HitDistanceM = occluded ? 100.0 : 0.0,
-                HitPosM = default,
-                HitNormal = new Vec3d(0, 0, 1),
-                MaterialId = SurfaceMaterialId.SoilDryFlat,
-            };
-        }
-
-        public SurfaceSample SampleSurface(double xM, double yM) => new()
-        {
-            HeightM = heightM,
-            Normal = new Vec3d(0, 0, 1),
-            MaterialId = SurfaceMaterialId.SoilDryFlat,
-            LocalRoughnessSigmaHM = 0.0,
-        };
-    }
-
-    private sealed class BoundedCustomTerrain(double minXY, double maxXY) : ITerrainService
-    {
-        public TerrainRayHit RaycastLos(Vec3d aM, Vec3d bM)
-        {
-            if (aM.X < minXY || aM.X > maxXY || aM.Y < minXY || aM.Y > maxXY ||
-                bM.X < minXY || bM.X > maxXY || bM.Y < minXY || bM.Y > maxXY)
-            {
-                throw new ArgumentOutOfRangeException(nameof(aM), "outside terrain domain");
-            }
-
-            return new TerrainRayHit { Occluded = false, MaterialId = SurfaceMaterialId.SoilDryFlat };
-        }
-
-        public SurfaceSample SampleSurface(double xM, double yM)
-        {
-            if (xM < minXY || xM > maxXY || yM < minXY || yM > maxXY)
-            {
-                throw new ArgumentOutOfRangeException(nameof(xM), "outside terrain domain");
-            }
-
-            return new SurfaceSample { HeightM = 0.0, Normal = new Vec3d(0, 0, 1), MaterialId = SurfaceMaterialId.SoilDryFlat };
-        }
-    }
-
-    private sealed class ConfigurableCustomTerrain(bool occluded) : ITerrainService
-    {
         public TerrainRayHit RaycastLos(Vec3d aM, Vec3d bM) => new()
         {
             Occluded = occluded,

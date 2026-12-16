@@ -44,3 +44,8 @@ public interface ITerrainService
     TerrainRayHit RaycastLos(Vec3d originM, Vec3d targetM);
     SurfaceSample SampleSurface(double xM, double yM);
 }
+
+public interface IDeterministicTerrainDigest
+{
+    ulong ComputeStateDigest();
+}

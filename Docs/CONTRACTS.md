@@ -117,6 +117,11 @@ public interface ITerrainService
     SurfaceSample SampleSurface(double xM, double yM);
 }
 
+public interface IDeterministicTerrainDigest
+{
+    ulong ComputeStateDigest();
+}
+
 public enum ArrivalKind : byte
 {
     DirectSkinEcho, SpecularMultipath, CrossEyeRepeater, TerrainBounceJam, ChaffOrDecoy
@@ -342,7 +347,7 @@ The layer values follow the [U.S. Standard Atmosphere reference](https://www.ngd
 
 ### Terrain
 
-Use the existing `ITerrainService`, `TerrainRayHit` and `SurfaceSample` signatures. The configured surface is a continuous height field across its horizontal domain. `SampleSurface(xM, yM)` returns world Z in meters, a unit ENU surface normal with positive Z, the material, and finite nonnegative height roughness in meters. Samples at cell or material boundaries use a deterministic choice defined by the terrain asset. Require finite inputs and throw `ArgumentOutOfRangeException` for a query outside the configured domain. A world must cover its intended queries, including the full horizontal projection of a LOS segment.
+Use the existing `ITerrainService`, `TerrainRayHit` and `SurfaceSample` signatures. Custom `ITerrainService` implementations passed to `SimWorld.SetMultiBodyTerrain(ITerrainService)` must also implement `IDeterministicTerrainDigest` (`ulong ComputeStateDigest()`, zero-allocation) unless they are `PlanarTerrainService`; unhashable custom terrains are rejected with `ArgumentException` before mutating world state. The configured surface is a continuous height field across its horizontal domain. `SampleSurface(xM, yM)` returns world Z in meters, a unit ENU surface normal with positive Z, the material, and finite nonnegative height roughness in meters. Samples at cell or material boundaries use a deterministic choice defined by the terrain asset. Require finite inputs and throw `ArgumentOutOfRangeException` for a query outside the configured domain. A world must cover its intended queries, including the full horizontal projection of a LOS segment.
 
 `RaycastLos(originM, targetM)` checks the closed segment in origin-to-target order. Let `u` range from 0 to 1, `D` be the horizontal endpoint separation and `R_eff = 8_495_000 m`. Evaluate the line at its interpolated XY with vertical clearance
 
