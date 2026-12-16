@@ -513,11 +513,11 @@ public sealed partial class SimWorld
                 Subject = wHandle,
                 Target = hitTarget,
             };
-            pendingEvents![pendingEventCount++] = fuzeEvt;
+            StagePendingEvent(in fuzeEvt);
 
             if ((bestOutcome.Kills & ~SubsystemKills.AirframeDestroyed) != 0)
             {
-                pendingEvents[pendingEventCount++] = new CausalEvent
+                var subEvt = new CausalEvent
                 {
                     Tick = Tick,
                     Code = EventCode.SubsystemDisabled,
@@ -525,11 +525,12 @@ public sealed partial class SimWorld
                     Subject = wHandle,
                     Target = hitTarget,
                 };
+                StagePendingEvent(in subEvt);
             }
 
             if ((bestOutcome.Kills & SubsystemKills.AirframeDestroyed) != 0)
             {
-                pendingEvents[pendingEventCount++] = new CausalEvent
+                var killEvt = new CausalEvent
                 {
                     Tick = Tick,
                     Code = EventCode.EntityDestroyed,
@@ -537,6 +538,7 @@ public sealed partial class SimWorld
                     Subject = wHandle,
                     Target = hitTarget,
                 };
+                StagePendingEvent(in killEvt);
             }
 
             if (bestOutcome.Kills == SubsystemKills.None && failureReplayStream is not null)
@@ -555,6 +557,21 @@ public sealed partial class SimWorld
                 };
             }
         }
+    }
+
+    private void StagePendingEvent(in CausalEvent evt)
+    {
+        if (pendingEventCount >= pendingEvents!.Length)
+        {
+            for (int i = 0; i < pendingEventCount; i++)
+            {
+                Events.TryAppend(in pendingEvents[i]);
+            }
+
+            pendingEventCount = 0;
+        }
+
+        pendingEvents[pendingEventCount++] = evt;
     }
 
     private void FlushMultiBodyLifecycle()

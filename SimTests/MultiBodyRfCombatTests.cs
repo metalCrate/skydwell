@@ -686,6 +686,57 @@ public sealed class MultiBodyRfCombatTests
 
         SimWorld bounded = SimWorld.CreateMultiBody(Dt, 404UL, 8, 32, assets.ConfigSetHash);
         bounded.SetMultiBodyTerrain(new BoundedCustomTerrain(100_000.0, 200_000.0));
+
+        // Large 1D array (> 64 elements), 2D array, and > 3-level nested custom terrain states
+        double[] arrA = new double[100];
+        double[] arrB = new double[100];
+        arrB[90] = 42.0;
+        AssertTerrainHashesDiffer(assets, new Array100Terrain(arrA), new Array100Terrain(arrB));
+
+        double[,] gridA = new double[4, 4];
+        double[,] gridB = new double[4, 4];
+        gridB[2, 2] = 75.0;
+        AssertTerrainHashesDiffer(assets, new Grid2DTerrain(gridA), new Grid2DTerrain(gridB));
+
+        AssertTerrainHashesDiffer(
+            assets,
+            new DeepNestedTerrain(new TerrainOuter(new TerrainMiddle(new TerrainLeaf(1.0)))),
+            new DeepNestedTerrain(new TerrainOuter(new TerrainMiddle(new TerrainLeaf(99.0)))));
+    }
+
+    private static void AssertTerrainHashesDiffer(SimDefSet assets, ITerrainService tA, ITerrainService tB)
+    {
+        SimWorld wA = SimWorld.CreateMultiBody(Dt, 404UL, 8, 32, assets.ConfigSetHash);
+        SimWorld wB = SimWorld.CreateMultiBody(Dt, 404UL, 8, 32, assets.ConfigSetHash);
+        wA.SetMultiBodyTerrain(tA);
+        wB.SetMultiBodyTerrain(tB);
+        Span<byte> hA = stackalloc byte[32];
+        Span<byte> hB = stackalloc byte[32];
+        SimWorld.ComputeStateHash(in wA, hA);
+        SimWorld.ComputeStateHash(in wB, hB);
+        Assert.NotEqual(hA.ToArray(), hB.ToArray());
+    }
+
+    private sealed class Array100Terrain(double[] heights) : ITerrainService
+    {
+        public TerrainRayHit RaycastLos(Vec3d aM, Vec3d bM) => new() { Occluded = false, MaterialId = SurfaceMaterialId.SoilDryFlat };
+        public SurfaceSample SampleSurface(double xM, double yM) => new() { HeightM = heights[90], Normal = new Vec3d(0, 0, 1), MaterialId = SurfaceMaterialId.SoilDryFlat };
+    }
+
+    private sealed class Grid2DTerrain(double[,] grid) : ITerrainService
+    {
+        public TerrainRayHit RaycastLos(Vec3d aM, Vec3d bM) => new() { Occluded = false, MaterialId = SurfaceMaterialId.SoilDryFlat };
+        public SurfaceSample SampleSurface(double xM, double yM) => new() { HeightM = grid[2, 2], Normal = new Vec3d(0, 0, 1), MaterialId = SurfaceMaterialId.SoilDryFlat };
+    }
+
+    private sealed record TerrainLeaf(double HeightM);
+    private sealed record TerrainMiddle(TerrainLeaf Leaf);
+    private sealed record TerrainOuter(TerrainMiddle Middle);
+
+    private sealed class DeepNestedTerrain(TerrainOuter outer) : ITerrainService
+    {
+        public TerrainRayHit RaycastLos(Vec3d aM, Vec3d bM) => new() { Occluded = false, MaterialId = SurfaceMaterialId.SoilDryFlat };
+        public SurfaceSample SampleSurface(double xM, double yM) => new() { HeightM = outer.Middle.Leaf.HeightM, Normal = new Vec3d(0, 0, 1), MaterialId = SurfaceMaterialId.SoilDryFlat };
     }
 
     private sealed class FlatHeightCustomTerrain(double heightM) : ITerrainService
@@ -885,6 +936,67 @@ public sealed class MultiBodyRfCombatTests
         }
 
         Assert.Equal(count * (count - 1), maxSingleTickRwrEvents);
+        Assert.Equal(0UL, world.Events.DroppedEventCount);
+    }
+
+    [Fact]
+    public void PendingEventsOverflowPreservesFifoEventOrder()
+    {
+        string airYaml = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "FlightFixtures", "air.yaml"));
+        string basePlane = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "FlightFixtures", "synthetic-airframe.yaml"));
+        string platformYaml = basePlane + "\nrcs:\n  nose_m2: 2.0\n  beam_m2: 10.0\n  tail_m2: 4.0\nsensor_mounts:\n  - kind: radar\n    asset: sensors/radar.simdef\n    offset_body_m: [4.0, 0.0, 0.0]\n  - kind: rwr\n    asset: sensors/rwr.simdef\n    offset_body_m: [-2.0, 0.0, 0.5]\n";
+
+        SimDefSet assets = SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>>
+        {
+            ["air.simdef"] = ConfigBaker.Bake(airYaml),
+            ["sensors/radar.simdef"] = ConfigBaker.Bake(BuildRadarYaml(true)),
+            ["sensors/rwr.simdef"] = ConfigBaker.Bake(RwrYaml),
+            ["platform.simdef"] = ConfigBaker.Bake(platformYaml),
+        });
+        assets.VerifySensorMounts();
+
+        const int count = 130;
+        SimWorld world = SimWorld.CreateMultiBody(Dt, 707UL, count, 30000, assets.ConfigSetHash);
+        for (int i = 0; i < count; i++)
+        {
+            double angle = (2.0 * Math.PI * i) / count;
+            double x = 2000.0 * Math.Cos(angle);
+            double y = 2000.0 * Math.Sin(angle);
+            double yaw = angle + Math.PI;
+            Quatd q = new(Math.Cos(yaw * 0.5), 0.0, 0.0, Math.Sin(yaw * 0.5));
+            EntityHandle h = world.SpawnAirframe(
+                assets,
+                "platform.simdef",
+                "air.simdef",
+                null,
+                new FlightState(new Vec3d(x, y, 5000.0), new Vec3d(200.0 * Math.Cos(yaw), 200.0 * Math.Sin(yaw), 0.0), q, default),
+                faction: (byte)((i % 2) + 1));
+            world.SetRadarCommand(h, new RadarCommand { PowerOn = true, Mode = RfRadarMode.Rws, AzimuthHalfWidthRad = Math.PI * 0.5 });
+        }
+
+        CausalEvent[] events = new CausalEvent[30000];
+        bool sawFullBurst = false;
+        for (int step = 0; step < 20; step++)
+        {
+            SimWorld.AdvanceSteps(ref world, default, 1, Dt);
+            int nEv = world.Events.Drain(events);
+            if (nEv > 0)
+            {
+                Assert.Equal(count * (count - 1), nEv);
+                uint prevSubj = 0;
+                for (int i = 0; i < nEv; i++)
+                {
+                    Assert.Equal(EventCode.RwrDetected, events[i].Code);
+                    Assert.True(events[i].Subject.Index >= prevSubj, $"Out-of-order FIFO event at index {i}: {events[i].Subject.Index} < {prevSubj}");
+                    prevSubj = events[i].Subject.Index;
+                }
+
+                sawFullBurst = true;
+                break;
+            }
+        }
+
+        Assert.True(sawFullBurst);
         Assert.Equal(0UL, world.Events.DroppedEventCount);
     }
 }

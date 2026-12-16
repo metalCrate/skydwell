@@ -154,11 +154,18 @@ public sealed partial class SimWorld
     {
         const ulong fnvOffset = 14695981039346656037UL;
         const ulong fnvPrime = 1099511628211UL;
+        var visited = new System.Collections.Generic.HashSet<object>(
+            System.Collections.Generic.ReferenceEqualityComparer.Instance);
         ulong hash = fnvOffset;
-        hash = HashObjectState(hash, terrain, depth: 0, fnvPrime);
+        hash = HashObjectState(hash, terrain, depth: 0, fnvPrime, visited);
         return hash;
 
-        static ulong HashObjectState(ulong state, object? obj, int depth, ulong prime)
+        static ulong HashObjectState(
+            ulong state,
+            object? obj,
+            int depth,
+            ulong prime,
+            System.Collections.Generic.HashSet<object> visited)
         {
             if (obj is null)
             {
@@ -218,28 +225,37 @@ public sealed partial class SimWorld
                 case Delegate del:
                     {
                         state = MixU64(state, unchecked((uint)del.Method.MetadataToken), prime);
-                        if (del.Target is not null && depth < 3)
+                        if (del.Target is not null && depth < 32)
                         {
-                            state = HashObjectState(state, del.Target, depth + 1, prime);
+                            state = HashObjectState(state, del.Target, depth + 1, prime, visited);
                         }
 
                         return state;
                     }
             }
 
-            if (depth >= 3)
+            if (!type.IsValueType && !visited.Add(obj))
+            {
+                return MixU64(state, 0xA5A5A5A5A5A5A5A5UL, prime);
+            }
+
+            if (depth >= 32)
             {
                 return state;
             }
 
-            if (obj is Array arr && arr.Rank == 1)
+            if (obj is Array arr)
             {
-                int len = arr.Length;
-                state = MixU64(state, unchecked((uint)len), prime);
-                int limit = Math.Min(len, 64);
-                for (int i = 0; i < limit; i++)
+                state = MixU64(state, unchecked((uint)arr.Rank), prime);
+                state = MixU64(state, unchecked((uint)arr.Length), prime);
+                for (int d = 0; d < arr.Rank; d++)
                 {
-                    state = HashObjectState(state, arr.GetValue(i), depth + 1, prime);
+                    state = MixU64(state, unchecked((uint)arr.GetLength(d)), prime);
+                }
+
+                foreach (object? item in arr)
+                {
+                    state = HashObjectState(state, item, depth + 1, prime, visited);
                 }
 
                 return state;
@@ -257,7 +273,7 @@ public sealed partial class SimWorld
                 {
                     state = HashString(state, fields[i].Name, prime);
                     object? val = fields[i].GetValue(obj);
-                    state = HashObjectState(state, val, depth + 1, prime);
+                    state = HashObjectState(state, val, depth + 1, prime, visited);
                 }
             }
 
@@ -773,14 +789,7 @@ public sealed partial class SimWorld
                         Subject = selfHandle,
                         Target = rfDetectionScratch![d].Source,
                     };
-                    if (pendingEventCount < pendingEvents!.Length)
-                    {
-                        pendingEvents[pendingEventCount++] = evt;
-                    }
-                    else
-                    {
-                        Events.TryAppend(in evt);
-                    }
+                    StagePendingEvent(in evt);
                 }
             }
         }
