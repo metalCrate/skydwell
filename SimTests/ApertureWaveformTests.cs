@@ -76,6 +76,7 @@ public sealed class ApertureWaveformTests
             },
         ];
         int samCount = 0;
+        bool samAligned = false;
         for (int i = 0; i < 90; i++)
         {
             int n = ApertureScheduler.Step(in msa, ref state, samReq, new Vec3d(0, 0, 5000), identity, 1.0 / 60.0, dwells);
@@ -84,10 +85,15 @@ public sealed class ApertureWaveformTests
                 if (dwells[k].Mode == RfRadarMode.Sam && dwells[k].Target == EntityHandle.Create(5, 1))
                 {
                     samCount++;
+                    if (Math.Abs(dwells[k].AzimuthLocalRad - 0.4) <= msa.Antenna.HalfBeamwidthRad + 1e-9)
+                    {
+                        samAligned = true;
+                    }
                 }
             }
         }
-        Assert.True(samCount >= 1);
+        Assert.InRange(samCount, 1, 6); // 5 Hz over <= 1.5 s: never bursts at 60 Hz after slewing
+        Assert.True(samAligned);
 
         // Now request an STT lock 0.8 rad off-boresight: MSA must slew before emitting lock dwells.
         DwellRequest[] sttReq =
@@ -222,15 +228,19 @@ public sealed class ApertureWaveformTests
         Assert.Equal(64, emission.HopSetSize);
         Assert.Equal(15_000.0 * 2e-6, emission.DutyCycleLin, 9);
 
-        // Zero-allocation gate for ApertureScheduler.Step + WaveformEmitter.EmitBatch
+        // Zero-allocation gate for ApertureScheduler.Step (with non-empty requests) + WaveformEmitter.EmitBatch
         var state = new ApertureState();
         Span<ScheduledDwell> dwells = stackalloc ScheduledDwell[4];
         Span<RfEmission> emissions = stackalloc RfEmission[4];
         var identity = new Quatd(0, 0, 0, 1);
+        DwellRequest[] allocRequests =
+        [
+            new DwellRequest { Target = EntityHandle.Create(1, 1), TargetPosM = new Vec3d(20_000, 0, 5000), RequestedMode = RfRadarMode.Tws, Priority = 5, DesiredRateHz = 10.0 },
+        ];
 
         for (int i = 0; i < 16; i++)
         {
-            int n = ApertureScheduler.Step(in esa, ref state, ReadOnlySpan<DwellRequest>.Empty, new Vec3d(0, 0, 5000), identity, 1.0 / 60.0, dwells);
+            int n = ApertureScheduler.Step(in esa, ref state, allocRequests, new Vec3d(0, 0, 5000), identity, 1.0 / 60.0, dwells);
             WaveformEmitter.EmitBatch(in esa, in lpiWaveform, dwells[..n], EntityHandle.Create(9, 1), new Vec3d(0, 0, 5000), new Vec3d(250, 0, 0), emissions);
         }
 
@@ -238,7 +248,7 @@ public sealed class ApertureWaveformTests
         long bytesBefore = GC.GetAllocatedBytesForCurrentThread();
         for (int i = 0; i < 200; i++)
         {
-            int n = ApertureScheduler.Step(in esa, ref state, ReadOnlySpan<DwellRequest>.Empty, new Vec3d(0, 0, 5000), identity, 1.0 / 60.0, dwells);
+            int n = ApertureScheduler.Step(in esa, ref state, allocRequests, new Vec3d(0, 0, 5000), identity, 1.0 / 60.0, dwells);
             WaveformEmitter.EmitBatch(in esa, in lpiWaveform, dwells[..n], EntityHandle.Create(9, 1), new Vec3d(0, 0, 5000), new Vec3d(250, 0, 0), emissions);
         }
         long bytesAfter = GC.GetAllocatedBytesForCurrentThread();

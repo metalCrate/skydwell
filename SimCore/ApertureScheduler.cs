@@ -50,6 +50,12 @@ public static class ApertureScheduler
             throw new ArgumentOutOfRangeException(nameof(dt));
         }
 
+        const int maxRequests = 1024;
+        if (requests.Length > maxRequests)
+        {
+            throw new ArgumentOutOfRangeException(nameof(requests), "Request count exceeds maximum supported dwell queue capacity.");
+        }
+
         if (state.AzScanDir == 0)
         {
             state.AzScanDir = 1;
@@ -112,8 +118,8 @@ public static class ApertureScheduler
                 (state.AzimuthLocalRad - targetAz) * (state.AzimuthLocalRad - targetAz) +
                 (state.ElevationLocalRad - targetEl) * (state.ElevationLocalRad - targetEl));
             double rateHz = stt.DesiredRateHz > 0.0 ? stt.DesiredRateHz : config.TerminalSttRateHz;
-            state.SttAccumS += dt;
             double periodS = 1.0 / Math.Max(1.0, rateHz);
+            state.SttAccumS = Math.Min(state.SttAccumS + dt, periodS);
             if (angErr <= config.Antenna.HalfBeamwidthRad && state.SttAccumS >= periodS - 1e-12)
             {
                 state.SttAccumS -= periodS;
@@ -138,7 +144,7 @@ public static class ApertureScheduler
             ref readonly DwellRequest sam = ref requests[bestSamIdx];
             double samRateHz = sam.DesiredRateHz > 0.0 ? sam.DesiredRateHz : config.TrackRateHz;
             double samPeriodS = 1.0 / Math.Max(0.5, samRateHz);
-            state.TrackAccumS += dt;
+            state.TrackAccumS = Math.Min(state.TrackAccumS + dt, samPeriodS);
             if (state.TrackAccumS >= samPeriodS - 1e-12)
             {
                 ComputeLocalAngles(platformPosM, platformBodyToWorld, sam.TargetPosM, out double targetAz, out double targetEl, out Vec3d worldDir);
@@ -199,12 +205,10 @@ public static class ApertureScheduler
 
         Vec3d beamLocal = LocalAnglesToUnitVec(state.AzimuthLocalRad, state.ElevationLocalRad);
         Vec3d beamWorld = FrameRotation.Rotate(platformBodyToWorld, beamLocal);
-        RfRadarMode rasterMode = HasMode(requests, RfRadarMode.Vs)
-            ? RfRadarMode.Vs
-            : (HasMode(requests, RfRadarMode.Tws) ? RfRadarMode.Tws : RfRadarMode.Rws);
+        RfRadarMode rasterMode = SelectRasterMode(requests);
 
         EntityHandle illuminatedTarget = default;
-        if (rasterMode == RfRadarMode.Tws)
+        if (rasterMode == RfRadarMode.Tws || HasMode(requests, RfRadarMode.Tws))
         {
             double cosHalfBeam = Math.Cos(config.Antenna.HalfBeamwidthRad);
             for (int i = 0; i < requests.Length; i++)
@@ -222,6 +226,7 @@ public static class ApertureScheduler
                 if (dot >= cosHalfBeam)
                 {
                     illuminatedTarget = requests[i].Target;
+                    rasterMode = RfRadarMode.Tws;
                     break;
                 }
             }
@@ -247,9 +252,7 @@ public static class ApertureScheduler
         state.SttAccumS = tNext;
 
         int remainingTrModules = config.TotalTrModules;
-        Span<byte> consumed = requests.Length <= 128
-            ? stackalloc byte[requests.Length]
-            : new byte[requests.Length];
+        Span<ulong> consumedBits = stackalloc ulong[16]; // 1024 bits, zero heap allocation
 
         // Count due high-priority and non-high-priority requests to partition T/R modules without exceeding TotalTrModules.
         int dueHighCount = 0;
@@ -283,7 +286,7 @@ public static class ApertureScheduler
 
             for (int i = 0; i < requests.Length; i++)
             {
-                if (consumed[i] != 0)
+                if ((consumedBits[i >> 6] & (1UL << (i & 63))) != 0)
                 {
                     continue;
                 }
@@ -314,7 +317,7 @@ public static class ApertureScheduler
                 break;
             }
 
-            consumed[bestIdx] = 1;
+            consumedBits[bestIdx >> 6] |= 1UL << (bestIdx & 63);
             ref readonly DwellRequest req = ref requests[bestIdx];
             double dwellS = req.RequestedMode == RfRadarMode.Ram ? config.RamDwellS : config.NominalDwellS;
             if (!TryConsumeBudget(ref state, config.DwellBudgetSPerSec, dwellS))
@@ -403,6 +406,28 @@ public static class ApertureScheduler
         }
 
         return bestIdx;
+    }
+
+    private static RfRadarMode SelectRasterMode(ReadOnlySpan<DwellRequest> requests)
+    {
+        RfRadarMode bestMode = RfRadarMode.Rws;
+        int bestPrio = -1;
+        for (int i = 0; i < requests.Length; i++)
+        {
+            RfRadarMode m = requests[i].RequestedMode;
+            if (m is not (RfRadarMode.Rws or RfRadarMode.Vs or RfRadarMode.Tws))
+            {
+                continue;
+            }
+
+            if (requests[i].Priority > bestPrio)
+            {
+                bestPrio = requests[i].Priority;
+                bestMode = m;
+            }
+        }
+
+        return bestMode;
     }
 
     private static bool HasMode(ReadOnlySpan<DwellRequest> requests, RfRadarMode mode)
