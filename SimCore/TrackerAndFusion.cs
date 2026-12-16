@@ -28,7 +28,7 @@ public static class TrackerAndFusion
         in TrackerConfig config,
         ref uint nextTrackId)
     {
-        ValidateStepInputs(tracks, outcomes, currentTimeS, sensorPosM, sensorVelMps, sensorCenterFreqHz, in config);
+        ValidateStepInputs(tracks, outcomes, currentTimeS, sensorPosM, sensorVelMps, sensorCenterFreqHz, in config, nextTrackId);
 
         int nTracks = tracks.Length;
         int nOutcomes = outcomes.Length;
@@ -177,6 +177,11 @@ public static class TrackerAndFusion
             }
 
             RfDetection det = outcomes[validDetIndices[k]].Detection;
+            if ((det.Mask & (MeasurementMask.Azimuth | MeasurementMask.Elevation)) != (MeasurementMask.Azimuth | MeasurementMask.Elevation))
+            {
+                continue;
+            }
+
             InitializeTrack(ref tracks[freeSlot], in det, currentTimeS, sensorPosM, sensorVelMps, sensorCenterFreqHz, in config, ref nextTrackId);
         }
 
@@ -226,10 +231,21 @@ public static class TrackerAndFusion
                 continue;
             }
 
+            if (!double.IsFinite(trk.LastUpdateTimeS) || !double.IsFinite(trk.LastDetectionTimeS) ||
+                trk.LastDetectionTimeS > trk.LastUpdateTimeS)
+            {
+                throw new ArgumentOutOfRangeException(nameof(tracks), "Track timestamps must be finite and ordered.");
+            }
+
             double dt = queryTimeS - trk.LastUpdateTimeS;
             if (dt < 0.0)
             {
                 throw new ArgumentOutOfRangeException(nameof(queryTimeS), "Query time precedes track LastUpdateTimeS.");
+            }
+
+            if (queryTimeS - trk.LastDetectionTimeS >= config.DropThresholdS)
+            {
+                return default;
             }
 
             GetCombinedState(in trk, out Vec3d p, out Vec3d v, out Vec3d a);
@@ -269,20 +285,23 @@ public static class TrackerAndFusion
         SphericalToCartesian(sensorPosM, range, det.AzRad, det.ElRad, out Vec3d posCart, out Vec3d losUnit);
         BuildSphericalCovariance(range, det.AzRad, det.ElRad, rangeSigma, angleSigma, out Span9Cov rCart);
 
-        Vec3d velInit = default;
+        trk = default;
         if ((det.Mask & MeasurementMask.Doppler) != 0)
         {
             double lambda = RfMath.SpeedOfLightMps / GetEffectiveFrequencyHz(in det, sensorCenterFreqHz);
             double vRadialWorld = (-0.5 * det.DopplerHz * lambda) + VecDot(losUnit, sensorVelMps);
-            velInit = VecScale(losUnit, vRadialWorld);
+            Vec3d velInit = VecScale(losUnit, vRadialWorld);
             trk.LastRangeRateMps = -0.5 * det.DopplerHz * lambda;
+            InitModeState(ref trk.CvState, posCart, velInit, in rCart, config.Imm.InitialVelSigmaMps, config.Imm.InitialAccelSigmaMps2);
+            InitModeState(ref trk.CaState, posCart, velInit, in rCart, config.Imm.InitialVelSigmaMps, config.Imm.InitialAccelSigmaMps2);
         }
         else
         {
             trk.LastRangeRateMps = 0.0;
+            InitModeState(ref trk.CvState, posCart, default, in rCart, config.Imm.InitialVelSigmaMps, config.Imm.InitialAccelSigmaMps2);
+            InitModeState(ref trk.CaState, posCart, default, in rCart, config.Imm.InitialVelSigmaMps, config.Imm.InitialAccelSigmaMps2);
         }
 
-        trk = default;
         trk.TrackId = nextTrackId++;
         trk.State = config.InitM <= 1 ? TrackLifecycleState.Firm : TrackLifecycleState.Tentative;
         trk.LastTargetHint = det.Target;
@@ -297,9 +316,6 @@ public static class TrackerAndFusion
         trk.LastElRad = det.ElRad;
         trk.ModeProbCv = 0.5;
         trk.ModeProbCa = 0.5;
-
-        InitModeState(ref trk.CvState, posCart, velInit, in rCart, config.Imm.InitialVelSigmaMps, config.Imm.InitialAccelSigmaMps2);
-        InitModeState(ref trk.CaState, posCart, velInit, in rCart, config.Imm.InitialVelSigmaMps, config.Imm.InitialAccelSigmaMps2);
     }
 
     private static void UpdateTrackWithDetection(
@@ -313,13 +329,6 @@ public static class TrackerAndFusion
     {
         trk.LastDetectionTimeS = currentTimeS;
         trk.LastTargetHint = det.Target;
-        trk.LastAzRad = det.AzRad;
-        trk.LastElRad = det.ElRad;
-        if (det.Nctr != NctrKind.None)
-        {
-            trk.Nctr = det.Nctr;
-        }
-
         if (trk.State == TrackLifecycleState.Coasting)
         {
             trk.State = TrackLifecycleState.Firm;
@@ -327,13 +336,24 @@ public static class TrackerAndFusion
         else if (trk.State == TrackLifecycleState.Tentative)
         {
             AdvanceInitiationWindow(ref trk, hit: true, in config);
+            if (trk.State == TrackLifecycleState.Dropped)
+            {
+                return;
+            }
+        }
+
+        bool hasAngles = (det.Mask & (MeasurementMask.Azimuth | MeasurementMask.Elevation)) == (MeasurementMask.Azimuth | MeasurementMask.Elevation);
+        if (hasAngles)
+        {
+            trk.LastAzRad = det.AzRad;
+            trk.LastElRad = det.ElRad;
         }
 
         bool hasRange = (det.Mask & MeasurementMask.Range) != 0;
         bool hasDoppler = (det.Mask & MeasurementMask.Doppler) != 0;
         double angleSigma = Math.Max(1e-4, det.AngleSigmaRad);
 
-        if (hasRange)
+        if (hasRange && hasAngles)
         {
             trk.IsAngleOnly = false;
             double range = Math.Max(1.0, det.RangeM);
@@ -346,7 +366,7 @@ public static class TrackerAndFusion
             ImmModelParams imm = config.Imm;
             UpdateModeProbabilities(ref trk, logLikCv, logLikCa, in imm);
         }
-        else
+        else if (hasAngles)
         {
             // AngleOnlyStrobe / VelocityAngleOnly: update transverse LOS at current predicted range with huge radial sigma
             // so 3D range state is never corrupted.
@@ -482,10 +502,9 @@ public static class TrackerAndFusion
 
         double dt2 = dt * dt;
         double dt3 = dt2 * dt;
-        double dt4 = dt2 * dt2;
-        double q00 = 0.25 * dt4 * qCv;
-        double q01 = 0.5 * dt3 * qCv;
-        double q11 = dt2 * qCv;
+        double q00 = (dt3 / 3.0) * qCv;
+        double q01 = (dt2 / 2.0) * qCv;
+        double q11 = dt * qCv;
         const double epsAccel = 1e-3;
 
         for (int axis = 0; axis < 3; axis++)
@@ -747,6 +766,11 @@ public static class TrackerAndFusion
         Vec3d sensorPosM,
         in TrackerConfig config)
     {
+        if ((det.Mask & (MeasurementMask.Azimuth | MeasurementMask.Elevation)) != (MeasurementMask.Azimuth | MeasurementMask.Elevation))
+        {
+            return double.PositiveInfinity;
+        }
+
         GetCombinedState(in trk, out Vec3d predPos, out _, out _);
 
         if ((det.Mask & MeasurementMask.Range) != 0)
@@ -805,15 +829,46 @@ public static class TrackerAndFusion
             return Math.Max(0.0, d2);
         }
 
-        // Angle-only Mahalanobis distance in (az, el)
+        // Angle-only Mahalanobis distance in (az, el) over track angular covariance + measurement variance
         Vec3d rel = VecSub(predPos, sensorPosM);
-        double horiz = Math.Sqrt((rel.X * rel.X) + (rel.Y * rel.Y));
+        double horizSq = (rel.X * rel.X) + (rel.Y * rel.Y);
+        double rangeSq = Math.Max(1.0, horizSq + (rel.Z * rel.Z));
+        double horiz = Math.Sqrt(horizSq);
         double predAz = Math.Atan2(rel.Y, rel.X);
         double predEl = Math.Atan2(rel.Z, horiz);
         double dAz = WrapAnglePi(det.AzRad - predAz);
         double dEl = det.ElRad - predEl;
-        double angSigma = Math.Max(1e-4, det.AngleSigmaRad);
-        return ((dAz * dAz) + (dEl * dEl)) / (angSigma * angSigma);
+
+        double cosAz = Math.Cos(predAz);
+        double sinAz = Math.Sin(predAz);
+        double cosEl = Math.Cos(predEl);
+        double sinEl = Math.Sin(predEl);
+        Span<double> eAz = [-sinAz, cosAz, 0.0];
+        Span<double> eEl = [-sinEl * cosAz, -sinEl * sinAz, cosEl];
+
+        double varAzTrk = 0.0;
+        double varElTrk = 0.0;
+        for (int r = 0; r < 3; r++)
+        {
+            double pRowAz = 0.0;
+            double pRowEl = 0.0;
+            for (int c = 0; c < 3; c++)
+            {
+                double pComb = (trk.ModeProbCv * trk.CvState.P[(r * 9) + c]) +
+                               (trk.ModeProbCa * trk.CaState.P[(r * 9) + c]);
+                pRowAz += pComb * eAz[c];
+                pRowEl += pComb * eEl[c];
+            }
+
+            varAzTrk += eAz[r] * pRowAz;
+            varElTrk += eEl[r] * pRowEl;
+        }
+
+        double measVar = Math.Max(1e-4, det.AngleSigmaRad);
+        measVar *= measVar;
+        double sAz = (varAzTrk / rangeSq) + measVar;
+        double sEl = (varElTrk / rangeSq) + measVar;
+        return ((dAz * dAz) / sAz) + ((dEl * dEl) / sEl);
     }
 
     private static void InitModeState(
@@ -1037,8 +1092,11 @@ public static class TrackerAndFusion
         Vec3d sensorPosM,
         Vec3d sensorVelMps,
         double sensorCenterFreqHz,
-        in TrackerConfig config)
+        in TrackerConfig config,
+        uint nextTrackId)
     {
+        ArgumentOutOfRangeException.ThrowIfZero(nextTrackId);
+
         if (tracks.Length > MaxTracks)
         {
             throw new ArgumentOutOfRangeException(nameof(tracks));
@@ -1058,6 +1116,22 @@ public static class TrackerAndFusion
         }
 
         ValidateConfig(in config);
+
+        for (int i = 0; i < tracks.Length; i++)
+        {
+            ref readonly TrackSlot trk = ref tracks[i];
+            if (trk.State == TrackLifecycleState.Dropped)
+            {
+                continue;
+            }
+
+            if (!double.IsFinite(trk.LastUpdateTimeS) || !double.IsFinite(trk.LastDetectionTimeS) ||
+                trk.LastUpdateTimeS > currentTimeS || trk.LastDetectionTimeS > trk.LastUpdateTimeS ||
+                !double.IsFinite(trk.ModeProbCv) || !double.IsFinite(trk.ModeProbCa))
+            {
+                throw new ArgumentOutOfRangeException(nameof(tracks), "Active track contains invalid or future timestamps.");
+            }
+        }
 
         for (int j = 0; j < outcomes.Length; j++)
         {

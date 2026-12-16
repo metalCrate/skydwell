@@ -304,7 +304,7 @@ Reject a snapshot before replacing world state if `SchemaVersion`, `BuildId` or 
 | Missile guidance and autopilot | 20–30 Hz boost and mid-course; 50–100 Hz terminal | Switch to the terminal rate when estimated time to go is below 2 s. |
 | Radar dwell processing, lock updates, and EW state | 5–10 Hz (search/TWS); 20–50+ Hz (STT / active terminal seeker) | `ApertureScheduler` schedules 5–10 Hz for search/TWS and midcourse datalink updates, and 20–50+ Hz dedicated dwells for STT locks and active terminal seekers (`t_go < 2 s`). |
 | Mechanical volume-search revisit | 0.1–1 Hz | Per-sector revisit determined by `ApertureScheduler` scan geometry. |
-| Sensor fusion and threat classification | Measurement-driven + continuous extrapolation | Update filter state when new observations arrive; `TrackerAndFusion` extrapolates kinematic state (`pos + vel * dt + 0.5 * acc * dt^2`) when queried between dwells (never raw zero-order-hold into 50–100 Hz guidance). |
+| Sensor fusion and threat classification | Measurement-driven + continuous extrapolation | Update filter state when new observations arrive; `TrackerAndFusion` extrapolates kinematic state with bounded exponential acceleration decay ($a_0 e^{-\Delta t / \tau_a}$) when queried between dwells (never raw zero-order-hold into 50–100 Hz guidance). |
 
 ## Phase 1A world service contracts
 

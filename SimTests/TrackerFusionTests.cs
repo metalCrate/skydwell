@@ -202,6 +202,7 @@ public sealed class TrackerFusionTests
 
         OrdnanceTrackEstimate beforeHoj = TrackerAndFusion.QueryOrdnanceTrackEstimate(tracks, id3d, 0.5, in cfg);
         Assert.True(beforeHoj.Valid);
+        double beforeRange = Math.Sqrt((beforeHoj.PositionM.X * beforeHoj.PositionM.X) + (beforeHoj.PositionM.Y * beforeHoj.PositionM.Y) + (beforeHoj.PositionM.Z * beforeHoj.PositionM.Z));
 
         var vsDet = new CcmOutcome
         {
@@ -213,7 +214,7 @@ public sealed class TrackerFusionTests
                 Kind = RfMeasurementKind.VelocityAngleOnly,
                 Mask = MeasurementMask.Azimuth | MeasurementMask.Elevation | MeasurementMask.Doppler,
                 Band = RfBand.X,
-                AzRad = Math.Atan2(0, 29_940),
+                AzRad = 0.02,
                 ElRad = Math.Atan2(5000, 29_940),
                 DopplerHz = (2.0 * 200.0) / (RfMath.SpeedOfLightMps / 10.0e9),
                 AngleSigmaRad = 0.005,
@@ -223,18 +224,96 @@ public sealed class TrackerFusionTests
         TrackerAndFusion.Step(tracks, [vsDet], 0.6, default, default, 10.0e9, in cfg, ref nextId);
         Assert.False(tracks[1].IsAngleOnly);
         OrdnanceTrackEstimate afterVs = TrackerAndFusion.QueryOrdnanceTrackEstimate(tracks, id3d, 0.6, in cfg);
-        Assert.InRange(afterVs.PositionM.X, 29_500.0, 30_200.0);
+        double afterRange = Math.Sqrt((afterVs.PositionM.X * afterVs.PositionM.X) + (afterVs.PositionM.Y * afterVs.PositionM.Y) + (afterVs.PositionM.Z * afterVs.PositionM.Z));
+        Assert.InRange(Math.Abs(afterRange - beforeRange), 0.0, 250.0);
+        Assert.Equal(0.02, tracks[1].LastAzRad, 6);
 
-        // 3. Coast-to-drop & bounded acceleration decay
+        // 3. Coast-to-drop & stale-query rejection
         TrackerAndFusion.Step(tracks, [], 0.95, default, default, 10.0e9, in cfg, ref nextId);
         Assert.Equal(TrackLifecycleState.Coasting, tracks[1].State);
         OrdnanceTrackEstimate coastEst = TrackerAndFusion.QueryOrdnanceTrackEstimate(tracks, id3d, 1.15, in cfg);
         Assert.True(coastEst.Valid);
-        Assert.True(double.IsFinite(coastEst.PositionM.X));
+        Assert.False(TrackerAndFusion.QueryOrdnanceTrackEstimate(tracks, id3d, 2.0, in cfg).Valid); // past DropThresholdS without Step
 
         TrackerAndFusion.Step(tracks, [], 1.7, default, default, 10.0e9, in cfg, ref nextId);
         Assert.Equal(TrackLifecycleState.Dropped, tracks[1].State);
         Assert.False(TrackerAndFusion.QueryOrdnanceTrackEstimate(tracks, id3d, 1.7, in cfg).Valid);
+    }
+
+    [Fact]
+    public void Review357FixesHoldAcrossGatingValidationMaskInitAndDecay()
+    {
+        TrackerConfig cfg = MakeConfig(initM: 2, initN: 3);
+
+        // F2: Angle-only Mahalanobis gating uses P + R (az=0 -> az=0.06 with sigma=0.01 associates because P_az contributes sigma^2 -> d^2=18 < 25)
+        TrackSlot[] aoTracks = new TrackSlot[4];
+        uint nextId = 1;
+        var ao0 = new CcmOutcome
+        {
+            Accepted = true,
+            Detection = new RfDetection { Kind = RfMeasurementKind.AngleOnlyStrobe, Mask = MeasurementMask.Azimuth | MeasurementMask.Elevation, Band = RfBand.X, AzRad = 0.0, ElRad = 0.0, AngleSigmaRad = 0.01 },
+        };
+        TrackerAndFusion.Step(aoTracks, [ao0], 0.0, default, default, 10.0e9, in cfg, ref nextId);
+        TrackerAndFusion.Step(aoTracks, [ao0 with { Detection = ao0.Detection with { AzRad = 0.06 } }], 0.1, default, default, 10.0e9, in cfg, ref nextId);
+        Assert.Equal(TrackLifecycleState.Firm, aoTracks[0].State);
+        Assert.Equal(TrackLifecycleState.Dropped, aoTracks[1].State);
+
+        // F3 & F8: Upfront validation prevents partial mutation and rejects nextTrackId == 0 and NaN timestamps
+        uint zeroId = 0;
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            TrackerAndFusion.Step(aoTracks, [], 0.2, default, default, 10.0e9, in cfg, ref zeroId));
+
+        aoTracks[1] = aoTracks[0] with { TrackId = 99, LastUpdateTimeS = 10.0 };
+        double x0Before = aoTracks[0].CvState.X[0];
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            TrackerAndFusion.Step(aoTracks, [], 0.2, default, default, 10.0e9, in cfg, ref nextId));
+        Assert.Equal(x0Before, aoTracks[0].CvState.X[0]); // no partial mutation of slot 0!
+
+        aoTracks[1] = default;
+        aoTracks[0].LastDetectionTimeS = double.NaN;
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            TrackerAndFusion.QueryOrdnanceTrackEstimate(aoTracks, aoTracks[0].TrackId, 0.2, in cfg));
+
+        // F5: InitializeTrack preserves LastRangeRateMps on first Full3D + Doppler detection
+        TrackSlot[] dopTracks = new TrackSlot[2];
+        CcmOutcome firstDop = MakeAccepted3D(new Vec3d(10_000, 0, 5000), new Vec3d(-250, 0, 0), EntityHandle.Create(7, 1));
+        TrackerAndFusion.Step(dopTracks, [firstDop], 0.0, default, default, 10.0e9, in cfg, ref nextId);
+        Assert.True(dopTracks[0].LastRangeRateMps < -200.0);
+
+        // F6: H-M-M-H (M=3, N=4) leaves dropped slot completely clean (no ModeProb = 0.5 residue)
+        TrackSlot[] mnTracks = new TrackSlot[2];
+        TrackerConfig mnCfg = MakeConfig(initM: 3, initN: 4);
+        CcmOutcome hit = MakeAccepted3D(new Vec3d(10_000, 0, 5000), default, EntityHandle.Create(8, 1));
+        TrackerAndFusion.Step(mnTracks, [hit], 0.0, default, default, 10.0e9, in mnCfg, ref nextId);
+        TrackerAndFusion.Step(mnTracks, [], 0.1, default, default, 10.0e9, in mnCfg, ref nextId);
+        TrackerAndFusion.Step(mnTracks, [], 0.2, default, default, 10.0e9, in mnCfg, ref nextId);
+        TrackerAndFusion.Step(mnTracks, [hit], 0.3, default, default, 10.0e9, in mnCfg, ref nextId);
+        Assert.Equal(TrackLifecycleState.Dropped, mnTracks[0].State);
+        Assert.Equal(0.0, mnTracks[0].ModeProbCv);
+
+        // F7: Detection missing Azimuth/Elevation mask bits does not seed a fake (0,0) track
+        CcmOutcome noAngles = hit with { Detection = hit.Detection with { Mask = MeasurementMask.Range } };
+        TrackerAndFusion.Step(mnTracks, [noAngles], 0.4, default, default, 10.0e9, in mnCfg, ref nextId);
+        Assert.Equal(TrackLifecycleState.Dropped, mnTracks[0].State);
+
+        // F9: Non-zero acceleration decays as a_0 * exp(-dt / tau) in QueryOrdnanceTrackEstimate
+        TrackSlot[] accTracks = new TrackSlot[2];
+        var p = new Vec3d(20_000, 0, 5000);
+        var v = new Vec3d(0, 200, 0);
+        var a = new Vec3d(-49.05, 0, 0);
+        for (int k = 0; k < 25; k++)
+        {
+            double t = k * 0.1;
+            p = new Vec3d(p.X + (v.X * 0.1) + (a.X * 0.005), p.Y + (v.Y * 0.1) + (a.Y * 0.005), p.Z);
+            v = new Vec3d(v.X + (a.X * 0.1), v.Y, v.Z);
+            TrackerAndFusion.Step(accTracks, [MakeAccepted3D(p, v, EntityHandle.Create(9, 1), 1.0, 0.0002)], t, default, default, 10.0e9, in cfg, ref nextId);
+        }
+
+        double tLast = 24 * 0.1;
+        OrdnanceTrackEstimate e0 = TrackerAndFusion.QueryOrdnanceTrackEstimate(accTracks, accTracks[0].TrackId, tLast, in cfg);
+        OrdnanceTrackEstimate eDecay = TrackerAndFusion.QueryOrdnanceTrackEstimate(accTracks, accTracks[0].TrackId, tLast + 0.5, in cfg);
+        Assert.True(Math.Abs(e0.AccelerationMps2.X) > 5.0);
+        Assert.Equal(e0.AccelerationMps2.X * Math.Exp(-0.5 / cfg.AccelDecayTauS), eDecay.AccelerationMps2.X, 6);
     }
 
     [Fact]
