@@ -314,6 +314,9 @@ public sealed partial class SimWorld
                         .GetField("m_ilGenerator", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
                         ?.GetValue(dynObj);
                 object? ilScope = null;
+                object? ilLocalSig = null;
+                Array? ilExceptions = null;
+                int ilExceptionCount = 0;
                 if (ilGen is System.Reflection.Emit.ILGenerator ig)
                 {
                     int ilLen = ig.ILOffset;
@@ -326,6 +329,16 @@ public sealed partial class SimWorld
                             ?? igType.GetField("_ILStream", igf)?.GetValue(ig));
                         ilScope ??= igType.GetField("m_scope", igf)?.GetValue(ig)
                             ?? igType.GetField("_scope", igf)?.GetValue(ig);
+                        ilLocalSig ??= igType.GetField("m_localSignature", igf)?.GetValue(ig)
+                            ?? igType.GetField("_localSignature", igf)?.GetValue(ig);
+                        ilExceptions ??= (Array?)(igType.GetField("m_exceptions", igf)?.GetValue(ig)
+                            ?? igType.GetField("_exceptions", igf)?.GetValue(ig));
+                        object? excCountObj = igType.GetField("m_exceptionCount", igf)?.GetValue(ig)
+                            ?? igType.GetField("_exceptionCount", igf)?.GetValue(ig);
+                        if (excCountObj is int ec)
+                        {
+                            ilExceptionCount = ec;
+                        }
                     }
 
                     if (ilStream is not null)
@@ -388,6 +401,19 @@ public sealed partial class SimWorld
                 else
                 {
                     activeScope = ilScope;
+                    if (ilLocalSig is not null)
+                    {
+                        stack.Push((null, ilLocalSig));
+                    }
+
+                    if (ilExceptions is not null && ilExceptionCount > 0)
+                    {
+                        state = MixU64(state, unchecked((uint)ilExceptionCount), fnvPrime);
+                        for (int ex = Math.Min(ilExceptionCount, ilExceptions.Length) - 1; ex >= 0; ex--)
+                        {
+                            stack.Push((null, ilExceptions.GetValue(ex)));
+                        }
+                    }
                 }
 
                 if (activeScope is not null)
@@ -492,18 +518,44 @@ public sealed partial class SimWorld
             if (obj is System.Reflection.Assembly asmObj)
             {
                 state = HashString(state, asmObj.FullName ?? asmObj.GetName().Name ?? string.Empty, fnvPrime);
+                state = MixU64(state, asmObj.IsDynamic ? 1UL : 0UL, fnvPrime);
+                if (!asmObj.IsDynamic)
+                {
+                    state = HashString(state, asmObj.Location, fnvPrime);
+                    state = MixU64(state, unchecked((uint)asmObj.ManifestModule.MDStreamVersion), fnvPrime);
+                    state = MixU64(state, unchecked((uint)asmObj.GetTypes().Length), fnvPrime);
+                }
+                else
+                {
+                    state = HashString(state, asmObj.ManifestModule.ScopeName, fnvPrime);
+                }
+
+                if (asmObj.EntryPoint is not null)
+                {
+                    stack.Push((null, asmObj.EntryPoint));
+                }
+
                 continue;
             }
 
             if (obj is System.Reflection.Module modObj)
             {
                 state = HashString(state, modObj.ScopeName, fnvPrime);
-                state = HashString(state, modObj.ModuleVersionId.ToString("N"), fnvPrime);
+                state = MixU64(state, unchecked((uint)modObj.MetadataToken), fnvPrime);
+                state = HashString(state, modObj.Assembly.FullName ?? string.Empty, fnvPrime);
+                if (!modObj.Assembly.IsDynamic)
+                {
+                    state = HashString(state, modObj.ModuleVersionId.ToString("N"), fnvPrime);
+                }
+
                 continue;
             }
 
             if (obj is System.Reflection.ParameterInfo paramObj)
             {
+                stack.Push((null, paramObj.Member));
+                stack.Push((null, paramObj.MetadataToken));
+                stack.Push((null, (int)paramObj.Attributes));
                 stack.Push((null, paramObj.Name));
                 stack.Push((null, paramObj.Position));
                 stack.Push((null, paramObj.ParameterType));

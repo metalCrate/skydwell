@@ -881,11 +881,52 @@ public sealed class MultiBodyRfCombatTests
             new MethodFieldTerrain(BuildUncompiledDyn("alpha")),
             new MethodFieldTerrain(BuildUncompiledDyn("beta")));
 
-        // Assembly, Module, and ParameterInfo terrain fields
+        // Assembly, Module, and same-signature ParameterInfo isolated tests + uncompiled DynamicMethod local/exception state
+        System.Reflection.ParameterInfo fixedParam = typeof(OverloadTarget).GetMethod(nameof(OverloadTarget.ComputeA), [typeof(int)])!.GetParameters()[0];
+        System.Reflection.ParameterInfo otherMethodSameSigParam = typeof(OverloadTarget).GetMethod(nameof(OverloadTarget.ComputeB), [typeof(int)])!.GetParameters()[0];
         AssertTerrainHashesDiffer(
             assets,
-            new ReflectionMetaTerrain(typeof(int).Assembly, typeof(int).Module, typeof(OverloadTarget).GetMethod(nameof(OverloadTarget.Compute), [typeof(int)])!.GetParameters()[0]),
-            new ReflectionMetaTerrain(typeof(int).Assembly, typeof(int).Module, typeof(OverloadTarget).GetMethod(nameof(OverloadTarget.Compute), [typeof(double)])!.GetParameters()[0]));
+            new ReflectionMetaTerrain(typeof(int).Assembly, typeof(int).Module, fixedParam),
+            new ReflectionMetaTerrain(typeof(SimWorld).Assembly, typeof(int).Module, fixedParam));
+        AssertTerrainHashesDiffer(
+            assets,
+            new ReflectionMetaTerrain(typeof(int).Assembly, typeof(int).Module, fixedParam),
+            new ReflectionMetaTerrain(typeof(int).Assembly, typeof(SimWorld).Module, fixedParam));
+        AssertTerrainHashesDiffer(
+            assets,
+            new ReflectionMetaTerrain(typeof(int).Assembly, typeof(int).Module, fixedParam),
+            new ReflectionMetaTerrain(typeof(int).Assembly, typeof(int).Module, otherMethodSameSigParam));
+
+        static System.Reflection.Emit.DynamicMethod BuildUncompiledLocalAndFinally(Type localType, bool useFinally)
+        {
+            var dm = new System.Reflection.Emit.DynamicMethod("UncompiledExc", typeof(void), Type.EmptyTypes);
+            var il = dm.GetILGenerator();
+            il.DeclareLocal(localType);
+            il.BeginExceptionBlock();
+            il.Emit(System.Reflection.Emit.OpCodes.Nop);
+            if (useFinally)
+            {
+                il.BeginFinallyBlock();
+            }
+            else
+            {
+                il.BeginFaultBlock();
+            }
+
+            il.Emit(System.Reflection.Emit.OpCodes.Nop);
+            il.EndExceptionBlock();
+            il.Emit(System.Reflection.Emit.OpCodes.Ret);
+            return dm;
+        }
+
+        AssertTerrainHashesDiffer(
+            assets,
+            new MethodFieldTerrain(BuildUncompiledLocalAndFinally(typeof(int), true)),
+            new MethodFieldTerrain(BuildUncompiledLocalAndFinally(typeof(double), true)));
+        AssertTerrainHashesDiffer(
+            assets,
+            new MethodFieldTerrain(BuildUncompiledLocalAndFinally(typeof(int), true)),
+            new MethodFieldTerrain(BuildUncompiledLocalAndFinally(typeof(int), false)));
 
         AssertTerrainHashesDiffer(
             assets,
@@ -947,6 +988,8 @@ public sealed class MultiBodyRfCombatTests
     {
         public static double Compute(int x) => x;
         public static double Compute(double x) => x * 2.0;
+        public static double ComputeA(int x) => x + 1.0;
+        public static double ComputeB(int x) => x + 2.0;
         public static double ComputeRef(object? x) => x is null ? 1.0 : 2.0;
         public static double ComputeRef(string? x) => x is null ? 3.0 : 4.0;
     }
