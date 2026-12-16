@@ -264,7 +264,39 @@ public sealed partial class SimWorld
                             System.Reflection.MethodInfo m = sub.Method;
                             state = HashString(state, m.Name, fnvPrime);
                             state = HashString(state, m.DeclaringType?.AssemblyQualifiedName ?? string.Empty, fnvPrime);
-                            if (m is not System.Reflection.Emit.DynamicMethod)
+                            if (m is System.Reflection.Emit.DynamicMethod dyn)
+                            {
+                                stack.Push((null, dyn.ReturnType));
+                                System.Reflection.ParameterInfo[] pars = dyn.GetParameters();
+                                state = MixU64(state, unchecked((uint)pars.Length), fnvPrime);
+                                for (int p = 0; p < pars.Length; p++)
+                                {
+                                    stack.Push((null, pars[p].ParameterType));
+                                }
+
+                                object? ilGen = typeof(System.Reflection.Emit.DynamicMethod)
+                                    .GetField("_ilGenerator", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                                    ?.GetValue(dyn)
+                                    ?? typeof(System.Reflection.Emit.DynamicMethod)
+                                        .GetField("m_ilGenerator", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                                        ?.GetValue(dyn);
+                                if (ilGen is not null)
+                                {
+                                    stack.Push((null, ilGen));
+                                }
+
+                                object? resolver = typeof(System.Reflection.Emit.DynamicMethod)
+                                    .GetField("_resolver", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                                    ?.GetValue(dyn)
+                                    ?? typeof(System.Reflection.Emit.DynamicMethod)
+                                        .GetField("m_resolver", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                                        ?.GetValue(dyn);
+                                if (resolver is not null)
+                                {
+                                    stack.Push((null, resolver));
+                                }
+                            }
+                            else
                             {
                                 state = MixU64(state, unchecked((uint)m.MetadataToken), fnvPrime);
                             }

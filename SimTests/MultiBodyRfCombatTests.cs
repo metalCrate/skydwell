@@ -737,6 +737,18 @@ public sealed class MultiBodyRfCombatTests
         Action a2 = a1 + a1;
         AssertTerrainHashesDiffer(assets, new DelegateTerrain(a1), new DelegateTerrain(a2));
 
+        // Same-named DynamicMethod delegates with different IL must produce distinct hashes
+        static Func<double> BuildDyn(double val)
+        {
+            var dm = new System.Reflection.Emit.DynamicMethod("Eval", typeof(double), Type.EmptyTypes);
+            var il = dm.GetILGenerator();
+            il.Emit(System.Reflection.Emit.OpCodes.Ldc_R8, val);
+            il.Emit(System.Reflection.Emit.OpCodes.Ret);
+            return (Func<double>)dm.CreateDelegate(typeof(Func<double>));
+        }
+
+        AssertTerrainHashesDiffer(assets, new DelegateTerrain(BuildDyn(1.0)), new DelegateTerrain(BuildDyn(2.0)));
+
         // InlineArray elements beyond index 0 must be hashed
         Inline4Double iaA = default;
         Inline4Double iaB = default;
