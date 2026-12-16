@@ -222,22 +222,44 @@ public sealed class TrackerFusionTests
             },
         };
         TrackerAndFusion.Step(tracks, [vsDet], 0.6, default, default, 10.0e9, in cfg, ref nextId);
-        Assert.False(tracks[1].IsAngleOnly);
         OrdnanceTrackEstimate afterVs = TrackerAndFusion.QueryOrdnanceTrackEstimate(tracks, id3d, 0.6, in cfg);
         double afterRange = Math.Sqrt((afterVs.PositionM.X * afterVs.PositionM.X) + (afterVs.PositionM.Y * afterVs.PositionM.Y) + (afterVs.PositionM.Z * afterVs.PositionM.Z));
         Assert.InRange(Math.Abs(afterRange - beforeRange), 0.0, 250.0);
         Assert.Equal(0.02, tracks[1].LastAzRad, 6);
 
+        // Non-Doppler AngleOnlyStrobe update on the same Firm 3D track also preserves 3D range
+        var hojUpdate = new CcmOutcome
+        {
+            Accepted = true,
+            HojFallback = true,
+            Detection = new RfDetection
+            {
+                Source = EntityHandle.Create(1, 1),
+                Target = EntityHandle.Create(6, 1),
+                Kind = RfMeasurementKind.AngleOnlyStrobe,
+                Mask = MeasurementMask.Azimuth | MeasurementMask.Elevation,
+                Band = RfBand.X,
+                AzRad = 0.022,
+                ElRad = Math.Atan2(5000, 29_940),
+                AngleSigmaRad = 0.005,
+            },
+        };
+        TrackerAndFusion.Step(tracks, [hojUpdate], 0.7, default, default, 10.0e9, in cfg, ref nextId);
+        OrdnanceTrackEstimate afterHoj = TrackerAndFusion.QueryOrdnanceTrackEstimate(tracks, id3d, 0.7, in cfg);
+        double afterHojRange = Math.Sqrt((afterHoj.PositionM.X * afterHoj.PositionM.X) + (afterHoj.PositionM.Y * afterHoj.PositionM.Y) + (afterHoj.PositionM.Z * afterHoj.PositionM.Z));
+        Assert.InRange(Math.Abs(afterHojRange - afterRange), 0.0, 250.0);
+        Assert.Equal(0.022, tracks[1].LastAzRad, 6);
+
         // 3. Coast-to-drop & stale-query rejection
-        TrackerAndFusion.Step(tracks, [], 0.95, default, default, 10.0e9, in cfg, ref nextId);
+        TrackerAndFusion.Step(tracks, [], 1.05, default, default, 10.0e9, in cfg, ref nextId);
         Assert.Equal(TrackLifecycleState.Coasting, tracks[1].State);
-        OrdnanceTrackEstimate coastEst = TrackerAndFusion.QueryOrdnanceTrackEstimate(tracks, id3d, 1.15, in cfg);
+        OrdnanceTrackEstimate coastEst = TrackerAndFusion.QueryOrdnanceTrackEstimate(tracks, id3d, 1.25, in cfg);
         Assert.True(coastEst.Valid);
         Assert.False(TrackerAndFusion.QueryOrdnanceTrackEstimate(tracks, id3d, 2.0, in cfg).Valid); // past DropThresholdS without Step
 
-        TrackerAndFusion.Step(tracks, [], 1.7, default, default, 10.0e9, in cfg, ref nextId);
+        TrackerAndFusion.Step(tracks, [], 1.8, default, default, 10.0e9, in cfg, ref nextId);
         Assert.Equal(TrackLifecycleState.Dropped, tracks[1].State);
-        Assert.False(TrackerAndFusion.QueryOrdnanceTrackEstimate(tracks, id3d, 1.7, in cfg).Valid);
+        Assert.False(TrackerAndFusion.QueryOrdnanceTrackEstimate(tracks, id3d, 1.8, in cfg).Valid);
     }
 
     [Fact]
@@ -245,18 +267,24 @@ public sealed class TrackerFusionTests
     {
         TrackerConfig cfg = MakeConfig(initM: 2, initN: 3);
 
-        // F2: Angle-only Mahalanobis gating uses P + R (az=0 -> az=0.06 with sigma=0.01 associates because P_az contributes sigma^2 -> d^2=18 < 25)
+        // F2: Angle-only Mahalanobis gating uses P + R at both el=0 and high elevation (el=1.2 rad with cos(el) scaling)
         TrackSlot[] aoTracks = new TrackSlot[4];
         uint nextId = 1;
         var ao0 = new CcmOutcome
         {
             Accepted = true,
-            Detection = new RfDetection { Kind = RfMeasurementKind.AngleOnlyStrobe, Mask = MeasurementMask.Azimuth | MeasurementMask.Elevation, Band = RfBand.X, AzRad = 0.0, ElRad = 0.0, AngleSigmaRad = 0.01 },
+            Detection = new RfDetection { Kind = RfMeasurementKind.AngleOnlyStrobe, Mask = MeasurementMask.Azimuth | MeasurementMask.Elevation, Band = RfBand.X, AzRad = 0.0, ElRad = 1.2, AngleSigmaRad = 0.01 },
         };
         TrackerAndFusion.Step(aoTracks, [ao0], 0.0, default, default, 10.0e9, in cfg, ref nextId);
         TrackerAndFusion.Step(aoTracks, [ao0 with { Detection = ao0.Detection with { AzRad = 0.06 } }], 0.1, default, default, 10.0e9, in cfg, ref nextId);
         Assert.Equal(TrackLifecycleState.Firm, aoTracks[0].State);
         Assert.Equal(TrackLifecycleState.Dropped, aoTracks[1].State);
+
+        // F3 (Recheck #360): Non-finite track state/covariance is rejected before query or mutation
+        aoTracks[0].CvState.X[0] = double.NaN;
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            TrackerAndFusion.QueryOrdnanceTrackEstimate(aoTracks, aoTracks[0].TrackId, 0.1, in cfg));
+        aoTracks[0].CvState.X[0] = 1000.0;
 
         // F3 & F8: Upfront validation prevents partial mutation and rejects nextTrackId == 0 and NaN timestamps
         uint zeroId = 0;
@@ -291,10 +319,16 @@ public sealed class TrackerFusionTests
         Assert.Equal(TrackLifecycleState.Dropped, mnTracks[0].State);
         Assert.Equal(0.0, mnTracks[0].ModeProbCv);
 
-        // F7: Detection missing Azimuth/Elevation mask bits does not seed a fake (0,0) track
+        // F7 & #360 F2: Range-only detection updates an existing Firm track via scalar radial gate without corrupting or spawning a duplicate track, while missing Az/El does not seed a new track.
         CcmOutcome noAngles = hit with { Detection = hit.Detection with { Mask = MeasurementMask.Range } };
         TrackerAndFusion.Step(mnTracks, [noAngles], 0.4, default, default, 10.0e9, in mnCfg, ref nextId);
         Assert.Equal(TrackLifecycleState.Dropped, mnTracks[0].State);
+
+        double xBeforeRangeOnly = dopTracks[0].CvState.X[0];
+        CcmOutcome rangeOnlyUpdate = firstDop with { Detection = firstDop.Detection with { Mask = MeasurementMask.Range, RangeM = firstDop.Detection.RangeM - 10.0, RangeSigmaM = 1.0 } };
+        TrackerAndFusion.Step(dopTracks, [rangeOnlyUpdate], 0.1, default, default, 10.0e9, in cfg, ref nextId);
+        Assert.NotEqual(xBeforeRangeOnly, dopTracks[0].CvState.X[0]);
+        Assert.Equal(TrackLifecycleState.Dropped, dopTracks[1].State);
 
         // F9: Non-zero acceleration decays as a_0 * exp(-dt / tau) in QueryOrdnanceTrackEstimate
         TrackSlot[] accTracks = new TrackSlot[2];

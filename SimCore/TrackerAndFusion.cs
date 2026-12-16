@@ -112,7 +112,7 @@ public static class TrackerAndFusion
                         }
 
                         RfDetection det = outcomes[validDetIndices[k]].Detection;
-                        double d2 = ComputeMahalanobisDistanceSq(in tracks[i], in det, sensorPosM, in config);
+                        double d2 = ComputeMahalanobisDistanceSq(in tracks[i], in det, sensorPosM, sensorVelMps, sensorCenterFreqHz, in config);
                         if (d2 <= config.GateGamma && d2 < bestCost)
                         {
                             bestCost = d2;
@@ -232,9 +232,10 @@ public static class TrackerAndFusion
             }
 
             if (!double.IsFinite(trk.LastUpdateTimeS) || !double.IsFinite(trk.LastDetectionTimeS) ||
-                trk.LastDetectionTimeS > trk.LastUpdateTimeS)
+                trk.LastDetectionTimeS > trk.LastUpdateTimeS ||
+                !IsTrackStateFinite(in trk))
             {
-                throw new ArgumentOutOfRangeException(nameof(tracks), "Track timestamps must be finite and ordered.");
+                throw new ArgumentOutOfRangeException(nameof(tracks), "Track state or timestamps must be finite and ordered.");
             }
 
             double dt = queryTimeS - trk.LastUpdateTimeS;
@@ -380,6 +381,22 @@ public static class TrackerAndFusion
 
             UpdatePositionJoseph(ref trk.CvState, zTrans, in rTrans);
             UpdatePositionJoseph(ref trk.CaState, zTrans, in rTrans);
+        }
+        else if (hasRange)
+        {
+            // Range-only update without angles: scalar radial position update along predicted LOS.
+            trk.IsAngleOnly = false;
+            GetCombinedState(in trk, out Vec3d predPos, out _, out _);
+            Vec3d losUnit = SimMath.SafeNormalize(VecSub(predPos, sensorPosM));
+            if (VecLengthSq(losUnit) > 0.5)
+            {
+                double rangeSigma = Math.Max(0.5, det.RangeSigmaM);
+                double zRangeWorld = det.RangeM + VecDot(losUnit, sensorPosM);
+                double logLikCv = UpdateScalarPositionJoseph(ref trk.CvState, losUnit, zRangeWorld, rangeSigma * rangeSigma);
+                double logLikCa = UpdateScalarPositionJoseph(ref trk.CaState, losUnit, zRangeWorld, rangeSigma * rangeSigma);
+                ImmModelParams imm = config.Imm;
+                UpdateModeProbabilities(ref trk, logLikCv, logLikCa, in imm);
+            }
         }
 
         if (hasDoppler)
@@ -690,6 +707,60 @@ public static class TrackerAndFusion
         return logLik;
     }
 
+    private static double UpdateScalarPositionJoseph(ref ImmFilterState s, Vec3d losUnit, double zProjWorld, double rScalar)
+    {
+        Span<double> h = [losUnit.X, losUnit.Y, losUnit.Z, 0, 0, 0, 0, 0, 0];
+        double predProj = (losUnit.X * s.X[0]) + (losUnit.Y * s.X[1]) + (losUnit.Z * s.X[2]);
+        double nu = zProjWorld - predProj;
+
+        Span<double> phT = stackalloc double[9];
+        double sScalar = rScalar;
+        for (int r = 0; r < 9; r++)
+        {
+            double sum = (s.P[(r * 9) + 0] * losUnit.X) +
+                         (s.P[(r * 9) + 1] * losUnit.Y) +
+                         (s.P[(r * 9) + 2] * losUnit.Z);
+            phT[r] = sum;
+            sScalar += h[r] * sum;
+        }
+
+        if (sScalar <= 1e-12)
+        {
+            return -1e6;
+        }
+
+        Span<double> kGain = stackalloc double[9];
+        double invS = 1.0 / sScalar;
+        for (int r = 0; r < 9; r++)
+        {
+            kGain[r] = phT[r] * invS;
+            s.X[r] += kGain[r] * nu;
+        }
+
+        Span<double> iKh = stackalloc double[81];
+        for (int r = 0; r < 9; r++)
+        {
+            for (int c = 0; c < 9; c++)
+            {
+                iKh[(r * 9) + c] = (r == c ? 1.0 : 0.0) - (kGain[r] * h[c]);
+            }
+        }
+
+        TransformCovarianceFpfT(ref s.P, iKh);
+        for (int r = 0; r < 9; r++)
+        {
+            for (int c = r; c < 9; c++)
+            {
+                double val = s.P[(r * 9) + c] + (kGain[r] * rScalar * kGain[c]);
+                s.P[(r * 9) + c] = val;
+                s.P[(c * 9) + r] = val;
+            }
+        }
+
+        Symmetrize9(ref s.P);
+        return -0.5 * (Math.Log(2.0 * Math.PI * sScalar) + ((nu * nu) * invS));
+    }
+
     private static void UpdateDopplerJoseph(ref ImmFilterState s, Vec3d losUnit, double zDopWorld, double rScalar)
     {
         // H = [0,0,0, u_x, u_y, u_z, 0,0,0]
@@ -764,16 +835,17 @@ public static class TrackerAndFusion
         in TrackSlot trk,
         in RfDetection det,
         Vec3d sensorPosM,
+        Vec3d sensorVelMps,
+        double sensorCenterFreqHz,
         in TrackerConfig config)
     {
-        if ((det.Mask & (MeasurementMask.Azimuth | MeasurementMask.Elevation)) != (MeasurementMask.Azimuth | MeasurementMask.Elevation))
-        {
-            return double.PositiveInfinity;
-        }
+        bool hasAngles = (det.Mask & (MeasurementMask.Azimuth | MeasurementMask.Elevation)) == (MeasurementMask.Azimuth | MeasurementMask.Elevation);
+        bool hasRange = (det.Mask & MeasurementMask.Range) != 0;
+        bool hasDoppler = (det.Mask & MeasurementMask.Doppler) != 0;
 
-        GetCombinedState(in trk, out Vec3d predPos, out _, out _);
+        GetCombinedState(in trk, out Vec3d predPos, out Vec3d predVel, out _);
 
-        if ((det.Mask & MeasurementMask.Range) != 0)
+        if (hasRange && hasAngles)
         {
             double range = Math.Max(1.0, det.RangeM);
             double rangeSigma = Math.Max(0.5, det.RangeSigmaM);
@@ -783,29 +855,10 @@ public static class TrackerAndFusion
 
             Span<double> nu = [zCart.X - predPos.X, zCart.Y - predPos.Y, zCart.Z - predPos.Z];
             Span<double> sMat = stackalloc double[9];
-            for (int r = 0; r < 3; r++)
+            FillCombinedPosCov3x3(in trk, predPos, sMat);
+            for (int i = 0; i < 9; i++)
             {
-                double dr0 = trk.CvState.X[r] - predPos.X;
-                double dr1 = trk.CaState.X[r] - predPos.X;
-                if (r == 1)
-                {
-                    dr0 = trk.CvState.X[r] - predPos.Y;
-                    dr1 = trk.CaState.X[r] - predPos.Y;
-                }
-                else if (r == 2)
-                {
-                    dr0 = trk.CvState.X[r] - predPos.Z;
-                    dr1 = trk.CaState.X[r] - predPos.Z;
-                }
-
-                for (int c = 0; c < 3; c++)
-                {
-                    double dc0 = trk.CvState.X[c] - (c == 0 ? predPos.X : (c == 1 ? predPos.Y : predPos.Z));
-                    double dc1 = trk.CaState.X[c] - (c == 0 ? predPos.X : (c == 1 ? predPos.Y : predPos.Z));
-                    double pComb = (trk.ModeProbCv * (trk.CvState.P[(r * 9) + c] + (dr0 * dc0))) +
-                                   (trk.ModeProbCa * (trk.CaState.P[(r * 9) + c] + (dr1 * dc1)));
-                    sMat[(r * 3) + c] = pComb + rCart.M[(r * 3) + c];
-                }
+                sMat[i] += rCart.M[i];
             }
 
             Span<double> sInv = stackalloc double[9];
@@ -829,46 +882,127 @@ public static class TrackerAndFusion
             return Math.Max(0.0, d2);
         }
 
-        // Angle-only Mahalanobis distance in (az, el) over track angular covariance + measurement variance
-        Vec3d rel = VecSub(predPos, sensorPosM);
-        double horizSq = (rel.X * rel.X) + (rel.Y * rel.Y);
-        double rangeSq = Math.Max(1.0, horizSq + (rel.Z * rel.Z));
-        double horiz = Math.Sqrt(horizSq);
-        double predAz = Math.Atan2(rel.Y, rel.X);
-        double predEl = Math.Atan2(rel.Z, horiz);
-        double dAz = WrapAnglePi(det.AzRad - predAz);
-        double dEl = det.ElRad - predEl;
-
-        double cosAz = Math.Cos(predAz);
-        double sinAz = Math.Sin(predAz);
-        double cosEl = Math.Cos(predEl);
-        double sinEl = Math.Sin(predEl);
-        Span<double> eAz = [-sinAz, cosAz, 0.0];
-        Span<double> eEl = [-sinEl * cosAz, -sinEl * sinAz, cosEl];
-
-        double varAzTrk = 0.0;
-        double varElTrk = 0.0;
-        for (int r = 0; r < 3; r++)
+        if (hasAngles)
         {
-            double pRowAz = 0.0;
-            double pRowEl = 0.0;
-            for (int c = 0; c < 3; c++)
+            // Angle-only Mahalanobis distance in (az, el) over full 2x2 P_ang + R_ang (including cos(el) and mode spread)
+            Vec3d rel = VecSub(predPos, sensorPosM);
+            double horizSq = (rel.X * rel.X) + (rel.Y * rel.Y);
+            double rPred = Math.Max(1.0, Math.Sqrt(horizSq + (rel.Z * rel.Z)));
+            double horiz = Math.Sqrt(horizSq);
+            double predAz = Math.Atan2(rel.Y, rel.X);
+            double predEl = Math.Atan2(rel.Z, horiz);
+            double dAz = WrapAnglePi(det.AzRad - predAz);
+            double dEl = det.ElRad - predEl;
+
+            double cosAz = Math.Cos(predAz);
+            double sinAz = Math.Sin(predAz);
+            double cosEl = Math.Cos(predEl);
+            double sinEl = Math.Sin(predEl);
+            double invR = 1.0 / rPred;
+            double invRCosEl = 1.0 / Math.Max(1.0, rPred * Math.Abs(cosEl));
+
+            Span<double> hAz = [-sinAz * invRCosEl, cosAz * invRCosEl, 0.0];
+            Span<double> hEl = [-sinEl * cosAz * invR, -sinEl * sinAz * invR, cosEl * invR];
+
+            Span<double> pPos = stackalloc double[9];
+            FillCombinedPosCov3x3(in trk, predPos, pPos);
+
+            double measVar = Math.Max(1e-4, det.AngleSigmaRad);
+            measVar *= measVar;
+            double s00 = measVar;
+            double s01 = 0.0;
+            double s11 = measVar;
+            for (int r = 0; r < 3; r++)
             {
-                double pComb = (trk.ModeProbCv * trk.CvState.P[(r * 9) + c]) +
-                               (trk.ModeProbCa * trk.CaState.P[(r * 9) + c]);
-                pRowAz += pComb * eAz[c];
-                pRowEl += pComb * eEl[c];
+                double pAz = 0.0;
+                double pEl = 0.0;
+                for (int c = 0; c < 3; c++)
+                {
+                    double p = pPos[(r * 3) + c];
+                    pAz += p * hAz[c];
+                    pEl += p * hEl[c];
+                }
+
+                s00 += hAz[r] * pAz;
+                s01 += hAz[r] * pEl;
+                s11 += hEl[r] * pEl;
             }
 
-            varAzTrk += eAz[r] * pRowAz;
-            varElTrk += eEl[r] * pRowEl;
+            double det2 = (s00 * s11) - (s01 * s01);
+            if (!double.IsFinite(det2) || det2 <= 1e-24)
+            {
+                return double.PositiveInfinity;
+            }
+
+            double invDet2 = 1.0 / det2;
+            double d2 = (((s11 * dAz) - (s01 * dEl)) * dAz + ((-s01 * dAz) + (s00 * dEl)) * dEl) * invDet2;
+            return Math.Max(0.0, d2);
         }
 
-        double measVar = Math.Max(1e-4, det.AngleSigmaRad);
-        measVar *= measVar;
-        double sAz = (varAzTrk / rangeSq) + measVar;
-        double sEl = (varElTrk / rangeSq) + measVar;
-        return ((dAz * dAz) / sAz) + ((dEl * dEl) / sEl);
+        if (hasRange)
+        {
+            Vec3d rel = VecSub(predPos, sensorPosM);
+            double predRange = Math.Sqrt(VecLengthSq(rel));
+            Vec3d losUnit = SimMath.SafeNormalize(rel);
+            Span<double> pPos = stackalloc double[9];
+            FillCombinedPosCov3x3(in trk, predPos, pPos);
+            Span<double> u = [losUnit.X, losUnit.Y, losUnit.Z];
+            double pProj = 0.0;
+            for (int r = 0; r < 3; r++)
+            {
+                for (int c = 0; c < 3; c++)
+                {
+                    pProj += u[r] * pPos[(r * 3) + c] * u[c];
+                }
+            }
+
+            double rSigma = Math.Max(0.5, det.RangeSigmaM);
+            double dr = det.RangeM - predRange;
+            return (dr * dr) / Math.Max(1e-12, pProj + (rSigma * rSigma));
+        }
+
+        if (hasDoppler)
+        {
+            Vec3d losUnit = SimMath.SafeNormalize(VecSub(predPos, sensorPosM));
+            double lambda = RfMath.SpeedOfLightMps / GetEffectiveFrequencyHz(in det, sensorCenterFreqHz);
+            double vrMeas = -0.5 * det.DopplerHz * lambda;
+            double vrPred = VecDot(VecSub(predVel, sensorVelMps), losUnit);
+            double vrSigma = Math.Max(0.25, 0.5 * det.DopplerSigmaHz * lambda);
+            Span<double> u = [losUnit.X, losUnit.Y, losUnit.Z];
+            double pVelProj = 0.0;
+            for (int r = 0; r < 3; r++)
+            {
+                for (int c = 0; c < 3; c++)
+                {
+                    double pComb = (trk.ModeProbCv * trk.CvState.P[((3 + r) * 9) + (3 + c)]) +
+                                   (trk.ModeProbCa * trk.CaState.P[((3 + r) * 9) + (3 + c)]);
+                    pVelProj += u[r] * pComb * u[c];
+                }
+            }
+
+            double dvr = vrMeas - vrPred;
+            return (dvr * dvr) / Math.Max(1e-12, pVelProj + (vrSigma * vrSigma));
+        }
+
+        return double.PositiveInfinity;
+    }
+
+    private static void FillCombinedPosCov3x3(in TrackSlot trk, Vec3d predPos, Span<double> dst3x3)
+    {
+        for (int r = 0; r < 3; r++)
+        {
+            double predR = r == 0 ? predPos.X : (r == 1 ? predPos.Y : predPos.Z);
+            double dr0 = trk.CvState.X[r] - predR;
+            double dr1 = trk.CaState.X[r] - predR;
+            for (int c = 0; c < 3; c++)
+            {
+                double predC = c == 0 ? predPos.X : (c == 1 ? predPos.Y : predPos.Z);
+                double dc0 = trk.CvState.X[c] - predC;
+                double dc1 = trk.CaState.X[c] - predC;
+                dst3x3[(r * 3) + c] = (trk.ModeProbCv * (trk.CvState.P[(r * 9) + c] + (dr0 * dc0))) +
+                                      (trk.ModeProbCa * (trk.CaState.P[(r * 9) + c] + (dr1 * dc1)));
+            }
+        }
     }
 
     private static void InitModeState(
@@ -1127,9 +1261,10 @@ public static class TrackerAndFusion
 
             if (!double.IsFinite(trk.LastUpdateTimeS) || !double.IsFinite(trk.LastDetectionTimeS) ||
                 trk.LastUpdateTimeS > currentTimeS || trk.LastDetectionTimeS > trk.LastUpdateTimeS ||
-                !double.IsFinite(trk.ModeProbCv) || !double.IsFinite(trk.ModeProbCa))
+                !double.IsFinite(trk.ModeProbCv) || !double.IsFinite(trk.ModeProbCa) ||
+                !IsTrackStateFinite(in trk))
             {
-                throw new ArgumentOutOfRangeException(nameof(tracks), "Active track contains invalid or future timestamps.");
+                throw new ArgumentOutOfRangeException(nameof(tracks), "Active track contains invalid state or timestamps.");
             }
         }
 
@@ -1175,6 +1310,27 @@ public static class TrackerAndFusion
     }
 
     private static bool IsFiniteVec(Vec3d v) => double.IsFinite(v.X) && double.IsFinite(v.Y) && double.IsFinite(v.Z);
+
+    private static bool IsTrackStateFinite(in TrackSlot trk)
+    {
+        for (int i = 0; i < 9; i++)
+        {
+            if (!double.IsFinite(trk.CvState.X[i]) || !double.IsFinite(trk.CaState.X[i]))
+            {
+                return false;
+            }
+        }
+
+        for (int i = 0; i < 81; i++)
+        {
+            if (!double.IsFinite(trk.CvState.P[i]) || !double.IsFinite(trk.CaState.P[i]))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
 #if SIM_INVARIANTS
     private static void AssertTrackInvariants(in TrackSlot trk)
