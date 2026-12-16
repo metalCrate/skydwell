@@ -211,8 +211,10 @@ public sealed class RfCullingTests
             MakeEmission(RfBand.X, RfWaveformKind.NoiseJammer, new Vec3d(0, 20_000, 5_000), 10.0e9, 10e6, 1.0),
             // 4: Off-boresight (90 deg) strong stand-off jammer (1e6 W, absolute G_sl=2.0 -> 1.34e-8 >= 1e-13) -> SURVIVES step 3!
             MakeEmission(RfBand.X, RfWaveformKind.NoiseJammer, new Vec3d(0, 20_000, 5_000), 10.0e9, 10e6, 1e6),
-            // 5: Passive chaff/decoy return on TwoWayRadar bus -> MUST SURVIVE FilterEmissions (not dropped as CulledByBand)!
-            MakeEmission(RfBand.X, RfWaveformKind.NonCoherentPulse, new Vec3d(20_000, 0, 1_000), 10.0e9, 2e6, 100.0),
+            // 5: Passive chaff/decoy return on TwoWayRadar bus -> MUST SURVIVE FilterEmissions!
+            MakeEmission(RfBand.X, RfWaveformKind.PassiveReturn, new Vec3d(20_000, 0, 1_000), 10.0e9, 2e6, 100.0),
+            // 6: Active radar waveform on TwoWayRadar bus -> culled by role (CulledByRole), yet survives OneWayIntercept (RWR)!
+            MakeEmission(RfBand.X, RfWaveformKind.PulseDopplerMprf, new Vec3d(20_000, 0, 1_000), 10.0e9, 2e6, 10_000.0),
         ];
 
         Span<int> surviving = stackalloc int[emissions.Length];
@@ -223,6 +225,7 @@ public sealed class RfCullingTests
         Assert.Equal(4, surviving[0]);
         Assert.Equal(5, surviving[1]);
         Assert.Equal(2, emStats.CulledByBand); // #0 (UHF) + #1 (10.5 GHz out-of-channel)
+        Assert.Equal(1, emStats.CulledByRole); // #6 (PulseDopplerMprf culled on TwoWayRadar)
         Assert.Equal(1, emStats.CulledByRangeHorizonMds); // #2 (horizon)
         Assert.Equal(1, emStats.CulledByAperture); // #3 (absolute sidelobe < MDS)
         Assert.Equal(2, clearTerrain.RaycastCalls); // only #4 and #5 reached RaycastLos
@@ -235,7 +238,7 @@ public sealed class RfCullingTests
         Assert.Equal(0, RfCulling.FilterEmissions(slTest, in radarRx, lowPos, boresight, clearTerrain, surviving, out RfCullStats slStats));
         Assert.Equal(1, slStats.CulledByAperture);
 
-        // 1-way RWR beyond 2-way radar range + originAltitudeM lifting #2 inside horizon
+        // 1-way RWR beyond 2-way radar range, plus originAltitudeM lifting #2 inside 4/3-Earth horizon
         RfReceiverSpec rwrRx = radarRx with
         {
             Role = RfReceiverRole.OneWayIntercept,
@@ -243,6 +246,13 @@ public sealed class RfCullingTests
         };
         RfEmission[] longRange = [MakeEmission(RfBand.X, RfWaveformKind.PulseDopplerMprf, new Vec3d(200_000, 0, 5_000), 10.0e9, 2e6, 1e4)];
         Assert.Equal(1, RfCulling.FilterEmissions(longRange, in rwrRx, lowPos, boresight, clearTerrain, surviving, out _));
+
+        // F3: originAltitudeM = 2000 m lifts 10 m -> 2010 m MSL, extending 4/3-Earth horizon past 60 km so #2 survives.
+        RfEmission[] horizonLink = [emissions[2]];
+        Assert.Equal(0, RfCulling.FilterEmissions(horizonLink, in rwrRx, lowPos, boresight, clearTerrain, surviving, out RfCullStats horStats0));
+        Assert.Equal(1, horStats0.CulledByRangeHorizonMds);
+        Assert.Equal(1, RfCulling.FilterEmissions(horizonLink, in rwrRx, lowPos, boresight, clearTerrain, surviving, out RfCullStats horStatsLift, originAltitudeM: 2000.0));
+        Assert.Equal(0, horStatsLift.CulledByRangeHorizonMds);
 
         // F6: 60 GHz O2 atmospheric attenuation culls a link whose free-space power exceeds MDS
         RfReceiverSpec wBandRx = radarRx with

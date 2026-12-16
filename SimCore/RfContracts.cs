@@ -188,6 +188,7 @@ public enum RfWaveformKind : byte
     DrfmRepeater = 7,
     ReservedSar = 8,
     ReservedGmti = 9,
+    PassiveReturn = 10,
 }
 
 /// <summary>

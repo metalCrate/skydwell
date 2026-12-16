@@ -458,6 +458,7 @@ public static class DlzBaker
                     }
 
                     lastHit = r;
+                    nextUpperMiss = highBound;
                     recordNextMiss = true;
                 }
                 else if (recordNextMiss)

@@ -609,7 +609,7 @@ public enum RfSteeringKind : byte { Msa = 0, Esa = 1 }
 public enum RfPolarization : byte { Horizontal = 0, Vertical = 1, Circular = 2 }
 [Flags] public enum RfEccmCapabilities : uint { None = 0, SidelobeBlanking = 1 << 0, SidelobeCancellation = 1 << 1, LeadingEdge = 1 << 2, RangeDopplerConsistency = 1 << 3, PhaseAnomaly = 1 << 4, FrequencyAgility = 1 << 5, LpiWaveform = 1 << 6, PriJitter = 1 << 7, HomeOnJam = 1 << 8 }
 public enum RfReceiverRole : byte { OneWayIntercept = 0, TwoWayRadar = 1 }
-public enum RfWaveformKind : byte { NonCoherentPulse = 0, ContinuousWave = 1, PulseDopplerLprf = 2, PulseDopplerMprf = 3, PulseDopplerHprf = 4, LpiAgile = 5, NoiseJammer = 6, DrfmRepeater = 7, ReservedSar = 8, ReservedGmti = 9 }
+public enum RfWaveformKind : byte { NonCoherentPulse = 0, ContinuousWave = 1, PulseDopplerLprf = 2, PulseDopplerMprf = 3, PulseDopplerHprf = 4, LpiAgile = 5, NoiseJammer = 6, DrfmRepeater = 7, ReservedSar = 8, ReservedGmti = 9, PassiveReturn = 10 }
 
 public readonly struct RfAntennaPattern { public double MainlobeGainLin { get; init; } public double HalfBeamwidthRad { get; init; } public double SidelobeGainLin { get; init; } }
 public readonly struct RcsProfile { public double NoseRcsM2 { get; init; } public double BeamRcsM2 { get; init; } public double TailRcsM2 { get; init; } }
@@ -694,6 +694,7 @@ public readonly struct RfCullStats
 {
     public int TotalInput { get; init; }
     public int CulledByBand { get; init; }
+    public int CulledByRole { get; init; }
     public int CulledByRangeHorizonMds { get; init; }
     public int CulledByAperture { get; init; }
     public int CulledByTerrainLos { get; init; }
@@ -733,5 +734,5 @@ public static class RfCulling
 - **Noise, jamming & ambiguities:** thermal noise floor $N_0 = k_B T_0 F_n B_n$ (`k_B = 1.380649e-23`, `T_0 = 290 K`), self-screening and stand-off $J/S$, burn-through range $R_{\text{BT}}$, and unambiguous range/velocity $R_{\text{unamb}} = c / (2 \cdot \text{PRF})$, $v_{\text{unamb}} = \lambda \cdot \text{PRF} / 2$.
 
 `RfCulling` validates all receiver, transmitter, emission, and target inputs unconditionally before culling (so malformed entries are rejected regardless of band/horizon order), requires `0 <= SidelobeGainLin <= MainlobeGainLin` (absolute linear gain), and runs the canonical 5-step cheapest-first culling funnel (`1. Band bitmask & [f - B/2, f + B/2] frequency overlap -> 2. Free-space range / 4/3-Earth horizon / atmospheric loss / MDS -> 3. Aperture + absolute SidelobeGainLin -> 4. Terrain LOS raycast -> 5. Stage 3 DSP`) with zero managed allocations:
-- `RfCulling.FilterEmissions` evaluates 1-way $R^{-2}$ RF bus emissions (RWR/ESM intercepts, 1-way jammers, and passive chaff/decoy returns) using `PeakPowerW * MainlobeGainLin / SystemLossLin` and `L_atm`, preserving off-boresight stand-off jammers and wide-angle RWR/ESM receivers via `SidelobeGainLin`.
+- `RfCulling.FilterEmissions` evaluates 1-way $R^{-2}$ RF bus emissions (`OneWayIntercept` RWR/ESM receives all matching waveforms; `TwoWayRadar` receives `NoiseJammer`, `DrfmRepeater`, and `PassiveReturn` chaff/decoy returns, culling active radar waveforms as `CulledByRole`) using `PeakPowerW * MainlobeGainLin / SystemLossLin` and `L_atm`, preserving off-boresight stand-off jammers and wide-angle RWR/ESM receivers via `SidelobeGainLin`.
 - `RfCulling.FilterTargets` evaluates 2-way $R^{-4}$ monostatic radar skin returns against `ReadOnlySpan<RfTargetDescriptor>` using `radarTx.PeakPowerW`, `radarTx.Antenna.MainlobeGainLin`, `radarRx.Antenna.MainlobeGainLin` (or `SidelobeGainLin` off-boresight), `L_atm^2`, and each target's aspect/band RCS via `RfMath.QueryRcsM2`.

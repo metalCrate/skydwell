@@ -10,6 +10,7 @@ public readonly struct RfCullStats
 {
     public int TotalInput { get; init; }
     public int CulledByBand { get; init; }
+    public int CulledByRole { get; init; }
     public int CulledByRangeHorizonMds { get; init; }
     public int CulledByAperture { get; init; }
     public int CulledByTerrainLos { get; init; }
@@ -57,6 +58,7 @@ public static class RfCulling
         double rxHighHz = receiver.CenterFrequencyHz + rxHalfBw;
 
         int culledBand = 0;
+        int culledRole = 0;
         int culledRangeHorizon = 0;
         int culledAperture = 0;
         int culledTerrain = 0;
@@ -70,6 +72,17 @@ public static class RfCulling
             if ((e.Band & receiver.Passband) == 0 || !IntervalsOverlap(e.CenterFrequencyHz, e.BandwidthHz, rxLowHz, rxHighHz))
             {
                 culledBand++;
+                continue;
+            }
+
+            // Role discriminator: TwoWayRadar receives only jammers/repeaters and passive returns (chaff/decoys)
+            // on the 1-way bus; OneWayIntercept (RWR/ESM) receives all active/passive emissions.
+            if (receiver.Role == RfReceiverRole.TwoWayRadar &&
+                e.WaveformKind != RfWaveformKind.NoiseJammer &&
+                e.WaveformKind != RfWaveformKind.DrfmRepeater &&
+                e.WaveformKind != RfWaveformKind.PassiveReturn)
+            {
+                culledRole++;
                 continue;
             }
 
@@ -155,6 +168,7 @@ public static class RfCulling
         {
             TotalInput = emissions.Length,
             CulledByBand = culledBand,
+            CulledByRole = culledRole,
             CulledByRangeHorizonMds = culledRangeHorizon,
             CulledByAperture = culledAperture,
             CulledByTerrainLos = culledTerrain,
