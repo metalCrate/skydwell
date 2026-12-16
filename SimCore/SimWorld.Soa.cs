@@ -83,7 +83,7 @@ public sealed partial class SimWorld
             ballisticOwners = new EntityHandle[entityCapacity];
 
             pendingDespawn = new bool[entityCapacity];
-            pendingEvents = new CausalEvent[Math.Max(entityCapacity * 6, (entityCapacity * entityCapacity * 2) + (entityCapacity * 4))];
+            pendingEvents = new CausalEvent[Math.Max(entityCapacity * 6, Math.Min(eventCapacity, 16384))];
             pendingReplays = new PendingFailureReplay[entityCapacity];
 
             AllocateRfPools(entityCapacity);

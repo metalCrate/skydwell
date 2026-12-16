@@ -141,44 +141,140 @@ public sealed partial class SimWorld
     {
         EnsureMultiBody();
         ArgumentNullException.ThrowIfNull(terrain);
+        ulong digest = terrain is PlanarTerrainService
+            ? 0UL
+            : ComputeCustomTerrainDigest(terrain);
         rfTerrain = terrain;
         rfTerrainPath = null;
         rfTerrainIsDefault = false;
-        rfCustomTerrainDigest = terrain is PlanarTerrainService
-            ? 0UL
-            : ComputeCustomTerrainDigest(terrain);
+        rfCustomTerrainDigest = digest;
     }
 
     private static ulong ComputeCustomTerrainDigest(ITerrainService terrain)
     {
-        ReadOnlySpan<(Vec3d Origin, Vec3d Target)> probes =
-        [
-            (new Vec3d(0.0, 0.0, 100.0), new Vec3d(5000.0, 0.0, 100.0)),
-            (new Vec3d(0.0, 0.0, 100.0), new Vec3d(0.0, 5000.0, 100.0)),
-            (new Vec3d(0.0, 0.0, 100.0), new Vec3d(5000.0, 5000.0, 100.0)),
-            (new Vec3d(0.0, 0.0, 5000.0), new Vec3d(5000.0, 0.0, 5000.0)),
-            (new Vec3d(0.0, 0.0, 1000.0), new Vec3d(20000.0, 0.0, 1000.0)),
-            (new Vec3d(-10000.0, -10000.0, 500.0), new Vec3d(10000.0, 10000.0, 500.0)),
-        ];
-
         const ulong fnvOffset = 14695981039346656037UL;
         const ulong fnvPrime = 1099511628211UL;
         ulong hash = fnvOffset;
-        for (int i = 0; i < probes.Length; i++)
+        hash = HashObjectState(hash, terrain, depth: 0, fnvPrime);
+        return hash;
+
+        static ulong HashObjectState(ulong state, object? obj, int depth, ulong prime)
         {
-            TerrainRayHit hit = terrain.RaycastLos(probes[i].Origin, probes[i].Target);
-            hash = MixU64(hash, hit.Occluded ? 1UL : 0UL, fnvPrime);
-            hash = MixU64(hash, unchecked((ulong)BitConverter.DoubleToInt64Bits(hit.HitDistanceM)), fnvPrime);
-            hash = MixU64(hash, unchecked((ulong)BitConverter.DoubleToInt64Bits(hit.HitPosM.X)), fnvPrime);
-            hash = MixU64(hash, unchecked((ulong)BitConverter.DoubleToInt64Bits(hit.HitPosM.Y)), fnvPrime);
-            hash = MixU64(hash, unchecked((ulong)BitConverter.DoubleToInt64Bits(hit.HitPosM.Z)), fnvPrime);
-            hash = MixU64(hash, unchecked((ulong)BitConverter.DoubleToInt64Bits(hit.HitNormal.X)), fnvPrime);
-            hash = MixU64(hash, unchecked((ulong)BitConverter.DoubleToInt64Bits(hit.HitNormal.Y)), fnvPrime);
-            hash = MixU64(hash, unchecked((ulong)BitConverter.DoubleToInt64Bits(hit.HitNormal.Z)), fnvPrime);
-            hash = MixU64(hash, (ulong)(byte)hit.MaterialId, fnvPrime);
+            if (obj is null)
+            {
+                return MixU64(state, 0x9E3779B97F4A7C15UL, prime);
+            }
+
+            Type type = obj.GetType();
+            state = HashString(state, type.FullName ?? type.Name, prime);
+
+            if (obj is string str)
+            {
+                return HashString(state, str, prime);
+            }
+
+            if (type.IsEnum)
+            {
+                return MixU64(state, unchecked((ulong)Convert.ToInt64(obj, System.Globalization.CultureInfo.InvariantCulture)), prime);
+            }
+
+            switch (obj)
+            {
+                case bool b:
+                    return MixU64(state, b ? 1UL : 0UL, prime);
+                case byte u8:
+                    return MixU64(state, u8, prime);
+                case sbyte i8:
+                    return MixU64(state, unchecked((ulong)(long)i8), prime);
+                case short i16:
+                    return MixU64(state, unchecked((ulong)(long)i16), prime);
+                case ushort u16:
+                    return MixU64(state, u16, prime);
+                case char ch:
+                    return MixU64(state, ch, prime);
+                case int i32:
+                    return MixU64(state, unchecked((ulong)(long)i32), prime);
+                case uint u32:
+                    return MixU64(state, u32, prime);
+                case long i64:
+                    return MixU64(state, unchecked((ulong)i64), prime);
+                case ulong u64:
+                    return MixU64(state, u64, prime);
+                case float f32:
+                    return MixU64(state, unchecked((uint)BitConverter.SingleToInt32Bits(f32)), prime);
+                case double f64:
+                    return MixU64(state, unchecked((ulong)BitConverter.DoubleToInt64Bits(f64)), prime);
+                case decimal dec:
+                    {
+                        Span<int> bits = stackalloc int[4];
+                        decimal.GetBits(dec, bits);
+                        for (int i = 0; i < 4; i++)
+                        {
+                            state = MixU64(state, unchecked((uint)bits[i]), prime);
+                        }
+
+                        return state;
+                    }
+                case Delegate del:
+                    {
+                        state = MixU64(state, unchecked((uint)del.Method.MetadataToken), prime);
+                        if (del.Target is not null && depth < 3)
+                        {
+                            state = HashObjectState(state, del.Target, depth + 1, prime);
+                        }
+
+                        return state;
+                    }
+            }
+
+            if (depth >= 3)
+            {
+                return state;
+            }
+
+            if (obj is Array arr && arr.Rank == 1)
+            {
+                int len = arr.Length;
+                state = MixU64(state, unchecked((uint)len), prime);
+                int limit = Math.Min(len, 64);
+                for (int i = 0; i < limit; i++)
+                {
+                    state = HashObjectState(state, arr.GetValue(i), depth + 1, prime);
+                }
+
+                return state;
+            }
+
+            for (Type? cur = type; cur is not null && cur != typeof(object); cur = cur.BaseType)
+            {
+                System.Reflection.FieldInfo[] fields = cur.GetFields(
+                    System.Reflection.BindingFlags.Instance |
+                    System.Reflection.BindingFlags.Public |
+                    System.Reflection.BindingFlags.NonPublic |
+                    System.Reflection.BindingFlags.DeclaredOnly);
+                Array.Sort(fields, static (a, b) => string.CompareOrdinal(a.Name, b.Name));
+                for (int i = 0; i < fields.Length; i++)
+                {
+                    state = HashString(state, fields[i].Name, prime);
+                    object? val = fields[i].GetValue(obj);
+                    state = HashObjectState(state, val, depth + 1, prime);
+                }
+            }
+
+            return state;
         }
 
-        return hash;
+        static ulong HashString(ulong state, string s, ulong prime)
+        {
+            state = MixU64(state, unchecked((uint)s.Length), prime);
+            for (int i = 0; i < s.Length; i++)
+            {
+                state ^= s[i];
+                state *= prime;
+            }
+
+            return state;
+        }
 
         static ulong MixU64(ulong state, ulong value, ulong prime)
         {
@@ -187,6 +283,7 @@ public sealed partial class SimWorld
                 state ^= (value >> (b * 8)) & 0xFFUL;
                 state *= prime;
             }
+
             return state;
         }
     }
@@ -666,9 +763,9 @@ public sealed partial class SimWorld
                     rwrPosM,
                     ref random[0],
                     rfDetectionScratch!);
-                for (int d = 0; d < detCount && pendingEventCount < pendingEvents!.Length; d++)
+                for (int d = 0; d < detCount; d++)
                 {
-                    pendingEvents[pendingEventCount++] = new CausalEvent
+                    var evt = new CausalEvent
                     {
                         Tick = Tick,
                         Code = EventCode.RwrDetected,
@@ -676,6 +773,14 @@ public sealed partial class SimWorld
                         Subject = selfHandle,
                         Target = rfDetectionScratch![d].Source,
                     };
+                    if (pendingEventCount < pendingEvents!.Length)
+                    {
+                        pendingEvents[pendingEventCount++] = evt;
+                    }
+                    else
+                    {
+                        Events.TryAppend(in evt);
+                    }
                 }
             }
         }

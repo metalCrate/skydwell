@@ -672,6 +672,68 @@ public sealed class MultiBodyRfCombatTests
         SimWorld.ComputeStateHash(in customB, hashCustomB);
         Assert.NotEqual(hashCustomA.ToArray(), hashCustomB.ToArray());
         Assert.Throws<ArgumentException>(() => SimWorld.CloneForScratch(in customA, ref customB));
+
+        // Same-type custom terrain differing only in a scalar parameter (below probe heights) and bounded custom terrain outside origin
+        SimWorld heightA = SimWorld.CreateMultiBody(Dt, 404UL, 8, 32, assets.ConfigSetHash);
+        SimWorld heightB = SimWorld.CreateMultiBody(Dt, 404UL, 8, 32, assets.ConfigSetHash);
+        heightA.SetMultiBodyTerrain(new FlatHeightCustomTerrain(0.0));
+        heightB.SetMultiBodyTerrain(new FlatHeightCustomTerrain(80.0));
+        Span<byte> hashHeightA = stackalloc byte[32];
+        Span<byte> hashHeightB = stackalloc byte[32];
+        SimWorld.ComputeStateHash(in heightA, hashHeightA);
+        SimWorld.ComputeStateHash(in heightB, hashHeightB);
+        Assert.NotEqual(hashHeightA.ToArray(), hashHeightB.ToArray());
+
+        SimWorld bounded = SimWorld.CreateMultiBody(Dt, 404UL, 8, 32, assets.ConfigSetHash);
+        bounded.SetMultiBodyTerrain(new BoundedCustomTerrain(100_000.0, 200_000.0));
+    }
+
+    private sealed class FlatHeightCustomTerrain(double heightM) : ITerrainService
+    {
+        public TerrainRayHit RaycastLos(Vec3d aM, Vec3d bM)
+        {
+            bool occluded = aM.Z <= heightM || bM.Z <= heightM;
+            return new TerrainRayHit
+            {
+                Occluded = occluded,
+                HitDistanceM = occluded ? 100.0 : 0.0,
+                HitPosM = default,
+                HitNormal = new Vec3d(0, 0, 1),
+                MaterialId = SurfaceMaterialId.SoilDryFlat,
+            };
+        }
+
+        public SurfaceSample SampleSurface(double xM, double yM) => new()
+        {
+            HeightM = heightM,
+            Normal = new Vec3d(0, 0, 1),
+            MaterialId = SurfaceMaterialId.SoilDryFlat,
+            LocalRoughnessSigmaHM = 0.0,
+        };
+    }
+
+    private sealed class BoundedCustomTerrain(double minXY, double maxXY) : ITerrainService
+    {
+        public TerrainRayHit RaycastLos(Vec3d aM, Vec3d bM)
+        {
+            if (aM.X < minXY || aM.X > maxXY || aM.Y < minXY || aM.Y > maxXY ||
+                bM.X < minXY || bM.X > maxXY || bM.Y < minXY || bM.Y > maxXY)
+            {
+                throw new ArgumentOutOfRangeException(nameof(aM), "outside terrain domain");
+            }
+
+            return new TerrainRayHit { Occluded = false, MaterialId = SurfaceMaterialId.SoilDryFlat };
+        }
+
+        public SurfaceSample SampleSurface(double xM, double yM)
+        {
+            if (xM < minXY || xM > maxXY || yM < minXY || yM > maxXY)
+            {
+                throw new ArgumentOutOfRangeException(nameof(xM), "outside terrain domain");
+            }
+
+            return new SurfaceSample { HeightM = 0.0, Normal = new Vec3d(0, 0, 1), MaterialId = SurfaceMaterialId.SoilDryFlat };
+        }
     }
 
     private sealed class ConfigurableCustomTerrain(bool occluded) : ITerrainService
