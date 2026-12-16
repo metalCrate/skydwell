@@ -97,7 +97,7 @@ public static class ApertureScheduler
         double dt,
         Span<ScheduledDwell> outputDwells)
     {
-        // Check for highest-priority STT / ACM / RAM request first: MSA stops rastering to lock onto one target.
+        // 1. Highest-priority STT / ACM / RAM request: MSA stops rastering to lock onto one target.
         int bestSttIdx = FindHighestPriorityIndex(requests, sttOrAcmOnly: true);
         if (bestSttIdx >= 0)
         {
@@ -131,7 +131,38 @@ public static class ApertureScheduler
             return 0;
         }
 
-        // Otherwise advance mechanical bar raster.
+        // 2. SAM (Situational Awareness / Track-And-Scan): slew to designated SAM target when due.
+        int bestSamIdx = FindHighestPrioritySamIndex(requests);
+        if (bestSamIdx >= 0)
+        {
+            ref readonly DwellRequest sam = ref requests[bestSamIdx];
+            double samRateHz = sam.DesiredRateHz > 0.0 ? sam.DesiredRateHz : config.TrackRateHz;
+            double samPeriodS = 1.0 / Math.Max(0.5, samRateHz);
+            state.TrackAccumS += dt;
+            if (state.TrackAccumS >= samPeriodS - 1e-12)
+            {
+                ComputeLocalAngles(platformPosM, platformBodyToWorld, sam.TargetPosM, out double targetAz, out double targetEl, out Vec3d worldDir);
+                double maxSlew = config.MechanicalSlewRateRadps * dt;
+                state.AzimuthLocalRad = MoveToward(state.AzimuthLocalRad, targetAz, maxSlew);
+                state.ElevationLocalRad = MoveToward(state.ElevationLocalRad, targetEl, maxSlew);
+
+                double angErr = Math.Sqrt(
+                    (state.AzimuthLocalRad - targetAz) * (state.AzimuthLocalRad - targetAz) +
+                    (state.ElevationLocalRad - targetEl) * (state.ElevationLocalRad - targetEl));
+                if (angErr <= config.Antenna.HalfBeamwidthRad &&
+                    TryConsumeBudget(ref state, config.DwellBudgetSPerSec, config.NominalDwellS))
+                {
+                    state.TrackAccumS -= samPeriodS;
+                    EmitDwell(outputDwells, 0, sam.Target, RfRadarMode.Sam, worldDir,
+                        state.AzimuthLocalRad, state.ElevationLocalRad, config.NominalDwellS, 1.0, config.Antenna.MainlobeGainLin);
+                    return 1;
+                }
+
+                return 0;
+            }
+        }
+
+        // 3. Mechanical bar raster (RWS, VS, or TWS).
         double azStep = config.MechanicalSlewRateRadps * dt * state.AzScanDir;
         double nextAz = state.AzimuthLocalRad + azStep;
         if (config.AzimuthHalfWidthRad > 0.0)
@@ -168,8 +199,35 @@ public static class ApertureScheduler
 
         Vec3d beamLocal = LocalAnglesToUnitVec(state.AzimuthLocalRad, state.ElevationLocalRad);
         Vec3d beamWorld = FrameRotation.Rotate(platformBodyToWorld, beamLocal);
-        RfRadarMode mode = requests.Length > 0 ? requests[0].RequestedMode : RfRadarMode.Rws;
-        EmitDwell(outputDwells, 0, default, mode, beamWorld,
+        RfRadarMode rasterMode = HasMode(requests, RfRadarMode.Vs)
+            ? RfRadarMode.Vs
+            : (HasMode(requests, RfRadarMode.Tws) ? RfRadarMode.Tws : RfRadarMode.Rws);
+
+        EntityHandle illuminatedTarget = default;
+        if (rasterMode == RfRadarMode.Tws)
+        {
+            double cosHalfBeam = Math.Cos(config.Antenna.HalfBeamwidthRad);
+            for (int i = 0; i < requests.Length; i++)
+            {
+                if (requests[i].RequestedMode != RfRadarMode.Tws)
+                {
+                    continue;
+                }
+
+                Vec3d dirToTarget = SimMath.SafeNormalize(new Vec3d(
+                    requests[i].TargetPosM.X - platformPosM.X,
+                    requests[i].TargetPosM.Y - platformPosM.Y,
+                    requests[i].TargetPosM.Z - platformPosM.Z));
+                double dot = (dirToTarget.X * beamWorld.X) + (dirToTarget.Y * beamWorld.Y) + (dirToTarget.Z * beamWorld.Z);
+                if (dot >= cosHalfBeam)
+                {
+                    illuminatedTarget = requests[i].Target;
+                    break;
+                }
+            }
+        }
+
+        EmitDwell(outputDwells, 0, illuminatedTarget, rasterMode, beamWorld,
             state.AzimuthLocalRad, state.ElevationLocalRad, config.NominalDwellS, 1.0, config.Antenna.MainlobeGainLin);
         return 1;
     }
@@ -188,43 +246,94 @@ public static class ApertureScheduler
         double tNext = tPrev + dt;
         state.SttAccumS = tNext;
 
-        // 1. Priority STT / active terminal seeker / RAM dwells (20-50+ Hz capable).
-        for (int pass = 0; pass < 3; pass++)
+        int remainingTrModules = config.TotalTrModules;
+        Span<byte> consumed = requests.Length <= 128
+            ? stackalloc byte[requests.Length]
+            : new byte[requests.Length];
+
+        // Count due high-priority and non-high-priority requests to partition T/R modules without exceeding TotalTrModules.
+        int dueHighCount = 0;
+        int dueNonHighCount = 0;
+        for (int i = 0; i < requests.Length; i++)
         {
+            ref readonly DwellRequest r = ref requests[i];
+            bool isHigh = r.IsActiveTerminalSeeker || r.RequestedMode is RfRadarMode.Stt or RfRadarMode.Acm or RfRadarMode.Ram;
+            bool isTrack = !isHigh && r.RequestedMode is RfRadarMode.Tws or RfRadarMode.Sam;
+            double defaultHz = isHigh ? config.TerminalSttRateHz : (isTrack ? config.TrackRateHz : config.SearchRateHz);
+            double rateHz = Math.Max(0.1, r.DesiredRateHz > 0.0 ? r.DesiredRateHz : defaultHz);
+            if (Math.Floor(tPrev * rateHz + 1e-12) < Math.Floor(tNext * rateHz + 1e-12))
+            {
+                if (isHigh)
+                {
+                    dueHighCount++;
+                }
+                else
+                {
+                    dueNonHighCount++;
+                }
+            }
+        }
+
+        // Priority-ordered ESA scheduling: pick highest-scoring due request first, bounded by DwellBudgetSPerSec and TotalTrModules.
+        while (remainingTrModules > 0)
+        {
+            int bestIdx = -1;
+            int bestScore = -1;
+            bool bestIsHigh = false;
+
             for (int i = 0; i < requests.Length; i++)
             {
-                ref readonly DwellRequest r = ref requests[i];
-                bool isHighPriority = r.IsActiveTerminalSeeker || r.RequestedMode is RfRadarMode.Stt or RfRadarMode.Acm or RfRadarMode.Ram;
-                bool isTrack = !isHighPriority && r.RequestedMode is RfRadarMode.Tws or RfRadarMode.Sam;
-                bool isSearch = !isHighPriority && !isTrack;
-
-                if ((pass == 0 && !isHighPriority) || (pass == 1 && !isTrack) || (pass == 2 && !isSearch))
+                if (consumed[i] != 0)
                 {
                     continue;
                 }
 
-                double defaultHz = isHighPriority ? config.TerminalSttRateHz : (isTrack ? config.TrackRateHz : config.SearchRateHz);
+                ref readonly DwellRequest r = ref requests[i];
+                bool isHigh = r.IsActiveTerminalSeeker || r.RequestedMode is RfRadarMode.Stt or RfRadarMode.Acm or RfRadarMode.Ram;
+                bool isTrack = !isHigh && r.RequestedMode is RfRadarMode.Tws or RfRadarMode.Sam;
+                double defaultHz = isHigh ? config.TerminalSttRateHz : (isTrack ? config.TrackRateHz : config.SearchRateHz);
                 double rateHz = Math.Max(0.1, r.DesiredRateHz > 0.0 ? r.DesiredRateHz : defaultHz);
+
                 if (Math.Floor(tPrev * rateHz + 1e-12) >= Math.Floor(tNext * rateHz + 1e-12))
                 {
                     continue;
                 }
 
-                double dwellS = r.RequestedMode == RfRadarMode.Ram ? config.RamDwellS : config.NominalDwellS;
-                if (!TryConsumeBudget(ref state, config.DwellBudgetSPerSec, dwellS))
+                int tier = isHigh ? 2000 : (isTrack ? 1000 : 0);
+                int score = tier + (r.IsActiveTerminalSeeker ? 500 : 0) + r.Priority;
+                if (score > bestScore)
                 {
-                    // Budget exhausted: lower-priority search/track dwells defer gracefully.
-                    continue;
+                    bestScore = score;
+                    bestIdx = i;
+                    bestIsHigh = isHigh;
                 }
-
-                ComputeLocalAngles(platformPosM, platformBodyToWorld, r.TargetPosM, out double az, out double el, out Vec3d worldDir);
-                state.AzimuthLocalRad = az;
-                state.ElevationLocalRad = el;
-
-                double trFraction = isHighPriority ? 1.0 : Math.Min(1.0, Math.Max(0.25, 1.0 / Math.Max(1, requests.Length)));
-                double gainLin = config.Antenna.MainlobeGainLin * trFraction;
-                EmitDwell(outputDwells, count++, r.Target, r.RequestedMode, worldDir, az, el, dwellS, trFraction, gainLin);
             }
+
+            if (bestIdx < 0)
+            {
+                break;
+            }
+
+            consumed[bestIdx] = 1;
+            ref readonly DwellRequest req = ref requests[bestIdx];
+            double dwellS = req.RequestedMode == RfRadarMode.Ram ? config.RamDwellS : config.NominalDwellS;
+            if (!TryConsumeBudget(ref state, config.DwellBudgetSPerSec, dwellS))
+            {
+                continue;
+            }
+
+            int allocTr = bestIsHigh
+                ? Math.Min(remainingTrModules, Math.Max(1, config.TotalTrModules / Math.Max(1, dueHighCount)))
+                : Math.Min(remainingTrModules, Math.Max(1, config.TotalTrModules / Math.Max(1, dueNonHighCount)));
+            remainingTrModules -= allocTr;
+
+            ComputeLocalAngles(platformPosM, platformBodyToWorld, req.TargetPosM, out double az, out double el, out Vec3d worldDir);
+            state.AzimuthLocalRad = az;
+            state.ElevationLocalRad = el;
+
+            double trFraction = (double)allocTr / config.TotalTrModules;
+            double gainLin = config.Antenna.MainlobeGainLin * trFraction;
+            EmitDwell(outputDwells, count++, req.Target, req.RequestedMode, worldDir, az, el, dwellS, trFraction, gainLin);
         }
 
         // Emit background ESA search beam on search cadence if no explicit search request was scheduled and budget allows.
@@ -273,6 +382,40 @@ public static class ApertureScheduler
         }
 
         return bestIdx;
+    }
+
+    private static int FindHighestPrioritySamIndex(ReadOnlySpan<DwellRequest> requests)
+    {
+        int bestIdx = -1;
+        int bestScore = -1;
+        for (int i = 0; i < requests.Length; i++)
+        {
+            if (requests[i].RequestedMode != RfRadarMode.Sam)
+            {
+                continue;
+            }
+
+            if (requests[i].Priority > bestScore)
+            {
+                bestScore = requests[i].Priority;
+                bestIdx = i;
+            }
+        }
+
+        return bestIdx;
+    }
+
+    private static bool HasMode(ReadOnlySpan<DwellRequest> requests, RfRadarMode mode)
+    {
+        for (int i = 0; i < requests.Length; i++)
+        {
+            if (requests[i].RequestedMode == mode)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static bool TryConsumeBudget(ref ApertureState state, double budgetSPerSec, double dwellS)

@@ -41,14 +41,53 @@ public sealed class ApertureWaveformTests
         var identity = new Quatd(0, 0, 0, 1);
 
         int searchDwells = 0;
-        for (int i = 0; i < 60; i++)
+        byte maxBarSeen = 0;
+        double maxAbsAzSeen = 0.0;
+        for (int i = 0; i < 120; i++)
         {
-            searchDwells += ApertureScheduler.Step(in msa, ref state, ReadOnlySpan<DwellRequest>.Empty,
+            int n = ApertureScheduler.Step(in msa, ref state, ReadOnlySpan<DwellRequest>.Empty,
                 new Vec3d(0, 0, 5000), identity, 1.0 / 60.0, dwells);
+            searchDwells += n;
+            if (state.CurrentBar > maxBarSeen)
+            {
+                maxBarSeen = state.CurrentBar;
+            }
+
+            if (Math.Abs(state.AzimuthLocalRad) > maxAbsAzSeen)
+            {
+                maxAbsAzSeen = Math.Abs(state.AzimuthLocalRad);
+            }
         }
 
-        Assert.True(searchDwells > 0);
-        Assert.True(state.CurrentBar > 0 || state.AzScanDir != 0);
+        Assert.True(searchDwells > 5);
+        Assert.True(maxBarSeen >= 1, "Expected MSA raster to advance across multiple elevation bars.");
+        Assert.True(maxAbsAzSeen > 0.5 && maxAbsAzSeen <= msa.AzimuthHalfWidthRad + 1e-9);
+
+        // SAM request slews MSA onto target and emits SAM dwell for the target handle.
+        DwellRequest[] samReq =
+        [
+            new DwellRequest
+            {
+                Target = EntityHandle.Create(5, 1),
+                TargetPosM = new Vec3d(10_000 * Math.Cos(0.4), 10_000 * Math.Sin(0.4), 5000),
+                RequestedMode = RfRadarMode.Sam,
+                Priority = 5,
+                DesiredRateHz = 5.0,
+            },
+        ];
+        int samCount = 0;
+        for (int i = 0; i < 90; i++)
+        {
+            int n = ApertureScheduler.Step(in msa, ref state, samReq, new Vec3d(0, 0, 5000), identity, 1.0 / 60.0, dwells);
+            for (int k = 0; k < n; k++)
+            {
+                if (dwells[k].Mode == RfRadarMode.Sam && dwells[k].Target == EntityHandle.Create(5, 1))
+                {
+                    samCount++;
+                }
+            }
+        }
+        Assert.True(samCount >= 1);
 
         // Now request an STT lock 0.8 rad off-boresight: MSA must slew before emitting lock dwells.
         DwellRequest[] sttReq =
@@ -206,5 +245,79 @@ public sealed class ApertureWaveformTests
         int gen0After = GC.CollectionCount(0);
         Assert.Equal(0, bytesAfter - bytesBefore);
         Assert.Equal(gen0Before, gen0After);
+    }
+
+    [Fact]
+    public void EsaEnforcesPriorityOrderingTotalTrModulesAndEmitterRejectsInvalidInputs()
+    {
+        // F1 & F2: Budget allows only 1 dwell (0.005 s); higher-priority request placed LAST must win,
+        // and 6 concurrent requests must never exceed sum(AllocatedTrFraction) <= 1.0.
+        ApertureConfig tightEsa = MakeEsaConfig() with { DwellBudgetSPerSec = 0.005, TotalTrModules = 100 };
+        var state = new ApertureState();
+        Span<ScheduledDwell> dwells = stackalloc ScheduledDwell[8];
+        DwellRequest[] prioRequests =
+        [
+            new DwellRequest { Target = EntityHandle.Create(1, 1), TargetPosM = new Vec3d(20_000, 0, 5000), RequestedMode = RfRadarMode.Tws, Priority = 1, DesiredRateHz = 60.0 },
+            new DwellRequest { Target = EntityHandle.Create(2, 1), TargetPosM = new Vec3d(20_000, 500, 5000), RequestedMode = RfRadarMode.Tws, Priority = 99, DesiredRateHz = 60.0 },
+        ];
+        int nPrio = ApertureScheduler.Step(in tightEsa, ref state, prioRequests, new Vec3d(0, 0, 5000), new Quatd(0, 0, 0, 1), 1.0 / 60.0, dwells);
+        Assert.Equal(1, nPrio);
+        Assert.Equal(EntityHandle.Create(2, 1), dwells[0].Target);
+
+        ApertureConfig multiEsa = MakeEsaConfig() with { DwellBudgetSPerSec = 1.0, TotalTrModules = 12 };
+        var multiState = new ApertureState();
+        DwellRequest[] sixRequests =
+        [
+            new DwellRequest { Target = EntityHandle.Create(1, 1), TargetPosM = new Vec3d(20_000, 0, 5000), RequestedMode = RfRadarMode.Tws, Priority = 1, DesiredRateHz = 60.0 },
+            new DwellRequest { Target = EntityHandle.Create(2, 1), TargetPosM = new Vec3d(20_000, 100, 5000), RequestedMode = RfRadarMode.Tws, Priority = 1, DesiredRateHz = 60.0 },
+            new DwellRequest { Target = EntityHandle.Create(3, 1), TargetPosM = new Vec3d(20_000, 200, 5000), RequestedMode = RfRadarMode.Tws, Priority = 1, DesiredRateHz = 60.0 },
+            new DwellRequest { Target = EntityHandle.Create(4, 1), TargetPosM = new Vec3d(20_000, 300, 5000), RequestedMode = RfRadarMode.Tws, Priority = 1, DesiredRateHz = 60.0 },
+            new DwellRequest { Target = EntityHandle.Create(5, 1), TargetPosM = new Vec3d(20_000, 400, 5000), RequestedMode = RfRadarMode.Tws, Priority = 1, DesiredRateHz = 60.0 },
+            new DwellRequest { Target = EntityHandle.Create(6, 1), TargetPosM = new Vec3d(20_000, 500, 5000), RequestedMode = RfRadarMode.Tws, Priority = 1, DesiredRateHz = 60.0 },
+        ];
+        int nMulti = ApertureScheduler.Step(in multiEsa, ref multiState, sixRequests, new Vec3d(0, 0, 5000), new Quatd(0, 0, 0, 1), 1.0 / 60.0, dwells);
+        Assert.Equal(6, nMulti);
+        double totalTrFrac = 0.0;
+        for (int i = 0; i < nMulti; i++)
+        {
+            totalTrFrac += dwells[i].AllocatedTrFraction;
+        }
+        Assert.True(totalTrFrac <= 1.0 + 1e-12);
+
+        // F3: WaveformEmitter.Emit rejects invalid ApertureConfig, invalid ScheduledDwell, and RfBand.None.
+        var validWave = new WaveformConfig
+        {
+            Band = RfBand.X,
+            WaveformKind = RfWaveformKind.PulseDopplerMprf,
+            Coherence = RfCoherenceMode.CoherentPulseDoppler,
+            PrfRegime = RfPrfRegime.Mprf,
+            CenterFrequencyHz = 10e9,
+            BandwidthHz = 2e6,
+            PrfHz = 15_000.0,
+            PulseWidthS = 2e-6,
+            PeakPowerW = 1000.0,
+            SystemLossLin = 1.5,
+        };
+        var validDwell = new ScheduledDwell
+        {
+            Target = EntityHandle.Create(1, 1),
+            Mode = RfRadarMode.Tws,
+            BeamDirectionWorld = new Vec3d(1, 0, 0),
+            DwellS = 0.005,
+            AllocatedTrFraction = 0.5,
+            EffectiveGainLin = 1000.0,
+        };
+
+        ApertureConfig badSidelobe = multiEsa with { Antenna = multiEsa.Antenna with { SidelobeGainLin = double.NaN } };
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            WaveformEmitter.Emit(in badSidelobe, in validWave, in validDwell, EntityHandle.Create(1, 1), default, default, out _));
+
+        ScheduledDwell zeroBeamDwell = validDwell with { BeamDirectionWorld = default };
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            WaveformEmitter.Emit(in multiEsa, in validWave, in zeroBeamDwell, EntityHandle.Create(1, 1), default, default, out _));
+
+        WaveformConfig noneBandWave = validWave with { Band = RfBand.None };
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            WaveformEmitter.Emit(in multiEsa, in noneBandWave, in validDwell, EntityHandle.Create(1, 1), default, default, out _));
     }
 }

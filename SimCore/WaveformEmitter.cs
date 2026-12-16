@@ -71,6 +71,7 @@ public static class WaveformEmitter
         Vec3d platformVelMps,
         out RfEmission emission)
     {
+        ValidateAperture(in aperture);
         ValidateWaveform(in waveform);
         if (!double.IsFinite(platformPosM.X) || !double.IsFinite(platformPosM.Y) || !double.IsFinite(platformPosM.Z) ||
             !double.IsFinite(platformVelMps.X) || !double.IsFinite(platformVelMps.Y) || !double.IsFinite(platformVelMps.Z))
@@ -78,7 +79,11 @@ public static class WaveformEmitter
             throw new ArgumentOutOfRangeException(nameof(platformPosM));
         }
 
-        if (!double.IsFinite(dwell.DwellS) || dwell.DwellS <= 0.0 ||
+        if (!Enum.IsDefined(dwell.Mode) ||
+            !double.IsFinite(dwell.BeamDirectionWorld.X) || !double.IsFinite(dwell.BeamDirectionWorld.Y) || !double.IsFinite(dwell.BeamDirectionWorld.Z) ||
+            ((dwell.BeamDirectionWorld.X * dwell.BeamDirectionWorld.X) + (dwell.BeamDirectionWorld.Y * dwell.BeamDirectionWorld.Y) + (dwell.BeamDirectionWorld.Z * dwell.BeamDirectionWorld.Z)) <= 0.0 ||
+            !double.IsFinite(dwell.DwellS) || dwell.DwellS <= 0.0 ||
+            !double.IsFinite(dwell.AllocatedTrFraction) || dwell.AllocatedTrFraction <= 0.0 || dwell.AllocatedTrFraction > 1.0 ||
             !double.IsFinite(dwell.EffectiveGainLin) || dwell.EffectiveGainLin <= 0.0)
         {
             throw new ArgumentOutOfRangeException(nameof(dwell));
@@ -149,12 +154,29 @@ public static class WaveformEmitter
         return dwells.Length;
     }
 
+    private static void ValidateAperture(in ApertureConfig a)
+    {
+        if (!Enum.IsDefined(a.Steering) ||
+            !Enum.IsDefined(a.AngleTracker) ||
+            !double.IsFinite(a.Antenna.MainlobeGainLin) || a.Antenna.MainlobeGainLin <= 0.0 ||
+            !double.IsFinite(a.Antenna.HalfBeamwidthRad) || a.Antenna.HalfBeamwidthRad <= 0.0 || a.Antenna.HalfBeamwidthRad > Math.PI ||
+            !double.IsFinite(a.Antenna.SidelobeGainLin) || a.Antenna.SidelobeGainLin < 0.0 || a.Antenna.SidelobeGainLin > a.Antenna.MainlobeGainLin)
+        {
+            throw new ArgumentOutOfRangeException(nameof(a));
+        }
+    }
+
     private static void ValidateWaveform(in WaveformConfig w)
     {
-        if (!Enum.IsDefined(w.WaveformKind) ||
+        if (w.Band == RfBand.None ||
+            !Enum.IsDefined(w.WaveformKind) ||
             !Enum.IsDefined(w.Coherence) ||
             !Enum.IsDefined(w.PrfRegime) ||
             !Enum.IsDefined(w.Polarization) ||
+            (w.PrfRegime == RfPrfRegime.Cw &&
+             w.WaveformKind is RfWaveformKind.NonCoherentPulse or RfWaveformKind.PulseDopplerLprf or RfWaveformKind.PulseDopplerMprf or RfWaveformKind.PulseDopplerHprf) ||
+            (w.WaveformKind is RfWaveformKind.PulseDopplerLprf or RfWaveformKind.PulseDopplerMprf or RfWaveformKind.PulseDopplerHprf &&
+             (!double.IsFinite(w.PrfHz) || w.PrfHz <= 0.0)) ||
             !double.IsFinite(w.CenterFrequencyHz) || w.CenterFrequencyHz <= 0.0 ||
             !double.IsFinite(w.BandwidthHz) || w.BandwidthHz < 0.0 ||
             !double.IsFinite(w.PrfHz) || w.PrfHz < 0.0 ||
