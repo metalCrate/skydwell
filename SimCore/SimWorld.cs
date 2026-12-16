@@ -18,7 +18,7 @@ public sealed class SimSnapshot
     internal SimWorld State { get; }
 }
 
-public sealed class SimWorld
+public sealed partial class SimWorld
 {
     private const uint ScaffoldSchemaVersion = 1;
     private const uint FlightSchemaVersion = 2;
@@ -155,7 +155,8 @@ public sealed class SimWorld
         ordnanceTrack = track;
     }
 
-    private uint SnapshotSchemaVersion => ballistic is not null ? BallisticSchemaVersion
+    private uint SnapshotSchemaVersion => isMultiBody ? MultiBodySchemaVersion
+        : ballistic is not null ? BallisticSchemaVersion
         : ordnance is not null
         ? (ordnance.Definition.Guidance is not null ? GuidedOrdnanceSchemaVersion : OrdnanceSchemaVersion)
         : flight is null ? ScaffoldSchemaVersion
@@ -244,7 +245,7 @@ public sealed class SimWorld
         {
             world.IngestInputsAndAI(in input);
             world.StepAtmosphereAndKinematics();
-            ResolveFuzesAndLethality();
+            world.ResolveFuzesAndLethality();
             PublishSignalBuses();
             StepSensorsAndTrackers();
             world.FlushLifecycleAndLog();
@@ -255,6 +256,12 @@ public sealed class SimWorld
 
     private void StepAtmosphereAndKinematics()
     {
+        if (isMultiBody)
+        {
+            StepMultiBodyKinematics();
+            return;
+        }
+
         if (ballistic is not null)
         {
             ballisticState = BallisticDynamics.Step(ballistic, in ballisticState, Tick * Dt, Dt);
@@ -294,14 +301,24 @@ public sealed class SimWorld
         Position = new Vec3d(Position.X + (clampedThrottle + sample) * Dt, Position.Y, Position.Z);
     }
 
-    private static void ResolveFuzesAndLethality() { }
+    private void ResolveFuzesAndLethality()
+    {
+        if (isMultiBody)
+        {
+            ResolveMultiBodyFuzesAndLethality();
+        }
+    }
     private static void PublishSignalBuses() { }
     private static void StepSensorsAndTrackers() { }
 
     private void FlushLifecycleAndLog()
     {
 #if SIM_INVARIANTS
-        if (!double.IsFinite(Position.X) || !double.IsFinite(Position.Y) || !double.IsFinite(Position.Z))
+        if (isMultiBody)
+        {
+            CheckMultiBodyInvariants();
+        }
+        else if (!double.IsFinite(Position.X) || !double.IsFinite(Position.Y) || !double.IsFinite(Position.Z))
         {
             throw new InvalidOperationException("Nonfinite synthetic position.");
         }
@@ -391,9 +408,11 @@ public sealed class SimWorld
 
     public static SimSnapshot CaptureSnapshot(in SimWorld world)
     {
-        var copy = new SimWorld(world.Dt, 0, world.Entities.Generations.Length, world.Events.Entries.Length,
-            world.ConfigSetHash, world.flight, world.state, world.ordnance, world.ordnanceState,
-            world.ballistic, world.ballisticState);
+        SimWorld copy = world.isMultiBody
+            ? CreateMultiBody(world.Dt, 0, world.Entities.Generations.Length, world.Events.Entries.Length, world.ConfigSetHash)
+            : new SimWorld(world.Dt, 0, world.Entities.Generations.Length, world.Events.Entries.Length,
+                world.ConfigSetHash, world.flight, world.state, world.ordnance, world.ordnanceState,
+                world.ballistic, world.ballisticState);
         world.CopyTo(copy);
         return new SimSnapshot(new SimSnapshotHeader
         {
@@ -431,6 +450,7 @@ public sealed class SimWorld
     }
 
     private bool IsCompatible(SimWorld other) =>
+        isMultiBody == other.isMultiBody &&
         Dt == other.Dt && ConfigSetHash == other.ConfigSetHash && SnapshotSchemaVersion == other.SnapshotSchemaVersion &&
         Entities.Generations.Length == other.Entities.Generations.Length &&
         Events.Entries.Length == other.Events.Entries.Length &&
@@ -459,6 +479,10 @@ public sealed class SimWorld
         destination.Events.Head = Events.Head;
         destination.Events.Count = Events.Count;
         destination.Events.DroppedEventCount = Events.DroppedEventCount;
+        if (isMultiBody)
+        {
+            CopyMultiBodyTo(destination);
+        }
     }
 
     private ulong ComputeRngStateHash()
@@ -618,6 +642,10 @@ public sealed class SimWorld
             writer.Write(world.ballisticState.FlightTimeS);
             writer.Write(world.ballisticState.Active);
             writer.Write(world.ballisticState.Intensity);
+        }
+        else if (world.isMultiBody)
+        {
+            WriteMultiBodyHash(in world, writer);
         }
 
         SHA256.HashData(buffer.GetBuffer().AsSpan(0, (int)buffer.Length), destination);

@@ -1009,3 +1009,16 @@ See also [Sensor Unification](design/SENSOR_UNIFICATION.md). The following three
 3. **Minimal control surface, no UI yet:**
    - Platform radars are driven via a small blittable `RadarCommand` struct alongside `PlayerInput` (`PowerOn`/silent, `RfRadarMode`, azimuth/bar sector, elevation tilt, designated track ID).
    - Scope/HUD/RWR display snapshots and UI rendering remain deferred; verify the SoA loop with headless multi-entity closed-loop tests first.
+
+## Slice 4A Core SoA `SimWorld` & Multi-Body Lethality
+
+```csharp
+namespace SimCore.Contracts;
+
+public enum SimEntityKind : byte { None = 0, Airframe = 1, Ordnance = 2, Ballistic = 3 }
+```
+
+- `SimWorld.CreateMultiBody(double dt, ulong seed, int entityCapacity, int eventCapacity, ulong configSetHash)` creates a fixed-capacity multi-body SoA world indexed by generational `EntityHandle` (`0 <= handle.Index < entityCapacity`).
+- Slot-indexed SoA arrays store `SimEntityKind`, `FlightState`/`PlayerInput`/`SubsystemKills`, `OrdnanceState`/`OrdnanceGuidanceState`/`OrdnanceTrackEstimate`/`WarheadParameters`, and `BallisticState` without per-tick heap allocations (`0 B` / `0 Gen-0` warmed ticks).
+- Deterministic slot iteration (`0 .. capacity - 1`) steps kinematics, captures segment start/end positions, and runs `ResolveFuzesAndLethality` across active armed ordnance vs. live airframes via `TerminalLethality.Evaluate`, applying `SubsystemKills`, releasing detonated ordnance, and optionally writing failure replays to a caller-supplied `Stream` (`SetFailureReplayStream`).
+- `CloneForScratch`, `ComputeStateHash`, and `#if SIM_INVARIANTS` sweeps cover all occupied SoA slots while preserving bit-exact backward compatibility for single-body `SimWorld` modes.

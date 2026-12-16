@@ -102,3 +102,11 @@ public readonly struct ScratchOptions
     public bool BypassCcmGates { get; init; }
     public bool DisableSpecularMultipath { get; init; } // Post-v1 teaching toggle
 }
+
+public enum SimEntityKind : byte
+{
+    None = 0,
+    Airframe = 1,
+    Ordnance = 2,
+    Ballistic = 3,
+}
