@@ -826,6 +826,35 @@ public sealed class MultiBodyRfCombatTests
             new DelegateTerrain(BuildDynGenericField(typeof(GenericStaticBox<int>))),
             new DelegateTerrain(BuildDynGenericField(typeof(GenericStaticBox<double>))));
 
+        // Overload selection & direct MethodInfo terrain field
+        static Func<double> BuildDynOverload(System.Reflection.MethodInfo target, System.Reflection.Emit.OpCode loadOp, object arg)
+        {
+            var dm = new System.Reflection.Emit.DynamicMethod("EvalOverload", typeof(double), Type.EmptyTypes);
+            var il = dm.GetILGenerator();
+            if (arg is int iv)
+            {
+                il.Emit(loadOp, iv);
+            }
+            else
+            {
+                il.Emit(loadOp, (double)arg);
+            }
+
+            il.Emit(System.Reflection.Emit.OpCodes.Call, target);
+            il.Emit(System.Reflection.Emit.OpCodes.Ret);
+            return (Func<double>)dm.CreateDelegate(typeof(Func<double>));
+        }
+
+        AssertTerrainHashesDiffer(
+            assets,
+            new DelegateTerrain(BuildDynOverload(typeof(OverloadTarget).GetMethod(nameof(OverloadTarget.Compute), [typeof(int)])!, System.Reflection.Emit.OpCodes.Ldc_I4, 5)),
+            new DelegateTerrain(BuildDynOverload(typeof(OverloadTarget).GetMethod(nameof(OverloadTarget.Compute), [typeof(double)])!, System.Reflection.Emit.OpCodes.Ldc_R8, 5.0)));
+
+        AssertTerrainHashesDiffer(
+            assets,
+            new MethodFieldTerrain(typeof(Math).GetMethod(nameof(Math.Sin), [typeof(double)])!),
+            new MethodFieldTerrain(typeof(Math).GetMethod(nameof(Math.Cos), [typeof(double)])!));
+
         // InlineArray elements beyond index 0 must be hashed
         Inline4Double iaA = default;
         Inline4Double iaB = default;
@@ -876,6 +905,18 @@ public sealed class MultiBodyRfCombatTests
 
     private static T GenericHelper<T>() => default!;
     private static double GenericSizeOf<T>() => typeof(T) == typeof(int) ? 4.0 : 8.0;
+
+    private static class OverloadTarget
+    {
+        public static double Compute(int x) => x;
+        public static double Compute(double x) => x * 2.0;
+    }
+
+    private sealed class MethodFieldTerrain(System.Reflection.MethodInfo method) : ITerrainService
+    {
+        public TerrainRayHit RaycastLos(Vec3d aM, Vec3d bM) => new() { Occluded = false, MaterialId = SurfaceMaterialId.SoilDryFlat };
+        public SurfaceSample SampleSurface(double xM, double yM) => new() { HeightM = method.Name.Length, Normal = new Vec3d(0, 0, 1), MaterialId = SurfaceMaterialId.SoilDryFlat };
+    }
 
     private static class GenericStaticBox<T>
     {
