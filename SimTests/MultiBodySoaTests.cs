@@ -127,7 +127,18 @@ public sealed class MultiBodySoaTests
         SimWorld.ComputeStateHash(in world, hashLiveAfterScratch);
         Assert.Equal(hashBefore.ToArray(), hashLiveAfterScratch.ToArray());
 
-        // Step live world with warmed zero-allocation loop until missile intercepts target
+        // Warm up intercept/kill/despawn/event path on scratch before measuring live intercept loop
+        for (int step = 0; step < 600 && scratch.Entities.IsAlive(missile); step++)
+        {
+            if (scratch.TryGetAirframeState(target, out FlightState tState, out _))
+            {
+                scratch.SetOrdnanceTrack(missile, new OrdnanceTrackEstimate(true, tState.PositionM, tState.VelocityMps, default));
+            }
+
+            SimWorld.AdvanceSteps(ref scratch, default, 1, Dt);
+        }
+
+        // Step live world with warmed zero-allocation loop through intercept + kill + Phase 6 commit
         for (int i = 0; i < 4; i++)
         {
             Assert.True(world.TryGetAirframeState(target, out FlightState tState, out _));
@@ -137,22 +148,6 @@ public sealed class MultiBodySoaTests
 
         int gen0Before = GC.CollectionCount(0);
         long allocBefore = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < 20; i++)
-        {
-            if (world.Entities.IsAlive(missile) && world.TryGetAirframeState(target, out FlightState tState, out _))
-            {
-                world.SetOrdnanceTrack(missile, new OrdnanceTrackEstimate(true, tState.PositionM, tState.VelocityMps, default));
-            }
-
-            SimWorld.AdvanceSteps(ref world, default, 1, Dt);
-        }
-
-        long allocBytes = GC.GetAllocatedBytesForCurrentThread() - allocBefore;
-        int gen0Delta = GC.CollectionCount(0) - gen0Before;
-        Assert.Equal(0L, allocBytes);
-        Assert.Equal(0, gen0Delta);
-
-        // Continue to intercept
         bool killed = false;
         for (int step = 0; step < 600; step++)
         {
@@ -169,6 +164,11 @@ public sealed class MultiBodySoaTests
 
             SimWorld.AdvanceSteps(ref world, default, 1, Dt);
         }
+
+        long allocBytes = GC.GetAllocatedBytesForCurrentThread() - allocBefore;
+        int gen0Delta = GC.CollectionCount(0) - gen0Before;
+        Assert.Equal(0L, allocBytes);
+        Assert.Equal(0, gen0Delta);
 
         Assert.True(killed, "Expected multi-body missile to detonate against target airframe.");
         Assert.False(world.Entities.IsAlive(missile));
@@ -239,8 +239,10 @@ public sealed class MultiBodySoaTests
 
         int gen0Before = GC.CollectionCount(0);
         long allocBefore = GC.GetAllocatedBytesForCurrentThread();
+        ulong expectedPreEvalRngHash = 0;
         for (int i = 0; i < 120 && world.Entities.IsAlive(missile); i++)
         {
+            expectedPreEvalRngHash = world.GetRng1HashForTest();
             world.SetOrdnanceTrack(missile, new OrdnanceTrackEstimate(true, new Vec3d(200, 8.0, 5000), default, default));
             SimWorld.AdvanceSteps(ref world, default, 1, Dt);
         }
@@ -263,13 +265,35 @@ public sealed class MultiBodySoaTests
         _ = reader.ReadUInt64(); // tick
         Assert.Equal(Dt, reader.ReadDouble());
         ulong rngHash = reader.ReadUInt64();
-        Assert.NotEqual(0UL, rngHash);
+        Assert.Equal(expectedPreEvalRngHash, rngHash);
     }
 
     [Fact]
-    public void FailedSpawnDoesNotLeakEntitySlot()
+    public void FailedSpawnDoesNotLeakEntitySlotOrMutateRng()
     {
         SimDefSet assets = LoadMultiBodyAssets();
+        const string dispChaffYaml = """
+            role: ballistic
+            kind: chaff
+            mass_kg: 0.2
+            caliber_m: 0.05
+            dispersion_rad: 0.02
+            cd_curve:
+              - [0.0, 1.2]
+              - [2.0, 1.2]
+            decoy:
+              bloom_time_s: 0.2
+              bloom_area_multiplier: 15.0
+              burn_time_s: 10.0
+              peak_intensity: 1.0
+            """;
+        string airYaml = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "FlightFixtures", "air.yaml"));
+        SimDefSet dispAssets = SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>>
+        {
+            ["air.simdef"] = ConfigBaker.Bake(airYaml),
+            ["disp_chaff.simdef"] = ConfigBaker.Bake(dispChaffYaml),
+        });
+
         SimWorld world = SimWorld.CreateMultiBody(Dt, 7UL, 1, 8, assets.ConfigSetHash);
 
         Assert.Throws<ArgumentOutOfRangeException>(() =>
@@ -285,9 +309,19 @@ public sealed class MultiBodySoaTests
                 new BallisticState(new Vec3d(double.NaN, 0, 5000), new Vec3d(200, 0, 0), 0.0, true, 1.0)));
 
         // The single slot in capacity=1 must still be available
-        EntityHandle handle = world.SpawnBallistic(assets, "chaff.simdef", "air.simdef",
+        EntityHandle handle = world.SpawnBallistic(dispAssets, "disp_chaff.simdef", "air.simdef",
             new BallisticState(new Vec3d(0, 0, 5000), new Vec3d(200, 0, 0), 0.0, true, 1.0));
         Assert.True(world.Entities.IsAlive(handle));
+
+        // Failed dispersed spawn when capacity is full must not mutate random[0]
+        Span<byte> hashBefore = stackalloc byte[32];
+        SimWorld.ComputeStateHash(in world, hashBefore);
+        Assert.Throws<InvalidOperationException>(() =>
+            world.SpawnBallistic(dispAssets, "disp_chaff.simdef", "air.simdef",
+                new BallisticState(new Vec3d(0, 0, 5000), new Vec3d(200, 0, 0), 0.0, true, 1.0), applyDispersion: true));
+        Span<byte> hashAfter = stackalloc byte[32];
+        SimWorld.ComputeStateHash(in world, hashAfter);
+        Assert.Equal(hashBefore.ToArray(), hashAfter.ToArray());
     }
 
     [Fact]
@@ -299,7 +333,19 @@ public sealed class MultiBodySoaTests
 
         Assert.Throws<ArgumentOutOfRangeException>(() =>
             world.SpawnOrdnance(assets, "ord.simdef", "air.simdef", in init,
+                warhead: new WarheadParameters(-0.1, 10.0, 0.5, 1.0, 100.0, 1.0), hasWarhead: true));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            world.SpawnOrdnance(assets, "ord.simdef", "air.simdef", in init,
                 warhead: new WarheadParameters(0.1, 0.0, 0.5, 1.0, 100.0, 1.0), hasWarhead: true));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            world.SpawnOrdnance(assets, "ord.simdef", "air.simdef", in init,
+                warhead: new WarheadParameters(0.1, 10.0, 0.0, 1.0, 100.0, 1.0), hasWarhead: true));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            world.SpawnOrdnance(assets, "ord.simdef", "air.simdef", in init,
+                warhead: new WarheadParameters(0.1, 10.0, Math.PI * 0.6, 1.0, 100.0, 1.0), hasWarhead: true));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            world.SpawnOrdnance(assets, "ord.simdef", "air.simdef", in init,
+                warhead: new WarheadParameters(0.1, 10.0, 0.5, 0.0, 100.0, 1.0), hasWarhead: true));
         Assert.Throws<ArgumentOutOfRangeException>(() =>
             world.SpawnOrdnance(assets, "ord.simdef", "air.simdef", in init,
                 warhead: new WarheadParameters(0.1, 10.0, 0.5, 1.0, 0.0, 1.0), hasWarhead: true));
@@ -339,20 +385,31 @@ public sealed class MultiBodySoaTests
     public void MultiBodyHashTracksExtendedInputFields()
     {
         SimDefSet assets = LoadMultiBodyAssets();
-        SimWorld worldA = SimWorld.CreateMultiBody(Dt, 17UL, 4, 8, assets.ConfigSetHash);
-        SimWorld worldB = SimWorld.CreateMultiBody(Dt, 17UL, 4, 8, assets.ConfigSetHash);
-
         var init = new FlightState(new Vec3d(0, 0, 5000), new Vec3d(200, 0, 0), new Quatd(0, 0, 0, 1), default);
-        EntityHandle a = worldA.SpawnAirframe(assets, "plane.simdef", "air.simdef", null, in init, faction: 1);
-        EntityHandle b = worldB.SpawnAirframe(assets, "plane.simdef", "air.simdef", null, in init, faction: 1);
 
-        worldA.SetAirframeInput(a, new PlayerInput { ThrottleLin = 0.5, GearDown = false });
-        worldB.SetAirframeInput(b, new PlayerInput { ThrottleLin = 0.5, GearDown = true });
+        PlayerInput[] variants =
+        [
+            new PlayerInput { ThrottleLin = 0.5, GearDown = true },
+            new PlayerInput { ThrottleLin = 0.5, BrakeLin = 0.4 },
+            new PlayerInput { ThrottleLin = 0.5, RadarMode = 2 },
+            new PlayerInput { ThrottleLin = 0.5, EwMode = 1 },
+            new PlayerInput { ThrottleLin = 0.5, WeaponRelease = true },
+        ];
 
         Span<byte> hashA = stackalloc byte[32];
         Span<byte> hashB = stackalloc byte[32];
-        SimWorld.ComputeStateHash(in worldA, hashA);
-        SimWorld.ComputeStateHash(in worldB, hashB);
-        Assert.NotEqual(hashA.ToArray(), hashB.ToArray());
+        foreach (PlayerInput variant in variants)
+        {
+            SimWorld worldA = SimWorld.CreateMultiBody(Dt, 17UL, 4, 8, assets.ConfigSetHash);
+            SimWorld worldB = SimWorld.CreateMultiBody(Dt, 17UL, 4, 8, assets.ConfigSetHash);
+            EntityHandle a = worldA.SpawnAirframe(assets, "plane.simdef", "air.simdef", null, in init, faction: 1);
+            EntityHandle b = worldB.SpawnAirframe(assets, "plane.simdef", "air.simdef", null, in init, faction: 1);
+            worldA.SetAirframeInput(a, new PlayerInput { ThrottleLin = 0.5 });
+            worldB.SetAirframeInput(b, in variant);
+
+            SimWorld.ComputeStateHash(in worldA, hashA);
+            SimWorld.ComputeStateHash(in worldB, hashB);
+            Assert.NotEqual(hashA.ToArray(), hashB.ToArray());
+        }
     }
 }

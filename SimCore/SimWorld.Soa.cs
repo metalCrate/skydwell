@@ -15,6 +15,7 @@ public sealed partial class SimWorld
 
     private readonly FlightSetup?[]? airframeSetups;
     private readonly FlightState[]? airframeStates;
+    private readonly Vec3d[]? airframePrevVelMps;
     private readonly PlayerInput[]? airframeInputs;
     private readonly SubsystemKills[]? airframeKills;
 
@@ -64,6 +65,7 @@ public sealed partial class SimWorld
 
             airframeSetups = new FlightSetup?[entityCapacity];
             airframeStates = new FlightState[entityCapacity];
+            airframePrevVelMps = new Vec3d[entityCapacity];
             airframeInputs = new PlayerInput[entityCapacity];
             airframeKills = new SubsystemKills[entityCapacity];
 
@@ -157,6 +159,7 @@ public sealed partial class SimWorld
             TerrainPath = groundKey,
         };
         airframeStates![idx] = prepared;
+        airframePrevVelMps![idx] = prepared.VelocityMps;
         slotPrevPosM![idx] = prepared.PositionM;
         return handle;
     }
@@ -241,11 +244,14 @@ public sealed partial class SimWorld
             throw new ArgumentException("Unknown atmosphere config key.", nameof(atmosphereKey));
         }
 
-        BallisticState prepared = BallisticDynamics.Prepare(balDef, in initial, applyDispersion, ref random[0]);
+        Xoroshiro128Plus rngCopy = random[0];
+        BallisticState prepared = BallisticDynamics.Prepare(balDef, in initial, applyDispersion, ref rngCopy);
         if (!Entities.TryAllocate(out EntityHandle handle))
         {
             throw new InvalidOperationException("Entity capacity exhausted.");
         }
+
+        random[0] = rngCopy;
 
         uint idx = handle.Index;
         ClearSoaSlot(idx);
@@ -357,6 +363,7 @@ public sealed partial class SimWorld
                 case SimEntityKind.Airframe:
                     {
                         slotPrevPosM![i] = airframeStates![i].PositionM;
+                        airframePrevVelMps![i] = airframeStates[i].VelocityMps;
                         if ((airframeKills![i] & SubsystemKills.AirframeDestroyed) == 0)
                         {
                             PlayerInput effInput = (airframeKills[i] & SubsystemKills.EngineFailed) != 0
@@ -400,8 +407,8 @@ public sealed partial class SimWorld
             }
 
             EntityHandle wHandle = EntityHandle.Create((uint)w, Entities.Generations[w]);
-            double flightStartS = Math.Max(0.0, ordnanceStates![w].FlightTimeS - Dt);
-            Vec3d wForward = FrameRotation.Rotate(ordnanceStates[w].BodyToWorld, new Vec3d(1, 0, 0));
+            double flightStartS = ordnancePrevStates![w].FlightTimeS;
+            Vec3d wForward = FrameRotation.Rotate(ordnanceStates![w].BodyToWorld, new Vec3d(1, 0, 0));
 
             bool anyDetonated = false;
             int bestTargetIdx = -1;
@@ -433,9 +440,9 @@ public sealed partial class SimWorld
                     slotPrevPosM[t].Z - slotPrevPosM[w].Z);
                 double distStart = Math.Sqrt((los.X * los.X) + (los.Y * los.Y) + (los.Z * los.Z));
                 Vec3d relVel = new(
-                    ordnanceStates[w].VelocityMps.X - airframeStates![t].VelocityMps.X,
-                    ordnanceStates[w].VelocityMps.Y - airframeStates[t].VelocityMps.Y,
-                    ordnanceStates[w].VelocityMps.Z - airframeStates[t].VelocityMps.Z);
+                    ordnancePrevStates[w].VelocityMps.X - airframePrevVelMps![t].X,
+                    ordnancePrevStates[w].VelocityMps.Y - airframePrevVelMps[t].Y,
+                    ordnancePrevStates[w].VelocityMps.Z - airframePrevVelMps[t].Z);
                 double closingSpeed = distStart > 1e-9
                     ? Math.Max(0.0, ((los.X * relVel.X) + (los.Y * relVel.Y) + (los.Z * relVel.Z)) / distStart)
                     : 0.0;
@@ -447,7 +454,7 @@ public sealed partial class SimWorld
                     ordnanceStates[w].PositionM,
                     wForward,
                     slotPrevPosM[t],
-                    airframeStates[t].PositionM,
+                    airframeStates![t].PositionM,
                     flightStartS,
                     Dt,
                     closingSpeed,
@@ -670,6 +677,7 @@ public sealed partial class SimWorld
 
         airframeSetups!.CopyTo(destination.airframeSetups!, 0);
         airframeStates!.CopyTo(destination.airframeStates!, 0);
+        airframePrevVelMps!.CopyTo(destination.airframePrevVelMps!, 0);
         airframeInputs!.CopyTo(destination.airframeInputs!, 0);
         airframeKills!.CopyTo(destination.airframeKills!, 0);
 
@@ -721,6 +729,7 @@ public sealed partial class SimWorld
                         writer.Write(setup.AtmospherePath);
                         writer.Write(setup.TerrainPath ?? string.Empty);
                         FlightState fs = world.airframeStates![i];
+                        WriteVector(writer, world.airframePrevVelMps![i]);
                         WriteVector(writer, fs.PositionM);
                         WriteVector(writer, fs.VelocityMps);
                         writer.Write(fs.BodyToWorld.X);
@@ -837,6 +846,7 @@ public sealed partial class SimWorld
 
         airframeSetups![idx] = null;
         airframeStates![idx] = default;
+        airframePrevVelMps![idx] = default;
         airframeInputs![idx] = default;
         airframeKills![idx] = SubsystemKills.None;
 
@@ -862,6 +872,8 @@ public sealed partial class SimWorld
             throw new InvalidOperationException("World was not created with CreateMultiBody.");
         }
     }
+
+    internal ulong GetRng1HashForTest() => TerminalLethality.ComputeRngHash(in random[1]);
 
     private static void ValidateFinitePlayerInput(in PlayerInput input)
     {
