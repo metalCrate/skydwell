@@ -329,5 +329,32 @@ public sealed class ApertureWaveformTests
         WaveformConfig noneBandWave = validWave with { Band = RfBand.None };
         Assert.Throws<ArgumentOutOfRangeException>(() =>
             WaveformEmitter.Emit(in multiEsa, in noneBandWave, in validDwell, EntityHandle.Create(1, 1), default, default, out _));
+
+        // Redteam #12: reject reserved/post-v1 waveforms, unknown RfBand bits, and pulsed duty > 1.0
+        WaveformConfig sarWave = validWave with { WaveformKind = RfWaveformKind.ReservedSar };
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            WaveformEmitter.Emit(in multiEsa, in sarWave, in validDwell, EntityHandle.Create(1, 1), default, default, out _));
+
+        WaveformConfig badBandWave = validWave with { Band = (RfBand)(1 << 15) };
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            WaveformEmitter.Emit(in multiEsa, in badBandWave, in validDwell, EntityHandle.Create(1, 1), default, default, out _));
+
+        WaveformConfig badDutyWave = validWave with { PrfHz = 100_000.0, PulseWidthS = 2e-5 };
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            WaveformEmitter.Emit(in multiEsa, in badDutyWave, in validDwell, EntityHandle.Create(1, 1), default, default, out _));
+
+        // Redteam #1, #10, #13: upfront validation atomicity, zero-width clamp, and large-dt search accumulator cap
+        ApertureConfig msaZeroWidth = multiEsa with { Steering = RfSteeringKind.Msa, MechanicalSlewRateRadps = 1.0, AzimuthHalfWidthRad = 0.0, SearchRateHz = 5.0 };
+        var st = default(ApertureState);
+        DwellRequest[] badReqs = [new DwellRequest { Target = EntityHandle.Create(1, 1), TargetPosM = new Vec3d(double.NaN, 0, 0), RequestedMode = RfRadarMode.Rws }];
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            ApertureScheduler.Step(in msaZeroWidth, ref st, badReqs, default, new Quatd(0, 0, 0, 1), 0.1, new ScheduledDwell[1]));
+        Assert.Equal(0, st.AzScanDir);
+        Assert.Equal(0.0, st.BudgetWindowS);
+
+        var outArr = new ScheduledDwell[1];
+        Assert.Equal(1, ApertureScheduler.Step(in msaZeroWidth, ref st, [], default, new Quatd(0, 0, 0, 1), 5.0, outArr));
+        Assert.Equal(0.0, st.AzimuthLocalRad);
+        Assert.Equal(0, ApertureScheduler.Step(in msaZeroWidth, ref st, [], default, new Quatd(0, 0, 0, 1), 0.05, outArr)); // no burst!
     }
 }

@@ -381,6 +381,25 @@ public sealed class TrackerFusionTests
         OrdnanceTrackEstimate eDecay = TrackerAndFusion.QueryOrdnanceTrackEstimate(accTracks, accTracks[0].TrackId, tLast + 0.5, in cfg);
         Assert.True(Math.Abs(e0.AccelerationMps2.X) > 5.0);
         Assert.Equal(e0.AccelerationMps2.X * Math.Exp(-0.5 / cfg.AccelDecayTauS), eDecay.AccelerationMps2.X, 6);
+
+        // Redteam #7 & #8: Nctr late-upgrade without downgrading, and RfBand.K / RfBand.W Doppler lookup
+        TrackSlot[] nctrTracks = new TrackSlot[2];
+        CcmOutcome noneNctr = MakeAccepted3D(new Vec3d(10_000, 0, 5000), new Vec3d(-250, 0, 0), EntityHandle.Create(12, 1));
+        TrackerAndFusion.Step(nctrTracks, [noneNctr], 0.0, default, default, 10.0e9, in cfg, ref nextId);
+        Assert.Equal(NctrKind.None, nctrTracks[0].Nctr);
+
+        CcmOutcome jemHit = noneNctr with { Detection = noneNctr.Detection with { Nctr = NctrKind.JetEngineModulation } };
+        TrackerAndFusion.Step(nctrTracks, [jemHit], 0.1, default, default, 10.0e9, in cfg, ref nextId);
+        Assert.Equal(NctrKind.JetEngineModulation, nctrTracks[0].Nctr);
+
+        TrackerAndFusion.Step(nctrTracks, [noneNctr], 0.2, default, default, 10.0e9, in cfg, ref nextId);
+        Assert.Equal(NctrKind.JetEngineModulation, nctrTracks[0].Nctr);
+
+        TrackSlot[] wTracks = new TrackSlot[2];
+        double lambdaW = RfMath.SpeedOfLightMps / 94.0e9;
+        CcmOutcome wBandDet = noneNctr with { Detection = noneNctr.Detection with { Band = RfBand.W, DopplerHz = (2.0 * 300.0) / lambdaW } };
+        TrackerAndFusion.Step(wTracks, [wBandDet], 0.0, default, default, 10.0e9, in cfg, ref nextId);
+        Assert.Equal(-300.0, wTracks[0].LastRangeRateMps, 6);
     }
 
     [Theory]

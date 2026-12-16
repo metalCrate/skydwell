@@ -399,7 +399,8 @@ public sealed class FrontEndEccmTests
         Span<RfDetection> offDet = stackalloc RfDetection[1];
         Assert.Equal(1, FrontEndReceiver.EvaluateRadarTargets([MakeTarget(new Vec3d(20_000, 0, 5000), new Vec3d(-250, 0, 0))], [], in tx, in plainRx, in fe, new Vec3d(0, 0, 5000), default, new Vec3d(1, 0, 0), 0.0, RfRadarMode.Stt, ref rng, onDet));
         FrontEndConfig feBypass = fe with { BypassCfarThreshold = true };
-        int nOff = FrontEndReceiver.EvaluateRadarTargets(offBoresightTgt, [], in tx, in plainRx, in feBypass, new Vec3d(0, 0, 5000), default, new Vec3d(1, 0, 0), 0.0, RfRadarMode.Stt, ref rng, offDet);
+        RfReceiverSpec sensitiveRx = plainRx with { MinDetectableSignalW = 1e-18 };
+        int nOff = FrontEndReceiver.EvaluateRadarTargets(offBoresightTgt, [], in tx, in sensitiveRx, in feBypass, new Vec3d(0, 0, 5000), default, new Vec3d(1, 0, 0), 0.0, RfRadarMode.Stt, ref rng, offDet);
         Assert.Equal(1, nOff);
         Assert.True(offDet[0].SnrLin < onDet[0].SnrLin * 1e-4);
 
@@ -504,5 +505,74 @@ public sealed class FrontEndEccmTests
         int gen0After = GC.CollectionCount(0);
         Assert.Equal(0, bytesAfter - bytesBefore);
         Assert.Equal(gen0Before, gen0After);
+    }
+
+    [Fact]
+    public void RedteamHardeningFixesHoldAcrossCwBeamwidthDeceptionOverlapAndCcmAtomicity()
+    {
+        var rng = Xoroshiro128Plus.FromSeed(33);
+        FrontEndConfig fe = MakeFeConfig() with { LookDownClutterSigma0Lin = 0.0, BypassCfarThreshold = true };
+        RfReceiverSpec rx = MakeRadarRx();
+        RfEmission tx = MakeRadarTx();
+        Span<RfDetection> dets = stackalloc RfDetection[2];
+
+        // #5: CW has no Range mask and non-coherent CW emits AngleOnlyStrobe
+        RfEmission cwTx = tx with { WaveformKind = RfWaveformKind.ContinuousWave, PrfRegime = RfPrfRegime.Cw, PrfHz = 0.0 };
+        RfTargetDescriptor[] tgt = [MakeTarget(new Vec3d(10_000, 0, 5000), new Vec3d(-250, 0, 0))];
+        Assert.Equal(1, FrontEndReceiver.EvaluateRadarTargets(tgt, [], in cwTx, in rx, in fe, new Vec3d(0, 0, 5000), default, new Vec3d(1, 0, 0), 0.0, RfRadarMode.Stt, ref rng, dets));
+        Assert.Equal(RfMeasurementKind.VelocityAngleOnly, dets[0].Kind);
+        Assert.Equal(MeasurementMask.None, dets[0].Mask & MeasurementMask.Range);
+
+        RfReceiverSpec nonCohRx = MakeRadarRx(coherence: RfCoherenceMode.NonCoherent);
+        RfEmission cwNonCohTx = cwTx with { Coherence = RfCoherenceMode.NonCoherent };
+        Assert.Equal(1, FrontEndReceiver.EvaluateRadarTargets(tgt, [], in cwNonCohTx, in nonCohRx, in fe, new Vec3d(0, 0, 5000), default, new Vec3d(1, 0, 0), 0.0, RfRadarMode.Stt, ref rng, dets));
+        Assert.Equal(RfMeasurementKind.AngleOnlyStrobe, dets[0].Kind);
+
+        // #2: Tx gain uses Tx HalfBeamwidthRad independently of Rx HalfBeamwidthRad
+        RfEmission narrowTx = tx with { Antenna = tx.Antenna with { HalfBeamwidthRad = 0.01 } };
+        RfReceiverSpec wideRx = rx with { Antenna = rx.Antenna with { HalfBeamwidthRad = 0.2 } };
+        RfTargetDescriptor[] offTxTgt = [MakeTarget(new Vec3d(10_000, 500, 5000), new Vec3d(-250, 0, 0))]; // ~0.05 rad off boresight: inside wideRx, outside narrowTx
+        Assert.Equal(1, FrontEndReceiver.EvaluateRadarTargets(offTxTgt, [], in narrowTx, in wideRx, in fe, new Vec3d(0, 0, 5000), default, new Vec3d(1, 0, 0), 0.0, RfRadarMode.Stt, ref rng, dets));
+        double snrNarrowTx = dets[0].SnrLin;
+        RfEmission wideTx = tx with { Antenna = tx.Antenna with { HalfBeamwidthRad = 0.2 } };
+        Assert.Equal(1, FrontEndReceiver.EvaluateRadarTargets(offTxTgt, [], in wideTx, in wideRx, in fe, new Vec3d(0, 0, 5000), default, new Vec3d(1, 0, 0), 0.0, RfRadarMode.Stt, ref rng, dets));
+        Assert.True(snrNarrowTx < dets[0].SnrLin * 1e-2);
+
+        // #4: Out-of-band DrfmRepeater is ignored for deception; NoiseJammer strips RGPO/VGPO while keeping AM/CrossEye
+        RfEmission oobDrfm = tx with
+        {
+            Emitter = tgt[0].Target,
+            WaveformKind = RfWaveformKind.DrfmRepeater,
+            CenterFrequencyHz = 8.0e9,
+            PositionM = tgt[0].PositionM,
+            Deception = new RfDeceptionParams { RangeOffsetM = 500.0 },
+        };
+        Assert.Equal(1, FrontEndReceiver.EvaluateRadarTargets(tgt, [oobDrfm], in tx, in rx, in fe, new Vec3d(0, 0, 5000), default, new Vec3d(1, 0, 0), 0.0, RfRadarMode.Stt, ref rng, dets));
+        Assert.False(dets[0].HasDeception);
+
+        RfEmission inBandNoise = oobDrfm with
+        {
+            WaveformKind = RfWaveformKind.NoiseJammer,
+            CenterFrequencyHz = 10.0e9,
+            Deception = new RfDeceptionParams { RangeOffsetM = 500.0, DopplerOffsetMps = 100.0, AmModDepth = 0.5 },
+        };
+        Assert.Equal(1, FrontEndReceiver.EvaluateRadarTargets(tgt, [inBandNoise], in tx, in rx, in fe, new Vec3d(0, 0, 5000), default, new Vec3d(1, 0, 0), 0.0, RfRadarMode.Stt, ref rng, dets));
+        Assert.True(dets[0].HasDeception);
+        Assert.Equal(0.0, dets[0].Deception.RangeOffsetM);
+        Assert.Equal(0.0, dets[0].Deception.DopplerOffsetMps);
+        Assert.Equal(0.5, dets[0].Deception.AmModDepth);
+
+        // #6: Disjoint Tx/Rx frequency or below-MDS skin return produces 0 detections
+        RfEmission oobTx = tx with { CenterFrequencyHz = 8.0e9 };
+        RfReceiverSpec deafRx = rx with { MinDetectableSignalW = 1.0 };
+        Assert.Equal(0, FrontEndReceiver.EvaluateRadarTargets(tgt, [], in oobTx, in rx, in fe, new Vec3d(0, 0, 5000), default, new Vec3d(1, 0, 0), 0.0, RfRadarMode.Stt, ref rng, dets));
+        Assert.Equal(0, FrontEndReceiver.EvaluateRadarTargets(tgt, [], in tx, in deafRx, in fe, new Vec3d(0, 0, 5000), default, new Vec3d(1, 0, 0), 0.0, RfRadarMode.Stt, ref rng, dets));
+
+        // #3 & #11: CCM upfront validation throws before mutating outcomes[0] when outcomes[1] has infinite Deception
+        var ccmCfg = new CcmConfig { SlbGuardRatioLin = 1.0, SlcNullDepthLin = 0.01, LeadingEdgeRangeGateM = 150.0, RangeRateConsistencyTolMps = 40.0 };
+        RfDetection[] pair = [dets[0], dets[0] with { HasDeception = true, Deception = new RfDeceptionParams { RangeOffsetM = double.PositiveInfinity } }];
+        var outcomesArr = new CcmOutcome[2];
+        Assert.Throws<ArgumentOutOfRangeException>(() => CounterCountermeasureGate.Evaluate(pair, in rx, in ccmCfg, 0.0, 0.0, outcomesArr));
+        Assert.False(outcomesArr[0].Accepted);
     }
 }

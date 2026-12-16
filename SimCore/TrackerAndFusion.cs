@@ -361,6 +361,11 @@ public static class TrackerAndFusion
             trk.LastElRad = det.ElRad;
         }
 
+        if (det.Nctr != NctrKind.None)
+        {
+            trk.Nctr = det.Nctr;
+        }
+
         if (hasRange && hasAngles)
         {
             trk.IsAngleOnly = false;
@@ -398,8 +403,9 @@ public static class TrackerAndFusion
                 Vec3d losUnit = SimMath.SafeNormalize(VecSub(predPos, sensorPosM));
                 if (VecLengthSq(losUnit) > 0.5)
                 {
+                    double range = Math.Max(1.0, det.RangeM);
                     double rangeSigma = Math.Max(0.5, det.RangeSigmaM);
-                    double zRangeWorld = det.RangeM + VecDot(losUnit, sensorPosM);
+                    double zRangeWorld = range + VecDot(losUnit, sensorPosM);
                     double logLikCv = UpdateScalarPositionJoseph(ref trk.CvState, losUnit, zRangeWorld, rangeSigma * rangeSigma);
                     double logLikCa = UpdateScalarPositionJoseph(ref trk.CaState, losUnit, zRangeWorld, rangeSigma * rangeSigma);
                     ImmModelParams imm = config.Imm;
@@ -1006,7 +1012,7 @@ public static class TrackerAndFusion
                 Span<double> u = [losUnit.X, losUnit.Y, losUnit.Z];
                 double pProj = ProjectQuad3x3(pPos, u);
                 double rSigma = Math.Max(0.5, det.RangeSigmaM);
-                double dr = det.RangeM - Math.Sqrt(VecLengthSq(rel));
+                double dr = Math.Max(1.0, det.RangeM) - Math.Sqrt(VecLengthSq(rel));
                 d2Total += (dr * dr) / Math.Max(1e-12, pProj + (rSigma * rSigma));
             }
 
@@ -1297,7 +1303,9 @@ public static class TrackerAndFusion
             RfBand.C => 5.5e9,
             RfBand.X => 10.0e9,
             RfBand.Ku => 15.0e9,
+            RfBand.K => 22.0e9,
             RfBand.Ka => 35.0e9,
+            RfBand.W => 94.0e9,
             _ => fallbackFreqHz,
         };
     }

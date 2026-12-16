@@ -56,6 +56,27 @@ public static class ApertureScheduler
             throw new ArgumentOutOfRangeException(nameof(requests), "Request count exceeds maximum supported dwell queue capacity.");
         }
 
+        for (int i = 0; i < requests.Length; i++)
+        {
+            ref readonly DwellRequest r = ref requests[i];
+            if (!double.IsFinite(r.TargetPosM.X) || !double.IsFinite(r.TargetPosM.Y) || !double.IsFinite(r.TargetPosM.Z) ||
+                !double.IsFinite(r.DesiredRateHz) || r.DesiredRateHz < 0.0 ||
+                !Enum.IsDefined(r.RequestedMode))
+            {
+                throw new ArgumentOutOfRangeException(nameof(requests));
+            }
+        }
+
+        if (outputDwells.Length < 1 && requests.Length > 0)
+        {
+            throw new ArgumentException("Output dwell buffer is too small.", nameof(outputDwells));
+        }
+
+        if (config.Steering == RfSteeringKind.Msa && outputDwells.Length < 1)
+        {
+            throw new ArgumentException("Output dwell buffer is too small.", nameof(outputDwells));
+        }
+
         if (state.AzScanDir == 0)
         {
             state.AzScanDir = 1;
@@ -67,17 +88,6 @@ public static class ApertureScheduler
         {
             state.BudgetWindowS -= Math.Floor(state.BudgetWindowS);
             state.UsedDwellSInWindow = 0.0;
-        }
-
-        for (int i = 0; i < requests.Length; i++)
-        {
-            ref readonly DwellRequest r = ref requests[i];
-            if (!double.IsFinite(r.TargetPosM.X) || !double.IsFinite(r.TargetPosM.Y) || !double.IsFinite(r.TargetPosM.Z) ||
-                !double.IsFinite(r.DesiredRateHz) || r.DesiredRateHz < 0.0 ||
-                !Enum.IsDefined(r.RequestedMode))
-            {
-                throw new ArgumentOutOfRangeException(nameof(requests));
-            }
         }
 
         int count = 0;
@@ -114,9 +124,9 @@ public static class ApertureScheduler
             state.AzimuthLocalRad = MoveToward(state.AzimuthLocalRad, targetAz, maxSlew);
             state.ElevationLocalRad = MoveToward(state.ElevationLocalRad, targetEl, maxSlew);
 
-            double angErr = Math.Sqrt(
-                (state.AzimuthLocalRad - targetAz) * (state.AzimuthLocalRad - targetAz) +
-                (state.ElevationLocalRad - targetEl) * (state.ElevationLocalRad - targetEl));
+            double dAz = WrapAnglePi(state.AzimuthLocalRad - targetAz);
+            double dEl = state.ElevationLocalRad - targetEl;
+            double angErr = Math.Sqrt((dAz * dAz) + (dEl * dEl));
             double rateHz = stt.DesiredRateHz > 0.0 ? stt.DesiredRateHz : config.TerminalSttRateHz;
             double periodS = 1.0 / Math.Max(1.0, rateHz);
             state.SttAccumS = Math.Min(state.SttAccumS + dt, periodS);
@@ -152,9 +162,9 @@ public static class ApertureScheduler
                 state.AzimuthLocalRad = MoveToward(state.AzimuthLocalRad, targetAz, maxSlew);
                 state.ElevationLocalRad = MoveToward(state.ElevationLocalRad, targetEl, maxSlew);
 
-                double angErr = Math.Sqrt(
-                    (state.AzimuthLocalRad - targetAz) * (state.AzimuthLocalRad - targetAz) +
-                    (state.ElevationLocalRad - targetEl) * (state.ElevationLocalRad - targetEl));
+                double dAz = WrapAnglePi(state.AzimuthLocalRad - targetAz);
+                double dEl = state.ElevationLocalRad - targetEl;
+                double angErr = Math.Sqrt((dAz * dAz) + (dEl * dEl));
                 if (angErr <= config.Antenna.HalfBeamwidthRad &&
                     TryConsumeBudget(ref state, config.DwellBudgetSPerSec, config.NominalDwellS))
                 {
@@ -169,10 +179,11 @@ public static class ApertureScheduler
         }
 
         // 3. Mechanical bar raster (RWS, VS, or TWS).
-        double azStep = config.MechanicalSlewRateRadps * dt * state.AzScanDir;
-        double nextAz = state.AzimuthLocalRad + azStep;
+        double nextAz = 0.0;
         if (config.AzimuthHalfWidthRad > 0.0)
         {
+            double azStep = config.MechanicalSlewRateRadps * dt * state.AzScanDir;
+            nextAz = state.AzimuthLocalRad + azStep;
             if (nextAz > config.AzimuthHalfWidthRad)
             {
                 nextAz = config.AzimuthHalfWidthRad;
@@ -190,8 +201,8 @@ public static class ApertureScheduler
         state.AzimuthLocalRad = nextAz;
         state.ElevationLocalRad = BarElevation(in config, state.CurrentBar);
 
-        state.SearchAccumS += dt;
         double searchPeriod = 1.0 / Math.Max(0.1, config.SearchRateHz);
+        state.SearchAccumS = Math.Min(state.SearchAccumS + dt, searchPeriod);
         if (state.SearchAccumS < searchPeriod - 1e-12)
         {
             return 0;
@@ -509,13 +520,24 @@ public static class ApertureScheduler
 
     private static double MoveToward(double current, double target, double maxDelta)
     {
-        double diff = target - current;
+        double diff = WrapAnglePi(target - current);
         if (Math.Abs(diff) <= maxDelta)
         {
-            return target;
+            return WrapAnglePi(target);
         }
 
-        return current + Math.CopySign(maxDelta, diff);
+        return WrapAnglePi(current + Math.CopySign(maxDelta, diff));
+    }
+
+    private static double WrapAnglePi(double rad)
+    {
+        double wrapped = (rad + Math.PI) % (2.0 * Math.PI);
+        if (wrapped < 0.0)
+        {
+            wrapped += 2.0 * Math.PI;
+        }
+
+        return wrapped - Math.PI;
     }
 
     private static void EmitDwell(

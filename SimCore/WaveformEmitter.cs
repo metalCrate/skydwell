@@ -164,8 +164,13 @@ public static class WaveformEmitter
 
     private static void ValidateWaveform(in WaveformConfig w)
     {
-        if (w.Band == RfBand.None ||
+        const RfBand ValidBandsMask =
+            RfBand.Vhf | RfBand.Uhf | RfBand.L | RfBand.S | RfBand.C |
+            RfBand.X | RfBand.Ku | RfBand.K | RfBand.Ka | RfBand.W;
+
+        if (w.Band == RfBand.None || (w.Band & ~ValidBandsMask) != 0 ||
             !Enum.IsDefined(w.WaveformKind) ||
+            w.WaveformKind is RfWaveformKind.ReservedSar or RfWaveformKind.ReservedGmti or RfWaveformKind.PassiveReturn ||
             !Enum.IsDefined(w.Coherence) ||
             !Enum.IsDefined(w.PrfRegime) ||
             !Enum.IsDefined(w.Polarization) ||
@@ -177,6 +182,7 @@ public static class WaveformEmitter
             !double.IsFinite(w.BandwidthHz) || w.BandwidthHz < 0.0 ||
             !double.IsFinite(w.PrfHz) || w.PrfHz < 0.0 ||
             !double.IsFinite(w.PulseWidthS) || w.PulseWidthS < 0.0 ||
+            (w.PrfRegime != RfPrfRegime.Cw && w.PrfHz > 0.0 && (w.PulseWidthS * w.PrfHz) > 1.0 + 1e-12) ||
             !double.IsFinite(w.PeakPowerW) || w.PeakPowerW < 0.0 ||
             !double.IsFinite(w.SystemLossLin) || w.SystemLossLin <= 0.0 ||
             !double.IsFinite(w.Deception.RangeOffsetM) ||

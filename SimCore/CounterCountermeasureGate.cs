@@ -60,16 +60,34 @@ public static class CounterCountermeasureGate
             throw new ArgumentException("Outcomes buffer is too small.", nameof(outcomes));
         }
 
+        for (int i = 0; i < detections.Length; i++)
+        {
+            RfDetection chk = detections[i];
+            if (!Enum.IsDefined(chk.Kind) ||
+                !double.IsFinite(chk.RangeM) || chk.RangeM < 0.0 ||
+                !double.IsFinite(chk.AzRad) ||
+                !double.IsFinite(chk.ElRad) ||
+                !double.IsFinite(chk.DopplerHz) ||
+                !double.IsFinite(chk.RangeSigmaM) || chk.RangeSigmaM < 0.0 ||
+                !double.IsFinite(chk.AngleSigmaRad) || chk.AngleSigmaRad < 0.0 ||
+                !double.IsFinite(chk.DopplerSigmaHz) || chk.DopplerSigmaHz < 0.0 ||
+                !double.IsFinite(chk.SinrLin) || !double.IsFinite(chk.SnrLin) || !double.IsFinite(chk.JsRatioLin) ||
+                (chk.HasDeception &&
+                 (!double.IsFinite(chk.Deception.RangeOffsetM) ||
+                  !double.IsFinite(chk.Deception.DopplerOffsetMps) ||
+                  !double.IsFinite(chk.Deception.AmModDepth) || chk.Deception.AmModDepth < 0.0 ||
+                  !double.IsFinite(chk.Deception.CrossEyeGainRatio) || chk.Deception.CrossEyeGainRatio < 0.0 ||
+                  !double.IsFinite(chk.Deception.CrossEyePhaseRad))))
+            {
+                throw new ArgumentOutOfRangeException(nameof(detections));
+            }
+        }
+
         double wavelengthM = RfMath.SpeedOfLightMps / receiver.CenterFrequencyHz;
 
         for (int i = 0; i < detections.Length; i++)
         {
             RfDetection d = detections[i];
-            if (!double.IsFinite(d.RangeM) || !double.IsFinite(d.AzRad) || !double.IsFinite(d.ElRad) ||
-                !double.IsFinite(d.DopplerHz) || !double.IsFinite(d.SinrLin) || !double.IsFinite(d.JsRatioLin))
-            {
-                throw new ArgumentOutOfRangeException(nameof(detections));
-            }
 
             RfEccmCapabilities eccm = receiver.EccmFlags | d.EccmFlags;
             bool bypass = config.BypassCcmGates;

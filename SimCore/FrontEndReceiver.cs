@@ -140,8 +140,13 @@ public static class FrontEndReceiver
             ValidateEmissionBasic(in busEmissions[i], nameof(busEmissions));
         }
 
+        if (!HasFrequencyOverlap(in radarTx, in radarRx))
+        {
+            return 0;
+        }
+
         double wavelengthM = RfMath.SpeedOfLightMps / radarTx.CenterFrequencyHz;
-        double rxBwHz = Math.Max(1.0, radarRx.BandwidthHz);
+        double rxBwHz = radarRx.BandwidthHz;
         double effBwHz = Math.Max(rxBwHz, radarTx.BandwidthHz);
         double thermalNoiseW = RfMath.ComputeThermalNoisePowerW(radarRx.NoiseFigureLin, rxBwHz);
         double cfarLossLin = ComputeCfarLossLin(config.CfarReferenceCellsHalfN, config.FalseAlarmProbabilityPfa, config.BypassCfarThreshold);
@@ -159,7 +164,9 @@ public static class FrontEndReceiver
         double vUnamb = radarTx.PrfHz > 0.0 ? RfMath.ComputeUnambiguousVelocityMps(wavelengthM, radarTx.PrfHz) : double.PositiveInfinity;
 
         Vec3d boresight = SimMath.SafeNormalize(radarBoresightWorld);
-        double cosHalfBeam = Math.Cos(radarRx.Antenna.HalfBeamwidthRad);
+        double cosTxHalfBeam = Math.Cos(radarTx.Antenna.HalfBeamwidthRad);
+        double cosRxHalfBeam = Math.Cos(radarRx.Antenna.HalfBeamwidthRad);
+        double cosHalfBeam = cosRxHalfBeam;
 
         // Accumulate 1-way wideband noise jamming entering mainlobe/sidelobe from busEmissions.
         double totalJamNoiseW = 0.0;
@@ -215,9 +222,10 @@ public static class FrontEndReceiver
             double rangeM = Math.Max(MinRangeM, Math.Sqrt((dx * dx) + (dy * dy) + (dz * dz)));
             Vec3d losUnit = SimMath.SafeNormalize(new Vec3d(dx, dy, dz));
             double tgtDot = (losUnit.X * boresight.X) + (losUnit.Y * boresight.Y) + (losUnit.Z * boresight.Z);
-            bool inMainlobe = tgtDot >= cosHalfBeam;
-            double tgtTxGain = inMainlobe ? radarTx.Antenna.MainlobeGainLin * esaScanGainScale : radarTx.Antenna.SidelobeGainLin;
-            double tgtRxGain = inMainlobe ? radarRx.Antenna.MainlobeGainLin * esaScanGainScale : radarRx.Antenna.SidelobeGainLin;
+            bool inTxMainlobe = tgtDot >= cosTxHalfBeam;
+            bool inRxMainlobe = tgtDot >= cosRxHalfBeam;
+            double tgtTxGain = inTxMainlobe ? radarTx.Antenna.MainlobeGainLin * esaScanGainScale : radarTx.Antenna.SidelobeGainLin;
+            double tgtRxGain = inRxMainlobe ? radarRx.Antenna.MainlobeGainLin * esaScanGainScale : radarRx.Antenna.SidelobeGainLin;
 
             // 1. Target aspect/band RCS & 2-way skin power
             Vec3d tgtToRadarLocal = RotateWorldToBody(t.BodyToWorld, new Vec3d(-losUnit.X, -losUnit.Y, -losUnit.Z));
@@ -236,6 +244,11 @@ public static class FrontEndReceiver
                 rcsM2,
                 rangeM,
                 totalLoss);
+
+            if (skinPowerW < radarRx.MinDetectableSignalW)
+            {
+                continue;
+            }
 
             // 2. Ground-referenced radial velocity & closing Doppler
             double targetGroundRadialV = (t.VelocityMps.X * losUnit.X) + (t.VelocityMps.Y * losUnit.Y) + (t.VelocityMps.Z * losUnit.Z);
@@ -319,17 +332,36 @@ public static class FrontEndReceiver
             double sinrLin = signalProcessedW / (cfarLossLin * interferenceW);
             double jsRatioLin = totalJamNoiseW / Math.Max(1e-30, signalProcessedW);
 
-            // Check matching DRFM/deception emitter on the bus
+            // Check matching in-band DRFM/deception emitter on the bus (collocated/escort geometry; RGPO/VGPO restricted to DrfmRepeater)
             bool hasDeception = false;
             RfDeceptionParams deception = default;
             for (int j = 0; j < busEmissions.Length; j++)
             {
                 ref readonly RfEmission e = ref busEmissions[j];
                 if (e.Emitter == t.Target &&
-                    (e.WaveformKind is RfWaveformKind.DrfmRepeater or RfWaveformKind.NoiseJammer))
+                    (e.WaveformKind is RfWaveformKind.DrfmRepeater or RfWaveformKind.NoiseJammer) &&
+                    HasFrequencyOverlap(in e, in radarRx))
                 {
+                    double eDx = e.PositionM.X - radarPosM.X;
+                    double eDy = e.PositionM.Y - radarPosM.Y;
+                    double eDz = e.PositionM.Z - radarPosM.Z;
+                    double eLenSq = (eDx * eDx) + (eDy * eDy) + (eDz * eDz);
+                    if (eLenSq <= 1e-6)
+                    {
+                        continue;
+                    }
+
+                    Vec3d eDir = SimMath.SafeNormalize(new Vec3d(eDx, eDy, eDz));
+                    double eDotLos = (eDir.X * losUnit.X) + (eDir.Y * losUnit.Y) + (eDir.Z * losUnit.Z);
+                    if (eDotLos < cosRxHalfBeam)
+                    {
+                        continue;
+                    }
+
                     hasDeception = true;
-                    deception = e.Deception;
+                    deception = e.WaveformKind == RfWaveformKind.DrfmRepeater
+                        ? e.Deception
+                        : e.Deception with { RangeOffsetM = 0.0, DopplerOffsetMps = 0.0 };
                     break;
                 }
             }
@@ -368,11 +400,11 @@ public static class FrontEndReceiver
             double nEl = NextGaussian(ref rng) * sigmaTheta;
             double nDop = NextGaussian(ref rng) * sigmaDoppler;
 
-            bool rangeValid = mode != RfRadarMode.Vs && radarTx.PrfRegime != RfPrfRegime.Hprf && draw < pd;
-            bool dopplerValid = radarRx.Coherence == RfCoherenceMode.CoherentPulseDoppler && draw < pd;
-            RfMeasurementKind measKind = draw >= pd
-                ? RfMeasurementKind.AngleOnlyStrobe
-                : (rangeValid ? RfMeasurementKind.Full3D : RfMeasurementKind.VelocityAngleOnly);
+            bool rangeValid = mode != RfRadarMode.Vs && radarTx.PrfRegime is not (RfPrfRegime.Hprf or RfPrfRegime.Cw);
+            bool dopplerValid = radarRx.Coherence == RfCoherenceMode.CoherentPulseDoppler;
+            RfMeasurementKind measKind = rangeValid
+                ? RfMeasurementKind.Full3D
+                : (dopplerValid ? RfMeasurementKind.VelocityAngleOnly : RfMeasurementKind.AngleOnlyStrobe);
 
             MeasurementMask mask = MeasurementMask.Azimuth | MeasurementMask.Elevation;
             if (rangeValid)
@@ -664,7 +696,7 @@ public static class FrontEndReceiver
             !Enum.IsDefined(rx.AngleTracker) ||
             !Enum.IsDefined(rx.Steering) ||
             !double.IsFinite(rx.CenterFrequencyHz) || rx.CenterFrequencyHz <= 0.0 ||
-            !double.IsFinite(rx.BandwidthHz) || rx.BandwidthHz <= 0.0 ||
+            !double.IsFinite(rx.BandwidthHz) || rx.BandwidthHz < 1.0 ||
             !double.IsFinite(rx.NoiseFigureLin) || rx.NoiseFigureLin <= 0.0 ||
             !double.IsFinite(rx.MinDetectableSignalW) || rx.MinDetectableSignalW <= 0.0 ||
             !double.IsFinite(rx.SystemLossLin) || rx.SystemLossLin <= 0.0 ||
@@ -700,14 +732,26 @@ public static class FrontEndReceiver
 
     private static void ValidateEmissionBasic(in RfEmission e, string paramName)
     {
-        if (!double.IsFinite(e.PositionM.X) || !double.IsFinite(e.PositionM.Y) || !double.IsFinite(e.PositionM.Z) ||
+        if (!Enum.IsDefined(e.WaveformKind) ||
+            !Enum.IsDefined(e.Coherence) ||
+            !Enum.IsDefined(e.PrfRegime) ||
+            !double.IsFinite(e.PositionM.X) || !double.IsFinite(e.PositionM.Y) || !double.IsFinite(e.PositionM.Z) ||
             !double.IsFinite(e.CenterFrequencyHz) || e.CenterFrequencyHz <= 0.0 ||
             !double.IsFinite(e.BandwidthHz) || e.BandwidthHz < 0.0 ||
+            !double.IsFinite(e.PrfHz) || e.PrfHz < 0.0 ||
+            !double.IsFinite(e.PulseWidthS) || e.PulseWidthS < 0.0 ||
+            !double.IsFinite(e.DwellS) || e.DwellS < 0.0 ||
             !double.IsFinite(e.PeakPowerW) || e.PeakPowerW < 0.0 ||
             !double.IsFinite(e.SystemLossLin) || e.SystemLossLin <= 0.0 ||
             !double.IsFinite(e.Antenna.MainlobeGainLin) || e.Antenna.MainlobeGainLin <= 0.0 ||
+            !double.IsFinite(e.Antenna.HalfBeamwidthRad) || e.Antenna.HalfBeamwidthRad <= 0.0 || e.Antenna.HalfBeamwidthRad > Math.PI ||
             !double.IsFinite(e.Antenna.SidelobeGainLin) || e.Antenna.SidelobeGainLin < 0.0 ||
-            e.Antenna.SidelobeGainLin > e.Antenna.MainlobeGainLin)
+            e.Antenna.SidelobeGainLin > e.Antenna.MainlobeGainLin ||
+            !double.IsFinite(e.Deception.RangeOffsetM) ||
+            !double.IsFinite(e.Deception.DopplerOffsetMps) ||
+            !double.IsFinite(e.Deception.AmModDepth) || e.Deception.AmModDepth < 0.0 ||
+            !double.IsFinite(e.Deception.CrossEyeGainRatio) || e.Deception.CrossEyeGainRatio < 0.0 ||
+            !double.IsFinite(e.Deception.CrossEyePhaseRad))
         {
             throw new ArgumentOutOfRangeException(paramName);
         }
