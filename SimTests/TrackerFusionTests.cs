@@ -280,11 +280,18 @@ public sealed class TrackerFusionTests
         Assert.Equal(TrackLifecycleState.Firm, aoTracks[0].State);
         Assert.Equal(TrackLifecycleState.Dropped, aoTracks[1].State);
 
-        // F3 (Recheck #360): Non-finite track state/covariance is rejected before query or mutation
+        // F3 (Recheck #360 & #363 F2): Non-finite track state/covariance or invalid mode probabilities are rejected
         aoTracks[0].CvState.X[0] = double.NaN;
         Assert.Throws<ArgumentOutOfRangeException>(() =>
             TrackerAndFusion.QueryOrdnanceTrackEstimate(aoTracks, aoTracks[0].TrackId, 0.1, in cfg));
         aoTracks[0].CvState.X[0] = 1000.0;
+
+        aoTracks[0].ModeProbCv = 2.0;
+        aoTracks[0].ModeProbCa = -1.0;
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            TrackerAndFusion.QueryOrdnanceTrackEstimate(aoTracks, aoTracks[0].TrackId, 0.1, in cfg));
+        aoTracks[0].ModeProbCv = 0.5;
+        aoTracks[0].ModeProbCa = 0.5;
 
         // F3 & F8: Upfront validation prevents partial mutation and rejects nextTrackId == 0 and NaN timestamps
         uint zeroId = 0;
@@ -319,16 +326,34 @@ public sealed class TrackerFusionTests
         Assert.Equal(TrackLifecycleState.Dropped, mnTracks[0].State);
         Assert.Equal(0.0, mnTracks[0].ModeProbCv);
 
-        // F7 & #360 F2: Range-only detection updates an existing Firm track via scalar radial gate without corrupting or spawning a duplicate track, while missing Az/El does not seed a new track.
+        // F7, #360 F2, #363 F1/F3/F5: Partial masks, Doppler gating, and true Range-only update verification
         CcmOutcome noAngles = hit with { Detection = hit.Detection with { Mask = MeasurementMask.Range } };
         TrackerAndFusion.Step(mnTracks, [noAngles], 0.4, default, default, 10.0e9, in mnCfg, ref nextId);
         Assert.Equal(TrackLifecycleState.Dropped, mnTracks[0].State);
 
-        double xBeforeRangeOnly = dopTracks[0].CvState.X[0];
-        CcmOutcome rangeOnlyUpdate = firstDop with { Detection = firstDop.Detection with { Mask = MeasurementMask.Range, RangeM = firstDop.Detection.RangeM - 10.0, RangeSigmaM = 1.0 } };
-        TrackerAndFusion.Step(dopTracks, [rangeOnlyUpdate], 0.1, default, default, 10.0e9, in cfg, ref nextId);
-        Assert.NotEqual(xBeforeRangeOnly, dopTracks[0].CvState.X[0]);
+        // Promote dopTracks[0] to Firm at t=0.1, then reject inconsistent Doppler and accept Range-only & Range|Azimuth updates
+        CcmOutcome secondDop = MakeAccepted3D(new Vec3d(10_000 - 25.0, 0, 5000), new Vec3d(-250, 0, 0), EntityHandle.Create(7, 1));
+        TrackerAndFusion.Step(dopTracks, [secondDop], 0.1, default, default, 10.0e9, in cfg, ref nextId);
+        Assert.Equal(TrackLifecycleState.Firm, dopTracks[0].State);
+
+        CcmOutcome badDoppler = secondDop with { Detection = secondDop.Detection with { DopplerHz = 1e6, DopplerSigmaHz = 1.0 } };
+        TrackerAndFusion.Step(dopTracks, [badDoppler], 0.15, default, default, 10.0e9, in cfg, ref nextId);
+        Assert.Equal(0.1, dopTracks[0].LastDetectionTimeS, 6); // rejected by Doppler gate!
+        Assert.InRange(dopTracks[0].CvState.X[3], -350.0, -150.0);
+        Assert.Equal(TrackLifecycleState.Tentative, dopTracks[1].State); // unassociated Full3D seeded slot 1 instead
+        dopTracks[1] = default;
+
+        CcmOutcome rangeOnlyUpdate = secondDop with { Detection = secondDop.Detection with { Mask = MeasurementMask.Range, RangeM = secondDop.Detection.RangeM - 10.0, RangeSigmaM = 1.0 } };
+        TrackerAndFusion.Step(dopTracks, [rangeOnlyUpdate], 0.2, default, default, 10.0e9, in cfg, ref nextId);
+        Assert.Equal(0.2, dopTracks[0].LastDetectionTimeS, 6);
+        Assert.Equal(TrackLifecycleState.Firm, dopTracks[0].State);
         Assert.Equal(TrackLifecycleState.Dropped, dopTracks[1].State);
+
+        CcmOutcome rangeAzUpdate = secondDop with { Detection = secondDop.Detection with { Mask = MeasurementMask.Range | MeasurementMask.Azimuth, RangeM = secondDop.Detection.RangeM - 20.0, AzRad = 0.01 } };
+        TrackerAndFusion.Step(dopTracks, [rangeAzUpdate], 0.3, default, default, 10.0e9, in cfg, ref nextId);
+        Assert.Equal(0.3, dopTracks[0].LastDetectionTimeS, 6);
+        Assert.Equal(0.01, dopTracks[0].LastAzRad, 6);
+        Assert.True(Math.Abs(dopTracks[0].CvState.X[1]) > 10.0);
 
         // F9: Non-zero acceleration decays as a_0 * exp(-dt / tau) in QueryOrdnanceTrackEstimate
         TrackSlot[] accTracks = new TrackSlot[2];
