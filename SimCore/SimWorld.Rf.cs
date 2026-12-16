@@ -266,6 +266,7 @@ public sealed partial class SimWorld
                             state = HashString(state, m.DeclaringType?.AssemblyQualifiedName ?? string.Empty, fnvPrime);
                             if (m is System.Reflection.Emit.DynamicMethod dyn)
                             {
+                                state = MixU64(state, dyn.InitLocals ? 1UL : 0UL, fnvPrime);
                                 stack.Push((null, dyn.ReturnType));
                                 System.Reflection.ParameterInfo[] pars = dyn.GetParameters();
                                 state = MixU64(state, unchecked((uint)pars.Length), fnvPrime);
@@ -368,8 +369,7 @@ public sealed partial class SimWorld
                                                     System.Reflection.MethodBase? mb = System.Reflection.MethodBase.GetMethodFromHandle(rmh);
                                                     if (mb is not null)
                                                     {
-                                                        stack.Push((null, mb.DeclaringType));
-                                                        stack.Push((null, mb.Name));
+                                                        PushMethodMetadata(stack, mb);
                                                     }
                                                 }
                                                 else if (tok is RuntimeTypeHandle rth)
@@ -381,8 +381,38 @@ public sealed partial class SimWorld
                                                     System.Reflection.FieldInfo fi = System.Reflection.FieldInfo.GetFieldFromHandle(rfh);
                                                     stack.Push((null, fi.DeclaringType));
                                                     stack.Push((null, fi.Name));
+                                                    stack.Push((null, fi.FieldType));
                                                 }
-                                                else if (tok is not IntPtr and not UIntPtr)
+                                                else if (tok is not null && tok.GetType().Name is "GenericMethodInfo")
+                                                {
+                                                    Type gt = tok.GetType();
+                                                    const System.Reflection.BindingFlags gf = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public;
+                                                    object? mhObj = gt.GetField("m_methodHandle", gf)?.GetValue(tok) ?? gt.GetField("_methodHandle", gf)?.GetValue(tok);
+                                                    object? ctxObj = gt.GetField("m_context", gf)?.GetValue(tok) ?? gt.GetField("_context", gf)?.GetValue(tok);
+                                                    if (mhObj is RuntimeMethodHandle gmh && ctxObj is RuntimeTypeHandle gctx)
+                                                    {
+                                                        System.Reflection.MethodBase? mb = System.Reflection.MethodBase.GetMethodFromHandle(gmh, gctx);
+                                                        if (mb is not null)
+                                                        {
+                                                            PushMethodMetadata(stack, mb);
+                                                        }
+                                                    }
+                                                }
+                                                else if (tok is not null && tok.GetType().Name is "GenericFieldInfo")
+                                                {
+                                                    Type gt = tok.GetType();
+                                                    const System.Reflection.BindingFlags gf = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public;
+                                                    object? fhObj = gt.GetField("m_fieldHandle", gf)?.GetValue(tok) ?? gt.GetField("_fieldHandle", gf)?.GetValue(tok);
+                                                    object? ctxObj = gt.GetField("m_context", gf)?.GetValue(tok) ?? gt.GetField("_context", gf)?.GetValue(tok);
+                                                    if (fhObj is RuntimeFieldHandle gfh && ctxObj is RuntimeTypeHandle gctx)
+                                                    {
+                                                        System.Reflection.FieldInfo fi = System.Reflection.FieldInfo.GetFieldFromHandle(gfh, gctx);
+                                                        stack.Push((null, fi.DeclaringType));
+                                                        stack.Push((null, fi.Name));
+                                                        stack.Push((null, fi.FieldType));
+                                                    }
+                                                }
+                                                else if (tok is null or string or byte[] or System.Reflection.Emit.DynamicMethod)
                                                 {
                                                     stack.Push((null, tok));
                                                 }
@@ -516,6 +546,35 @@ public sealed partial class SimWorld
                 .GetMethod(nameof(ExtractInlineArrayElementsCore), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
             System.Reflection.MethodInfo generic = method!.MakeGenericMethod(structType, elemType);
             return (object?[])generic.Invoke(null, [boxed, length])!;
+        }
+
+        static void PushMethodMetadata(
+            System.Collections.Generic.Stack<(string? FieldName, object? Obj)> s,
+            System.Reflection.MethodBase mb)
+        {
+            s.Push((null, mb.DeclaringType));
+            s.Push((null, mb.Name));
+            if (mb is not System.Reflection.Emit.DynamicMethod)
+            {
+                s.Push((null, mb.MetadataToken));
+            }
+
+            System.Reflection.ParameterInfo[] p = mb.GetParameters();
+            s.Push((null, p.Length));
+            for (int i = 0; i < p.Length; i++)
+            {
+                s.Push((null, p[i].ParameterType));
+            }
+
+            if (mb.IsGenericMethod)
+            {
+                Type[] ga = mb.GetGenericArguments();
+                s.Push((null, ga.Length));
+                for (int i = 0; i < ga.Length; i++)
+                {
+                    s.Push((null, ga[i]));
+                }
+            }
         }
 
         static ulong HashString(ulong state, string s, ulong prime)

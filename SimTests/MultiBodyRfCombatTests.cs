@@ -785,6 +785,47 @@ public sealed class MultiBodyRfCombatTests
             new DelegateTerrain(BuildDynCall(typeof(Math).GetMethod(nameof(Math.Sin), [typeof(double)])!)),
             new DelegateTerrain(BuildDynCall(typeof(Math).GetMethod(nameof(Math.Cos), [typeof(double)])!)));
 
+        // DynamicMethod InitLocals, overload selection, generic instantiation, and generic-type field access
+        static Func<double> BuildDynInitLocals(bool initLocals)
+        {
+            var dm = new System.Reflection.Emit.DynamicMethod("EvalInit", typeof(double), Type.EmptyTypes) { InitLocals = initLocals };
+            var il = dm.GetILGenerator();
+            il.Emit(System.Reflection.Emit.OpCodes.Ldc_R8, 1.0);
+            il.Emit(System.Reflection.Emit.OpCodes.Ret);
+            return (Func<double>)dm.CreateDelegate(typeof(Func<double>));
+        }
+
+        AssertTerrainHashesDiffer(assets, new DelegateTerrain(BuildDynInitLocals(true)), new DelegateTerrain(BuildDynInitLocals(false)));
+
+        static Func<double> BuildDynZeroArgCall(System.Reflection.MethodInfo target)
+        {
+            var dm = new System.Reflection.Emit.DynamicMethod("EvalGenericCall", typeof(double), Type.EmptyTypes);
+            var il = dm.GetILGenerator();
+            il.Emit(System.Reflection.Emit.OpCodes.Call, target);
+            il.Emit(System.Reflection.Emit.OpCodes.Ret);
+            return (Func<double>)dm.CreateDelegate(typeof(Func<double>));
+        }
+
+        System.Reflection.MethodInfo genBase = typeof(MultiBodyRfCombatTests).GetMethod(nameof(GenericSizeOf), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+        AssertTerrainHashesDiffer(
+            assets,
+            new DelegateTerrain(BuildDynZeroArgCall(genBase.MakeGenericMethod(typeof(int)))),
+            new DelegateTerrain(BuildDynZeroArgCall(genBase.MakeGenericMethod(typeof(double)))));
+
+        static Func<double> BuildDynGenericField(Type boxType)
+        {
+            var dm = new System.Reflection.Emit.DynamicMethod("EvalGenericField", typeof(double), Type.EmptyTypes);
+            var il = dm.GetILGenerator();
+            il.Emit(System.Reflection.Emit.OpCodes.Ldsfld, boxType.GetField("Value")!);
+            il.Emit(System.Reflection.Emit.OpCodes.Ret);
+            return (Func<double>)dm.CreateDelegate(typeof(Func<double>));
+        }
+
+        AssertTerrainHashesDiffer(
+            assets,
+            new DelegateTerrain(BuildDynGenericField(typeof(GenericStaticBox<int>))),
+            new DelegateTerrain(BuildDynGenericField(typeof(GenericStaticBox<double>))));
+
         // InlineArray elements beyond index 0 must be hashed
         Inline4Double iaA = default;
         Inline4Double iaB = default;
@@ -834,6 +875,12 @@ public sealed class MultiBodyRfCombatTests
     }
 
     private static T GenericHelper<T>() => default!;
+    private static double GenericSizeOf<T>() => typeof(T) == typeof(int) ? 4.0 : 8.0;
+
+    private static class GenericStaticBox<T>
+    {
+        public static double Value = 1.0;
+    }
 
     private sealed class DelegateTerrain(Delegate fn) : ITerrainService
     {
