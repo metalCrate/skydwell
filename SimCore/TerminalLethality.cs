@@ -340,43 +340,70 @@ public static class TerminalLethality
         string reason)
     {
         ArgumentNullException.ThrowIfNull(destination);
-        using var writer = new BinaryWriter(destination, Encoding.UTF8, leaveOpen: true);
-        writer.Write("SKYDWELL_REPLAY_V1"u8);
-        writer.Write(configSetHash);
-        writer.Write(tick);
-        writer.Write(dt);
-        writer.Write(rngStateHash);
-        writer.Write(warhead.ArmingDelayS);
-        writer.Write(warhead.ProximityRadiusM);
-        writer.Write(warhead.FragConeHalfAngleRad);
-        writer.Write(warhead.FragMassKg);
-        writer.Write(warhead.LethalEnergyThresholdJ);
-        writer.Write(warhead.TargetRadiusM);
-        writer.Write(outcome.Armed);
-        writer.Write(outcome.Detonated);
-        writer.Write(outcome.Cpa.MissDistanceM);
-        writer.Write(outcome.Cpa.FlightTimeS);
-        writer.Write(outcome.DepositedEnergyJ);
-        writer.Write((uint)outcome.Kills);
-        WriteOrdnanceState(writer, in weaponBefore);
-        WriteOrdnanceState(writer, in weaponAfter);
-        writer.Write(targetStartM.X);
-        writer.Write(targetStartM.Y);
-        writer.Write(targetStartM.Z);
-        writer.Write(targetEndM.X);
-        writer.Write(targetEndM.Y);
-        writer.Write(targetEndM.Z);
-        writer.Write((uint)events.Length);
+        ReadOnlySpan<byte> magic = "SKYDWELL_REPLAY_V1"u8;
+        destination.Write(magic);
+
+        // Fixed header: 4*8 + 6*8 + 2*1 + 3*8 + 4 + 2*(14*8) + 6*8 + 4 = 386 bytes.
+        Span<byte> header = stackalloc byte[386];
+        int offset = 0;
+        WriteUInt64(header, ref offset, configSetHash);
+        WriteUInt64(header, ref offset, tick);
+        WriteDouble(header, ref offset, dt);
+        WriteUInt64(header, ref offset, rngStateHash);
+        WriteDouble(header, ref offset, warhead.ArmingDelayS);
+        WriteDouble(header, ref offset, warhead.ProximityRadiusM);
+        WriteDouble(header, ref offset, warhead.FragConeHalfAngleRad);
+        WriteDouble(header, ref offset, warhead.FragMassKg);
+        WriteDouble(header, ref offset, warhead.LethalEnergyThresholdJ);
+        WriteDouble(header, ref offset, warhead.TargetRadiusM);
+        header[offset++] = outcome.Armed ? (byte)1 : (byte)0;
+        header[offset++] = outcome.Detonated ? (byte)1 : (byte)0;
+        WriteDouble(header, ref offset, outcome.Cpa.MissDistanceM);
+        WriteDouble(header, ref offset, outcome.Cpa.FlightTimeS);
+        WriteDouble(header, ref offset, outcome.DepositedEnergyJ);
+        WriteUInt32(header, ref offset, (uint)outcome.Kills);
+        WriteOrdnanceState(header, ref offset, in weaponBefore);
+        WriteOrdnanceState(header, ref offset, in weaponAfter);
+        WriteDouble(header, ref offset, targetStartM.X);
+        WriteDouble(header, ref offset, targetStartM.Y);
+        WriteDouble(header, ref offset, targetStartM.Z);
+        WriteDouble(header, ref offset, targetEndM.X);
+        WriteDouble(header, ref offset, targetEndM.Y);
+        WriteDouble(header, ref offset, targetEndM.Z);
+        WriteUInt32(header, ref offset, (uint)events.Length);
+        destination.Write(header[..offset]);
+
+        Span<byte> eventBuf = stackalloc byte[28];
         foreach (CausalEvent entry in events)
         {
-            writer.Write(entry.Tick);
-            writer.Write((ushort)entry.Code);
-            writer.Write((ushort)entry.Reason);
-            writer.Write(entry.Subject.Raw);
-            writer.Write(entry.Target.Raw);
+            int eOff = 0;
+            WriteUInt64(eventBuf, ref eOff, entry.Tick);
+            WriteUInt16(eventBuf, ref eOff, (ushort)entry.Code);
+            WriteUInt16(eventBuf, ref eOff, (ushort)entry.Reason);
+            WriteUInt64(eventBuf, ref eOff, entry.Subject.Raw);
+            WriteUInt64(eventBuf, ref eOff, entry.Target.Raw);
+            destination.Write(eventBuf);
         }
 
-        writer.Write(reason ?? string.Empty);
+        string reasonText = reason ?? string.Empty;
+        int byteCount = Encoding.UTF8.GetByteCount(reasonText);
+        Span<byte> lenBuf = stackalloc byte[5];
+        int lenBytes = 0;
+        uint remainingLen = (uint)byteCount;
+        while (remainingLen > 0x7Fu)
+        {
+            lenBuf[lenBytes++] = (byte)((remainingLen & 0x7Fu) | 0x80u);
+            remainingLen >>= 7;
+        }
+        lenBuf[lenBytes++] = (byte)remainingLen;
+        destination.Write(lenBuf[..lenBytes]);
+
+        if (byteCount > 0)
+        {
+            Span<byte> strBuf = byteCount <= 256 ? stackalloc byte[256] : new byte[byteCount];
+            int written = Encoding.UTF8.GetBytes(reasonText.AsSpan(), strBuf);
+            destination.Write(strBuf[..written]);
+        }
     }
 
     internal static ulong ComputeRngHash(in Xoroshiro128Plus rng)
@@ -389,22 +416,46 @@ public static class TerminalLethality
         return BinaryPrimitives.ReadUInt64BigEndian(digest);
     }
 
-    private static void WriteOrdnanceState(BinaryWriter writer, in OrdnanceState state)
+    private static void WriteOrdnanceState(Span<byte> buffer, ref int offset, in OrdnanceState state)
     {
-        writer.Write(state.PositionM.X);
-        writer.Write(state.PositionM.Y);
-        writer.Write(state.PositionM.Z);
-        writer.Write(state.VelocityMps.X);
-        writer.Write(state.VelocityMps.Y);
-        writer.Write(state.VelocityMps.Z);
-        writer.Write(state.BodyToWorld.X);
-        writer.Write(state.BodyToWorld.Y);
-        writer.Write(state.BodyToWorld.Z);
-        writer.Write(state.BodyToWorld.W);
-        writer.Write(state.BodyRatesRadps.X);
-        writer.Write(state.BodyRatesRadps.Y);
-        writer.Write(state.BodyRatesRadps.Z);
-        writer.Write(state.FlightTimeS);
+        WriteDouble(buffer, ref offset, state.PositionM.X);
+        WriteDouble(buffer, ref offset, state.PositionM.Y);
+        WriteDouble(buffer, ref offset, state.PositionM.Z);
+        WriteDouble(buffer, ref offset, state.VelocityMps.X);
+        WriteDouble(buffer, ref offset, state.VelocityMps.Y);
+        WriteDouble(buffer, ref offset, state.VelocityMps.Z);
+        WriteDouble(buffer, ref offset, state.BodyToWorld.X);
+        WriteDouble(buffer, ref offset, state.BodyToWorld.Y);
+        WriteDouble(buffer, ref offset, state.BodyToWorld.Z);
+        WriteDouble(buffer, ref offset, state.BodyToWorld.W);
+        WriteDouble(buffer, ref offset, state.BodyRatesRadps.X);
+        WriteDouble(buffer, ref offset, state.BodyRatesRadps.Y);
+        WriteDouble(buffer, ref offset, state.BodyRatesRadps.Z);
+        WriteDouble(buffer, ref offset, state.FlightTimeS);
+    }
+
+    private static void WriteUInt16(Span<byte> buffer, ref int offset, ushort value)
+    {
+        BinaryPrimitives.WriteUInt16LittleEndian(buffer[offset..], value);
+        offset += 2;
+    }
+
+    private static void WriteUInt32(Span<byte> buffer, ref int offset, uint value)
+    {
+        BinaryPrimitives.WriteUInt32LittleEndian(buffer[offset..], value);
+        offset += 4;
+    }
+
+    private static void WriteUInt64(Span<byte> buffer, ref int offset, ulong value)
+    {
+        BinaryPrimitives.WriteUInt64LittleEndian(buffer[offset..], value);
+        offset += 8;
+    }
+
+    private static void WriteDouble(Span<byte> buffer, ref int offset, double value)
+    {
+        BinaryPrimitives.WriteDoubleLittleEndian(buffer[offset..], value);
+        offset += 8;
     }
 
     private static void ValidateWarhead(in WarheadParameters warhead)

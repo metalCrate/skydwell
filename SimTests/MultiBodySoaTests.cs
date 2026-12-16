@@ -177,6 +177,26 @@ public sealed class MultiBodySoaTests
         Assert.True(world.TryGetBallisticState(chaff, out BallisticState chaffState));
         Assert.True(chaffState.FlightTimeS > 0.0);
 
+        Span<CausalEvent> drained = stackalloc CausalEvent[16];
+        int eventCount = world.Events.Drain(drained);
+        Assert.True(eventCount >= 2);
+        bool sawFuze = false;
+        bool sawDestroyed = false;
+        for (int i = 0; i < eventCount; i++)
+        {
+            if (drained[i].Code == EventCode.FuzeTriggered && drained[i].Subject == missile && drained[i].Target == target)
+            {
+                sawFuze = true;
+            }
+            else if (drained[i].Code == EventCode.EntityDestroyed && drained[i].Subject == missile && drained[i].Target == target)
+            {
+                sawDestroyed = true;
+            }
+        }
+
+        Assert.True(sawFuze, "Expected FuzeTriggered event committed in Phase 6.");
+        Assert.True(sawDestroyed, "Expected EntityDestroyed event committed in Phase 6.");
+
         // Restore snapshot and confirm exact hash parity
         Span<byte> hashAfterKill = stackalloc byte[32];
         SimWorld.ComputeStateHash(in world, hashAfterKill);
@@ -188,11 +208,11 @@ public sealed class MultiBodySoaTests
     }
 
     [Fact]
-    public void FailureReplayStreamReceivesNonLethalProximityMissWithoutCoreDiskIo()
+    public void FailureReplayStreamReceivesNonLethalProximityDetonationWithoutCoreDiskIo()
     {
         SimDefSet assets = LoadMultiBodyAssets();
         SimWorld world = SimWorld.CreateMultiBody(Dt, 99UL, 8, 16, assets.ConfigSetHash);
-        using var replayStream = new MemoryStream();
+        using var replayStream = new MemoryStream(4096);
         world.SetFailureReplayStream(replayStream);
 
         EntityHandle shooter = world.SpawnAirframe(assets, "plane.simdef", "air.simdef", null,
@@ -206,15 +226,133 @@ public sealed class MultiBodySoaTests
             new OrdnanceState(new Vec3d(0, 0, 5000), new Vec3d(500, 0, 0), new Quatd(0, 0, 0, 1), default, 0.0),
             owner: shooter, warhead: in nonLethalWh, hasWarhead: true);
 
+        // Warm up JIT for detonation + failure replay path on a scratch copy first
+        SimWorld warmup = SimWorld.CreateMultiBody(Dt, 99UL, 8, 16, assets.ConfigSetHash);
+        SimWorld.CloneForScratch(in world, ref warmup);
+        using var warmupStream = new MemoryStream(4096);
+        warmup.SetFailureReplayStream(warmupStream);
+        for (int i = 0; i < 120 && warmup.Entities.IsAlive(missile); i++)
+        {
+            warmup.SetOrdnanceTrack(missile, new OrdnanceTrackEstimate(true, new Vec3d(200, 8.0, 5000), default, default));
+            SimWorld.AdvanceSteps(ref warmup, default, 1, Dt);
+        }
+
+        int gen0Before = GC.CollectionCount(0);
+        long allocBefore = GC.GetAllocatedBytesForCurrentThread();
         for (int i = 0; i < 120 && world.Entities.IsAlive(missile); i++)
         {
             world.SetOrdnanceTrack(missile, new OrdnanceTrackEstimate(true, new Vec3d(200, 8.0, 5000), default, default));
             SimWorld.AdvanceSteps(ref world, default, 1, Dt);
         }
 
+        long allocBytes = GC.GetAllocatedBytesForCurrentThread() - allocBefore;
+        int gen0Delta = GC.CollectionCount(0) - gen0Before;
+        Assert.Equal(0L, allocBytes);
+        Assert.Equal(0, gen0Delta);
+
         Assert.False(world.Entities.IsAlive(missile));
         Assert.True(replayStream.Length > 0);
         Assert.True(world.TryGetAirframeState(target, out _, out SubsystemKills kills));
         Assert.Equal(SubsystemKills.None, kills);
+
+        replayStream.Position = 0;
+        using var reader = new BinaryReader(replayStream);
+        byte[] magic = reader.ReadBytes(18);
+        Assert.Equal("SKYDWELL_REPLAY_V1"u8.ToArray(), magic);
+        Assert.Equal(assets.ConfigSetHash, reader.ReadUInt64());
+        _ = reader.ReadUInt64(); // tick
+        Assert.Equal(Dt, reader.ReadDouble());
+        ulong rngHash = reader.ReadUInt64();
+        Assert.NotEqual(0UL, rngHash);
+    }
+
+    [Fact]
+    public void FailedSpawnDoesNotLeakEntitySlot()
+    {
+        SimDefSet assets = LoadMultiBodyAssets();
+        SimWorld world = SimWorld.CreateMultiBody(Dt, 7UL, 1, 8, assets.ConfigSetHash);
+
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            world.SpawnAirframe(assets, "plane.simdef", "air.simdef", null,
+                new FlightState(new Vec3d(0, 0, 5000), new Vec3d(200, 0, 0), new Quatd(0, 0, 0, 0), default)));
+
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            world.SpawnOrdnance(assets, "ord.simdef", "air.simdef",
+                new OrdnanceState(new Vec3d(0, 0, 5000), new Vec3d(200, 0, 0), new Quatd(0, 0, 0, 0), default, 0.0)));
+
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            world.SpawnBallistic(assets, "chaff.simdef", "air.simdef",
+                new BallisticState(new Vec3d(double.NaN, 0, 5000), new Vec3d(200, 0, 0), 0.0, true, 1.0)));
+
+        // The single slot in capacity=1 must still be available
+        EntityHandle handle = world.SpawnBallistic(assets, "chaff.simdef", "air.simdef",
+            new BallisticState(new Vec3d(0, 0, 5000), new Vec3d(200, 0, 0), 0.0, true, 1.0));
+        Assert.True(world.Entities.IsAlive(handle));
+    }
+
+    [Fact]
+    public void InvalidWarheadRejectedAtSpawn()
+    {
+        SimDefSet assets = LoadMultiBodyAssets();
+        SimWorld world = SimWorld.CreateMultiBody(Dt, 11UL, 4, 8, assets.ConfigSetHash);
+        var init = new OrdnanceState(new Vec3d(0, 0, 5000), new Vec3d(300, 0, 0), new Quatd(0, 0, 0, 1), default, 0.0);
+
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            world.SpawnOrdnance(assets, "ord.simdef", "air.simdef", in init,
+                warhead: new WarheadParameters(0.1, 0.0, 0.5, 1.0, 100.0, 1.0), hasWarhead: true));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            world.SpawnOrdnance(assets, "ord.simdef", "air.simdef", in init,
+                warhead: new WarheadParameters(0.1, 10.0, 0.5, 1.0, 0.0, 1.0), hasWarhead: true));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            world.SpawnOrdnance(assets, "ord.simdef", "air.simdef", in init,
+                warhead: new WarheadParameters(0.1, 10.0, 0.5, 1.0, 100.0, 0.0), hasWarhead: true));
+    }
+
+    [Fact]
+    public void SameFactionAirframesAreImmuneToFriendlyWarhead()
+    {
+        SimDefSet assets = LoadMultiBodyAssets();
+        SimWorld world = SimWorld.CreateMultiBody(Dt, 13UL, 8, 16, assets.ConfigSetHash);
+
+        EntityHandle shooter = world.SpawnAirframe(assets, "plane.simdef", "air.simdef", null,
+            new FlightState(new Vec3d(-1000, 0, 5000), new Vec3d(200, 0, 0), new Quatd(0, 0, 0, 1), default), faction: 1);
+        EntityHandle wingman = world.SpawnAirframe(assets, "plane.simdef", "air.simdef", null,
+            new FlightState(new Vec3d(100, 0, 5000), new Vec3d(200, 0, 0), new Quatd(0, 0, 0, 1), default), faction: 1);
+
+        var wh = new WarheadParameters(0.0, 20.0, 0.6, 5.0, 100.0, 2.0);
+        EntityHandle missile = world.SpawnOrdnance(assets, "ord.simdef", "air.simdef",
+            new OrdnanceState(new Vec3d(50, 0, 5000), new Vec3d(500, 0, 0), new Quatd(0, 0, 0, 1), default, 0.0),
+            owner: shooter, warhead: in wh, hasWarhead: true, faction: 1);
+
+        for (int i = 0; i < 30; i++)
+        {
+            world.SetOrdnanceTrack(missile, new OrdnanceTrackEstimate(true, new Vec3d(5000, 0, 5000), default, default));
+            SimWorld.AdvanceSteps(ref world, default, 1, Dt);
+        }
+
+        Assert.True(world.Entities.IsAlive(missile));
+        Assert.True(world.TryGetAirframeState(wingman, out _, out SubsystemKills kills));
+        Assert.Equal(SubsystemKills.None, kills);
+    }
+
+    [Fact]
+    public void MultiBodyHashTracksExtendedInputFields()
+    {
+        SimDefSet assets = LoadMultiBodyAssets();
+        SimWorld worldA = SimWorld.CreateMultiBody(Dt, 17UL, 4, 8, assets.ConfigSetHash);
+        SimWorld worldB = SimWorld.CreateMultiBody(Dt, 17UL, 4, 8, assets.ConfigSetHash);
+
+        var init = new FlightState(new Vec3d(0, 0, 5000), new Vec3d(200, 0, 0), new Quatd(0, 0, 0, 1), default);
+        EntityHandle a = worldA.SpawnAirframe(assets, "plane.simdef", "air.simdef", null, in init, faction: 1);
+        EntityHandle b = worldB.SpawnAirframe(assets, "plane.simdef", "air.simdef", null, in init, faction: 1);
+
+        worldA.SetAirframeInput(a, new PlayerInput { ThrottleLin = 0.5, GearDown = false });
+        worldB.SetAirframeInput(b, new PlayerInput { ThrottleLin = 0.5, GearDown = true });
+
+        Span<byte> hashA = stackalloc byte[32];
+        Span<byte> hashB = stackalloc byte[32];
+        SimWorld.ComputeStateHash(in worldA, hashA);
+        SimWorld.ComputeStateHash(in worldB, hashB);
+        Assert.NotEqual(hashA.ToArray(), hashB.ToArray());
     }
 }

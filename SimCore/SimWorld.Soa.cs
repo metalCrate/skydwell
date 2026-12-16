@@ -31,7 +31,26 @@ public sealed partial class SimWorld
     private readonly BallisticState[]? ballisticStates;
     private readonly EntityHandle[]? ballisticOwners;
 
+    private readonly bool[]? pendingDespawn;
+    private readonly CausalEvent[]? pendingEvents;
+    private int pendingEventCount;
+    private readonly PendingFailureReplay[]? pendingReplays;
+    private int pendingReplayCount;
+
     private Stream? failureReplayStream;
+
+    private struct PendingFailureReplay
+    {
+        public ulong Tick;
+        public ulong RngStateHash;
+        public WarheadParameters Warhead;
+        public LethalityOutcome Outcome;
+        public OrdnanceState WeaponBefore;
+        public OrdnanceState WeaponAfter;
+        public Vec3d TargetStartM;
+        public Vec3d TargetEndM;
+        public CausalEvent Event;
+    }
 
     private SimWorld(double dt, ulong seed, int entityCapacity, int eventCapacity, ulong configSetHash, bool multiBody)
         : this(dt, seed, entityCapacity, eventCapacity, configSetHash, null, default, null, default)
@@ -60,6 +79,10 @@ public sealed partial class SimWorld
             ballisticSetups = new BallisticSetup?[entityCapacity];
             ballisticStates = new BallisticState[entityCapacity];
             ballisticOwners = new EntityHandle[entityCapacity];
+
+            pendingDespawn = new bool[entityCapacity];
+            pendingEvents = new CausalEvent[entityCapacity * 3];
+            pendingReplays = new PendingFailureReplay[entityCapacity];
         }
     }
 
@@ -99,13 +122,17 @@ public sealed partial class SimWorld
         string? groundKey = null;
         if (terrainKey is not null)
         {
-            groundKey = SimDef.NormalizePackPath(terrainKey);
-            if (!assets.Terrains.TryGetValue(groundKey, out PlanarTerrainService? planar))
+            string normalizedGroundKey = SimDef.NormalizePackPath(terrainKey);
+            if (!assets.Terrains.TryGetValue(normalizedGroundKey, out PlanarTerrainService? planar))
             {
                 throw new ArgumentException("Unknown terrain config key.", nameof(terrainKey));
             }
 
-            terrain = planar;
+            if (airframe.GroundEffect is not null || airframe.Gear is not null)
+            {
+                terrain = planar;
+                groundKey = normalizedGroundKey;
+            }
         }
 
         double capacityKg = airframe.Fuel?.CapacityKg ?? 0.0;
@@ -114,6 +141,7 @@ public sealed partial class SimWorld
             throw new ArgumentOutOfRangeException(nameof(initial), "Burned fuel must lie within the tank capacity.");
         }
 
+        FlightState prepared = FlightDynamics.Prepare(initial);
         if (!Entities.TryAllocate(out EntityHandle handle))
         {
             throw new InvalidOperationException("Entity capacity exhausted.");
@@ -128,8 +156,8 @@ public sealed partial class SimWorld
             Terrain = terrain,
             TerrainPath = groundKey,
         };
-        airframeStates![idx] = FlightDynamics.Prepare(initial);
-        slotPrevPosM![idx] = airframeStates[idx].PositionM;
+        airframeStates![idx] = prepared;
+        slotPrevPosM![idx] = prepared.PositionM;
         return handle;
     }
 
@@ -160,16 +188,17 @@ public sealed partial class SimWorld
         if (hasWarhead)
         {
             if (!double.IsFinite(warhead.ArmingDelayS) || warhead.ArmingDelayS < 0.0 ||
-                !double.IsFinite(warhead.ProximityRadiusM) || warhead.ProximityRadiusM < 0.0 ||
+                !double.IsFinite(warhead.ProximityRadiusM) || warhead.ProximityRadiusM <= 0.0 ||
                 !double.IsFinite(warhead.FragConeHalfAngleRad) || warhead.FragConeHalfAngleRad <= 0.0 || warhead.FragConeHalfAngleRad > Math.PI * 0.5 ||
                 !double.IsFinite(warhead.FragMassKg) || warhead.FragMassKg <= 0.0 ||
-                !double.IsFinite(warhead.LethalEnergyThresholdJ) || warhead.LethalEnergyThresholdJ < 0.0 ||
-                !double.IsFinite(warhead.TargetRadiusM) || warhead.TargetRadiusM < 0.0)
+                !double.IsFinite(warhead.LethalEnergyThresholdJ) || warhead.LethalEnergyThresholdJ <= 0.0 ||
+                !double.IsFinite(warhead.TargetRadiusM) || warhead.TargetRadiusM <= 0.0)
             {
                 throw new ArgumentOutOfRangeException(nameof(warhead));
             }
         }
 
+        OrdnanceState prepared = OrdnanceDynamics.Prepare(in initial);
         if (!Entities.TryAllocate(out EntityHandle handle))
         {
             throw new InvalidOperationException("Entity capacity exhausted.");
@@ -180,11 +209,12 @@ public sealed partial class SimWorld
         slotKind![idx] = SimEntityKind.Ordnance;
         slotFaction![idx] = faction;
         ordnanceSetups![idx] = new OrdnanceSetup(ordnanceDef, atmosphere, ordKey, airKey);
-        ordnanceStates![idx] = OrdnanceDynamics.Prepare(in initial);
+        ordnanceStates![idx] = prepared;
+        ordnancePrevStates![idx] = prepared;
         ordnanceWarheads![idx] = warhead;
         ordnanceHasWarhead![idx] = hasWarhead;
         ordnanceOwners![idx] = owner;
-        slotPrevPosM![idx] = ordnanceStates[idx].PositionM;
+        slotPrevPosM![idx] = prepared.PositionM;
         return handle;
     }
 
@@ -211,6 +241,7 @@ public sealed partial class SimWorld
             throw new ArgumentException("Unknown atmosphere config key.", nameof(atmosphereKey));
         }
 
+        BallisticState prepared = BallisticDynamics.Prepare(balDef, in initial, applyDispersion, ref random[0]);
         if (!Entities.TryAllocate(out EntityHandle handle))
         {
             throw new InvalidOperationException("Entity capacity exhausted.");
@@ -221,9 +252,9 @@ public sealed partial class SimWorld
         slotKind![idx] = SimEntityKind.Ballistic;
         slotFaction![idx] = faction;
         ballisticSetups![idx] = new BallisticSetup(balDef, atmosphere, balKey, airKey);
-        ballisticStates![idx] = BallisticDynamics.Prepare(balDef, in initial, applyDispersion, ref random[0]);
+        ballisticStates![idx] = prepared;
         ballisticOwners![idx] = owner;
-        slotPrevPosM![idx] = ballisticStates[idx].PositionM;
+        slotPrevPosM![idx] = prepared.PositionM;
         return handle;
     }
 
@@ -375,11 +406,17 @@ public sealed partial class SimWorld
             bool anyDetonated = false;
             int bestTargetIdx = -1;
             LethalityOutcome bestOutcome = default;
+            ulong bestRngHashBefore = 0;
 
             for (int t = 0; t < capacity; t++)
             {
                 if (!Entities.Occupied[t] || slotKind[t] != SimEntityKind.Airframe ||
                     (airframeKills![t] & SubsystemKills.AirframeDestroyed) != 0)
+                {
+                    continue;
+                }
+
+                if (slotFaction![w] != 0 && slotFaction[t] == slotFaction[w])
                 {
                     continue;
                 }
@@ -390,15 +427,23 @@ public sealed partial class SimWorld
                     continue;
                 }
 
+                Vec3d los = new(
+                    slotPrevPosM![t].X - slotPrevPosM[w].X,
+                    slotPrevPosM[t].Y - slotPrevPosM[w].Y,
+                    slotPrevPosM[t].Z - slotPrevPosM[w].Z);
+                double distStart = Math.Sqrt((los.X * los.X) + (los.Y * los.Y) + (los.Z * los.Z));
                 Vec3d relVel = new(
                     ordnanceStates[w].VelocityMps.X - airframeStates![t].VelocityMps.X,
                     ordnanceStates[w].VelocityMps.Y - airframeStates[t].VelocityMps.Y,
                     ordnanceStates[w].VelocityMps.Z - airframeStates[t].VelocityMps.Z);
-                double closingSpeed = Math.Sqrt((relVel.X * relVel.X) + (relVel.Y * relVel.Y) + (relVel.Z * relVel.Z));
+                double closingSpeed = distStart > 1e-9
+                    ? Math.Max(0.0, ((los.X * relVel.X) + (los.Y * relVel.Y) + (los.Z * relVel.Z)) / distStart)
+                    : 0.0;
 
+                ulong rngHashBefore = TerminalLethality.ComputeRngHash(in random[1]);
                 LethalityOutcome outcome = TerminalLethality.Evaluate(
                     in ordnanceWarheads![w],
-                    slotPrevPosM![w],
+                    slotPrevPosM[w],
                     ordnanceStates[w].PositionM,
                     wForward,
                     slotPrevPosM[t],
@@ -413,6 +458,7 @@ public sealed partial class SimWorld
                     anyDetonated = true;
                     bestTargetIdx = t;
                     bestOutcome = outcome;
+                    bestRngHashBefore = rngHashBefore;
                 }
             }
 
@@ -423,37 +469,109 @@ public sealed partial class SimWorld
 
             EntityHandle hitTarget = EntityHandle.Create((uint)bestTargetIdx, Entities.Generations[bestTargetIdx]);
             airframeKills![bestTargetIdx] |= bestOutcome.Kills;
+            pendingDespawn![w] = true;
 
-            var evt = new CausalEvent
+            ReasonCode reason = bestOutcome.Cpa.MissDistanceM <= ordnanceWarheads![w].TargetRadiusM
+                ? ReasonCode.DirectImpact
+                : ReasonCode.SweptCpa;
+
+            var fuzeEvt = new CausalEvent
             {
                 Tick = Tick,
                 Code = EventCode.FuzeTriggered,
-                Reason = bestOutcome.Cpa.MissDistanceM <= ordnanceWarheads![w].TargetRadiusM ? ReasonCode.DirectImpact : ReasonCode.SweptCpa,
+                Reason = reason,
                 Subject = wHandle,
                 Target = hitTarget,
             };
-            Events.TryAppend(in evt);
+            pendingEvents![pendingEventCount++] = fuzeEvt;
+
+            if ((bestOutcome.Kills & ~SubsystemKills.AirframeDestroyed) != 0)
+            {
+                pendingEvents[pendingEventCount++] = new CausalEvent
+                {
+                    Tick = Tick,
+                    Code = EventCode.SubsystemDisabled,
+                    Reason = reason,
+                    Subject = wHandle,
+                    Target = hitTarget,
+                };
+            }
+
+            if ((bestOutcome.Kills & SubsystemKills.AirframeDestroyed) != 0)
+            {
+                pendingEvents[pendingEventCount++] = new CausalEvent
+                {
+                    Tick = Tick,
+                    Code = EventCode.EntityDestroyed,
+                    Reason = reason,
+                    Subject = wHandle,
+                    Target = hitTarget,
+                };
+            }
 
             if (bestOutcome.Kills == SubsystemKills.None && failureReplayStream is not null)
             {
-                ReadOnlySpan<CausalEvent> singleEvt = [evt];
+                pendingReplays![pendingReplayCount++] = new PendingFailureReplay
+                {
+                    Tick = Tick,
+                    RngStateHash = bestRngHashBefore,
+                    Warhead = ordnanceWarheads[w],
+                    Outcome = bestOutcome,
+                    WeaponBefore = ordnancePrevStates![w],
+                    WeaponAfter = ordnanceStates[w],
+                    TargetStartM = slotPrevPosM![bestTargetIdx],
+                    TargetEndM = airframeStates![bestTargetIdx].PositionM,
+                    Event = fuzeEvt,
+                };
+            }
+        }
+    }
+
+    private void FlushMultiBodyLifecycle()
+    {
+        for (int i = 0; i < pendingEventCount; i++)
+        {
+            Events.TryAppend(in pendingEvents![i]);
+        }
+
+        pendingEventCount = 0;
+
+        if (failureReplayStream is not null)
+        {
+            for (int i = 0; i < pendingReplayCount; i++)
+            {
+                ref readonly PendingFailureReplay r = ref pendingReplays![i];
+                ReadOnlySpan<CausalEvent> singleEvt = [r.Event];
                 TerminalLethality.WriteFailureReplay(
                     failureReplayStream,
                     ConfigSetHash,
-                    Tick,
+                    r.Tick,
                     Dt,
-                    ComputeRngStateHash(),
-                    in ordnanceWarheads[w],
-                    in bestOutcome,
-                    in ordnancePrevStates![w],
-                    in ordnanceStates[w],
-                    slotPrevPosM![bestTargetIdx],
-                    airframeStates![bestTargetIdx].PositionM,
+                    r.RngStateHash,
+                    in r.Warhead,
+                    in r.Outcome,
+                    in r.WeaponBefore,
+                    in r.WeaponAfter,
+                    r.TargetStartM,
+                    r.TargetEndM,
                     singleEvt,
                     "Multi-body proximity miss with zero subsystem kills");
             }
+        }
 
-            Despawn(wHandle);
+        pendingReplayCount = 0;
+
+        int capacity = Entities.Generations.Length;
+        for (int i = 0; i < capacity; i++)
+        {
+            if (pendingDespawn![i])
+            {
+                pendingDespawn[i] = false;
+                if (Entities.Occupied[i])
+                {
+                    Despawn(EntityHandle.Create((uint)i, Entities.Generations[i]));
+                }
+            }
         }
     }
 
@@ -478,9 +596,17 @@ public sealed partial class SimWorld
                     RequireUnitQuat(fs.BodyToWorld, "Invalid SoA airframe quaternion.");
                     RequireFiniteVec3(fs.BodyRatesRadps, "Nonfinite SoA airframe body rates.");
                     if (!double.IsFinite(fs.FuelBurnedKg) || fs.FuelBurnedKg < 0.0 ||
-                        FlightDynamics.Mass(airframeSetups![i]!.Definition, fs.FuelBurnedKg).MassKg <= 0.0)
+                        FlightDynamics.Mass(airframeSetups![i]!.Definition, fs.FuelBurnedKg).MassKg <= 0.0 ||
+                        !double.IsFinite(fs.Thrust.ThrottleLin) ||
+                        !double.IsFinite(fs.TailFlow.Horizontal.IncidenceRad) ||
+                        !double.IsFinite(fs.TailFlow.Vertical.IncidenceRad) ||
+                        !double.IsFinite(fs.Control.PitchLin) ||
+                        !double.IsFinite(fs.Control.RollLin) ||
+                        !double.IsFinite(fs.Control.YawLin) ||
+                        !double.IsFinite(fs.Control.PitchIntegralLin) ||
+                        !double.IsFinite(fs.Control.LoadFactorLin))
                     {
-                        throw new InvalidOperationException("Invalid SoA airframe mass or fuel.");
+                        throw new InvalidOperationException("Invalid SoA airframe mass, fuel, thrust, tail flow, or control state.");
                     }
 
                     break;
@@ -504,7 +630,8 @@ public sealed partial class SimWorld
                         OrdnanceGuidanceState gs = ordnanceGuidanceStates![i];
                         if (!double.IsFinite(gs.FinPitchRad) || !double.IsFinite(gs.FinYawRad) ||
                             !double.IsFinite(gs.TvcPitchRad) || !double.IsFinite(gs.TvcYawRad) ||
-                            !double.IsFinite(gs.GuidanceElapsedS))
+                            !double.IsFinite(gs.GuidanceElapsedS) ||
+                            !double.IsFinite(gs.CmdRatePitchRadps) || !double.IsFinite(gs.CmdRateYawRadps))
                         {
                             throw new InvalidOperationException("Nonfinite SoA ordnance guidance state.");
                         }
@@ -527,6 +654,9 @@ public sealed partial class SimWorld
 
                     break;
                 }
+
+                default:
+                    throw new InvalidOperationException("Occupied SoA slot has invalid entity kind.");
             }
         }
     }
@@ -544,6 +674,7 @@ public sealed partial class SimWorld
         airframeKills!.CopyTo(destination.airframeKills!, 0);
 
         ordnanceSetups!.CopyTo(destination.ordnanceSetups!, 0);
+        ordnancePrevStates!.CopyTo(destination.ordnancePrevStates!, 0);
         ordnanceStates!.CopyTo(destination.ordnanceStates!, 0);
         ordnanceGuidanceStates!.CopyTo(destination.ordnanceGuidanceStates!, 0);
         ordnanceTracks!.CopyTo(destination.ordnanceTracks!, 0);
@@ -554,11 +685,19 @@ public sealed partial class SimWorld
         ballisticSetups!.CopyTo(destination.ballisticSetups!, 0);
         ballisticStates!.CopyTo(destination.ballisticStates!, 0);
         ballisticOwners!.CopyTo(destination.ballisticOwners!, 0);
+
+        pendingDespawn!.CopyTo(destination.pendingDespawn!, 0);
+        pendingEvents!.CopyTo(destination.pendingEvents!, 0);
+        destination.pendingEventCount = pendingEventCount;
+        pendingReplays!.CopyTo(destination.pendingReplays!, 0);
+        destination.pendingReplayCount = pendingReplayCount;
     }
 
     private static void WriteMultiBodyHash(in SimWorld world, BinaryWriter writer)
     {
         writer.Write(world.SnapshotSchemaVersion);
+        writer.Write(world.pendingEventCount);
+        writer.Write(world.pendingReplayCount);
         int capacity = world.Entities.Generations.Length;
         for (int i = 0; i < capacity; i++)
         {
@@ -570,6 +709,7 @@ public sealed partial class SimWorld
             writer.Write(i);
             writer.Write((byte)world.slotKind![i]);
             writer.Write(world.slotFaction![i]);
+            writer.Write(world.pendingDespawn![i]);
             WriteVector(writer, world.slotPrevPosM![i]);
 
             switch (world.slotKind[i])
@@ -591,12 +731,25 @@ public sealed partial class SimWorld
                         writer.Write(fs.FuelBurnedKg);
                         writer.Write(fs.Thrust.Initialized);
                         writer.Write(fs.Thrust.ThrottleLin);
+                        WriteTailFlow(writer, fs.TailFlow.Horizontal);
+                        WriteTailFlow(writer, fs.TailFlow.Vertical);
+                        writer.Write(fs.Control.Initialized);
+                        writer.Write(fs.Control.PitchLin);
+                        writer.Write(fs.Control.RollLin);
+                        writer.Write(fs.Control.YawLin);
+                        writer.Write(fs.Control.PitchIntegralLin);
+                        writer.Write(fs.Control.LoadFactorLin);
                         writer.Write((uint)world.airframeKills![i]);
                         PlayerInput pi = world.airframeInputs![i];
                         writer.Write(pi.PitchLin);
                         writer.Write(pi.RollLin);
                         writer.Write(pi.YawLin);
                         writer.Write(pi.ThrottleLin);
+                        writer.Write(pi.BrakeLin);
+                        writer.Write(pi.GearDown);
+                        writer.Write(pi.RadarMode);
+                        writer.Write(pi.EwMode);
+                        writer.Write(pi.WeaponRelease);
                         break;
                     }
 
@@ -605,6 +758,15 @@ public sealed partial class SimWorld
                         OrdnanceSetup setup = world.ordnanceSetups![i]!;
                         writer.Write(setup.OrdnancePath);
                         writer.Write(setup.AtmospherePath);
+                        OrdnanceState prev = world.ordnancePrevStates![i];
+                        WriteVector(writer, prev.PositionM);
+                        WriteVector(writer, prev.VelocityMps);
+                        writer.Write(prev.BodyToWorld.X);
+                        writer.Write(prev.BodyToWorld.Y);
+                        writer.Write(prev.BodyToWorld.Z);
+                        writer.Write(prev.BodyToWorld.W);
+                        WriteVector(writer, prev.BodyRatesRadps);
+                        writer.Write(prev.FlightTimeS);
                         OrdnanceState os = world.ordnanceStates![i];
                         WriteVector(writer, os.PositionM);
                         WriteVector(writer, os.VelocityMps);
@@ -635,6 +797,9 @@ public sealed partial class SimWorld
                             writer.Write(gs.TvcPitchRad);
                             writer.Write(gs.TvcYawRad);
                             writer.Write(gs.GuidanceElapsedS);
+                            writer.Write(gs.CmdRatePitchRadps);
+                            writer.Write(gs.CmdRateYawRadps);
+                            writer.Write(gs.GuidanceInitialized);
                             writer.Write(gs.HobsLatched);
                             OrdnanceTrackEstimate trk = world.ordnanceTracks![i];
                             writer.Write(trk.Valid);
@@ -676,6 +841,7 @@ public sealed partial class SimWorld
         airframeKills![idx] = SubsystemKills.None;
 
         ordnanceSetups![idx] = null;
+        ordnancePrevStates![idx] = default;
         ordnanceStates![idx] = default;
         ordnanceGuidanceStates![idx] = default;
         ordnanceTracks![idx] = default;
@@ -686,6 +852,7 @@ public sealed partial class SimWorld
         ballisticSetups![idx] = null;
         ballisticStates![idx] = default;
         ballisticOwners![idx] = default;
+        pendingDespawn![idx] = false;
     }
 
     private void EnsureMultiBody()

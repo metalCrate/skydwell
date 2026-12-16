@@ -313,6 +313,11 @@ public sealed partial class SimWorld
 
     private void FlushLifecycleAndLog()
     {
+        if (isMultiBody)
+        {
+            FlushMultiBodyLifecycle();
+        }
+
 #if SIM_INVARIANTS
         if (isMultiBody)
         {
