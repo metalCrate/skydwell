@@ -129,11 +129,7 @@ public sealed class AirframeDefinition
 
     internal AirframeDefinition WithSensorMounts(SensorMountSpec[] mounts)
     {
-        foreach (SensorMountSpec m in mounts)
-        {
-            RfDefinitionValidation.ValidateSensorMount(in m);
-        }
-
+        RfDefinitionValidation.ValidateSensorMountList(mounts);
         var copy = (AirframeDefinition)MemberwiseClone();
         copy.SensorMounts = Array.AsReadOnly(mounts);
         return copy;

@@ -168,4 +168,20 @@ internal static class RfDefinitionValidation
             throw new ArgumentOutOfRangeException(nameof(mount), "Sensor mount orientation must be a unit quaternion.");
         }
     }
+
+    public static void ValidateSensorMountList(SensorMountSpec[] mounts)
+    {
+        uint seenMask = 0;
+        for (int i = 0; i < mounts.Length; i++)
+        {
+            ValidateSensorMount(in mounts[i]);
+            uint bit = 1u << (int)mounts[i].Kind;
+            if ((seenMask & bit) != 0)
+            {
+                throw new ArgumentException("Duplicate sensor mount kind on single entity.", nameof(mounts));
+            }
+
+            seenMask |= bit;
+        }
+    }
 }

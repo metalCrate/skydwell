@@ -41,11 +41,7 @@ public sealed class BallisticDefinition
 
     internal BallisticDefinition WithSensorMounts(SensorMountSpec[] mounts)
     {
-        foreach (SensorMountSpec m in mounts)
-        {
-            RfDefinitionValidation.ValidateSensorMount(in m);
-        }
-
+        RfDefinitionValidation.ValidateSensorMountList(mounts);
         var copy = (BallisticDefinition)MemberwiseClone();
         copy.SensorMounts = Array.AsReadOnly(mounts);
         return copy;

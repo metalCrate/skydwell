@@ -173,11 +173,7 @@ public sealed class OrdnanceDefinition
 
     internal OrdnanceDefinition WithSensorMounts(SensorMountSpec[] mounts)
     {
-        foreach (SensorMountSpec m in mounts)
-        {
-            RfDefinitionValidation.ValidateSensorMount(in m);
-        }
-
+        RfDefinitionValidation.ValidateSensorMountList(mounts);
         var copy = (OrdnanceDefinition)MemberwiseClone();
         copy.SensorMounts = Array.AsReadOnly(mounts);
         return copy;

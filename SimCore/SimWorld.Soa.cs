@@ -731,9 +731,9 @@ public sealed partial class SimWorld
     private static void WriteMultiBodyHash(in SimWorld world, BinaryWriter writer)
     {
         writer.Write(world.SnapshotSchemaVersion);
+        writer.Write(world.rfTerrainIsDefault);
         writer.Write(world.rfTerrainPath ?? string.Empty);
         writer.Write(world.rfTerrain?.GetType().FullName ?? string.Empty);
-        writer.Write(world.rfTerrain?.SampleSurface(0.0, 0.0).HeightM ?? 0.0);
         writer.Write(world.pendingEventCount);
         writer.Write(world.pendingReplayCount);
         int capacity = world.Entities.Generations.Length;

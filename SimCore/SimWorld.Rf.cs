@@ -53,6 +53,7 @@ public sealed partial class SimWorld
 
     private ITerrainService? rfTerrain;
     private string? rfTerrainPath;
+    private bool rfTerrainIsDefault;
 
     // Pre-allocated scratch / bus buffers (zero heap allocation per tick).
     private RfEmission[]? rfBusEmissions;
@@ -97,6 +98,7 @@ public sealed partial class SimWorld
 
         rfTerrain = new PlanarTerrainService(
             new TerrainBounds(-1e9, -1e9, 1e9, 1e9), 0.0, 0.0, 0.0, SurfaceMaterialId.SoilDryFlat, 0.0);
+        rfTerrainIsDefault = true;
 
         int busCap = Math.Max(16, entityCapacity * 4);
         rfBusEmissions = new RfEmission[busCap];
@@ -127,6 +129,7 @@ public sealed partial class SimWorld
 
         rfTerrain = planar;
         rfTerrainPath = key;
+        rfTerrainIsDefault = false;
     }
 
     public void SetMultiBodyTerrain(ITerrainService terrain)
@@ -135,6 +138,7 @@ public sealed partial class SimWorld
         ArgumentNullException.ThrowIfNull(terrain);
         rfTerrain = terrain;
         rfTerrainPath = null;
+        rfTerrainIsDefault = false;
     }
 
     public void SetRadarCommand(EntityHandle handle, in RadarCommand command)
@@ -148,7 +152,7 @@ public sealed partial class SimWorld
         if (!Enum.IsDefined(command.Mode) ||
             !double.IsFinite(command.AzimuthCenterRad) ||
             !double.IsFinite(command.ElevationTiltRad) ||
-            !double.IsFinite(command.AzimuthHalfWidthRad) || command.AzimuthHalfWidthRad < 0.0)
+            !double.IsFinite(command.AzimuthHalfWidthRad) || command.AzimuthHalfWidthRad < 0.0 || command.AzimuthHalfWidthRad > Math.PI)
         {
             throw new ArgumentOutOfRangeException(nameof(command));
         }
@@ -210,7 +214,7 @@ public sealed partial class SimWorld
 
     public bool TryGetRadarTrackEstimate(EntityHandle radarOwner, uint trackId, double queryTimeS, out OrdnanceTrackEstimate estimate)
     {
-        if (isMultiBody && Entities.IsAlive(radarOwner) && slotRadars![radarOwner.Index] is { } radarDef)
+        if (isMultiBody && Entities.IsAlive(radarOwner) && slotRadars![radarOwner.Index] is { } radarDef && !IsRadarDisabled((int)radarOwner.Index))
         {
             int trackBase = (int)radarOwner.Index * MaxTracksPerSlot;
             TrackerConfig trackerCfg = radarDef.Tracker;
@@ -229,7 +233,7 @@ public sealed partial class SimWorld
     public int GetActiveRadarTracks(EntityHandle radarOwner, Span<TrackSlot> destination)
     {
         EnsureMultiBody();
-        if (!Entities.IsAlive(radarOwner) || slotRadars![radarOwner.Index] is null)
+        if (!Entities.IsAlive(radarOwner) || slotRadars![radarOwner.Index] is null || IsRadarDisabled((int)radarOwner.Index))
         {
             return 0;
         }
@@ -382,8 +386,12 @@ public sealed partial class SimWorld
         }
     }
 
+    internal OrdnanceTrackEstimate GetOrdnanceTrackForTest(EntityHandle ordnanceHandle) =>
+        ordnanceTracks![ordnanceHandle.Index];
+
     private bool IsRadarDisabled(int slot) =>
-        slotKind![slot] == SimEntityKind.Airframe && (airframeKills![slot] & SubsystemKills.RadarOffline) != 0;
+        slotKind![slot] == SimEntityKind.Airframe &&
+        (airframeKills![slot] & (SubsystemKills.RadarOffline | SubsystemKills.AirframeDestroyed)) != 0;
 
     private bool IsEwDisabled(int slot) =>
         slotKind![slot] == SimEntityKind.Airframe && (airframeKills![slot] & SubsystemKills.EwOffline) != 0;
@@ -438,13 +446,15 @@ public sealed partial class SimWorld
                         TargetPosM = est.PositionM,
                         RequestedMode = cmd.Mode,
                         Priority = 255,
-                        DesiredRateHz = cmd.Mode == RfRadarMode.Stt ? apertureCfg.TerminalSttRateHz : apertureCfg.TrackRateHz,
+                        DesiredRateHz = cmd.Mode is RfRadarMode.Stt or RfRadarMode.Acm or RfRadarMode.Ram
+                            ? apertureCfg.TerminalSttRateHz
+                            : apertureCfg.TrackRateHz,
                         IsActiveTerminalSeeker = slotKind![i] == SimEntityKind.Ordnance,
                     };
                     reqCount = 1;
                 }
             }
-            else if (cmd.Mode is RfRadarMode.Stt or RfRadarMode.Sam)
+            else if (cmd.Mode is RfRadarMode.Stt or RfRadarMode.Sam or RfRadarMode.Acm or RfRadarMode.Ram)
             {
                 double cosEl = Math.Cos(cmd.ElevationTiltRad);
                 Vec3d localDir = new(cosEl * Math.Cos(cmd.AzimuthCenterRad), cosEl * Math.Sin(cmd.AzimuthCenterRad), Math.Sin(cmd.ElevationTiltRad));
@@ -455,7 +465,9 @@ public sealed partial class SimWorld
                     TargetPosM = new Vec3d(radarPosM.X + (worldDir.X * 10_000.0), radarPosM.Y + (worldDir.Y * 10_000.0), radarPosM.Z + (worldDir.Z * 10_000.0)),
                     RequestedMode = cmd.Mode,
                     Priority = 255,
-                    DesiredRateHz = cmd.Mode == RfRadarMode.Stt ? apertureCfg.TerminalSttRateHz : apertureCfg.TrackRateHz,
+                    DesiredRateHz = cmd.Mode is RfRadarMode.Stt or RfRadarMode.Acm or RfRadarMode.Ram
+                        ? apertureCfg.TerminalSttRateHz
+                        : apertureCfg.TrackRateHz,
                     IsActiveTerminalSeeker = slotKind![i] == SimEntityKind.Ordnance,
                 };
                 reqCount = 1;
@@ -913,6 +925,7 @@ public sealed partial class SimWorld
 
         destination.rfTerrain = rfTerrain;
         destination.rfTerrainPath = rfTerrainPath;
+        destination.rfTerrainIsDefault = rfTerrainIsDefault;
     }
 
     private static void WriteRfHash(in SimWorld world, int slot, BinaryWriter writer)
@@ -1017,7 +1030,7 @@ public sealed partial class SimWorld
             if (!Enum.IsDefined(cmd.Mode) ||
                 !double.IsFinite(cmd.AzimuthCenterRad) ||
                 !double.IsFinite(cmd.ElevationTiltRad) ||
-                !double.IsFinite(cmd.AzimuthHalfWidthRad) || cmd.AzimuthHalfWidthRad < 0.0)
+                !double.IsFinite(cmd.AzimuthHalfWidthRad) || cmd.AzimuthHalfWidthRad < 0.0 || cmd.AzimuthHalfWidthRad > Math.PI)
             {
                 throw new InvalidOperationException("Invalid SoA RadarCommand.");
             }

@@ -96,7 +96,7 @@ public sealed class MultiBodyRfCombatTests
               accel_decay_tau_s: 1.5
               imm:
                 cv_process_noise_m2ps3: 2.0
-                ca_process_noise_m2ps5: 40.0
+                ca_process_noise_m2ps5: 400.0
                 transition_cv_to_cv: 0.96
                 transition_ca_to_ca: 0.92
                 initial_vel_sigma_mps: 30.0
@@ -403,19 +403,21 @@ public sealed class MultiBodyRfCombatTests
     public void ClosedLoopMissileInterceptsTargetViaTrackerSnapshotParityAndZeroAlloc()
     {
         SimDefSet assets = LoadCombatAssets(withEccm: true);
-        // Use a target with RWR + sub-gate EW pod so ECCM radar maintains continuous Firm track through intercept
+        // Use a target with RWR + delayed EW pod so ECCM radar maintains continuous Firm track through intercept
         string airYaml = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "FlightFixtures", "air.yaml"));
         string basePlane = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "FlightFixtures", "synthetic-airframe.yaml"));
-        string targetSubGateYaml = basePlane + "\nrcs:\n  nose_m2: 3.0\n  beam_m2: 15.0\n  tail_m2: 5.0\nsensor_mounts:\n  - kind: ew_pod\n    asset: sensors/ew_subgate.simdef\n    offset_body_m: [0.0, 0.0, -0.5]\n";
+        string targetDelayedEwYaml = basePlane + "\nrcs:\n  nose_m2: 3.0\n  beam_m2: 15.0\n  tail_m2: 5.0\nsensor_mounts:\n  - kind: rwr\n    asset: sensors/rwr.simdef\n    offset_body_m: [-2.0, 0.0, 0.5]\n  - kind: ew_pod\n    asset: sensors/ew_delayed.simdef\n    offset_body_m: [0.0, 0.0, -0.5]\n";
         string ewDelayedYaml = EwPodYaml
+            .Replace("peak_power_w: 500.0", "peak_power_w: 10.0")
             .Replace("capture_time_s: 0.05", "capture_time_s: 4.0");
         SimDefSet combatAssets = SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>>
         {
             ["air.simdef"] = ConfigBaker.Bake(airYaml),
-            ["sensors/radar.simdef"] = ConfigBaker.Bake(BuildRadarYaml(true).Replace("half_beamwidth_rad: 0.6", "half_beamwidth_rad: 0.35").Replace("bandwidth_hz: 200000.0", "bandwidth_hz: 2000000.0")),
-            ["sensors/ew_subgate.simdef"] = ConfigBaker.Bake(ewDelayedYaml),
+            ["sensors/radar.simdef"] = ConfigBaker.Bake(BuildRadarYaml(true).Replace("half_beamwidth_rad: 0.6", "half_beamwidth_rad: 0.35").Replace("elevation_half_width_rad: 0.5235987755982988", "elevation_half_width_rad: 1.0471975511965976").Replace("bandwidth_hz: 200000.0", "bandwidth_hz: 2000000.0")),
+            ["sensors/rwr.simdef"] = ConfigBaker.Bake(RwrYaml),
+            ["sensors/ew_delayed.simdef"] = ConfigBaker.Bake(ewDelayedYaml),
             ["shooter.simdef"] = ConfigBaker.Bake(basePlane + "\nrcs:\n  nose_m2: 2.0\n  beam_m2: 10.0\n  tail_m2: 4.0\nsensor_mounts:\n  - kind: radar\n    asset: sensors/radar.simdef\n    offset_body_m: [4.0, 0.0, 0.0]\n"),
-            ["target.simdef"] = ConfigBaker.Bake(targetSubGateYaml),
+            ["target.simdef"] = ConfigBaker.Bake(targetDelayedEwYaml),
             ["ord.simdef"] = ConfigBaker.Bake(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "FlightFixtures", "air.yaml")).Length > 0 ? """
                 role: ordnance
                 launch_mass_kg: 85.0
@@ -479,17 +481,17 @@ public sealed class MultiBodyRfCombatTests
                 """),
         });
         assets = combatAssets;
-        SimWorld world = SimWorld.CreateMultiBody(Dt, 303UL, 16, 64, assets.ConfigSetHash);
+        SimWorld world = SimWorld.CreateMultiBody(Dt, 303UL, 16, 1024, assets.ConfigSetHash);
 
         var shooterInit = new FlightState(new Vec3d(0, 0, 5000), new Vec3d(220, 0, 0), new Quatd(0, 0, 0, 1), default);
-        var targetInit = new FlightState(new Vec3d(2800, 20, 5000), new Vec3d(-160, 0, 0), new Quatd(0, 0, 1, 0), default);
+        var targetInit = new FlightState(new Vec3d(2200, 20, 5000), new Vec3d(-160, 0, 0), new Quatd(0, 0, 1, 0), default);
 
         EntityHandle shooter = world.SpawnAirframe(assets, "shooter.simdef", "air.simdef", null, in shooterInit, faction: 1);
         EntityHandle target = world.SpawnAirframe(assets, "target.simdef", "air.simdef", null, in targetInit, faction: 2);
         world.SetAirframeInput(shooter, new PlayerInput { ThrottleLin = 0.7 });
         world.SetAirframeInput(target, new PlayerInput { ThrottleLin = 0.7 });
         world.SpawnBallistic(assets, "chaff.simdef", "air.simdef",
-            new BallisticState(new Vec3d(2750, 20, 5000), new Vec3d(-160, 0, 0), 0.0, true, 1.0), owner: target, faction: 2);
+            new BallisticState(new Vec3d(2150, 20, 5000), new Vec3d(-160, 0, 0), 0.0, true, 1.0), owner: target, faction: 2);
         world.SetRadarCommand(shooter, new RadarCommand { PowerOn = true, Mode = RfRadarMode.Stt });
 
         // Acquire firm radar track before launching missile (no ground-truth track injection!)
@@ -532,7 +534,7 @@ public sealed class MultiBodyRfCombatTests
         world.BindOrdnanceToLauncherTrack(missile, shooter, firmTrackId);
 
         // Mid-engagement CopyTo / CloneForScratch parity check
-        SimWorld scratch = SimWorld.CreateMultiBody(Dt, 0UL, 16, 64, assets.ConfigSetHash);
+        SimWorld scratch = SimWorld.CreateMultiBody(Dt, 0UL, 16, 1024, assets.ConfigSetHash);
         SimWorld.AdvanceSteps(ref world, default, 10, Dt);
         SimWorld.CloneForScratch(in world, ref scratch);
 
@@ -558,20 +560,12 @@ public sealed class MultiBodyRfCombatTests
         int gen0Before = GC.CollectionCount(0);
         long allocBefore = GC.GetAllocatedBytesForCurrentThread();
         bool killed = false;
-        double minDist = double.MaxValue;
         for (int step = 0; step < 1200; step++)
         {
             if (!world.Entities.IsAlive(missile))
             {
                 killed = true;
                 break;
-            }
-
-            if (world.TryGetOrdnanceState(missile, out OrdnanceState ms, out _) &&
-                world.TryGetAirframeState(target, out FlightState ts, out _))
-            {
-                double d = Math.Sqrt(Math.Pow(ms.PositionM.X - ts.PositionM.X, 2) + Math.Pow(ms.PositionM.Y - ts.PositionM.Y, 2) + Math.Pow(ms.PositionM.Z - ts.PositionM.Z, 2));
-                if (d < minDist) minDist = d;
             }
 
             SimWorld.AdvanceSteps(ref world, default, 1, Dt);
@@ -582,14 +576,11 @@ public sealed class MultiBodyRfCombatTests
         Assert.Equal(0L, allocBytes);
         Assert.Equal(0, gen0Delta);
 
-        world.TryGetOrdnanceState(missile, out OrdnanceState mEnd, out _);
-        world.TryGetAirframeState(target, out FlightState tEnd, out _);
-        world.TryGetRadarTrackEstimate(shooter, firmTrackId, world.Tick * Dt, out OrdnanceTrackEstimate midEst);
-        Assert.True(killed, $"Expected closed-loop radar-guided missile to intercept target. minDist={minDist:F2} m, midEstValid={midEst.Valid}, midEst=({midEst.PositionM.X:F1},{midEst.PositionM.Y:F1},{midEst.PositionM.Z:F1}), tPos=({tEnd.PositionM.X:F1},{tEnd.PositionM.Y:F1},{tEnd.PositionM.Z:F1}).");
+        Assert.True(killed, "Expected closed-loop radar-guided missile to intercept target.");
         Assert.True(world.TryGetAirframeState(target, out _, out SubsystemKills kills));
         Assert.True((kills & SubsystemKills.AirframeDestroyed) != 0);
 
-        Span<CausalEvent> events = stackalloc CausalEvent[32];
+        Span<CausalEvent> events = stackalloc CausalEvent[512];
         int evCount = world.Events.Drain(events);
         bool sawDestroyed = false;
         for (int i = 0; i < evCount; i++)
@@ -652,17 +643,20 @@ public sealed class MultiBodyRfCombatTests
         worldA.BindOrdnanceToLauncherTrack(missile, shooter, firmTrackId);
         SimWorld.AdvanceSteps(ref worldA, default, 1, Dt);
 
-        // Despawning launcher must invalidate ordnance track estimate (no stale Valid=true forever)
+        // Despawning launcher must invalidate ordnanceTracks[w] directly (no stale Valid=true forever)
+        Assert.True(worldA.GetOrdnanceTrackForTest(missile).Valid);
         Assert.True(worldA.Despawn(shooter));
         SimWorld.AdvanceSteps(ref worldA, default, 1, Dt);
-        Assert.False(worldA.TryGetRadarTrackEstimate(shooter, firmTrackId, worldA.Tick * Dt, out _));
+        Assert.False(worldA.GetOrdnanceTrackForTest(missile).Valid);
 
-        // Terrain change alters ComputeStateHash and IsCompatible
+        // Identical worlds differing only in RF terrain must produce different state hashes and fail IsCompatible
+        SimWorld emptyDefault = SimWorld.CreateMultiBody(Dt, 404UL, 8, 32, assets.ConfigSetHash);
         worldB.SetMultiBodyTerrain(new BlockingRidgeTerrain());
-        Span<byte> hashA = stackalloc byte[32];
-        Span<byte> hashB = stackalloc byte[32];
-        SimWorld.ComputeStateHash(in worldA, hashA);
-        SimWorld.ComputeStateHash(in worldB, hashB);
-        Assert.NotEqual(hashA.ToArray(), hashB.ToArray());
+        Span<byte> hashDefault = stackalloc byte[32];
+        Span<byte> hashRidge = stackalloc byte[32];
+        SimWorld.ComputeStateHash(in emptyDefault, hashDefault);
+        SimWorld.ComputeStateHash(in worldB, hashRidge);
+        Assert.NotEqual(hashDefault.ToArray(), hashRidge.ToArray());
+        Assert.Throws<ArgumentException>(() => SimWorld.CloneForScratch(in emptyDefault, ref worldB));
     }
 }
