@@ -163,7 +163,7 @@ public static class FrontEndReceiver
         for (int j = 0; j < busEmissions.Length; j++)
         {
             ref readonly RfEmission e = ref busEmissions[j];
-            if (e.WaveformKind != RfWaveformKind.NoiseJammer || (e.Band & radarRx.Passband) == 0)
+            if (e.WaveformKind != RfWaveformKind.NoiseJammer || !HasFrequencyOverlap(in e, in radarRx))
             {
                 continue;
             }
@@ -198,6 +198,7 @@ public static class FrontEndReceiver
 
         // Chaff in cell acts as additive interference power (scaled at nominal 30 km or target range).
         int outCount = 0;
+        bool jammerDetectedBySkin = false;
         for (int i = 0; i < targets.Length; i++)
         {
             ref readonly RfTargetDescriptor t = ref targets[i];
@@ -206,6 +207,10 @@ public static class FrontEndReceiver
             double dz = t.PositionM.Z - radarPosM.Z;
             double rangeM = Math.Max(MinRangeM, Math.Sqrt((dx * dx) + (dy * dy) + (dz * dz)));
             Vec3d losUnit = SimMath.SafeNormalize(new Vec3d(dx, dy, dz));
+            double tgtDot = (losUnit.X * boresight.X) + (losUnit.Y * boresight.Y) + (losUnit.Z * boresight.Z);
+            bool inMainlobe = tgtDot >= cosHalfBeam;
+            double tgtTxGain = inMainlobe ? radarTx.Antenna.MainlobeGainLin * esaScanGainScale : radarTx.Antenna.SidelobeGainLin;
+            double tgtRxGain = inMainlobe ? radarRx.Antenna.MainlobeGainLin * esaScanGainScale : radarRx.Antenna.SidelobeGainLin;
 
             // 1. Target aspect/band RCS & 2-way skin power
             Vec3d tgtToRadarLocal = RotateWorldToBody(t.BodyToWorld, new Vec3d(-losUnit.X, -losUnit.Y, -losUnit.Z));
@@ -218,8 +223,8 @@ public static class FrontEndReceiver
 
             double skinPowerW = RfMath.ComputeTwoWayReceivedPowerW(
                 radarTx.PeakPowerW,
-                radarTx.Antenna.MainlobeGainLin * esaScanGainScale,
-                radarRx.Antenna.MainlobeGainLin * esaScanGainScale,
+                tgtTxGain,
+                tgtRxGain,
                 wavelengthM,
                 rcsM2,
                 rangeM,
@@ -235,10 +240,10 @@ public static class FrontEndReceiver
             // 3. Look-down clutter, MLC notch, HPRF eclipsing, LPRF blind speeds
             bool lookDown = losUnit.Z < -1e-4;
             double clutterPowerW = 0.0;
-            if (lookDown && !config.BypassCoherentFilter)
+            if (lookDown && !config.BypassCoherentFilter && config.LookDownClutterSigma0Lin > 0.0)
             {
                 double rangeCellM = 0.5 * RfMath.SpeedOfLightMps / effBwHz;
-                double patchRcs = Math.Max(1.0, config.LookDownClutterSigma0Lin * (2.0 * rangeM * radarRx.Antenna.HalfBeamwidthRad) * rangeCellM);
+                double patchRcs = config.LookDownClutterSigma0Lin * (2.0 * rangeM * radarRx.Antenna.HalfBeamwidthRad) * rangeCellM;
                 double rawGroundClutterW = RfMath.ComputeTwoWayReceivedPowerW(
                     radarTx.PeakPowerW,
                     radarTx.Antenna.MainlobeGainLin * esaScanGainScale,
@@ -317,21 +322,32 @@ public static class FrontEndReceiver
                     (e.WaveformKind is RfWaveformKind.DrfmRepeater or RfWaveformKind.NoiseJammer))
                 {
                     hasDeception = true;
-                    deception = e.Deception;
+                    deception = new RfDeceptionParams
+                    {
+                        RangeOffsetM = e.Deception.RangeOffsetM != 0.0 ? e.Deception.RangeOffsetM : e.DrfmDeltaRangeM,
+                        DopplerOffsetMps = e.Deception.DopplerOffsetMps != 0.0 ? e.Deception.DopplerOffsetMps : e.DrfmDeltaVelocityMps,
+                        AmModDepth = e.Deception.AmModDepth,
+                        CrossEyeGainRatio = e.Deception.CrossEyeGainRatio,
+                        CrossEyePhaseRad = e.Deception.CrossEyePhaseRad,
+                    };
                     break;
                 }
             }
 
-            // 4. Detection draw (or HOJ strobe emission when jamming masks skin return)
+            // 4. Detection draw (skin return only; HOJ strobes are emitted toward the strongest jammer below)
             double pd = config.BypassCfarThreshold
                 ? 1.0
                 : ComputeDetectionProbabilityPd(sinrLin, config.FalseAlarmProbabilityPfa, t.SwerlingCase, config.NonCoherentIntegrationsN);
             double draw = NextUnitDouble(ref rng);
 
-            bool hojEligible = (radarRx.EccmFlags & RfEccmCapabilities.HomeOnJam) != 0 && totalJamNoiseW > thermalNoiseW && sinrLin < 1.0;
-            if (draw >= pd && !hojEligible)
+            if (draw >= pd)
             {
                 continue;
+            }
+
+            if (t.Target == strongestJammer)
+            {
+                jammerDetectedBySkin = true;
             }
 
             // 5. Cramér-Rao + Glint measurement noise
@@ -414,8 +430,8 @@ public static class FrontEndReceiver
             };
         }
 
-        // If no target generated a strobe/detection but a stand-off jammer is jamming mainlobe/sidelobe and HOJ is active, emit HOJ strobe.
-        if (outCount == 0 && (radarRx.EccmFlags & RfEccmCapabilities.HomeOnJam) != 0 && strongestJamPowerW > thermalNoiseW)
+        // Emit HOJ strobe toward strongest jammer when HOJ is enabled and the jammer was not already detected via skin return.
+        if ((radarRx.EccmFlags & RfEccmCapabilities.HomeOnJam) != 0 && strongestJamPowerW > thermalNoiseW && !jammerDetectedBySkin)
         {
             if (outCount >= detections.Length)
             {
@@ -476,7 +492,7 @@ public static class FrontEndReceiver
         for (int i = 0; i < busEmissions.Length; i++)
         {
             ref readonly RfEmission e = ref busEmissions[i];
-            if ((e.Band & rwrRx.Passband) == 0)
+            if (!HasFrequencyOverlap(in e, in rwrRx))
             {
                 continue;
             }
@@ -594,6 +610,20 @@ public static class FrontEndReceiver
         double cDb = double.IsInfinity(k) ? 0.0 : (c1 + (pd >= 0.872 ? c2 : 0.0));
         double cLin = Math.Pow(10.0, cDb * 0.1);
         return Math.Max(0.0, (cLin * xInf) / n);
+    }
+
+    private static bool HasFrequencyOverlap(in RfEmission e, in RfReceiverSpec rx)
+    {
+        if ((e.Band & rx.Passband) == 0)
+        {
+            return false;
+        }
+
+        double eMin = e.CenterFrequencyHz - (0.5 * e.BandwidthHz);
+        double eMax = e.CenterFrequencyHz + (0.5 * e.BandwidthHz);
+        double rxMin = rx.CenterFrequencyHz - (0.5 * rx.BandwidthHz);
+        double rxMax = rx.CenterFrequencyHz + (0.5 * rx.BandwidthHz);
+        return eMax >= rxMin && rxMax >= eMin;
     }
 
     private static double NextUnitDouble(ref Xoroshiro128Plus rng) =>

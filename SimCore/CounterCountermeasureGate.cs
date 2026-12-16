@@ -99,9 +99,9 @@ public static class CounterCountermeasureGate
             }
 
             // 3. RGPO walk-off vs Leading-Edge rejection.
-            if (d.HasDeception && Math.Abs(d.Deception.RangeOffsetM) > config.LeadingEdgeRangeGateM)
+            if (d.HasDeception && (d.Mask & MeasurementMask.Range) != 0 && Math.Abs(d.Deception.RangeOffsetM) > 0.0)
             {
-                if (!bypass && (eccm & RfEccmCapabilities.LeadingEdge) != 0)
+                if (!bypass && (eccm & RfEccmCapabilities.LeadingEdge) != 0 && Math.Abs(d.Deception.RangeOffsetM) > config.LeadingEdgeRangeGateM)
                 {
                     outcomes[i] = new CcmOutcome
                     {
@@ -175,10 +175,13 @@ public static class CounterCountermeasureGate
 
             // 6. HOJ fallback when mainlobe noise denies range/Doppler detection.
             bool hojFallback = false;
-            if (d.Kind == RfMeasurementKind.AngleOnlyStrobe ||
-                (d.JsRatioLin > 1.0 && d.SinrLin < 1.0 && (eccm & RfEccmCapabilities.HomeOnJam) != 0))
+            if (d.Kind == RfMeasurementKind.AngleOnlyStrobe)
             {
-                if ((eccm & RfEccmCapabilities.HomeOnJam) == 0 && d.Kind != RfMeasurementKind.AngleOnlyStrobe)
+                hojFallback = (eccm & RfEccmCapabilities.HomeOnJam) != 0 && d.JsRatioLin > 1.0;
+            }
+            else if (d.JsRatioLin > 1.0 && d.SinrLin < 1.0)
+            {
+                if (!bypass && (eccm & RfEccmCapabilities.HomeOnJam) == 0)
                 {
                     outcomes[i] = new CcmOutcome
                     {
@@ -189,16 +192,19 @@ public static class CounterCountermeasureGate
                     continue;
                 }
 
-                hojFallback = true;
-                d = d with
+                if ((eccm & RfEccmCapabilities.HomeOnJam) != 0)
                 {
-                    Kind = RfMeasurementKind.AngleOnlyStrobe,
-                    Mask = MeasurementMask.Azimuth | MeasurementMask.Elevation,
-                    RangeM = 0.0,
-                    DopplerHz = 0.0,
-                    RangeSigmaM = 0.0,
-                    DopplerSigmaHz = 0.0,
-                };
+                    hojFallback = true;
+                    d = d with
+                    {
+                        Kind = RfMeasurementKind.AngleOnlyStrobe,
+                        Mask = MeasurementMask.Azimuth | MeasurementMask.Elevation,
+                        RangeM = 0.0,
+                        DopplerHz = 0.0,
+                        RangeSigmaM = 0.0,
+                        DopplerSigmaHz = 0.0,
+                    };
+                }
             }
 
             outcomes[i] = new CcmOutcome

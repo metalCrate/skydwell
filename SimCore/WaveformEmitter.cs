@@ -24,6 +24,7 @@ public readonly struct WaveformConfig
     public double DrfmDeltaRangeM { get; init; }
     public double DrfmDeltaVelocityMps { get; init; }
     public double DrfmPhaseOffsetRad { get; init; }
+    public RfDeceptionParams Deception { get; init; }
 }
 
 /// <summary>
@@ -126,6 +127,14 @@ public static class WaveformEmitter
             DrfmDeltaRangeM = waveform.DrfmDeltaRangeM,
             DrfmDeltaVelocityMps = waveform.DrfmDeltaVelocityMps,
             DrfmPhaseOffsetRad = waveform.DrfmPhaseOffsetRad,
+            Deception = new RfDeceptionParams
+            {
+                RangeOffsetM = waveform.Deception.RangeOffsetM != 0.0 ? waveform.Deception.RangeOffsetM : waveform.DrfmDeltaRangeM,
+                DopplerOffsetMps = waveform.Deception.DopplerOffsetMps != 0.0 ? waveform.Deception.DopplerOffsetMps : waveform.DrfmDeltaVelocityMps,
+                AmModDepth = waveform.Deception.AmModDepth,
+                CrossEyeGainRatio = waveform.Deception.CrossEyeGainRatio,
+                CrossEyePhaseRad = waveform.Deception.CrossEyePhaseRad,
+            },
         };
     }
 

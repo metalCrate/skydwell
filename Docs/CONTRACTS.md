@@ -840,4 +840,72 @@ public readonly struct CcmOutcome
 }
 ```
 
-`FrontEndReceiver` and `CounterCountermeasureGate` are pure, stateless, zero-allocation span kernels decoupled from `SimWorld`. Wideband noise jamming scales by $\min(1, B_{\text{eff}} / B_j)$ without receiving coherent signal-processing gain $G_p$. Look-down MLC notch uses ground-referenced radial velocity $|\vec{v}_{\text{target}} \cdot \hat{u}_{\text{LOS}}| \le \Delta v_{\text{MLC}}$ (immune when looking up above terrain/horizon). Single-CPI Swerling 1 & 3 use exact closed-form $P_d$; Swerling 0/2/4 and $N > 1$ use Albersheim/Shnidman.
+```csharp
+namespace SimCore;
+
+public readonly struct FrontEndConfig
+{
+    public double FalseAlarmProbabilityPfa { get; init; }
+    public int CfarReferenceCellsHalfN { get; init; }
+    public int NonCoherentIntegrationsN { get; init; }
+    public double MlcNotchHalfWidthMps { get; init; }
+    public double BlindSpeedHalfWidthMps { get; init; }
+    public double MonopulseSlopeKm { get; init; }
+    public double GlintFactor { get; init; }
+    public double LookDownClutterSigma0Lin { get; init; }
+    public double ChaffInCellRcsM2 { get; init; }
+    public double OriginAltitudeM { get; init; }
+    public bool BypassCoherentFilter { get; init; }
+    public bool BypassCfarThreshold { get; init; }
+}
+
+public static class FrontEndReceiver
+{
+    public static double ComputeDetectionProbabilityPd(double sinrLin, double pfa, byte swerlingCase, int nonCoherentN = 1);
+    public static int EvaluateRadarTargets(
+        ReadOnlySpan<RfTargetDescriptor> targets,
+        ReadOnlySpan<RfEmission> busEmissions,
+        in RfEmission radarTx,
+        in RfReceiverSpec radarRx,
+        in FrontEndConfig config,
+        Vec3d radarPosM,
+        Vec3d radarVelMps,
+        Vec3d radarBoresightWorld,
+        double offBoresightScanAngleRad,
+        RfRadarMode mode,
+        ref Xoroshiro128Plus rng,
+        Span<RfDetection> detections);
+    public static int EvaluateRwrEsm(
+        ReadOnlySpan<RfEmission> busEmissions,
+        in RfReceiverSpec rwrRx,
+        in FrontEndConfig config,
+        Vec3d rwrPosM,
+        ref Xoroshiro128Plus rng,
+        Span<RfDetection> detections);
+}
+
+public readonly struct CcmConfig
+{
+    public double SlbGuardRatioLin { get; init; }
+    public double SlcNullDepthLin { get; init; }
+    public double LeadingEdgeRangeGateM { get; init; }
+    public double RangeRateConsistencyTolMps { get; init; }
+    public double ConicalScanAmSensitivityRad { get; init; }
+    public double CrossEyeAngleScaleRad { get; init; }
+    public double CrossEyePhaseAnomalyTolRad { get; init; }
+    public bool BypassCcmGates { get; init; }
+}
+
+public static class CounterCountermeasureGate
+{
+    public static int Evaluate(
+        ReadOnlySpan<RfDetection> detections,
+        in RfReceiverSpec receiver,
+        in CcmConfig config,
+        double expectedTrackRangeRateMps,
+        double auxGuardPowerRatioLin,
+        Span<CcmOutcome> outcomes);
+}
+```
+
+`FrontEndReceiver` and `CounterCountermeasureGate` are pure, stateless, zero-allocation span kernels decoupled from `SimWorld`. `WaveformEmitter.Emit` populates `RfEmission.Deception` from `WaveformConfig.Deception` with fallback to legacy `DrfmDeltaRangeM`/`DrfmDeltaVelocityMps`, and `FrontEndReceiver` honors both representations. Wideband noise jamming scales by $\min(1, B_{\text{eff}} / B_j)$ without receiving coherent signal-processing gain $G_p$, and jammer/RWR loops require both `RfBand` bitmask overlap and `[f - B/2, f + B/2]` spectral overlap. Look-down MLC notch uses ground-referenced radial velocity $|\vec{v}_{\text{target}} \cdot \hat{u}_{\text{LOS}}| \le \Delta v_{\text{MLC}}$ (immune when looking up above terrain/horizon), and `LookDownClutterSigma0Lin == 0` yields zero ground clutter. Target skin returns apply mainlobe gain within `HalfBeamwidthRad` and `SidelobeGainLin` off-boresight, and HOJ strobes point toward the strongest jammer emitter. Single-CPI Swerling 1 & 3 use exact closed-form $P_d$; Swerling 0/2/4 and $N > 1$ use Albersheim/Shnidman.

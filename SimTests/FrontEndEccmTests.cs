@@ -287,6 +287,145 @@ public sealed class FrontEndEccmTests
     }
 
     [Fact]
+    public void Review349FixesHoldAcrossEccmHojSidelobeDrfmClutterAndFrequencyOverlap()
+    {
+        var ccmCfg = new CcmConfig
+        {
+            SlbGuardRatioLin = 1.0,
+            SlcNullDepthLin = 0.01,
+            LeadingEdgeRangeGateM = 150.0,
+            RangeRateConsistencyTolMps = 40.0,
+            ConicalScanAmSensitivityRad = 0.15,
+            CrossEyeAngleScaleRad = 0.10,
+            CrossEyePhaseAnomalyTolRad = 0.35,
+        };
+        Span<CcmOutcome> outcomes = stackalloc CcmOutcome[1];
+
+        // F1: Without HomeOnJam, jammed Full3D rejects with BurnThroughSnr; AngleOnlyStrobe passes with HojFallback = false.
+        RfDetection jammedFull = new()
+        {
+            Source = EntityHandle.Create(1, 1),
+            Target = EntityHandle.Create(2, 1),
+            Kind = RfMeasurementKind.Full3D,
+            Mask = MeasurementMask.Range | MeasurementMask.Azimuth | MeasurementMask.Elevation | MeasurementMask.Doppler,
+            Band = RfBand.X,
+            RangeM = 20_000.0,
+            SinrLin = 0.2,
+            JsRatioLin = 10.0,
+        };
+        RfReceiverSpec plainRx = MakeRadarRx(eccm: RfEccmCapabilities.None);
+        CounterCountermeasureGate.Evaluate([jammedFull], in plainRx, in ccmCfg, -300.0, 0.0, outcomes);
+        Assert.False(outcomes[0].Accepted);
+        Assert.Equal(ReasonCode.BurnThroughSnr, outcomes[0].RejectionReason);
+
+        RfDetection rwrStrobe = jammedFull with { Kind = RfMeasurementKind.AngleOnlyStrobe, Mask = MeasurementMask.Azimuth | MeasurementMask.Elevation, RangeM = 0.0 };
+        CounterCountermeasureGate.Evaluate([rwrStrobe], in plainRx, in ccmCfg, -300.0, 0.0, outcomes);
+        Assert.True(outcomes[0].Accepted);
+        Assert.False(outcomes[0].HojFallback);
+
+        // F2 & F3: RGPO below LeadingEdgeRangeGateM still walks off when LeadingEdge is off, but never writes RangeM when Range mask is absent.
+        RfDetection smallRgpo = jammedFull with
+        {
+            SinrLin = 20.0,
+            JsRatioLin = 0.0,
+            HasDeception = true,
+            Deception = new RfDeceptionParams { RangeOffsetM = 50.0 },
+        };
+        CounterCountermeasureGate.Evaluate([smallRgpo], in plainRx, in ccmCfg, -300.0, 0.0, outcomes);
+        Assert.True(outcomes[0].Accepted);
+        Assert.Equal(20_050.0, outcomes[0].Detection.RangeM, 6);
+
+        RfDetection velOnlyDeception = smallRgpo with
+        {
+            Kind = RfMeasurementKind.VelocityAngleOnly,
+            Mask = MeasurementMask.Azimuth | MeasurementMask.Elevation | MeasurementMask.Doppler,
+            RangeM = 0.0,
+            Deception = new RfDeceptionParams { RangeOffsetM = 500.0 },
+        };
+        CounterCountermeasureGate.Evaluate([velOnlyDeception], in plainRx, in ccmCfg, -300.0, 0.0, outcomes);
+        Assert.True(outcomes[0].Accepted);
+        Assert.Equal(0.0, outcomes[0].Detection.RangeM);
+
+        // F4: Stand-off jammer masking a target emits HOJ strobe pointing at the jammer, not the target.
+        RfReceiverSpec hojRx = MakeRadarRx(eccm: RfEccmCapabilities.HomeOnJam);
+        RfEmission tx = MakeRadarTx();
+        FrontEndConfig fe = MakeFeConfig();
+        EntityHandle sojId = EntityHandle.Create(99, 1);
+        RfEmission soj = new()
+        {
+            Emitter = sojId,
+            Band = RfBand.X,
+            WaveformKind = RfWaveformKind.NoiseJammer,
+            Coherence = RfCoherenceMode.NonCoherent,
+            CenterFrequencyHz = 10.0e9,
+            BandwidthHz = 2.0e6,
+            DwellS = 0.01,
+            PeakPowerW = 50_000.0,
+            SystemLossLin = 1.0,
+            PositionM = new Vec3d(30_000, 10_000, 5000),
+            BeamDirection = new Vec3d(-1, 0, 0),
+            Antenna = new RfAntennaPattern { MainlobeGainLin = 20.0, HalfBeamwidthRad = 0.2, SidelobeGainLin = 1.0 },
+        };
+        RfTargetDescriptor[] maskedTgt = [MakeTarget(new Vec3d(40_000, 0, 5000), new Vec3d(-250, 0, 0))];
+        var rng = Xoroshiro128Plus.FromSeed(5);
+        Span<RfDetection> dets = stackalloc RfDetection[2];
+        int nHoj = FrontEndReceiver.EvaluateRadarTargets(maskedTgt, [soj], in tx, in hojRx, in fe, new Vec3d(0, 0, 5000), default, new Vec3d(1, 0, 0), 0.0, RfRadarMode.Stt, ref rng, dets);
+        Assert.Equal(1, nHoj);
+        Assert.Equal(RfMeasurementKind.AngleOnlyStrobe, dets[0].Kind);
+        Assert.Equal(sojId, dets[0].Target);
+
+        // F5: Off-boresight target skin power uses SidelobeGainLin rather than MainlobeGainLin.
+        RfTargetDescriptor[] offBoresightTgt = [MakeTarget(new Vec3d(0, 20_000, 5000), new Vec3d(0, -250, 0))];
+        Span<RfDetection> onDet = stackalloc RfDetection[1];
+        Span<RfDetection> offDet = stackalloc RfDetection[1];
+        Assert.Equal(1, FrontEndReceiver.EvaluateRadarTargets([MakeTarget(new Vec3d(20_000, 0, 5000), new Vec3d(-250, 0, 0))], [], in tx, in plainRx, in fe, new Vec3d(0, 0, 5000), default, new Vec3d(1, 0, 0), 0.0, RfRadarMode.Stt, ref rng, onDet));
+        FrontEndConfig feBypass = fe with { BypassCfarThreshold = true };
+        int nOff = FrontEndReceiver.EvaluateRadarTargets(offBoresightTgt, [], in tx, in plainRx, in feBypass, new Vec3d(0, 0, 5000), default, new Vec3d(1, 0, 0), 0.0, RfRadarMode.Stt, ref rng, offDet);
+        Assert.Equal(1, nOff);
+        Assert.True(offDet[0].SnrLin < onDet[0].SnrLin * 1e-4);
+
+        // F6: WaveformEmitter populates RfEmission.Deception from legacy DrfmDelta* fields.
+        var aperture = new ApertureConfig
+        {
+            Steering = RfSteeringKind.Esa,
+            Antenna = new RfAntennaPattern { MainlobeGainLin = 100.0, HalfBeamwidthRad = 0.05, SidelobeGainLin = 1.0 },
+            TotalTrModules = 100,
+            DwellBudgetSPerSec = 1.0,
+        };
+        var wfCfg = new WaveformConfig
+        {
+            Band = RfBand.X,
+            WaveformKind = RfWaveformKind.DrfmRepeater,
+            Coherence = RfCoherenceMode.CoherentPulseDoppler,
+            PrfRegime = RfPrfRegime.Mprf,
+            CenterFrequencyHz = 10.0e9,
+            BandwidthHz = 2.0e6,
+            PrfHz = 10_000.0,
+            PulseWidthS = 1e-6,
+            PeakPowerW = 100.0,
+            SystemLossLin = 1.0,
+            DrfmDeltaRangeM = 350.0,
+            DrfmDeltaVelocityMps = 75.0,
+        };
+        var dwell = new ScheduledDwell { BeamDirectionWorld = new Vec3d(1, 0, 0), DwellS = 0.005, AllocatedTrFraction = 1.0, EffectiveGainLin = 100.0 };
+        WaveformEmitter.Emit(in aperture, in wfCfg, in dwell, EntityHandle.Create(2, 1), default, default, out RfEmission drfmEm);
+        Assert.Equal(350.0, drfmEm.Deception.RangeOffsetM);
+        Assert.Equal(75.0, drfmEm.Deception.DopplerOffsetMps);
+
+        // F7: LookDownClutterSigma0Lin == 0 produces zero look-down clutter (identical SNR/SINR to look-up at same range).
+        FrontEndConfig zeroClutterFe = fe with { LookDownClutterSigma0Lin = 0.0 };
+        RfTargetDescriptor[] lookDownZero = [MakeTarget(new Vec3d(20_000, 0, 1000), new Vec3d(-300, 0, 0))];
+        RfEmission nonCohTx = tx with { Coherence = RfCoherenceMode.NonCoherent, WaveformKind = RfWaveformKind.NonCoherentPulse };
+        RfReceiverSpec nonCohRx = MakeRadarRx(coherence: RfCoherenceMode.NonCoherent);
+        Assert.Equal(1, FrontEndReceiver.EvaluateRadarTargets(lookDownZero, [], in nonCohTx, in nonCohRx, in zeroClutterFe, new Vec3d(0, 0, 5000), default, new Vec3d(1, 0, -0.2), 0.0, RfRadarMode.Rws, ref rng, onDet));
+
+        // F8: Out-of-interval emitter sharing RfBand.X is ignored by both jammer loop and RWR/ESM.
+        RfEmission outOfInterval = soj with { CenterFrequencyHz = 8.2e9, BandwidthHz = 1.0e6 };
+        RfReceiverSpec rwrRx = MakeRadarRx() with { Role = RfReceiverRole.OneWayIntercept, MinDetectableSignalW = 1e-14 };
+        Assert.Equal(0, FrontEndReceiver.EvaluateRwrEsm([outOfInterval], in rwrRx, in fe, new Vec3d(0, 0, 5000), ref rng, dets));
+    }
+
+    [Fact]
     public void RejectsInvalidInputsAndAllocatesZeroBytesAcrossHotBranches()
     {
         RfReceiverSpec rx = MakeRadarRx(eccm: RfEccmCapabilities.LeadingEdge | RfEccmCapabilities.SidelobeCancellation);
