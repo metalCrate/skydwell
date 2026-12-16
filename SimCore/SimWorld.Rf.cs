@@ -313,15 +313,19 @@ public sealed partial class SimWorld
                     ?? typeof(System.Reflection.Emit.DynamicMethod)
                         .GetField("m_ilGenerator", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
                         ?.GetValue(dynObj);
+                object? ilScope = null;
                 if (ilGen is System.Reflection.Emit.ILGenerator ig)
                 {
                     int ilLen = ig.ILOffset;
                     state = MixU64(state, unchecked((uint)ilLen), fnvPrime);
                     byte[]? ilStream = null;
-                    for (Type? igType = ig.GetType(); igType is not null && ilStream is null; igType = igType.BaseType)
+                    for (Type? igType = ig.GetType(); igType is not null; igType = igType.BaseType)
                     {
-                        ilStream = (byte[]?)(igType.GetField("m_ILStream", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.DeclaredOnly)?.GetValue(ig)
-                            ?? igType.GetField("_ILStream", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.DeclaredOnly)?.GetValue(ig));
+                        const System.Reflection.BindingFlags igf = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.DeclaredOnly;
+                        ilStream ??= (byte[]?)(igType.GetField("m_ILStream", igf)?.GetValue(ig)
+                            ?? igType.GetField("_ILStream", igf)?.GetValue(ig));
+                        ilScope ??= igType.GetField("m_scope", igf)?.GetValue(ig)
+                            ?? igType.GetField("_scope", igf)?.GetValue(ig);
                     }
 
                     if (ilStream is not null)
@@ -341,6 +345,7 @@ public sealed partial class SimWorld
                     ?? typeof(System.Reflection.Emit.DynamicMethod)
                         .GetField("m_resolver", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
                         ?.GetValue(dynObj);
+                object? activeScope = null;
                 if (resolver is not null)
                 {
                     byte[]? code = null;
@@ -361,13 +366,12 @@ public sealed partial class SimWorld
                     }
 
                     byte[]? localSig = null;
-                    object? scope = null;
                     Array? exceptions = null;
                     for (Type? rType = resolver.GetType(); rType is not null; rType = rType.BaseType)
                     {
                         const System.Reflection.BindingFlags rf = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.DeclaredOnly;
                         localSig ??= (byte[]?)(rType.GetField("m_localSignature", rf)?.GetValue(resolver) ?? rType.GetField("_localSignature", rf)?.GetValue(resolver));
-                        scope ??= rType.GetField("m_scope", rf)?.GetValue(resolver) ?? rType.GetField("_scope", rf)?.GetValue(resolver);
+                        activeScope ??= rType.GetField("m_scope", rf)?.GetValue(resolver) ?? rType.GetField("_scope", rf)?.GetValue(resolver);
                         exceptions ??= (Array?)(rType.GetField("m_exceptions", rf)?.GetValue(resolver) ?? rType.GetField("_exceptions", rf)?.GetValue(resolver));
                     }
 
@@ -380,70 +384,74 @@ public sealed partial class SimWorld
                     {
                         stack.Push((null, exceptions));
                     }
+                }
+                else
+                {
+                    activeScope = ilScope;
+                }
 
-                    if (scope is not null)
+                if (activeScope is not null)
+                {
+                    System.Collections.IList? tokens = null;
+                    for (Type? sType = activeScope.GetType(); sType is not null && tokens is null; sType = sType.BaseType)
                     {
-                        System.Collections.IList? tokens = null;
-                        for (Type? sType = scope.GetType(); sType is not null && tokens is null; sType = sType.BaseType)
-                        {
-                            const System.Reflection.BindingFlags sf = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.DeclaredOnly;
-                            tokens = (System.Collections.IList?)(sType.GetField("m_tokens", sf)?.GetValue(scope) ?? sType.GetField("_tokens", sf)?.GetValue(scope));
-                        }
+                        const System.Reflection.BindingFlags sf = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.DeclaredOnly;
+                        tokens = (System.Collections.IList?)(sType.GetField("m_tokens", sf)?.GetValue(activeScope) ?? sType.GetField("_tokens", sf)?.GetValue(activeScope));
+                    }
 
-                        if (tokens is not null)
+                    if (tokens is not null)
+                    {
+                        state = MixU64(state, unchecked((uint)tokens.Count), fnvPrime);
+                        for (int t = tokens.Count - 1; t >= 0; t--)
                         {
-                            state = MixU64(state, unchecked((uint)tokens.Count), fnvPrime);
-                            for (int t = tokens.Count - 1; t >= 0; t--)
+                            object? tok = tokens[t];
+                            if (tok is RuntimeMethodHandle rmh)
                             {
-                                object? tok = tokens[t];
-                                if (tok is RuntimeMethodHandle rmh)
+                                System.Reflection.MethodBase? mb = System.Reflection.MethodBase.GetMethodFromHandle(rmh);
+                                if (mb is not null)
                                 {
-                                    System.Reflection.MethodBase? mb = System.Reflection.MethodBase.GetMethodFromHandle(rmh);
+                                    PushMethodMetadata(stack, mb);
+                                }
+                            }
+                            else if (tok is RuntimeTypeHandle rth)
+                            {
+                                stack.Push((null, Type.GetTypeFromHandle(rth)));
+                            }
+                            else if (tok is RuntimeFieldHandle rfh)
+                            {
+                                System.Reflection.FieldInfo fi = System.Reflection.FieldInfo.GetFieldFromHandle(rfh);
+                                stack.Push((null, fi));
+                            }
+                            else if (tok is not null && tok.GetType().Name is "GenericMethodInfo")
+                            {
+                                Type gt = tok.GetType();
+                                const System.Reflection.BindingFlags gf = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public;
+                                object? mhObj = gt.GetField("m_methodHandle", gf)?.GetValue(tok) ?? gt.GetField("_methodHandle", gf)?.GetValue(tok);
+                                object? ctxObj = gt.GetField("m_context", gf)?.GetValue(tok) ?? gt.GetField("_context", gf)?.GetValue(tok);
+                                if (mhObj is RuntimeMethodHandle gmh && ctxObj is RuntimeTypeHandle gctx)
+                                {
+                                    System.Reflection.MethodBase? mb = System.Reflection.MethodBase.GetMethodFromHandle(gmh, gctx);
                                     if (mb is not null)
                                     {
                                         PushMethodMetadata(stack, mb);
                                     }
                                 }
-                                else if (tok is RuntimeTypeHandle rth)
+                            }
+                            else if (tok is not null && tok.GetType().Name is "GenericFieldInfo")
+                            {
+                                Type gt = tok.GetType();
+                                const System.Reflection.BindingFlags gf = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public;
+                                object? fhObj = gt.GetField("m_fieldHandle", gf)?.GetValue(tok) ?? gt.GetField("_fieldHandle", gf)?.GetValue(tok);
+                                object? ctxObj = gt.GetField("m_context", gf)?.GetValue(tok) ?? gt.GetField("_context", gf)?.GetValue(tok);
+                                if (fhObj is RuntimeFieldHandle gfh && ctxObj is RuntimeTypeHandle gctx)
                                 {
-                                    stack.Push((null, Type.GetTypeFromHandle(rth)));
-                                }
-                                else if (tok is RuntimeFieldHandle rfh)
-                                {
-                                    System.Reflection.FieldInfo fi = System.Reflection.FieldInfo.GetFieldFromHandle(rfh);
+                                    System.Reflection.FieldInfo fi = System.Reflection.FieldInfo.GetFieldFromHandle(gfh, gctx);
                                     stack.Push((null, fi));
                                 }
-                                else if (tok is not null && tok.GetType().Name is "GenericMethodInfo")
-                                {
-                                    Type gt = tok.GetType();
-                                    const System.Reflection.BindingFlags gf = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public;
-                                    object? mhObj = gt.GetField("m_methodHandle", gf)?.GetValue(tok) ?? gt.GetField("_methodHandle", gf)?.GetValue(tok);
-                                    object? ctxObj = gt.GetField("m_context", gf)?.GetValue(tok) ?? gt.GetField("_context", gf)?.GetValue(tok);
-                                    if (mhObj is RuntimeMethodHandle gmh && ctxObj is RuntimeTypeHandle gctx)
-                                    {
-                                        System.Reflection.MethodBase? mb = System.Reflection.MethodBase.GetMethodFromHandle(gmh, gctx);
-                                        if (mb is not null)
-                                        {
-                                            PushMethodMetadata(stack, mb);
-                                        }
-                                    }
-                                }
-                                else if (tok is not null && tok.GetType().Name is "GenericFieldInfo")
-                                {
-                                    Type gt = tok.GetType();
-                                    const System.Reflection.BindingFlags gf = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public;
-                                    object? fhObj = gt.GetField("m_fieldHandle", gf)?.GetValue(tok) ?? gt.GetField("_fieldHandle", gf)?.GetValue(tok);
-                                    object? ctxObj = gt.GetField("m_context", gf)?.GetValue(tok) ?? gt.GetField("_context", gf)?.GetValue(tok);
-                                    if (fhObj is RuntimeFieldHandle gfh && ctxObj is RuntimeTypeHandle gctx)
-                                    {
-                                        System.Reflection.FieldInfo fi = System.Reflection.FieldInfo.GetFieldFromHandle(gfh, gctx);
-                                        stack.Push((null, fi));
-                                    }
-                                }
-                                else if (tok is null or string or byte[] or System.Reflection.MethodBase or System.Reflection.FieldInfo or System.Reflection.Emit.SignatureHelper)
-                                {
-                                    stack.Push((null, tok));
-                                }
+                            }
+                            else if (tok is null or string or byte[] or System.Reflection.MethodBase or System.Reflection.FieldInfo or System.Reflection.Emit.SignatureHelper)
+                            {
+                                stack.Push((null, tok));
                             }
                         }
                     }
@@ -478,6 +486,27 @@ public sealed partial class SimWorld
             if (obj is System.Reflection.Emit.SignatureHelper sigObj)
             {
                 stack.Push((null, sigObj.GetSignature()));
+                continue;
+            }
+
+            if (obj is System.Reflection.Assembly asmObj)
+            {
+                state = HashString(state, asmObj.FullName ?? asmObj.GetName().Name ?? string.Empty, fnvPrime);
+                continue;
+            }
+
+            if (obj is System.Reflection.Module modObj)
+            {
+                state = HashString(state, modObj.ScopeName, fnvPrime);
+                state = HashString(state, modObj.ModuleVersionId.ToString("N"), fnvPrime);
+                continue;
+            }
+
+            if (obj is System.Reflection.ParameterInfo paramObj)
+            {
+                stack.Push((null, paramObj.Name));
+                stack.Push((null, paramObj.Position));
+                stack.Push((null, paramObj.ParameterType));
                 continue;
             }
 

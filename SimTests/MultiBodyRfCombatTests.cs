@@ -850,6 +850,43 @@ public sealed class MultiBodyRfCombatTests
             new DelegateTerrain(BuildDynOverload(typeof(OverloadTarget).GetMethod(nameof(OverloadTarget.Compute), [typeof(int)])!, System.Reflection.Emit.OpCodes.Ldc_I4, 5)),
             new DelegateTerrain(BuildDynOverload(typeof(OverloadTarget).GetMethod(nameof(OverloadTarget.Compute), [typeof(double)])!, System.Reflection.Emit.OpCodes.Ldc_R8, 5.0)));
 
+        // Identical-IL overload selection (Ldnull + Call + Ret)
+        static Func<double> BuildDynNullOverload(System.Reflection.MethodInfo target)
+        {
+            var dm = new System.Reflection.Emit.DynamicMethod("EvalNullOverload", typeof(double), Type.EmptyTypes);
+            var il = dm.GetILGenerator();
+            il.Emit(System.Reflection.Emit.OpCodes.Ldnull);
+            il.Emit(System.Reflection.Emit.OpCodes.Call, target);
+            il.Emit(System.Reflection.Emit.OpCodes.Ret);
+            return (Func<double>)dm.CreateDelegate(typeof(Func<double>));
+        }
+
+        AssertTerrainHashesDiffer(
+            assets,
+            new DelegateTerrain(BuildDynNullOverload(typeof(OverloadTarget).GetMethod(nameof(OverloadTarget.ComputeRef), [typeof(object)])!)),
+            new DelegateTerrain(BuildDynNullOverload(typeof(OverloadTarget).GetMethod(nameof(OverloadTarget.ComputeRef), [typeof(string)])!)));
+
+        // Uncompiled DynamicMethod differing only in string literal (_resolver == null)
+        static System.Reflection.Emit.DynamicMethod BuildUncompiledDyn(string s)
+        {
+            var dm = new System.Reflection.Emit.DynamicMethod("Uncompiled", typeof(string), Type.EmptyTypes);
+            var il = dm.GetILGenerator();
+            il.Emit(System.Reflection.Emit.OpCodes.Ldstr, s);
+            il.Emit(System.Reflection.Emit.OpCodes.Ret);
+            return dm;
+        }
+
+        AssertTerrainHashesDiffer(
+            assets,
+            new MethodFieldTerrain(BuildUncompiledDyn("alpha")),
+            new MethodFieldTerrain(BuildUncompiledDyn("beta")));
+
+        // Assembly, Module, and ParameterInfo terrain fields
+        AssertTerrainHashesDiffer(
+            assets,
+            new ReflectionMetaTerrain(typeof(int).Assembly, typeof(int).Module, typeof(OverloadTarget).GetMethod(nameof(OverloadTarget.Compute), [typeof(int)])!.GetParameters()[0]),
+            new ReflectionMetaTerrain(typeof(int).Assembly, typeof(int).Module, typeof(OverloadTarget).GetMethod(nameof(OverloadTarget.Compute), [typeof(double)])!.GetParameters()[0]));
+
         AssertTerrainHashesDiffer(
             assets,
             new MethodFieldTerrain(typeof(Math).GetMethod(nameof(Math.Sin), [typeof(double)])!),
@@ -910,12 +947,20 @@ public sealed class MultiBodyRfCombatTests
     {
         public static double Compute(int x) => x;
         public static double Compute(double x) => x * 2.0;
+        public static double ComputeRef(object? x) => x is null ? 1.0 : 2.0;
+        public static double ComputeRef(string? x) => x is null ? 3.0 : 4.0;
     }
 
-    private sealed class MethodFieldTerrain(System.Reflection.MethodInfo method) : ITerrainService
+    private sealed class MethodFieldTerrain(System.Reflection.MethodBase method) : ITerrainService
     {
         public TerrainRayHit RaycastLos(Vec3d aM, Vec3d bM) => new() { Occluded = false, MaterialId = SurfaceMaterialId.SoilDryFlat };
         public SurfaceSample SampleSurface(double xM, double yM) => new() { HeightM = method.Name.Length, Normal = new Vec3d(0, 0, 1), MaterialId = SurfaceMaterialId.SoilDryFlat };
+    }
+
+    private sealed class ReflectionMetaTerrain(System.Reflection.Assembly asm, System.Reflection.Module mod, System.Reflection.ParameterInfo param) : ITerrainService
+    {
+        public TerrainRayHit RaycastLos(Vec3d aM, Vec3d bM) => new() { Occluded = false, MaterialId = SurfaceMaterialId.SoilDryFlat };
+        public SurfaceSample SampleSurface(double xM, double yM) => new() { HeightM = (asm.FullName?.Length ?? 0) + mod.MetadataToken + param.Position, Normal = new Vec3d(0, 0, 1), MaterialId = SurfaceMaterialId.SoilDryFlat };
     }
 
     private static class GenericStaticBox<T>
