@@ -1,0 +1,93 @@
+# Sensor & EW YAML Schema
+
+Standalone sensor and EW pod assets (`role: radar`, `role: rwr`, `role: ew_pod`) bake to `.simdef` packs via `SimCli` (`ConfigBaker`) and are mounted onto platforms (`airframe`, `ordnance`, `ballistic`) via `sensor_mounts`. Unknown keys, YAML anchors/tags, invalid enums, and out-of-range parameters are rejected at bake time.
+
+## `role: radar`
+
+Requires `aperture`, `waveform`, `receiver` (`role: two_way_radar`), and `tracker`:
+
+```yaml
+role: radar
+aperture:
+  steering: esa                 # msa | esa
+  angle_tracker: monopulse      # conical_scan | monopulse
+  antenna:
+    mainlobe_gain_lin: 2500.0
+    sidelobe_gain_lin: 0.5
+    half_beamwidth_rad: 0.03
+  azimuth_half_width_rad: 1.0471975511965976
+  elevation_half_width_rad: 0.5235987755982988
+  bar_count: 4
+  mechanical_slew_rate_radps: 2.0
+  dwell_budget_s_per_sec: 0.9
+  total_tr_modules: 1000
+  nominal_dwell_s: 0.01
+  ram_dwell_s: 0.004
+  search_rate_hz: 10.0
+  track_rate_hz: 25.0
+  terminal_stt_rate_hz: 50.0
+waveform:
+  band: x                       # vhf | uhf | l | s | c | x | ku | k | ka | w | all (or sequence)
+  kind: pulse_doppler_mprf      # non_coherent_pulse | continuous_wave | pulse_doppler_lprf | pulse_doppler_mprf | pulse_doppler_hprf | lpi_agile | noise_jammer | drfm_repeater | passive_return
+  coherence: coherent_pulse_doppler # non_coherent | coherent_pulse_doppler
+  prf_regime: mprf              # lprf | mprf | hprf | cw
+  polarization: horizontal      # horizontal | vertical | circular
+  eccm_flags: [slb, slc, leading_edge] # optional
+  center_frequency_hz: 10000000000.0
+  bandwidth_hz: 1000000.0
+  prf_hz: 15000.0
+  pulse_width_s: 0.000002
+  hop_set_size: 8               # optional, default 1
+  peak_power_w: 10000.0
+  system_loss_lin: 2.0
+receiver:
+  role: two_way_radar           # must be two_way_radar for role: radar
+  passband: x
+  coherence: coherent_pulse_doppler
+  angle_tracker: monopulse
+  steering: esa
+  polarization: horizontal
+  eccm_flags: [slb, slc]        # optional
+  center_frequency_hz: 10000000000.0
+  bandwidth_hz: 1000000.0
+  noise_figure_lin: 2.5
+  min_detectable_signal_w: 1e-13
+  system_loss_lin: 2.0
+  antenna:
+    mainlobe_gain_lin: 2500.0
+    sidelobe_gain_lin: 0.5
+    half_beamwidth_rad: 0.03
+tracker:
+  init_m: 3
+  init_n: 5
+  coast_threshold_s: 2.0
+  drop_threshold_s: 5.0
+  gate_gamma: 16.0
+  default_angle_range_m: 30000.0
+  accel_decay_tau_s: 1.5
+  imm:
+    cv_process_noise_m2ps3: 2.0
+    ca_process_noise_m2ps5: 25.0
+    transition_cv_to_cv: 0.96
+    transition_ca_to_ca: 0.92
+    initial_vel_sigma_mps: 30.0
+    initial_accel_sigma_mps2: 15.0
+```
+
+## `role: rwr`
+
+Requires `receiver` with `role: one_way_intercept`.
+
+## `role: ew_pod`
+
+Requires `receiver` (`role: one_way_intercept`), `waveform` (with optional `deception`: `range_offset_m`, `doppler_offset_mps`, `am_mod_depth`, `cross_eye_gain_ratio`, `cross_eye_phase_rad`), and `jammer`:
+
+```yaml
+jammer:
+  capture_time_s: 0.4
+  range_walk_off_rate_mps: 80.0
+  velocity_walk_off_rate_mps2: 20.0
+  max_range_offset_m: 1500.0
+  max_velocity_offset_mps: 250.0
+  dump_duration_s: 0.5
+```

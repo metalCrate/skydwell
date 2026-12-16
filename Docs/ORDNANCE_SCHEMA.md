@@ -163,3 +163,7 @@ warhead:
 - `max_flight_s`, `dt`: positive finite flyout horizon and simulation timestep.
 - `evasion_accel_g`: nonnegative finite lateral turn G-load for the $R_{\text{ne}}$ cold-turning target.
 - `warhead`: `arming_delay_s >= 0`, `proximity_radius_m > 0`, `0 < frag_cone_half_angle_rad <= pi/2`, `frag_mass_kg > 0`, `lethal_energy_threshold_j > 0`, `target_radius_m > 0`.
+
+## Optional RF & Sensor Mount Sections
+
+Both `role: ordnance` and `role: ballistic` accept optional `rcs` (`nose_m2`, `beam_m2`, `tail_m2`) and `sensor_mounts` (`kind`, `asset`, `offset_body_m`, optional `mount_to_body`). Additionally, `role: ballistic` with `kind: chaff` accepts an optional positive `peak_rcs_m2` bloom parameter.

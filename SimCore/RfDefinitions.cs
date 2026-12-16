@@ -35,6 +35,11 @@ public sealed class RadarDefinition
         ApertureScheduler.ValidateConfig(in aperture);
         WaveformEmitter.ValidateWaveform(in waveform);
         RfDefinitionValidation.ValidateReceiverSpec(in receiver);
+        if (receiver.Role != RfReceiverRole.TwoWayRadar)
+        {
+            throw new ArgumentOutOfRangeException(nameof(receiver), "Radar definition requires TwoWayRadar receiver role.");
+        }
+
         TrackerAndFusion.ValidateConfig(in tracker);
         Aperture = aperture;
         Waveform = waveform;
@@ -53,6 +58,11 @@ public sealed class RwrDefinition
     public RwrDefinition(in RfReceiverSpec receiver)
     {
         RfDefinitionValidation.ValidateReceiverSpec(in receiver);
+        if (receiver.Role != RfReceiverRole.OneWayIntercept)
+        {
+            throw new ArgumentOutOfRangeException(nameof(receiver), "RWR definition requires OneWayIntercept receiver role.");
+        }
+
         Receiver = receiver;
     }
 
@@ -64,6 +74,11 @@ public sealed class EwPodDefinition
     public EwPodDefinition(in RfReceiverSpec receiver, in WaveformConfig waveform, in EwJammerParams jammer)
     {
         RfDefinitionValidation.ValidateReceiverSpec(in receiver);
+        if (receiver.Role != RfReceiverRole.OneWayIntercept)
+        {
+            throw new ArgumentOutOfRangeException(nameof(receiver), "EW pod definition requires OneWayIntercept receiver role.");
+        }
+
         WaveformEmitter.ValidateWaveform(in waveform);
         RfDefinitionValidation.ValidateJammerParams(in jammer);
         Receiver = receiver;
@@ -81,11 +96,14 @@ internal static class RfDefinitionValidation
     private const RfBand AllBands = RfBand.Vhf | RfBand.Uhf | RfBand.L | RfBand.S | RfBand.C |
         RfBand.X | RfBand.Ku | RfBand.K | RfBand.Ka | RfBand.W;
 
+    private const RfEccmCapabilities AllEccmFlags = (RfEccmCapabilities)0x1FFu;
+
     public static void ValidateReceiverSpec(in RfReceiverSpec rx)
     {
         if (!Enum.IsDefined(rx.Role) ||
             rx.Passband == RfBand.None ||
             (rx.Passband & ~AllBands) != 0 ||
+            (rx.EccmFlags & ~AllEccmFlags) != 0 ||
             !Enum.IsDefined(rx.Coherence) ||
             !Enum.IsDefined(rx.AngleTracker) ||
             !Enum.IsDefined(rx.Steering) ||

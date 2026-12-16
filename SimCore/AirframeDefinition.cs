@@ -154,6 +154,8 @@ public sealed class AirframeDefinition
         {
             GroundEffect = effect,
             Gear = Gear,
+            Rcs = Rcs,
+            SensorMounts = SensorMounts,
         };
     }
 
@@ -238,7 +240,11 @@ public sealed class AirframeDefinition
     private AirframeDefinition With(AerodynamicTables tables, double massKg, ControlSystem? control) =>
         new(massKg, InertiaKgM2, MaximumThrustN, tables, ThrustLagS, Fuel, control, ThrustTable, ProductXzKgM2,
             FullProductXzKgM2)
-        { Gear = Gear };
+        {
+            Gear = Gear,
+            Rcs = Rcs,
+            SensorMounts = SensorMounts,
+        };
 
     private AirframeDefinition With(double massKg, AeroStation horizontalTail, ControlSystem? control) =>
         new(massKg, InertiaKgM2, MaximumThrustN, RightWing, horizontalTail, VerticalTail, Fuselage,
@@ -247,6 +253,8 @@ public sealed class AirframeDefinition
         {
             GroundEffect = GroundEffect,
             Gear = Gear,
+            Rcs = Rcs,
+            SensorMounts = SensorMounts,
         };
 
     private static bool ValidProduct(Vec3d inertia, double product) =>

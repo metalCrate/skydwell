@@ -44,6 +44,7 @@ Asset calibration statuses are separate from document statuses.
 
 - [Airframe YAML schema](AIRFRAME_SCHEMA.md)
 - [Ordnance YAML schema](ORDNANCE_SCHEMA.md)
+- [Sensor & EW YAML schema](SENSOR_SCHEMA.md)
 
 ## Domain and research notes
 

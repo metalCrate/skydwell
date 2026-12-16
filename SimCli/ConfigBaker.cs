@@ -1213,7 +1213,21 @@ public static class ConfigBaker
         {
             var mount = new Fields(node);
             SensorMountKind kind = ParseSensorMountKind(mount.Text("kind"));
-            string assetPath = SimDef.NormalizePackPath(mount.Text("asset"));
+            string rawAsset = mount.Text("asset");
+            if (string.IsNullOrEmpty(rawAsset))
+            {
+                throw new InvalidDataException("Sensor mount 'asset' must not be empty.");
+            }
+
+            string assetPath;
+            try
+            {
+                assetPath = SimDef.NormalizePackPath(rawAsset);
+            }
+            catch (ArgumentException ex)
+            {
+                throw new InvalidDataException(ex.Message, ex);
+            }
             double[] offset = ReadFixedDoubleVector(
                 mount.OptionalSequence("offset_body_m") ?? throw new InvalidDataException("Missing sequence 'offset_body_m'."),
                 3, "offset_body_m");

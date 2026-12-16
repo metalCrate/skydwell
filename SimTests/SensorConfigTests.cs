@@ -226,6 +226,15 @@ public sealed class SensorConfigTests
         Assert.Equal(1.5, plane.Rcs!.Value.NoseRcsM2);
         Assert.Equal(3, plane.SensorMounts.Count);
         Assert.Equal(SensorMountKind.EwPod, plane.SensorMounts[2].Kind);
+        Assert.Equal(4.5, plane.SensorMounts[0].OffsetBodyM.X);
+        Assert.Equal(1.0, plane.SensorMounts[1].MountToBody.Z);
+        Assert.Equal(0.0, plane.SensorMounts[1].MountToBody.W);
+        Assert.Equal(1.0, plane.SensorMounts[0].MountToBody.W);
+
+        // Verify derived airframes preserve Rcs and SensorMounts
+        AirframeDefinition derived = plane.WithMass(plane.MassKg * 0.9);
+        Assert.Equal(plane.Rcs, derived.Rcs);
+        Assert.Equal(3, derived.SensorMounts.Count);
 
         OrdnanceDefinition ord = set.Ordnances["ord.simdef"];
         Assert.NotNull(ord.Rcs);
@@ -263,6 +272,14 @@ public sealed class SensorConfigTests
         Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(ValidRadarYaml.Replace("pulse_width_s: 0.000002", "pulse_width_s: 0.001")));
         // Unknown enum
         Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(ValidRwrYaml.Replace("polarization: circular", "polarization: diagonal")));
+        // Mismatched receiver roles
+        Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(ValidRadarYaml.Replace("role: two_way_radar", "role: one_way_intercept")));
+        Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(ValidRwrYaml.Replace("role: one_way_intercept", "role: two_way_radar")));
+        Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(ValidEwPodYaml.Replace("role: one_way_intercept", "role: two_way_radar")));
+        // Empty sensor_mounts asset throws InvalidDataException (not ArgumentException)
+        string planeEmptyMount = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "FlightFixtures", "synthetic-airframe.yaml"))
+            + "\nsensor_mounts:\n  - kind: radar\n    asset: \"\"\n    offset_body_m: [1.0, 0.0, 0.0]\n";
+        Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(planeEmptyMount));
 
         // peak_rcs_m2 on projectile (non-chaff) rejected
         const string badBulletYaml = """
@@ -286,6 +303,40 @@ public sealed class SensorConfigTests
         byte[] truncated = validRadar[..(validRadar.Length - 4)];
         Assert.Throws<InvalidDataException>(() => SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>> { ["r.simdef"] = truncated }));
 
+        // High-bit RfBand (0x00010020) in RWR receiver passband (header 20 + section 12 + role 1 = offset 33)
+        byte[] badBandRwr = ConfigBaker.Bake(ValidRwrYaml);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(badBandRwr.AsSpan(SimDef.HeaderSize + SimDef.SectionHeaderSize + 1), 0x00010020u);
+        Assert.Throws<InvalidDataException>(() => SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>> { ["rwr.simdef"] = badBandRwr }));
+
+        // Unknown ECCM bit (0x0200) in RWR receiver EccmFlags (offset 33 + 4 + 4 = 41)
+        byte[] badEccmRwr = ConfigBaker.Bake(ValidRwrYaml);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(badEccmRwr.AsSpan(SimDef.HeaderSize + SimDef.SectionHeaderSize + 9), 0x0200u);
+        Assert.Throws<InvalidDataException>(() => SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>> { ["rwr.simdef"] = badEccmRwr }));
+
+        // Zero-length section 5 on an airframe pack must be rejected
+        string planeWithMount = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "FlightFixtures", "synthetic-airframe.yaml"))
+            + "\nsensor_mounts:\n  - kind: rwr\n    asset: sensors/rwr.simdef\n    offset_body_m: [0.0, 0.0, 0.0]\n";
+        byte[] validMountPack = ConfigBaker.Bake(planeWithMount);
+        // Strip section 5 payload (keep section 1 + section 5 header with length=0)
+        int sec5HeaderOffset = FindSectionHeaderOffset(validMountPack, 5);
+        byte[] zeroSec5Pack = validMountPack[..(sec5HeaderOffset + SimDef.SectionHeaderSize)];
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(zeroSec5Pack.AsSpan(16), (uint)(zeroSec5Pack.Length - SimDef.HeaderSize));
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(zeroSec5Pack.AsSpan(sec5HeaderOffset + 8), 0u);
+        Assert.Throws<InvalidDataException>(() => SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>> { ["plane.simdef"] = zeroSec5Pack }));
+
+        // VerifyDirectory automatically rejects dangling mounts
+        string tempDir = Path.Combine(Path.GetTempPath(), "skydwell_3e2_test_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            File.WriteAllText(Path.Combine(tempDir, "plane.yaml"), planeWithMount);
+            Assert.Throws<InvalidDataException>(() => ConfigBaker.VerifyDirectory(tempDir));
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+
         // Dangling mount
         string planeDangling = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "FlightFixtures", "synthetic-airframe.yaml"))
             + "\nsensor_mounts:\n  - kind: radar\n    asset: sensors/missing.simdef\n    offset_body_m: [1.0, 0.0, 0.0]\n";
@@ -304,5 +355,24 @@ public sealed class SensorConfigTests
             ["plane.simdef"] = ConfigBaker.Bake(planeMismatch),
         });
         Assert.Throws<InvalidDataException>(() => mismatchSet.VerifySensorMounts());
+    }
+
+    private static int FindSectionHeaderOffset(byte[] pack, ushort targetSectionId)
+    {
+        int count = System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(pack.AsSpan(14));
+        int offset = SimDef.HeaderSize;
+        for (int i = 0; i < count; i++)
+        {
+            ushort id = System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(pack.AsSpan(offset));
+            uint len = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(pack.AsSpan(offset + 8));
+            if (id == targetSectionId)
+            {
+                return offset;
+            }
+
+            offset += SimDef.SectionHeaderSize + (int)len;
+        }
+
+        throw new InvalidOperationException("Section not found.");
     }
 }

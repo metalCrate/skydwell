@@ -117,3 +117,19 @@ control:
   load_factor: { maximum_lin: 4, minimum_lin: -1, knee_lin: 0.5, proportional_lin: 0.1, integral_per_s: 0.8 }
   angle_of_attack: { maximum_deg: 8, minimum_deg: -6, knee_lin: 0.2, gain_per_rad: 8 }
 ```
+
+## Optional RF & Sensor Mount Sections
+
+Airframe assets also support optional `rcs` and `sensor_mounts` blocks (omitted in legacy airframes without affecting `ConfigSetHash`):
+
+```yaml
+rcs:
+  nose_m2: 1.5
+  beam_m2: 12.0
+  tail_m2: 4.0
+sensor_mounts:
+  - kind: radar          # radar | rwr | ew_pod
+    asset: sensors/apg.simdef
+    offset_body_m: [4.5, 0.0, 0.0]
+    mount_to_body: [0.0, 0.0, 0.0, 1.0] # optional unit quaternion [x, y, z, w]
+```

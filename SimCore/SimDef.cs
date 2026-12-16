@@ -426,7 +426,7 @@ public static class SimDef
             }
             else if (id == 5 && role is (SimDefRole.Airframe or SimDefRole.Ordnance or SimDefRole.Ballistic))
             {
-                if (flags != 1 || version != 1)
+                if (flags != 1 || version != 1 || payload.Length < sizeof(uint))
                 {
                     throw new InvalidDataException("Incompatible sensor mounts section.");
                 }
@@ -1171,16 +1171,38 @@ public static class SimDef
             HalfBeamwidthRad = ReadDouble(ref bytes),
         };
 
+    private static Contracts.RfBand ReadRfBand(ref ReadOnlySpan<byte> bytes)
+    {
+        uint raw = ReadUInt32(ref bytes);
+        if (raw > ushort.MaxValue)
+        {
+            throw new InvalidDataException("RF band mask exceeds 16-bit range.");
+        }
+
+        return (Contracts.RfBand)(ushort)raw;
+    }
+
+    private static Contracts.RfEccmCapabilities ReadEccmFlags(ref ReadOnlySpan<byte> bytes)
+    {
+        uint raw = ReadUInt32(ref bytes);
+        if ((raw & ~0x1FFu) != 0u)
+        {
+            throw new InvalidDataException("Unknown ECCM capability bits.");
+        }
+
+        return (Contracts.RfEccmCapabilities)raw;
+    }
+
     private static Contracts.RfReceiverSpec ReadReceiverSpec(ref ReadOnlySpan<byte> bytes) =>
         new()
         {
             Role = (Contracts.RfReceiverRole)ReadByte(ref bytes),
-            Passband = (Contracts.RfBand)ReadUInt32(ref bytes),
+            Passband = ReadRfBand(ref bytes),
             Coherence = (Contracts.RfCoherenceMode)ReadByte(ref bytes),
             AngleTracker = (Contracts.RfAngleTrackerKind)ReadByte(ref bytes),
             Steering = (Contracts.RfSteeringKind)ReadByte(ref bytes),
             Polarization = (Contracts.RfPolarization)ReadByte(ref bytes),
-            EccmFlags = (Contracts.RfEccmCapabilities)ReadUInt32(ref bytes),
+            EccmFlags = ReadEccmFlags(ref bytes),
             CenterFrequencyHz = ReadDouble(ref bytes),
             BandwidthHz = ReadDouble(ref bytes),
             NoiseFigureLin = ReadDouble(ref bytes),
@@ -1211,12 +1233,12 @@ public static class SimDef
     private static WaveformConfig ReadWaveformConfig(ref ReadOnlySpan<byte> bytes) =>
         new()
         {
-            Band = (Contracts.RfBand)ReadUInt32(ref bytes),
+            Band = ReadRfBand(ref bytes),
             WaveformKind = (Contracts.RfWaveformKind)ReadByte(ref bytes),
             Coherence = (Contracts.RfCoherenceMode)ReadByte(ref bytes),
             PrfRegime = (Contracts.RfPrfRegime)ReadByte(ref bytes),
             Polarization = (Contracts.RfPolarization)ReadByte(ref bytes),
-            EccmFlags = (Contracts.RfEccmCapabilities)ReadUInt32(ref bytes),
+            EccmFlags = ReadEccmFlags(ref bytes),
             CenterFrequencyHz = ReadDouble(ref bytes),
             BandwidthHz = ReadDouble(ref bytes),
             PrfHz = ReadDouble(ref bytes),
