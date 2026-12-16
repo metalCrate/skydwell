@@ -649,14 +649,88 @@ public sealed class MultiBodyRfCombatTests
         SimWorld.AdvanceSteps(ref worldA, default, 1, Dt);
         Assert.False(worldA.GetOrdnanceTrackForTest(missile).Valid);
 
-        // Identical worlds differing only in RF terrain must produce different state hashes and fail IsCompatible
-        SimWorld emptyDefault = SimWorld.CreateMultiBody(Dt, 404UL, 8, 32, assets.ConfigSetHash);
-        worldB.SetMultiBodyTerrain(new BlockingRidgeTerrain());
-        Span<byte> hashDefault = stackalloc byte[32];
-        Span<byte> hashRidge = stackalloc byte[32];
-        SimWorld.ComputeStateHash(in emptyDefault, hashDefault);
-        SimWorld.ComputeStateHash(in worldB, hashRidge);
-        Assert.NotEqual(hashDefault.ToArray(), hashRidge.ToArray());
-        Assert.Throws<ArgumentException>(() => SimWorld.CloneForScratch(in emptyDefault, ref worldB));
+        // Identical worlds differing only in RF terrain (including same-type PlanarTerrainService with different slopes) produce different hashes
+        SimWorld slopeA = SimWorld.CreateMultiBody(Dt, 404UL, 8, 32, assets.ConfigSetHash);
+        SimWorld slopeB = SimWorld.CreateMultiBody(Dt, 404UL, 8, 32, assets.ConfigSetHash);
+        slopeA.SetMultiBodyTerrain(new PlanarTerrainService(new TerrainBounds(-1e6, -1e6, 1e6, 1e6), 0.0, 0.01, 0.0, SurfaceMaterialId.SoilDryFlat, 0.0));
+        slopeB.SetMultiBodyTerrain(new PlanarTerrainService(new TerrainBounds(-1e6, -1e6, 1e6, 1e6), 0.0, 0.50, 0.0, SurfaceMaterialId.SoilDryFlat, 0.0));
+        Span<byte> hashSlopeA = stackalloc byte[32];
+        Span<byte> hashSlopeB = stackalloc byte[32];
+        SimWorld.ComputeStateHash(in slopeA, hashSlopeA);
+        SimWorld.ComputeStateHash(in slopeB, hashSlopeB);
+        Assert.NotEqual(hashSlopeA.ToArray(), hashSlopeB.ToArray());
+        Assert.Throws<ArgumentException>(() => SimWorld.CloneForScratch(in slopeA, ref slopeB));
+    }
+
+    [Fact]
+    public void ActiveOnboardSeekerTracksTargetWithoutLauncherBinding()
+    {
+        string airYaml = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "FlightFixtures", "air.yaml"));
+        string basePlane = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "FlightFixtures", "synthetic-airframe.yaml"));
+        const string seekerOrdYaml = """
+            role: ordnance
+            launch_mass_kg: 85.0
+            inertia_kgm2: [0.25, 42.0]
+            reference:
+              area_m2: 0.0127
+              length_m: 2.87
+            aero:
+              cx_k_lin: 1.0
+              dist_from_cm_to_stab_m: 0.25
+              wdk_lin: [0.1, 0.2, 0.2]
+              drag_curve:
+                - [0.0, 0.25]
+                - [1.2, 0.65]
+            guidance:
+              midcourse_hz: 25.0
+              terminal_hz: 80.0
+              pn_gain: 4.0
+              apn_gain: 2.0
+              cn_alpha_per_rad: 24.0
+              cn_max: 10.0
+              induced_drag_k: 0.03
+              fin_cn_per_rad: 6.0
+              fin_arm_m: 1.1
+              fin_max_rad: 0.35
+              fin_rate_radps: 8.0
+              tvc_max_rad: 0.20
+              tvc_rate_radps: 8.0
+              tvc_arm_m: 1.3
+              max_accel_mps2: 400.0
+              max_aoa_rad: 0.45
+              max_rate_radps: 6.0
+              handoff_cone_rad: 1.0471975511965976
+              rate_kp: 12.0
+              aoa_kp: 5.0
+            rcs:
+              nose_m2: 0.05
+              beam_m2: 0.2
+              tail_m2: 0.1
+            sensor_mounts:
+              - kind: radar
+                asset: sensors/radar.simdef
+                offset_body_m: [1.0, 0.0, 0.0]
+            """;
+
+        SimDefSet assets = SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>>
+        {
+            ["air.simdef"] = ConfigBaker.Bake(airYaml),
+            ["sensors/radar.simdef"] = ConfigBaker.Bake(BuildRadarYaml(true)),
+            ["plane.simdef"] = ConfigBaker.Bake(basePlane + "\nrcs:\n  nose_m2: 3.0\n  beam_m2: 15.0\n  tail_m2: 5.0\n"),
+            ["seeker_ord.simdef"] = ConfigBaker.Bake(seekerOrdYaml),
+        });
+        assets.VerifySensorMounts();
+
+        SimWorld world = SimWorld.CreateMultiBody(Dt, 505UL, 8, 32, assets.ConfigSetHash);
+        EntityHandle target = world.SpawnAirframe(assets, "plane.simdef", "air.simdef", null,
+            new FlightState(new Vec3d(2000, 0, 5000), new Vec3d(-150, 0, 0), new Quatd(0, 0, 1, 0), default), faction: 2);
+        EntityHandle missile = world.SpawnOrdnance(assets, "seeker_ord.simdef", "air.simdef",
+            new OrdnanceState(new Vec3d(0, 0, 5000), new Vec3d(300, 0, 0), new Quatd(0, 0, 0, 1), default, 0.0), faction: 1);
+
+        world.SetRadarCommand(missile, new RadarCommand { PowerOn = true, Mode = RfRadarMode.Stt });
+        world.SetOrdnanceActiveSeeker(missile, true);
+
+        SimWorld.AdvanceSteps(ref world, default, 20, Dt);
+        Assert.True(world.GetOrdnanceTrackForTest(missile).Valid);
     }
 }

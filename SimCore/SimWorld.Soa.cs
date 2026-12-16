@@ -734,6 +734,10 @@ public sealed partial class SimWorld
         writer.Write(world.rfTerrainIsDefault);
         writer.Write(world.rfTerrainPath ?? string.Empty);
         writer.Write(world.rfTerrain?.GetType().FullName ?? string.Empty);
+        if (world.rfTerrain is PlanarTerrainService planar)
+        {
+            planar.WriteHash(writer);
+        }
         writer.Write(world.pendingEventCount);
         writer.Write(world.pendingReplayCount);
         int capacity = world.Entities.Generations.Length;

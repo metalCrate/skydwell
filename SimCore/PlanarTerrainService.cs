@@ -130,4 +130,17 @@ public sealed class PlanarTerrainService : ITerrainService
         double.Lerp(start, end, u) - (curvature * u) * (1 - u);
 
     private double Height(double xM, double yM) => originHeightM + slopeX * xM + slopeY * yM;
+
+    internal void WriteHash(System.IO.BinaryWriter writer)
+    {
+        writer.Write(bounds.MinXM);
+        writer.Write(bounds.MinYM);
+        writer.Write(bounds.MaxXM);
+        writer.Write(bounds.MaxYM);
+        writer.Write(originHeightM);
+        writer.Write(slopeX);
+        writer.Write(slopeY);
+        writer.Write((byte)surface.MaterialId);
+        writer.Write(surface.LocalRoughnessSigmaHM);
+    }
 }

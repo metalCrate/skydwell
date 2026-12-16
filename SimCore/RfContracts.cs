@@ -481,6 +481,7 @@ public readonly struct RadarCommand
     public double AzimuthCenterRad { get; init; }
     public double ElevationTiltRad { get; init; }
     public double AzimuthHalfWidthRad { get; init; }
+    public bool OverrideAzimuthHalfWidth { get; init; }
     public uint DesignatedTrackId { get; init; }
     public EntityHandle DesignatedTargetHint { get; init; }
 }

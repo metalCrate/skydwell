@@ -1047,8 +1047,8 @@ public enum SimEntityKind : byte { None = 0, Airframe = 1, Ordnance = 2, Ballist
 ## Slice 3E-3 Causal RF Bus Orchestrator, `EwJammerState`, & Closed-Loop Combat
 
 - **Controls & State Contracts (`SimCore.Contracts`):**
-  - `RadarCommand`: blittable per-platform command (`PowerOn`, `Mode`, `AzimuthCenterRad`, `ElevationTiltRad`, `AzimuthHalfWidthRad`, `DesignatedTrackId`, `DesignatedTargetHint`).
-  - `EwJammerPhase : byte` (`Idle = 0, Capture = 1, WalkOff = 2, Dump = 3, Cooldown = 4`) and blittable `EwJammerState` (`Phase`, `PhaseElapsedS`, `LatchedBand`, `LatchedCenterFreqHz`, `LatchedBandwidthHz`, `LatchedEmitter`, `LatchedThreatDirWorld`, `ActiveDeception`).
+  - `RadarCommand`: blittable per-platform command (`PowerOn`, `Mode`, `AzimuthCenterRad`, `ElevationTiltRad`, `AzimuthHalfWidthRad`, `OverrideAzimuthHalfWidth`, `DesignatedTrackId`, `DesignatedTargetHint`).
+  - `EwJammerPhase : byte` (`Idle = 0, Capture = 1, WalkOff = 2, Dump = 3, Cooldown = 4`) and blittable `EwJammerState` (`Phase`, `PhaseElapsedS`, `TimeSinceInterceptS`, `LatchedBand`, `LatchedCenterFreqHz`, `LatchedBandwidthHz`, `LatchedEmitter`, `LatchedThreatDirWorld`, `ActiveDeception`).
 - **Strict Barriered Causal RF Tick (`SimWorld.AdvanceSteps`, `0 B` / `0 Gen-0` warmed):**
   1. **Radar Emit:** Live platforms with mounted `RadarDefinition` and `RadarCommand.PowerOn` run `ApertureScheduler.Step` + `WaveformEmitter.Emit` onto the shared `RfEmission` bus.
   2. **EW Pod Emit:** Live platforms with mounted `EwPodDefinition` and `EwJammerState.Phase is Capture or WalkOff` emit onto the shared `RfEmission` bus using their current `ActiveDeception` (1-tick causal delay from prior intercepts).

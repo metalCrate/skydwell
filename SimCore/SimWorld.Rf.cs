@@ -49,6 +49,7 @@ public sealed partial class SimWorld
 
     private EntityHandle[]? ordnanceTrackOwners;
     private uint[]? ordnanceTrackIds;
+    private uint[]? ordnanceSeekerTrackIds;
     private bool[]? ordnanceUseActiveSeeker;
 
     private ITerrainService? rfTerrain;
@@ -94,6 +95,7 @@ public sealed partial class SimWorld
 
         ordnanceTrackOwners = new EntityHandle[entityCapacity];
         ordnanceTrackIds = new uint[entityCapacity];
+        ordnanceSeekerTrackIds = new uint[entityCapacity];
         ordnanceUseActiveSeeker = new bool[entityCapacity];
 
         rfTerrain = new PlanarTerrainService(
@@ -183,7 +185,7 @@ public sealed partial class SimWorld
         ordnanceTrackIds![ordnanceHandle.Index] = trackId;
     }
 
-    public void SetOrdnanceActiveSeeker(EntityHandle ordnanceHandle, bool active)
+    public void SetOrdnanceActiveSeeker(EntityHandle ordnanceHandle, bool active, uint seekerTrackId = 0)
     {
         EnsureMultiBody();
         if (!Entities.IsAlive(ordnanceHandle) || slotKind![ordnanceHandle.Index] != SimEntityKind.Ordnance ||
@@ -198,6 +200,7 @@ public sealed partial class SimWorld
         }
 
         ordnanceUseActiveSeeker![ordnanceHandle.Index] = active;
+        ordnanceSeekerTrackIds![ordnanceHandle.Index] = active ? seekerTrackId : 0u;
     }
 
     public bool TryGetJammerState(EntityHandle handle, out EwJammerState stateOut)
@@ -420,7 +423,7 @@ public sealed partial class SimWorld
             ComputeSensorPose(posM, bodyToWorld, in slotRadarMounts![i], out Vec3d radarPosM, out Quatd radarToWorld);
 
             ApertureConfig apertureCfg = radar.Aperture;
-            if (cmd.AzimuthHalfWidthRad > 0.0)
+            if (cmd.OverrideAzimuthHalfWidth || cmd.AzimuthHalfWidthRad > 0.0)
             {
                 apertureCfg = apertureCfg with { AzimuthHalfWidthRad = cmd.AzimuthHalfWidthRad };
             }
@@ -430,6 +433,7 @@ public sealed partial class SimWorld
 
             EntityHandle selfHandle = EntityHandle.Create((uint)i, Entities.Generations[i]);
             int reqCount = 0;
+            bool usedDesignated = false;
             if (cmd.DesignatedTrackId != 0)
             {
                 int trackBase = i * MaxTracksPerSlot;
@@ -452,9 +456,11 @@ public sealed partial class SimWorld
                         IsActiveTerminalSeeker = slotKind![i] == SimEntityKind.Ordnance,
                     };
                     reqCount = 1;
+                    usedDesignated = true;
                 }
             }
-            else if (cmd.Mode is RfRadarMode.Stt or RfRadarMode.Sam or RfRadarMode.Acm or RfRadarMode.Ram)
+
+            if (!usedDesignated && cmd.Mode is RfRadarMode.Stt or RfRadarMode.Sam or RfRadarMode.Acm or RfRadarMode.Ram)
             {
                 double cosEl = Math.Cos(cmd.ElevationTiltRad);
                 Vec3d localDir = new(cosEl * Math.Cos(cmd.AzimuthCenterRad), cosEl * Math.Sin(cmd.AzimuthCenterRad), Math.Sin(cmd.ElevationTiltRad));
@@ -754,17 +760,47 @@ public sealed partial class SimWorld
                 continue;
             }
 
-            EntityHandle sourceOwner = ordnanceUseActiveSeeker![w]
+            bool activeSeeker = ordnanceUseActiveSeeker![w];
+            EntityHandle sourceOwner = activeSeeker
                 ? EntityHandle.Create((uint)w, Entities.Generations[w])
                 : ordnanceTrackOwners![w];
-            uint trackId = ordnanceTrackIds![w];
-            if (trackId == 0 || !Entities.IsAlive(sourceOwner) || slotRadars![sourceOwner.Index] is not { } sourceRadar || IsRadarDisabled((int)sourceOwner.Index))
+            if (!Entities.IsAlive(sourceOwner) || slotRadars![sourceOwner.Index] is not { } sourceRadar || IsRadarDisabled((int)sourceOwner.Index))
             {
                 ordnanceTracks![w] = default;
                 continue;
             }
 
             int trackBase = (int)sourceOwner.Index * MaxTracksPerSlot;
+            uint trackId;
+            if (activeSeeker)
+            {
+                trackId = ordnanceSeekerTrackIds![w] != 0
+                    ? ordnanceSeekerTrackIds[w]
+                    : slotRadarCommands![w].DesignatedTrackId;
+                if (trackId == 0)
+                {
+                    for (int t = 0; t < MaxTracksPerSlot; t++)
+                    {
+                        ref readonly TrackSlot cand = ref slotTracks![trackBase + t];
+                        if (cand.State == TrackLifecycleState.Firm)
+                        {
+                            trackId = cand.TrackId;
+                            break;
+                        }
+                    }
+                }
+            }
+            else
+            {
+                trackId = ordnanceTrackIds![w];
+            }
+
+            if (trackId == 0)
+            {
+                ordnanceTracks![w] = default;
+                continue;
+            }
+
             TrackerConfig sourceTracker = sourceRadar.Tracker;
             ordnanceTracks![w] = TrackerAndFusion.QueryOrdnanceTrackEstimate(
                 slotTracks.AsSpan(trackBase, MaxTracksPerSlot),
@@ -807,6 +843,25 @@ public sealed partial class SimWorld
                     };
                     break;
 
+                case SimEntityKind.Ordnance:
+                    OrdnanceDefinition ordDef = ordnanceSetups![t]!.Definition;
+                    if (ordDef.Rcs is { } ordRcs)
+                    {
+                        OrdnanceState os = ordnanceStates![t];
+                        dest[count++] = new RfTargetDescriptor
+                        {
+                            Target = tHandle,
+                            PositionM = os.PositionM,
+                            VelocityMps = os.VelocityMps,
+                            BodyToWorld = os.BodyToWorld,
+                            Rcs = ordRcs,
+                            PhysicalLengthM = ordDef.ReferenceLengthM,
+                            SwerlingCase = 1,
+                        };
+                    }
+
+                    break;
+
                 case SimEntityKind.Ballistic:
                     BallisticDefinition balDef = ballisticSetups![t]!.Definition;
                     BallisticState bs = ballisticStates![t];
@@ -820,6 +875,19 @@ public sealed partial class SimWorld
                             VelocityMps = bs.VelocityMps,
                             BodyToWorld = new Quatd(0.0, 0.0, 0.0, 1.0),
                             Rcs = new RcsProfile { NoseRcsM2 = rcs, BeamRcsM2 = rcs, TailRcsM2 = rcs },
+                            PhysicalLengthM = balDef.CaliberM,
+                            SwerlingCase = 1,
+                        };
+                    }
+                    else if (balDef.Kind != BallisticKind.Chaff && balDef.Rcs is { } balRcs)
+                    {
+                        dest[count++] = new RfTargetDescriptor
+                        {
+                            Target = tHandle,
+                            PositionM = bs.PositionM,
+                            VelocityMps = bs.VelocityMps,
+                            BodyToWorld = new Quatd(0.0, 0.0, 0.0, 1.0),
+                            Rcs = balRcs,
                             PhysicalLengthM = balDef.CaliberM,
                             SwerlingCase = 1,
                         };
@@ -901,6 +969,7 @@ public sealed partial class SimWorld
 
         ordnanceTrackOwners![idx] = default;
         ordnanceTrackIds![idx] = 0;
+        ordnanceSeekerTrackIds![idx] = 0;
         ordnanceUseActiveSeeker![idx] = false;
     }
 
@@ -921,6 +990,7 @@ public sealed partial class SimWorld
 
         ordnanceTrackOwners!.CopyTo(destination.ordnanceTrackOwners!, 0);
         ordnanceTrackIds!.CopyTo(destination.ordnanceTrackIds!, 0);
+        ordnanceSeekerTrackIds!.CopyTo(destination.ordnanceSeekerTrackIds!, 0);
         ordnanceUseActiveSeeker!.CopyTo(destination.ordnanceUseActiveSeeker!, 0);
 
         destination.rfTerrain = rfTerrain;
@@ -939,6 +1009,7 @@ public sealed partial class SimWorld
             writer.Write(cmd.AzimuthCenterRad);
             writer.Write(cmd.ElevationTiltRad);
             writer.Write(cmd.AzimuthHalfWidthRad);
+            writer.Write(cmd.OverrideAzimuthHalfWidth);
             writer.Write(cmd.DesignatedTrackId);
             writer.Write(cmd.DesignatedTargetHint.Raw);
 
@@ -1017,6 +1088,7 @@ public sealed partial class SimWorld
         {
             writer.Write(world.ordnanceTrackOwners![slot].Raw);
             writer.Write(world.ordnanceTrackIds![slot]);
+            writer.Write(world.ordnanceSeekerTrackIds![slot]);
             writer.Write(world.ordnanceUseActiveSeeker![slot]);
         }
     }
