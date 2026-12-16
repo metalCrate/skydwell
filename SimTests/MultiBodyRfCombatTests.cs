@@ -759,6 +759,32 @@ public sealed class MultiBodyRfCombatTests
 
         AssertTerrainHashesDiffer(assets, new DelegateTerrain(BuildDyn(1.0)), new DelegateTerrain(BuildDyn(2.0)));
 
+        // DynamicMethod differing only in string literal or call target must produce distinct hashes
+        static Func<string> BuildDynStr(string s)
+        {
+            var dm = new System.Reflection.Emit.DynamicMethod("EvalStr", typeof(string), Type.EmptyTypes);
+            var il = dm.GetILGenerator();
+            il.Emit(System.Reflection.Emit.OpCodes.Ldstr, s);
+            il.Emit(System.Reflection.Emit.OpCodes.Ret);
+            return (Func<string>)dm.CreateDelegate(typeof(Func<string>));
+        }
+
+        static Func<double, double> BuildDynCall(System.Reflection.MethodInfo target)
+        {
+            var dm = new System.Reflection.Emit.DynamicMethod("EvalCall", typeof(double), [typeof(double)]);
+            var il = dm.GetILGenerator();
+            il.Emit(System.Reflection.Emit.OpCodes.Ldarg_0);
+            il.Emit(System.Reflection.Emit.OpCodes.Call, target);
+            il.Emit(System.Reflection.Emit.OpCodes.Ret);
+            return (Func<double, double>)dm.CreateDelegate(typeof(Func<double, double>));
+        }
+
+        AssertTerrainHashesDiffer(assets, new DelegateTerrain(BuildDynStr("alpha")), new DelegateTerrain(BuildDynStr("beta")));
+        AssertTerrainHashesDiffer(
+            assets,
+            new DelegateTerrain(BuildDynCall(typeof(Math).GetMethod(nameof(Math.Sin), [typeof(double)])!)),
+            new DelegateTerrain(BuildDynCall(typeof(Math).GetMethod(nameof(Math.Cos), [typeof(double)])!)));
+
         // InlineArray elements beyond index 0 must be hashed
         Inline4Double iaA = default;
         Inline4Double iaB = default;

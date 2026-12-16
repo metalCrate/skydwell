@@ -326,6 +326,69 @@ public sealed partial class SimWorld
                                             state *= fnvPrime;
                                         }
                                     }
+
+                                    byte[]? localSig = null;
+                                    object? scope = null;
+                                    Array? exceptions = null;
+                                    for (Type? rType = resolver.GetType(); rType is not null; rType = rType.BaseType)
+                                    {
+                                        const System.Reflection.BindingFlags rf = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.DeclaredOnly;
+                                        localSig ??= (byte[]?)(rType.GetField("m_localSignature", rf)?.GetValue(resolver) ?? rType.GetField("_localSignature", rf)?.GetValue(resolver));
+                                        scope ??= rType.GetField("m_scope", rf)?.GetValue(resolver) ?? rType.GetField("_scope", rf)?.GetValue(resolver);
+                                        exceptions ??= (Array?)(rType.GetField("m_exceptions", rf)?.GetValue(resolver) ?? rType.GetField("_exceptions", rf)?.GetValue(resolver));
+                                    }
+
+                                    if (localSig is not null)
+                                    {
+                                        stack.Push((null, localSig));
+                                    }
+
+                                    if (exceptions is not null)
+                                    {
+                                        stack.Push((null, exceptions));
+                                    }
+
+                                    if (scope is not null)
+                                    {
+                                        System.Collections.IList? tokens = null;
+                                        for (Type? sType = scope.GetType(); sType is not null && tokens is null; sType = sType.BaseType)
+                                        {
+                                            const System.Reflection.BindingFlags sf = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.DeclaredOnly;
+                                            tokens = (System.Collections.IList?)(sType.GetField("m_tokens", sf)?.GetValue(scope) ?? sType.GetField("_tokens", sf)?.GetValue(scope));
+                                        }
+
+                                        if (tokens is not null)
+                                        {
+                                            state = MixU64(state, unchecked((uint)tokens.Count), fnvPrime);
+                                            for (int t = tokens.Count - 1; t >= 0; t--)
+                                            {
+                                                object? tok = tokens[t];
+                                                if (tok is RuntimeMethodHandle rmh)
+                                                {
+                                                    System.Reflection.MethodBase? mb = System.Reflection.MethodBase.GetMethodFromHandle(rmh);
+                                                    if (mb is not null)
+                                                    {
+                                                        stack.Push((null, mb.DeclaringType));
+                                                        stack.Push((null, mb.Name));
+                                                    }
+                                                }
+                                                else if (tok is RuntimeTypeHandle rth)
+                                                {
+                                                    stack.Push((null, Type.GetTypeFromHandle(rth)));
+                                                }
+                                                else if (tok is RuntimeFieldHandle rfh)
+                                                {
+                                                    System.Reflection.FieldInfo fi = System.Reflection.FieldInfo.GetFieldFromHandle(rfh);
+                                                    stack.Push((null, fi.DeclaringType));
+                                                    stack.Push((null, fi.Name));
+                                                }
+                                                else if (tok is not IntPtr and not UIntPtr)
+                                                {
+                                                    stack.Push((null, tok));
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                             else
