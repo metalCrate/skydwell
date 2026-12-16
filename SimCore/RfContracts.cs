@@ -230,9 +230,6 @@ public readonly struct RfEmission
     public RfAntennaPattern Antenna { get; init; }
     public double SystemLossLin { get; init; }
     public double ErpW => (PeakPowerW * Antenna.MainlobeGainLin) / SystemLossLin;
-    public double DrfmDeltaRangeM { get; init; }
-    public double DrfmDeltaVelocityMps { get; init; }
-    public double DrfmPhaseOffsetRad { get; init; }
     public RfDeceptionParams Deception { get; init; }
 }
 
@@ -404,3 +401,74 @@ public readonly struct CcmOutcome
     public bool HojFallback { get; init; }
     public double InducedAngleBiasRad { get; init; }
 }
+
+public enum TrackLifecycleState : byte
+{
+    Dropped = 0,
+    Tentative = 1,
+    Firm = 2,
+    Coasting = 3,
+}
+
+[InlineArray(9)]
+public struct StateVector9
+{
+    private double _element0;
+}
+
+[InlineArray(81)]
+public struct CovMatrix9
+{
+    private double _element0;
+}
+
+#pragma warning disable CA1051 // Locked blittable contract layout in Docs/CONTRACTS.md
+public struct ImmFilterState
+{
+    public StateVector9 X;
+    public CovMatrix9 P;
+}
+
+public readonly struct ImmModelParams
+{
+    public double CvProcessNoiseM2ps3 { get; init; }
+    public double CaProcessNoiseM2ps5 { get; init; }
+    public double TransitionCvToCv { get; init; }
+    public double TransitionCaToCa { get; init; }
+    public double InitialVelSigmaMps { get; init; }
+    public double InitialAccelSigmaMps2 { get; init; }
+}
+
+public readonly struct TrackerConfig
+{
+    public byte InitM { get; init; }
+    public byte InitN { get; init; }
+    public double CoastThresholdS { get; init; }
+    public double DropThresholdS { get; init; }
+    public double GateGamma { get; init; }
+    public double DefaultAngleRangeM { get; init; }
+    public double AccelDecayTauS { get; init; }
+    public ImmModelParams Imm { get; init; }
+}
+
+public struct TrackSlot
+{
+    public uint TrackId;
+    public TrackLifecycleState State;
+    public EntityHandle LastTargetHint;
+    public double LastUpdateTimeS;
+    public double LastDetectionTimeS;
+    public uint HitHistoryMask;
+    public byte HitCount;
+    public byte WindowCount;
+    public bool IsAngleOnly;
+    public NctrKind Nctr;
+    public double LastAzRad;
+    public double LastElRad;
+    public double LastRangeRateMps;
+    public double ModeProbCv;
+    public double ModeProbCa;
+    public ImmFilterState CvState;
+    public ImmFilterState CaState;
+}
+#pragma warning restore CA1051

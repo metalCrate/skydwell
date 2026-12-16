@@ -639,9 +639,6 @@ public readonly struct RfEmission
     public RfAntennaPattern Antenna { get; init; }
     public double SystemLossLin { get; init; }
     public double ErpW => (PeakPowerW * Antenna.MainlobeGainLin) / SystemLossLin;
-    public double DrfmDeltaRangeM { get; init; }
-    public double DrfmDeltaVelocityMps { get; init; }
-    public double DrfmPhaseOffsetRad { get; init; }
     public RfDeceptionParams Deception { get; init; }
 }
 
@@ -786,7 +783,7 @@ public readonly struct ScheduledDwell
 }
 ```
 
-`ApertureScheduler.Step` schedules MSA gimbaled bar rasters (finite `MechanicalSlewRateRadps`) and PESA/AESA priority dwell queues (finite `DwellBudgetSPerSec` and `TotalTrModules`) with zero allocations, honoring `5–10 Hz` search/TWS rates and `20–50+ Hz` dedicated STT / active terminal seeker (`t_go < 2 s`) dwells. `WaveformEmitter.Emit` / `EmitBatch` emits validated `RfEmission` descriptors across `NonCoherentPulse`, `ContinuousWave`, `PulseDopplerLprf`/`Mprf`/`Hprf`, `LpiAgile` ($G_p = B \cdot \tau$), `NoiseJammer`, and `DrfmRepeater`. Note: `AllocatedTrFraction` scales `Antenna.MainlobeGainLin` (not `PeakPowerW` separately), and ESA off-boresight scan loss is applied in Stage 3 (`FrontEndReceiver`).
+`ApertureScheduler.Step` schedules MSA gimbaled bar rasters (finite `MechanicalSlewRateRadps`) and PESA/AESA priority dwell queues (finite `DwellBudgetSPerSec` and `TotalTrModules`) with zero allocations, honoring `5–10 Hz` search/TWS rates and `20–50+ Hz` dedicated STT / active terminal seeker (`t_go < 2 s`) dwells. `WaveformEmitter.Emit` / `EmitBatch` emits validated `RfEmission` descriptors across `NonCoherentPulse`, `ContinuousWave`, `PulseDopplerLprf`/`Mprf`/`Hprf`, `LpiAgile` ($G_p = B \cdot \tau$), `NoiseJammer`, and `DrfmRepeater`. Note: `AllocatedTrFraction` scales both `PeakPowerW` and `Antenna.MainlobeGainLin` (so AESA subarray ERP scales as $f^2$), and ESA off-boresight scan loss is applied in Stage 3 (`FrontEndReceiver`).
 
 ## Phase 3C front-end receiver and CCM gate
 
@@ -908,4 +905,94 @@ public static class CounterCountermeasureGate
 }
 ```
 
-`FrontEndReceiver` and `CounterCountermeasureGate` are pure, stateless, zero-allocation span kernels decoupled from `SimWorld`. `WaveformEmitter.Emit` populates `RfEmission.Deception` from `WaveformConfig.Deception` with fallback to legacy `DrfmDeltaRangeM`/`DrfmDeltaVelocityMps`, and `FrontEndReceiver` honors both representations. Wideband noise jamming scales by $\min(1, B_{\text{eff}} / B_j)$ without receiving coherent signal-processing gain $G_p$, and jammer/RWR loops require both `RfBand` bitmask overlap and `[f - B/2, f + B/2]` spectral overlap. Look-down MLC notch uses ground-referenced radial velocity $|\vec{v}_{\text{target}} \cdot \hat{u}_{\text{LOS}}| \le \Delta v_{\text{MLC}}$ (immune when looking up above terrain/horizon), and `LookDownClutterSigma0Lin == 0` yields zero ground clutter. Target skin returns apply mainlobe gain within `HalfBeamwidthRad` and `SidelobeGainLin` off-boresight, and HOJ strobes point toward the strongest jammer emitter. Single-CPI Swerling 1 & 3 use exact closed-form $P_d$; Swerling 0/2/4 and $N > 1$ use Albersheim/Shnidman.
+`FrontEndReceiver` and `CounterCountermeasureGate` are pure, stateless, zero-allocation span kernels decoupled from `SimWorld`. `WaveformEmitter.Emit` populates `RfEmission.Deception` directly from `WaveformConfig.Deception`. Wideband noise jamming scales by $\min(1, B_{\text{eff}} / B_j)$ without receiving coherent signal-processing gain $G_p$, and jammer/RWR loops require both `RfBand` bitmask overlap and `[f - B/2, f + B/2]` spectral overlap. Look-down MLC notch uses ground-referenced radial velocity $|\vec{v}_{\text{target}} \cdot \hat{u}_{\text{LOS}}| \le \Delta v_{\text{MLC}}$ (immune when looking up above terrain/horizon), and `LookDownClutterSigma0Lin == 0` yields zero ground clutter. Target skin returns apply mainlobe gain within `HalfBeamwidthRad` and `SidelobeGainLin` off-boresight, and HOJ strobes point toward the strongest jammer emitter. Single-CPI Swerling 1 & 3 use exact closed-form $P_d$; Swerling 0/2/4 and $N > 1$ use Albersheim/Shnidman.
+
+## Phase 3D tracker and fusion
+
+```csharp
+namespace SimCore.Contracts;
+
+public enum TrackLifecycleState : byte { Dropped = 0, Tentative = 1, Firm = 2, Coasting = 3 }
+
+[InlineArray(9)]
+public struct StateVector9 { private double _element0; }
+
+[InlineArray(81)]
+public struct CovMatrix9 { private double _element0; }
+
+public struct ImmFilterState
+{
+    public StateVector9 X;
+    public CovMatrix9 P;
+}
+
+public readonly struct ImmModelParams
+{
+    public double CvProcessNoiseM2ps3 { get; init; }
+    public double CaProcessNoiseM2ps5 { get; init; }
+    public double TransitionCvToCv { get; init; }
+    public double TransitionCaToCa { get; init; }
+    public double InitialVelSigmaMps { get; init; }
+    public double InitialAccelSigmaMps2 { get; init; }
+}
+
+public readonly struct TrackerConfig
+{
+    public byte InitM { get; init; }
+    public byte InitN { get; init; }
+    public double CoastThresholdS { get; init; }
+    public double DropThresholdS { get; init; }
+    public double GateGamma { get; init; }
+    public double DefaultAngleRangeM { get; init; }
+    public double AccelDecayTauS { get; init; }
+    public ImmModelParams Imm { get; init; }
+}
+
+public struct TrackSlot
+{
+    public uint TrackId;
+    public TrackLifecycleState State;
+    public EntityHandle LastTargetHint;
+    public double LastUpdateTimeS;
+    public double LastDetectionTimeS;
+    public uint HitHistoryMask;
+    public byte HitCount;
+    public byte WindowCount;
+    public bool IsAngleOnly;
+    public NctrKind Nctr;
+    public double LastAzRad;
+    public double LastElRad;
+    public double LastRangeRateMps;
+    public double ModeProbCv;
+    public double ModeProbCa;
+    public ImmFilterState CvState;
+    public ImmFilterState CaState;
+}
+```
+
+```csharp
+namespace SimCore;
+
+public static class TrackerAndFusion
+{
+    public const int MaxTracks = 256;
+
+    public static void Step(
+        Span<TrackSlot> tracks,
+        ReadOnlySpan<CcmOutcome> outcomes,
+        double currentTimeS,
+        Vec3d sensorPosM,
+        Vec3d sensorVelMps,
+        double sensorCenterFreqHz,
+        in TrackerConfig config,
+        ref uint nextTrackId);
+
+    public static OrdnanceTrackEstimate QueryOrdnanceTrackEstimate(
+        ReadOnlySpan<TrackSlot> tracks,
+        uint trackId,
+        double queryTimeS,
+        in TrackerConfig config);
+}
+```
+
+`TrackerAndFusion` operates over caller-owned fixed-capacity `Span<TrackSlot>` buffers (`<= 256` tracks) with zero heap allocations (`stackalloc` GNN association scratch). It implements M-of-N initiation, Mahalanobis gating ($d^2 \le \gamma$), deterministic GNN assignment, 2-model CV/CA IMM filtering with spherical-to-Cartesian Jacobian $\mathbf{J}\mathbf{R}_{\text{sph}}\mathbf{J}^T$, optional Doppler scalar updates, Joseph-form symmetric PD covariance updates (verified under `SIM_INVARIANTS`), non-corrupting `AngleOnlyStrobe`/`VelocityAngleOnly` updates, coast-to-drop expiry, and continuous kinematic extrapolation with bounded acceleration decay ($e^{-\Delta t / \tau_a}$) between `5–10 Hz` radar dwells.

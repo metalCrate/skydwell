@@ -384,7 +384,7 @@ public sealed class FrontEndEccmTests
         Assert.Equal(1, nOff);
         Assert.True(offDet[0].SnrLin < onDet[0].SnrLin * 1e-4);
 
-        // F6: WaveformEmitter populates RfEmission.Deception from legacy DrfmDelta* fields.
+        // F6: WaveformEmitter populates RfEmission.Deception and scales PeakPowerW by AllocatedTrFraction.
         var aperture = new ApertureConfig
         {
             Steering = RfSteeringKind.Esa,
@@ -404,11 +404,11 @@ public sealed class FrontEndEccmTests
             PulseWidthS = 1e-6,
             PeakPowerW = 100.0,
             SystemLossLin = 1.0,
-            DrfmDeltaRangeM = 350.0,
-            DrfmDeltaVelocityMps = 75.0,
+            Deception = new RfDeceptionParams { RangeOffsetM = 350.0, DopplerOffsetMps = 75.0 },
         };
-        var dwell = new ScheduledDwell { BeamDirectionWorld = new Vec3d(1, 0, 0), DwellS = 0.005, AllocatedTrFraction = 1.0, EffectiveGainLin = 100.0 };
+        var dwell = new ScheduledDwell { BeamDirectionWorld = new Vec3d(1, 0, 0), DwellS = 0.005, AllocatedTrFraction = 0.5, EffectiveGainLin = 50.0 };
         WaveformEmitter.Emit(in aperture, in wfCfg, in dwell, EntityHandle.Create(2, 1), default, default, out RfEmission drfmEm);
+        Assert.Equal(50.0, drfmEm.PeakPowerW);
         Assert.Equal(350.0, drfmEm.Deception.RangeOffsetM);
         Assert.Equal(75.0, drfmEm.Deception.DopplerOffsetMps);
 

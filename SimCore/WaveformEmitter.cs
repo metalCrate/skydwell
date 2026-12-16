@@ -21,9 +21,6 @@ public readonly struct WaveformConfig
     public ushort HopSetSize { get; init; }
     public double PeakPowerW { get; init; }
     public double SystemLossLin { get; init; }
-    public double DrfmDeltaRangeM { get; init; }
-    public double DrfmDeltaVelocityMps { get; init; }
-    public double DrfmPhaseOffsetRad { get; init; }
     public RfDeceptionParams Deception { get; init; }
 }
 
@@ -116,7 +113,7 @@ public static class WaveformEmitter
             DwellS = dwell.DwellS,
             DutyCycleLin = dutyCycle,
             HopSetSize = waveform.HopSetSize,
-            PeakPowerW = waveform.PeakPowerW,
+            PeakPowerW = waveform.PeakPowerW * dwell.AllocatedTrFraction,
             Antenna = new RfAntennaPattern
             {
                 MainlobeGainLin = dwell.EffectiveGainLin,
@@ -124,17 +121,7 @@ public static class WaveformEmitter
                 SidelobeGainLin = sidelobeClamped,
             },
             SystemLossLin = waveform.SystemLossLin,
-            DrfmDeltaRangeM = waveform.DrfmDeltaRangeM,
-            DrfmDeltaVelocityMps = waveform.DrfmDeltaVelocityMps,
-            DrfmPhaseOffsetRad = waveform.DrfmPhaseOffsetRad,
-            Deception = new RfDeceptionParams
-            {
-                RangeOffsetM = waveform.Deception.RangeOffsetM != 0.0 ? waveform.Deception.RangeOffsetM : waveform.DrfmDeltaRangeM,
-                DopplerOffsetMps = waveform.Deception.DopplerOffsetMps != 0.0 ? waveform.Deception.DopplerOffsetMps : waveform.DrfmDeltaVelocityMps,
-                AmModDepth = waveform.Deception.AmModDepth,
-                CrossEyeGainRatio = waveform.Deception.CrossEyeGainRatio,
-                CrossEyePhaseRad = waveform.Deception.CrossEyePhaseRad,
-            },
+            Deception = waveform.Deception,
         };
     }
 
@@ -192,9 +179,11 @@ public static class WaveformEmitter
             !double.IsFinite(w.PulseWidthS) || w.PulseWidthS < 0.0 ||
             !double.IsFinite(w.PeakPowerW) || w.PeakPowerW < 0.0 ||
             !double.IsFinite(w.SystemLossLin) || w.SystemLossLin <= 0.0 ||
-            !double.IsFinite(w.DrfmDeltaRangeM) ||
-            !double.IsFinite(w.DrfmDeltaVelocityMps) ||
-            !double.IsFinite(w.DrfmPhaseOffsetRad))
+            !double.IsFinite(w.Deception.RangeOffsetM) ||
+            !double.IsFinite(w.Deception.DopplerOffsetMps) ||
+            !double.IsFinite(w.Deception.AmModDepth) ||
+            !double.IsFinite(w.Deception.CrossEyeGainRatio) ||
+            !double.IsFinite(w.Deception.CrossEyePhaseRad))
         {
             throw new ArgumentOutOfRangeException(nameof(w));
         }

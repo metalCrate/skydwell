@@ -322,14 +322,7 @@ public static class FrontEndReceiver
                     (e.WaveformKind is RfWaveformKind.DrfmRepeater or RfWaveformKind.NoiseJammer))
                 {
                     hasDeception = true;
-                    deception = new RfDeceptionParams
-                    {
-                        RangeOffsetM = e.Deception.RangeOffsetM != 0.0 ? e.Deception.RangeOffsetM : e.DrfmDeltaRangeM,
-                        DopplerOffsetMps = e.Deception.DopplerOffsetMps != 0.0 ? e.Deception.DopplerOffsetMps : e.DrfmDeltaVelocityMps,
-                        AmModDepth = e.Deception.AmModDepth,
-                        CrossEyeGainRatio = e.Deception.CrossEyeGainRatio,
-                        CrossEyePhaseRad = e.Deception.CrossEyePhaseRad,
-                    };
+                    deception = e.Deception;
                     break;
                 }
             }
