@@ -1416,7 +1416,7 @@ public static class TrackerAndFusion
         double.IsFinite(trk.ModeProbCa) &&
         trk.ModeProbCv > 0.0 &&
         trk.ModeProbCa > 0.0 &&
-        Math.Abs((trk.ModeProbCv + trk.ModeProbCa) - 1.0) <= 1e-6;
+        Math.Abs((trk.ModeProbCv + trk.ModeProbCa) - 1.0) <= 1e-9;
 
     private static bool IsTrackStateFinite(in TrackSlot trk)
     {

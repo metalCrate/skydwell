@@ -290,6 +290,14 @@ public sealed class TrackerFusionTests
         aoTracks[0].ModeProbCa = -1.0;
         Assert.Throws<ArgumentOutOfRangeException>(() =>
             TrackerAndFusion.QueryOrdnanceTrackEstimate(aoTracks, aoTracks[0].TrackId, 0.1, in cfg));
+
+        // #366 F1: Tolerance matches SIM_INVARIANTS (1e-9) so 4e-7 error is rejected upfront by both Step and Query
+        aoTracks[0].ModeProbCv = 0.5 + 6e-7;
+        aoTracks[0].ModeProbCa = 0.5 - 2e-7;
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            TrackerAndFusion.QueryOrdnanceTrackEstimate(aoTracks, aoTracks[0].TrackId, 0.1, in cfg));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            TrackerAndFusion.Step(aoTracks, [], 0.2, default, default, 10.0e9, in cfg, ref nextId));
         aoTracks[0].ModeProbCv = 0.5;
         aoTracks[0].ModeProbCa = 0.5;
 
