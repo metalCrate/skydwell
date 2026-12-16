@@ -372,5 +372,9 @@ public sealed class ApertureWaveformTests
 
         Assert.Equal(1, ApertureScheduler.Step(in esaZeroWidth, ref esaSt, [], default, new Quatd(0, 0, 0, 1), 0.25, outArr));
         Assert.Equal(0.0, esaSt.AzimuthLocalRad);
+
+        // #386 F1: MSA with >= 2 requests and 1-slot output buffer succeeds (emits at most 1 dwell)
+        var msaOneSlotSt = default(ApertureState);
+        Assert.Equal(1, ApertureScheduler.Step(in msaZeroWidth, ref msaOneSlotSt, twoReqs, default, new Quatd(0, 0, 0, 1), 0.1, outArr));
     }
 }

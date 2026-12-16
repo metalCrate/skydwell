@@ -67,7 +67,8 @@ public static class ApertureScheduler
             }
         }
 
-        if (outputDwells.Length < Math.Max(1, requests.Length))
+        int requiredOut = config.Steering == RfSteeringKind.Msa ? 1 : Math.Max(1, requests.Length);
+        if (outputDwells.Length < requiredOut)
         {
             throw new ArgumentException("Output dwell buffer is too small.", nameof(outputDwells));
         }

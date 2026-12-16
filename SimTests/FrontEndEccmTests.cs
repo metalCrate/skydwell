@@ -568,6 +568,13 @@ public sealed class FrontEndEccmTests
         Assert.Equal(0, FrontEndReceiver.EvaluateRadarTargets(tgt, [], in oobTx, in rx, in fe, new Vec3d(0, 0, 5000), default, new Vec3d(1, 0, 0), 0.0, RfRadarMode.Stt, ref rng, dets));
         Assert.Equal(0, FrontEndReceiver.EvaluateRadarTargets(tgt, [], in tx, in deafRx, in fe, new Vec3d(0, 0, 5000), default, new Vec3d(1, 0, 0), 0.0, RfRadarMode.Stt, ref rng, dets));
 
+        // #386 F3: Off-boresight collocated DrfmRepeater (eDotLos == 1, eDotBore < cosRxHalfBeam) must NOT tag HasDeception
+        RfTargetDescriptor[] offBoreTgt = [MakeTarget(new Vec3d(0, 10_000, 5000), new Vec3d(0, -250, 0))];
+        RfEmission offBoreDrfm = oobDrfm with { CenterFrequencyHz = 10.0e9, PositionM = offBoreTgt[0].PositionM };
+        RfReceiverSpec sensitiveRx = rx with { MinDetectableSignalW = 1e-20 };
+        Assert.Equal(1, FrontEndReceiver.EvaluateRadarTargets(offBoreTgt, [offBoreDrfm], in tx, in sensitiveRx, in fe, new Vec3d(0, 0, 5000), default, new Vec3d(1, 0, 0), 0.0, RfRadarMode.Stt, ref rng, dets));
+        Assert.False(dets[0].HasDeception);
+
         // #3 & #11: CCM upfront validation throws before mutating outcomes[0] when outcomes[1] has infinite Deception
         var ccmCfg = new CcmConfig { SlbGuardRatioLin = 1.0, SlcNullDepthLin = 0.01, LeadingEdgeRangeGateM = 150.0, RangeRateConsistencyTolMps = 40.0 };
         RfDetection cleanDet = dets[0] with { HasDeception = false, SinrLin = 20.0, JsRatioLin = 0.0 };

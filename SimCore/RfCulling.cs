@@ -358,6 +358,9 @@ public static class RfCulling
         }
 
         if (!Enum.IsDefined(receiver.Role) ||
+            !Enum.IsDefined(receiver.Coherence) ||
+            !Enum.IsDefined(receiver.AngleTracker) ||
+            !Enum.IsDefined(receiver.Steering) ||
             !double.IsFinite(receiver.CenterFrequencyHz) || receiver.CenterFrequencyHz <= 0.0 ||
             !double.IsFinite(receiver.BandwidthHz) || receiver.BandwidthHz < 1.0 ||
             !double.IsFinite(receiver.NoiseFigureLin) || receiver.NoiseFigureLin <= 0.0 ||
@@ -376,10 +379,21 @@ public static class RfCulling
         RequireFinite(e.VelocityMps, paramName);
         RequireFinite(e.BeamDirection, paramName);
 
-        if (!double.IsFinite(e.CenterFrequencyHz) || e.CenterFrequencyHz <= 0.0 ||
+        if (!Enum.IsDefined(e.WaveformKind) ||
+            !Enum.IsDefined(e.Coherence) ||
+            !Enum.IsDefined(e.PrfRegime) ||
+            !double.IsFinite(e.CenterFrequencyHz) || e.CenterFrequencyHz <= 0.0 ||
             !double.IsFinite(e.BandwidthHz) || e.BandwidthHz < 0.0 ||
+            !double.IsFinite(e.PrfHz) || e.PrfHz < 0.0 ||
+            !double.IsFinite(e.PulseWidthS) || e.PulseWidthS < 0.0 ||
+            !double.IsFinite(e.DwellS) || e.DwellS < 0.0 ||
             !double.IsFinite(e.PeakPowerW) || e.PeakPowerW < 0.0 ||
-            !double.IsFinite(e.SystemLossLin) || e.SystemLossLin <= 0.0)
+            !double.IsFinite(e.SystemLossLin) || e.SystemLossLin <= 0.0 ||
+            !double.IsFinite(e.Deception.RangeOffsetM) ||
+            !double.IsFinite(e.Deception.DopplerOffsetMps) ||
+            !double.IsFinite(e.Deception.AmModDepth) || e.Deception.AmModDepth < 0.0 ||
+            !double.IsFinite(e.Deception.CrossEyeGainRatio) || e.Deception.CrossEyeGainRatio < 0.0 ||
+            !double.IsFinite(e.Deception.CrossEyePhaseRad))
         {
             throw new ArgumentOutOfRangeException(paramName);
         }
@@ -407,7 +421,8 @@ public static class RfCulling
         if (!double.IsFinite(t.Rcs.NoseRcsM2) || t.Rcs.NoseRcsM2 <= 0.0 ||
             !double.IsFinite(t.Rcs.BeamRcsM2) || t.Rcs.BeamRcsM2 <= 0.0 ||
             !double.IsFinite(t.Rcs.TailRcsM2) || t.Rcs.TailRcsM2 <= 0.0 ||
-            !double.IsFinite(t.PhysicalLengthM) || t.PhysicalLengthM < 0.0)
+            !double.IsFinite(t.PhysicalLengthM) || t.PhysicalLengthM < 0.0 ||
+            t.SwerlingCase > 4)
         {
             throw new ArgumentOutOfRangeException(nameof(t));
         }
