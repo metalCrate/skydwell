@@ -26,9 +26,12 @@ public static class EwJammerKernel
             throw new ArgumentOutOfRangeException(nameof(platformPosM));
         }
 
-        // Find highest-SINR in-band intercept (if any).
+        // Find highest-SINR in-band and frequency-overlapping intercept (if any).
         int bestIdx = -1;
         double bestSinr = double.NegativeInfinity;
+        double rxHalfBw = ewPod.Receiver.BandwidthHz * 0.5;
+        double rxLow = ewPod.Receiver.CenterFrequencyHz - rxHalfBw;
+        double rxHigh = ewPod.Receiver.CenterFrequencyHz + rxHalfBw;
 
         for (int i = 0; i < intercepts.Length; i++)
         {
@@ -36,6 +39,15 @@ public static class EwJammerKernel
             if ((det.Band & ewPod.Waveform.Band) == RfBand.None)
             {
                 continue;
+            }
+
+            if (det.CenterFrequencyHz > 0.0)
+            {
+                double detHalf = det.BandwidthHz * 0.5;
+                if ((det.CenterFrequencyHz + detHalf) < rxLow || (det.CenterFrequencyHz - detHalf) > rxHigh)
+                {
+                    continue;
+                }
             }
 
             if (det.SinrLin > bestSinr)
@@ -46,15 +58,27 @@ public static class EwJammerKernel
         }
 
         EwJammerParams p = ewPod.Jammer;
-        RfDeceptionParams baseDec = ewPod.Waveform.Deception;
+        WaveformConfig wf = ewPod.Waveform;
+        RfDeceptionParams baseDec = wf.Deception;
 
         switch (state.Phase)
         {
             case EwJammerPhase.Idle:
+                if (bestIdx >= 0)
+                {
+                    LatchThreat(in intercepts[bestIdx], in wf, in baseDec, ref state);
+                }
+                else
+                {
+                    state = default;
+                }
+
+                break;
+
             case EwJammerPhase.Cooldown:
                 if (bestIdx >= 0)
                 {
-                    LatchThreat(in intercepts[bestIdx], in baseDec, ref state);
+                    LatchThreat(in intercepts[bestIdx], in wf, in baseDec, ref state);
                 }
                 else
                 {
@@ -67,7 +91,7 @@ public static class EwJammerKernel
                 if (bestIdx >= 0)
                 {
                     state.TimeSinceInterceptS = 0.0;
-                    UpdateThreatDirection(in intercepts[bestIdx], ref state);
+                    UpdateThreatDirection(in intercepts[bestIdx], in wf, ref state);
                 }
                 else
                 {
@@ -92,7 +116,7 @@ public static class EwJammerKernel
                 if (bestIdx >= 0)
                 {
                     state.TimeSinceInterceptS = 0.0;
-                    UpdateThreatDirection(in intercepts[bestIdx], ref state);
+                    UpdateThreatDirection(in intercepts[bestIdx], in wf, ref state);
                 }
                 else
                 {
@@ -106,10 +130,10 @@ public static class EwJammerKernel
 
                 state.PhaseElapsedS += dt;
                 double rangeOff = p.MaxRangeOffsetM > 0.0
-                    ? Math.Min(p.MaxRangeOffsetM, p.RangeWalkOffRateMps * state.PhaseElapsedS)
+                    ? (p.RangeWalkOffRateMps > 0.0 ? Math.Min(p.MaxRangeOffsetM, p.RangeWalkOffRateMps * state.PhaseElapsedS) : p.MaxRangeOffsetM)
                     : 0.0;
                 double velOff = p.MaxVelocityOffsetMps > 0.0
-                    ? Math.Min(p.MaxVelocityOffsetMps, p.VelocityWalkOffRateMps2 * state.PhaseElapsedS)
+                    ? (p.VelocityWalkOffRateMps2 > 0.0 ? Math.Min(p.MaxVelocityOffsetMps, p.VelocityWalkOffRateMps2 * state.PhaseElapsedS) : p.MaxVelocityOffsetMps)
                     : 0.0;
 
                 state.ActiveDeception = new RfDeceptionParams
@@ -123,10 +147,19 @@ public static class EwJammerKernel
 
                 bool rangeDone = p.MaxRangeOffsetM <= 0.0 || rangeOff >= p.MaxRangeOffsetM - 1e-9;
                 bool velDone = p.MaxVelocityOffsetMps <= 0.0 || velOff >= p.MaxVelocityOffsetMps - 1e-9;
-                if (rangeDone && velDone && p.DumpDurationS > 0.0)
+                if (rangeDone && velDone)
                 {
-                    state.Phase = EwJammerPhase.Dump;
-                    state.PhaseElapsedS = 0.0;
+                    if (p.DumpDurationS > 0.0)
+                    {
+                        state.Phase = EwJammerPhase.Dump;
+                        state.PhaseElapsedS = 0.0;
+                    }
+                    else
+                    {
+                        state.Phase = EwJammerPhase.Cooldown;
+                        state.PhaseElapsedS = 0.0;
+                    }
+
                     state.ActiveDeception = new RfDeceptionParams
                     {
                         RangeOffsetM = 0.0,
@@ -145,14 +178,6 @@ public static class EwJammerKernel
                 {
                     state.Phase = EwJammerPhase.Cooldown;
                     state.PhaseElapsedS = 0.0;
-                    if (bestIdx >= 0)
-                    {
-                        LatchThreat(in intercepts[bestIdx], in baseDec, ref state);
-                    }
-                    else
-                    {
-                        state = default;
-                    }
                 }
 
                 break;
@@ -184,9 +209,11 @@ public static class EwJammerKernel
         }
 
         double centerFreq = state.LatchedCenterFreqHz > 0.0 ? state.LatchedCenterFreqHz : ewPod.Waveform.CenterFrequencyHz;
+        double bwHz = state.LatchedBandwidthHz > 0.0 ? state.LatchedBandwidthHz : ewPod.Waveform.BandwidthHz;
         RfBand band = state.LatchedBand != RfBand.None ? state.LatchedBand : ewPod.Waveform.Band;
 
         WaveformConfig wf = ewPod.Waveform;
+        double duty = wf.PrfRegime == RfPrfRegime.Cw ? 1.0 : Math.Clamp(wf.PulseWidthS * wf.PrfHz, 0.0, 1.0);
         emission = new RfEmission
         {
             Emitter = emitter,
@@ -197,13 +224,16 @@ public static class EwJammerKernel
             WaveformKind = wf.WaveformKind,
             Coherence = wf.Coherence,
             PrfRegime = wf.PrfRegime,
+            AngleTracker = ewPod.Receiver.AngleTracker,
+            Steering = ewPod.Receiver.Steering,
             Polarization = wf.Polarization,
             EccmFlags = wf.EccmFlags,
             CenterFrequencyHz = centerFreq,
-            BandwidthHz = wf.BandwidthHz,
+            BandwidthHz = bwHz,
             PrfHz = wf.PrfHz,
             PulseWidthS = wf.PulseWidthS,
             DwellS = dt,
+            DutyCycleLin = duty,
             HopSetSize = wf.HopSetSize,
             PeakPowerW = wf.PeakPowerW,
             SystemLossLin = wf.SystemLossLin,
@@ -213,16 +243,17 @@ public static class EwJammerKernel
         return true;
     }
 
-    private static void LatchThreat(in RfDetection det, in RfDeceptionParams baseDec, ref EwJammerState state)
+    private static void LatchThreat(in RfDetection det, in WaveformConfig wf, in RfDeceptionParams baseDec, ref EwJammerState state)
     {
         Vec3d dir = DirectionFromAzEl(det.AzRad, det.ElRad);
         state = new EwJammerState
         {
             Phase = EwJammerPhase.Capture,
             PhaseElapsedS = 0.0,
+            TimeSinceInterceptS = 0.0,
             LatchedBand = det.Band,
-            LatchedCenterFreqHz = 0.0,
-            LatchedBandwidthHz = 0.0,
+            LatchedCenterFreqHz = det.CenterFrequencyHz > 0.0 ? det.CenterFrequencyHz : wf.CenterFrequencyHz,
+            LatchedBandwidthHz = det.BandwidthHz > 0.0 ? det.BandwidthHz : wf.BandwidthHz,
             LatchedEmitter = det.Source,
             LatchedThreatDirWorld = dir,
             ActiveDeception = new RfDeceptionParams
@@ -236,10 +267,12 @@ public static class EwJammerKernel
         };
     }
 
-    private static void UpdateThreatDirection(in RfDetection det, ref EwJammerState state)
+    private static void UpdateThreatDirection(in RfDetection det, in WaveformConfig wf, ref EwJammerState state)
     {
         state.LatchedThreatDirWorld = DirectionFromAzEl(det.AzRad, det.ElRad);
         state.LatchedBand = det.Band;
+        state.LatchedCenterFreqHz = det.CenterFrequencyHz > 0.0 ? det.CenterFrequencyHz : wf.CenterFrequencyHz;
+        state.LatchedBandwidthHz = det.BandwidthHz > 0.0 ? det.BandwidthHz : wf.BandwidthHz;
         state.LatchedEmitter = det.Source;
     }
 

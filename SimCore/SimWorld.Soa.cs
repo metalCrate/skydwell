@@ -6,7 +6,7 @@ namespace SimCore;
 
 public sealed partial class SimWorld
 {
-    private const uint MultiBodySchemaVersion = 11;
+    private const uint MultiBodySchemaVersion = 12;
 
     private readonly bool isMultiBody;
     private readonly SimEntityKind[]? slotKind;
@@ -83,7 +83,7 @@ public sealed partial class SimWorld
             ballisticOwners = new EntityHandle[entityCapacity];
 
             pendingDespawn = new bool[entityCapacity];
-            pendingEvents = new CausalEvent[entityCapacity * 3];
+            pendingEvents = new CausalEvent[entityCapacity * 6];
             pendingReplays = new PendingFailureReplay[entityCapacity];
 
             AllocateRfPools(entityCapacity);
@@ -146,7 +146,7 @@ public sealed partial class SimWorld
         }
 
         FlightState prepared = FlightDynamics.Prepare(initial);
-        ResolveMounts(assets, airframe.SensorMounts, out RadarDefinition? radar, out RwrDefinition? rwr, out EwPodDefinition? ewPod);
+        ResolveMounts(assets, airframe.SensorMounts, out RadarDefinition? radar, out SensorMountSpec radarMount, out RwrDefinition? rwr, out SensorMountSpec rwrMount, out EwPodDefinition? ewPod, out SensorMountSpec ewMount);
         if (!Entities.TryAllocate(out EntityHandle handle))
         {
             throw new InvalidOperationException("Entity capacity exhausted.");
@@ -165,8 +165,11 @@ public sealed partial class SimWorld
         airframePrevVelMps![idx] = prepared.VelocityMps;
         slotPrevPosM![idx] = prepared.PositionM;
         slotRadars![idx] = radar;
+        slotRadarMounts![idx] = radarMount;
         slotRwrs![idx] = rwr;
+        slotRwrMounts![idx] = rwrMount;
         slotEwPods![idx] = ewPod;
+        slotEwPodMounts![idx] = ewMount;
         return handle;
     }
 
@@ -208,7 +211,7 @@ public sealed partial class SimWorld
         }
 
         OrdnanceState prepared = OrdnanceDynamics.Prepare(in initial);
-        ResolveMounts(assets, ordnanceDef.SensorMounts, out RadarDefinition? radar, out RwrDefinition? rwr, out EwPodDefinition? ewPod);
+        ResolveMounts(assets, ordnanceDef.SensorMounts, out RadarDefinition? radar, out SensorMountSpec radarMount, out RwrDefinition? rwr, out SensorMountSpec rwrMount, out EwPodDefinition? ewPod, out SensorMountSpec ewMount);
         if (!Entities.TryAllocate(out EntityHandle handle))
         {
             throw new InvalidOperationException("Entity capacity exhausted.");
@@ -226,8 +229,11 @@ public sealed partial class SimWorld
         ordnanceOwners![idx] = owner;
         slotPrevPosM![idx] = prepared.PositionM;
         slotRadars![idx] = radar;
+        slotRadarMounts![idx] = radarMount;
         slotRwrs![idx] = rwr;
+        slotRwrMounts![idx] = rwrMount;
         slotEwPods![idx] = ewPod;
+        slotEwPodMounts![idx] = ewMount;
         return handle;
     }
 
@@ -256,6 +262,7 @@ public sealed partial class SimWorld
 
         Xoroshiro128Plus rngCopy = random[0];
         BallisticState prepared = BallisticDynamics.Prepare(balDef, in initial, applyDispersion, ref rngCopy);
+        ResolveMounts(assets, balDef.SensorMounts, out RadarDefinition? radar, out SensorMountSpec radarMount, out RwrDefinition? rwr, out SensorMountSpec rwrMount, out EwPodDefinition? ewPod, out SensorMountSpec ewMount);
         if (!Entities.TryAllocate(out EntityHandle handle))
         {
             throw new InvalidOperationException("Entity capacity exhausted.");
@@ -271,6 +278,12 @@ public sealed partial class SimWorld
         ballisticStates![idx] = prepared;
         ballisticOwners![idx] = owner;
         slotPrevPosM![idx] = prepared.PositionM;
+        slotRadars![idx] = radar;
+        slotRadarMounts![idx] = radarMount;
+        slotRwrs![idx] = rwr;
+        slotRwrMounts![idx] = rwrMount;
+        slotEwPods![idx] = ewPod;
+        slotEwPodMounts![idx] = ewMount;
         return handle;
     }
 
@@ -718,6 +731,9 @@ public sealed partial class SimWorld
     private static void WriteMultiBodyHash(in SimWorld world, BinaryWriter writer)
     {
         writer.Write(world.SnapshotSchemaVersion);
+        writer.Write(world.rfTerrainPath ?? string.Empty);
+        writer.Write(world.rfTerrain?.GetType().FullName ?? string.Empty);
+        writer.Write(world.rfTerrain?.SampleSurface(0.0, 0.0).HeightM ?? 0.0);
         writer.Write(world.pendingEventCount);
         writer.Write(world.pendingReplayCount);
         int capacity = world.Entities.Generations.Length;

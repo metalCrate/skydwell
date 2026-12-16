@@ -478,7 +478,9 @@ public sealed partial class SimWorld
         string.Equals(ordnance?.OrdnancePath, other.ordnance?.OrdnancePath, StringComparison.Ordinal) &&
         string.Equals(ordnance?.AtmospherePath, other.ordnance?.AtmospherePath, StringComparison.Ordinal) &&
         string.Equals(ballistic?.BallisticPath, other.ballistic?.BallisticPath, StringComparison.Ordinal) &&
-        string.Equals(ballistic?.AtmospherePath, other.ballistic?.AtmospherePath, StringComparison.Ordinal);
+        string.Equals(ballistic?.AtmospherePath, other.ballistic?.AtmospherePath, StringComparison.Ordinal) &&
+        (!isMultiBody || (string.Equals(rfTerrainPath, other.rfTerrainPath, StringComparison.Ordinal) &&
+            (rfTerrainPath is not null || rfTerrain?.GetType() == other.rfTerrain?.GetType())));
 
     private void CopyTo(SimWorld destination)
     {

@@ -35,13 +35,16 @@ public sealed partial class SimWorld
     };
 
     private RadarDefinition?[]? slotRadars;
+    private SensorMountSpec[]? slotRadarMounts;
     private RadarCommand[]? slotRadarCommands;
     private ApertureState[]? slotApertureStates;
     private TrackSlot[]? slotTracks;
     private uint[]? slotNextTrackId;
 
     private RwrDefinition?[]? slotRwrs;
+    private SensorMountSpec[]? slotRwrMounts;
     private EwPodDefinition?[]? slotEwPods;
+    private SensorMountSpec[]? slotEwPodMounts;
     private EwJammerState[]? slotJammerStates;
 
     private EntityHandle[]? ordnanceTrackOwners;
@@ -72,6 +75,7 @@ public sealed partial class SimWorld
     private void AllocateRfPools(int entityCapacity)
     {
         slotRadars = new RadarDefinition?[entityCapacity];
+        slotRadarMounts = new SensorMountSpec[entityCapacity];
         slotRadarCommands = new RadarCommand[entityCapacity];
         slotApertureStates = new ApertureState[entityCapacity];
         slotTracks = new TrackSlot[entityCapacity * MaxTracksPerSlot];
@@ -82,7 +86,9 @@ public sealed partial class SimWorld
         }
 
         slotRwrs = new RwrDefinition?[entityCapacity];
+        slotRwrMounts = new SensorMountSpec[entityCapacity];
         slotEwPods = new EwPodDefinition?[entityCapacity];
+        slotEwPodMounts = new SensorMountSpec[entityCapacity];
         slotJammerStates = new EwJammerState[entityCapacity];
 
         ordnanceTrackOwners = new EntityHandle[entityCapacity];
@@ -164,6 +170,11 @@ public sealed partial class SimWorld
             throw new ArgumentException("Launcher handle does not reference a live entity with a radar.", nameof(launcherHandle));
         }
 
+        if (trackId == 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(trackId), "Track ID must be non-zero.");
+        }
+
         ordnanceTrackOwners![ordnanceHandle.Index] = launcherHandle;
         ordnanceTrackIds![ordnanceHandle.Index] = trackId;
     }
@@ -240,12 +251,18 @@ public sealed partial class SimWorld
         SimDefSet assets,
         System.Collections.Generic.IReadOnlyList<SensorMountSpec> mounts,
         out RadarDefinition? radar,
+        out SensorMountSpec radarMount,
         out RwrDefinition? rwr,
-        out EwPodDefinition? ewPod)
+        out SensorMountSpec rwrMount,
+        out EwPodDefinition? ewPod,
+        out SensorMountSpec ewMount)
     {
         radar = null;
+        radarMount = default;
         rwr = null;
+        rwrMount = default;
         ewPod = null;
+        ewMount = default;
         for (int i = 0; i < mounts.Count; i++)
         {
             SensorMountSpec m = mounts[i];
@@ -253,31 +270,78 @@ public sealed partial class SimWorld
             switch (m.Kind)
             {
                 case SensorMountKind.Radar:
+                    if (radar is not null)
+                    {
+                        throw new ArgumentException("Duplicate radar mount on single entity.", nameof(mounts));
+                    }
+
                     if (!assets.Radars.TryGetValue(path, out RadarDefinition? r))
                     {
                         throw new ArgumentException("Mounted radar asset not found in SimDefSet.", nameof(assets));
                     }
 
                     radar = r;
+                    radarMount = m;
                     break;
                 case SensorMountKind.Rwr:
+                    if (rwr is not null)
+                    {
+                        throw new ArgumentException("Duplicate RWR mount on single entity.", nameof(mounts));
+                    }
+
                     if (!assets.Rwrs.TryGetValue(path, out RwrDefinition? rwrDef))
                     {
                         throw new ArgumentException("Mounted RWR asset not found in SimDefSet.", nameof(assets));
                     }
 
                     rwr = rwrDef;
+                    rwrMount = m;
                     break;
                 case SensorMountKind.EwPod:
+                    if (ewPod is not null)
+                    {
+                        throw new ArgumentException("Duplicate EW pod mount on single entity.", nameof(mounts));
+                    }
+
                     if (!assets.EwPods.TryGetValue(path, out EwPodDefinition? ewDef))
                     {
                         throw new ArgumentException("Mounted EW pod asset not found in SimDefSet.", nameof(assets));
                     }
 
                     ewPod = ewDef;
+                    ewMount = m;
                     break;
             }
         }
+    }
+
+    private static Quatd MultiplyQuat(Quatd a, Quatd b) => new(
+        (a.W * b.X) + (a.X * b.W) + (a.Y * b.Z) - (a.Z * b.Y),
+        (a.W * b.Y) - (a.X * b.Z) + (a.Y * b.W) + (a.Z * b.X),
+        (a.W * b.Z) + (a.X * b.Y) - (a.Y * b.X) + (a.Z * b.W),
+        (a.W * b.W) - (a.X * b.X) - (a.Y * b.Y) - (a.Z * b.Z));
+
+    private static Quatd QuatFromAzEl(double azRad, double elRad)
+    {
+        double halfAz = azRad * 0.5;
+        double halfEl = -elRad * 0.5;
+        Quatd qz = new(0.0, 0.0, Math.Sin(halfAz), Math.Cos(halfAz));
+        Quatd qy = new(0.0, Math.Sin(halfEl), 0.0, Math.Cos(halfEl));
+        return MultiplyQuat(qz, qy);
+    }
+
+    private static void ComputeSensorPose(Vec3d platformPosM, Quatd platformBodyToWorld, in SensorMountSpec mount, out Vec3d sensorPosM, out Quatd sensorToWorld)
+    {
+        if (mount.AssetPath is null)
+        {
+            sensorPosM = platformPosM;
+            sensorToWorld = platformBodyToWorld;
+            return;
+        }
+
+        Vec3d worldOff = FrameRotation.Rotate(platformBodyToWorld, mount.OffsetBodyM);
+        sensorPosM = new Vec3d(platformPosM.X + worldOff.X, platformPosM.Y + worldOff.Y, platformPosM.Z + worldOff.Z);
+        sensorToWorld = MultiplyQuat(platformBodyToWorld, mount.MountToBody);
     }
 
     private bool TryGetSlotKinematics(int slot, out Vec3d posM, out Vec3d velMps, out Quatd bodyToWorld)
@@ -304,6 +368,12 @@ public sealed partial class SimWorld
                 bodyToWorld = ordnanceStates[slot].BodyToWorld;
                 return true;
 
+            case SimEntityKind.Ballistic:
+                posM = ballisticStates![slot].PositionM;
+                velMps = ballisticStates[slot].VelocityMps;
+                bodyToWorld = new Quatd(0.0, 0.0, 0.0, 1.0);
+                return true;
+
             default:
                 posM = default;
                 velMps = default;
@@ -311,6 +381,12 @@ public sealed partial class SimWorld
                 return false;
         }
     }
+
+    private bool IsRadarDisabled(int slot) =>
+        slotKind![slot] == SimEntityKind.Airframe && (airframeKills![slot] & SubsystemKills.RadarOffline) != 0;
+
+    private bool IsEwDisabled(int slot) =>
+        slotKind![slot] == SimEntityKind.Airframe && (airframeKills![slot] & SubsystemKills.EwOffline) != 0;
 
     private void PublishMultiBodySignalBuses()
     {
@@ -322,7 +398,7 @@ public sealed partial class SimWorld
         // Barrier 1: Radar ApertureScheduler + WaveformEmitter -> shared RfEmission bus.
         for (int i = 0; i < capacity; i++)
         {
-            if (!Entities.Occupied[i] || pendingDespawn![i] || slotRadars![i] is not { } radar)
+            if (!Entities.Occupied[i] || pendingDespawn![i] || slotRadars![i] is not { } radar || IsRadarDisabled(i))
             {
                 continue;
             }
@@ -333,7 +409,14 @@ public sealed partial class SimWorld
                 continue;
             }
 
+            ComputeSensorPose(posM, bodyToWorld, in slotRadarMounts![i], out Vec3d radarPosM, out Quatd radarToWorld);
+
             ApertureConfig apertureCfg = radar.Aperture;
+            if (cmd.AzimuthHalfWidthRad > 0.0)
+            {
+                apertureCfg = apertureCfg with { AzimuthHalfWidthRad = cmd.AzimuthHalfWidthRad };
+            }
+
             WaveformConfig waveformCfg = radar.Waveform;
             TrackerConfig trackerCfg = radar.Tracker;
 
@@ -355,7 +438,7 @@ public sealed partial class SimWorld
                         TargetPosM = est.PositionM,
                         RequestedMode = cmd.Mode,
                         Priority = 255,
-                        DesiredRateHz = apertureCfg.TerminalSttRateHz,
+                        DesiredRateHz = cmd.Mode == RfRadarMode.Stt ? apertureCfg.TerminalSttRateHz : apertureCfg.TrackRateHz,
                         IsActiveTerminalSeeker = slotKind![i] == SimEntityKind.Ordnance,
                     };
                     reqCount = 1;
@@ -365,25 +448,29 @@ public sealed partial class SimWorld
             {
                 double cosEl = Math.Cos(cmd.ElevationTiltRad);
                 Vec3d localDir = new(cosEl * Math.Cos(cmd.AzimuthCenterRad), cosEl * Math.Sin(cmd.AzimuthCenterRad), Math.Sin(cmd.ElevationTiltRad));
-                Vec3d worldDir = FrameRotation.Rotate(bodyToWorld, localDir);
+                Vec3d worldDir = FrameRotation.Rotate(radarToWorld, localDir);
                 rfDwellRequestScratch![0] = new DwellRequest
                 {
                     Target = cmd.DesignatedTargetHint,
-                    TargetPosM = new Vec3d(posM.X + (worldDir.X * 10_000.0), posM.Y + (worldDir.Y * 10_000.0), posM.Z + (worldDir.Z * 10_000.0)),
+                    TargetPosM = new Vec3d(radarPosM.X + (worldDir.X * 10_000.0), radarPosM.Y + (worldDir.Y * 10_000.0), radarPosM.Z + (worldDir.Z * 10_000.0)),
                     RequestedMode = cmd.Mode,
                     Priority = 255,
-                    DesiredRateHz = apertureCfg.TerminalSttRateHz,
+                    DesiredRateHz = cmd.Mode == RfRadarMode.Stt ? apertureCfg.TerminalSttRateHz : apertureCfg.TrackRateHz,
                     IsActiveTerminalSeeker = slotKind![i] == SimEntityKind.Ordnance,
                 };
                 reqCount = 1;
             }
 
+            Quatd scanFrameToWorld = reqCount == 0
+                ? MultiplyQuat(radarToWorld, QuatFromAzEl(cmd.AzimuthCenterRad, cmd.ElevationTiltRad))
+                : radarToWorld;
+
             int dwellCount = ApertureScheduler.Step(
                 in apertureCfg,
                 ref slotApertureStates![i],
                 rfDwellRequestScratch.AsSpan(0, reqCount),
-                posM,
-                bodyToWorld,
+                radarPosM,
+                scanFrameToWorld,
                 Dt,
                 rfDwellScratch!);
 
@@ -394,12 +481,17 @@ public sealed partial class SimWorld
                     break;
                 }
 
+                if (reqCount == 0)
+                {
+                    rfDwellScratch![d] = rfDwellScratch[d] with { Mode = cmd.Mode };
+                }
+
                 WaveformEmitter.Emit(
                     in apertureCfg,
                     in waveformCfg,
                     in rfDwellScratch![d],
                     selfHandle,
-                    posM,
+                    radarPosM,
                     velMps,
                     out rfBusEmissions[rfBusCount]);
 
@@ -414,19 +506,20 @@ public sealed partial class SimWorld
         // Barrier 2: Active EW pods emit from current EwJammerState (1-tick causal delay from prior intercepts).
         for (int i = 0; i < capacity; i++)
         {
-            if (!Entities.Occupied[i] || pendingDespawn![i] || slotEwPods![i] is not { } ewPod)
+            if (!Entities.Occupied[i] || pendingDespawn![i] || slotEwPods![i] is not { } ewPod || IsEwDisabled(i))
             {
                 continue;
             }
 
-            if (!TryGetSlotKinematics(i, out Vec3d posM, out Vec3d velMps, out _))
+            if (!TryGetSlotKinematics(i, out Vec3d posM, out Vec3d velMps, out Quatd bodyToWorld))
             {
                 continue;
             }
 
+            ComputeSensorPose(posM, bodyToWorld, in slotEwPodMounts![i], out Vec3d ewPosM, out _);
             EntityHandle selfHandle = EntityHandle.Create((uint)i, Entities.Generations[i]);
             if (rfBusCount < rfBusEmissions!.Length &&
-                EwJammerKernel.TryBuildEmission(in ewPod, in slotJammerStates![i], selfHandle, posM, velMps, Dt, out RfEmission jamEmission))
+                EwJammerKernel.TryBuildEmission(in ewPod, in slotJammerStates![i], selfHandle, ewPosM, velMps, Dt, out RfEmission jamEmission))
             {
                 rfBusEmissions[rfBusCount++] = jamEmission;
             }
@@ -460,17 +553,18 @@ public sealed partial class SimWorld
             }
 
             EntityHandle selfHandle = EntityHandle.Create((uint)i, Entities.Generations[i]);
-            Vec3d boresight = FrameRotation.Rotate(bodyToWorld, new Vec3d(1.0, 0.0, 0.0));
             int otherCount = CopyOtherEmissions(busSpan, selfHandle, rfFilteredEmissions!);
 
-            if (ewDef is not null)
+            if (ewDef is not null && !IsEwDisabled(i))
             {
+                ComputeSensorPose(posM, bodyToWorld, in slotEwPodMounts![i], out Vec3d ewPosM, out Quatd ewToWorld);
+                Vec3d ewBoresight = FrameRotation.Rotate(ewToWorld, new Vec3d(1.0, 0.0, 0.0));
                 RfReceiverSpec ewRx = ewDef.Receiver;
                 int survCount = RfCulling.FilterEmissions(
                     rfFilteredEmissions.AsSpan(0, otherCount),
                     in ewRx,
-                    posM,
-                    boresight,
+                    ewPosM,
+                    ewBoresight,
                     rfTerrain!,
                     rfSurvivingIndices!,
                     out _);
@@ -479,30 +573,44 @@ public sealed partial class SimWorld
                     rfSurvivingEmissions.AsSpan(0, survCount),
                     in ewRx,
                     in DefaultFrontEndConfig,
-                    posM,
+                    ewPosM,
                     ref random[0],
                     rfDetectionScratch!);
-                EwJammerKernel.Step(in ewDef, rfDetectionScratch.AsSpan(0, detCount), posM, Dt, ref slotJammerStates![i]);
+                EwJammerKernel.Step(in ewDef, rfDetectionScratch.AsSpan(0, detCount), ewPosM, Dt, ref slotJammerStates![i]);
             }
-            else if (rwrDef is not null)
+
+            if (rwrDef is not null && !IsEwDisabled(i))
             {
+                ComputeSensorPose(posM, bodyToWorld, in slotRwrMounts![i], out Vec3d rwrPosM, out Quatd rwrToWorld);
+                Vec3d rwrBoresight = FrameRotation.Rotate(rwrToWorld, new Vec3d(1.0, 0.0, 0.0));
                 RfReceiverSpec rwrRx = rwrDef.Receiver;
                 int survCount = RfCulling.FilterEmissions(
                     rfFilteredEmissions.AsSpan(0, otherCount),
                     in rwrRx,
-                    posM,
-                    boresight,
+                    rwrPosM,
+                    rwrBoresight,
                     rfTerrain!,
                     rfSurvivingIndices!,
                     out _);
                 GatherSurvivingEmissions(rfFilteredEmissions!, rfSurvivingIndices.AsSpan(0, survCount), rfSurvivingEmissions!);
-                _ = FrontEndReceiver.EvaluateRwrEsm(
+                int detCount = FrontEndReceiver.EvaluateRwrEsm(
                     rfSurvivingEmissions.AsSpan(0, survCount),
                     in rwrRx,
                     in DefaultFrontEndConfig,
-                    posM,
+                    rwrPosM,
                     ref random[0],
                     rfDetectionScratch!);
+                for (int d = 0; d < detCount && pendingEventCount < pendingEvents!.Length; d++)
+                {
+                    pendingEvents[pendingEventCount++] = new CausalEvent
+                    {
+                        Tick = Tick,
+                        Code = EventCode.RwrDetected,
+                        Reason = ReasonCode.None,
+                        Subject = selfHandle,
+                        Target = rfDetectionScratch![d].Source,
+                    };
+                }
             }
         }
 
@@ -520,90 +628,95 @@ public sealed partial class SimWorld
                 continue;
             }
 
+            ComputeSensorPose(posM, bodyToWorld, in slotRadarMounts![i], out Vec3d radarPosM, out Quatd radarToWorld);
+
             int trackBase = i * MaxTracksPerSlot;
             Span<TrackSlot> tracks = slotTracks.AsSpan(trackBase, MaxTracksPerSlot);
             RfReceiverSpec radarRx = radar.Receiver;
             TrackerConfig trackerCfg = radar.Tracker;
             bool emittedThisTick = false;
 
-            for (int r = 0; r < rfEmittingRadarCount; r++)
+            if (!IsRadarDisabled(i))
             {
-                if (rfEmittingSlots![r] != i)
+                for (int r = 0; r < rfEmittingRadarCount; r++)
                 {
-                    continue;
+                    if (rfEmittingSlots![r] != i)
+                    {
+                        continue;
+                    }
+
+                    emittedThisTick = true;
+                    EntityHandle selfHandle = EntityHandle.Create((uint)i, Entities.Generations[i]);
+                    ref readonly ScheduledDwell dwell = ref rfEmittingDwells![r];
+                    ref readonly RfEmission radarTx = ref rfBusEmissions![rfEmittingBusIndices![r]];
+
+                    int targetCount = BuildRadarTargetDescriptors(i, selfHandle, rfTargetPool!);
+                    int survTargetCount = RfCulling.FilterTargets(
+                        rfTargetPool.AsSpan(0, targetCount),
+                        in radarTx,
+                        in radarRx,
+                        radarPosM,
+                        dwell.BeamDirectionWorld,
+                        rfTerrain!,
+                        rfSurvivingIndices!,
+                        out _);
+                    for (int k = 0; k < survTargetCount; k++)
+                    {
+                        rfFilteredTargets![k] = rfTargetPool![rfSurvivingIndices![k]];
+                    }
+
+                    int otherEmissionCount = CopyOtherEmissions(busSpan, selfHandle, rfFilteredEmissions!);
+                    int survEmissionCount = RfCulling.FilterEmissions(
+                        rfFilteredEmissions.AsSpan(0, otherEmissionCount),
+                        in radarRx,
+                        radarPosM,
+                        dwell.BeamDirectionWorld,
+                        rfTerrain!,
+                        rfSurvivingIndices!,
+                        out _);
+                    GatherSurvivingEmissions(rfFilteredEmissions!, rfSurvivingIndices.AsSpan(0, survEmissionCount), rfSurvivingEmissions!);
+
+                    Vec3d bodyForward = FrameRotation.Rotate(radarToWorld, new Vec3d(1.0, 0.0, 0.0));
+                    double cosScan = Math.Clamp(
+                        (bodyForward.X * dwell.BeamDirectionWorld.X) +
+                        (bodyForward.Y * dwell.BeamDirectionWorld.Y) +
+                        (bodyForward.Z * dwell.BeamDirectionWorld.Z),
+                        -1.0, 1.0);
+                    double scanAngleRad = Math.Acos(cosScan);
+
+                    int detCount = FrontEndReceiver.EvaluateRadarTargets(
+                        rfFilteredTargets.AsSpan(0, survTargetCount),
+                        rfSurvivingEmissions.AsSpan(0, survEmissionCount),
+                        in radarTx,
+                        in radarRx,
+                        in DefaultFrontEndConfig,
+                        radarPosM,
+                        velMps,
+                        dwell.BeamDirectionWorld,
+                        scanAngleRad,
+                        dwell.Mode,
+                        ref random[0],
+                        rfDetectionScratch!);
+
+                    double expectedRangeRate = ResolveExpectedTrackRangeRate(tracks, slotRadarCommands![i].DesignatedTrackId, radarPosM, velMps, simTimeS, in trackerCfg);
+                    int outCount = CounterCountermeasureGate.Evaluate(
+                        rfDetectionScratch.AsSpan(0, detCount),
+                        in radarRx,
+                        in DefaultCcmConfig,
+                        expectedRangeRate,
+                        0.0,
+                        rfCcmOutcomeScratch!);
+
+                    TrackerAndFusion.Step(
+                        tracks,
+                        rfCcmOutcomeScratch.AsSpan(0, outCount),
+                        simTimeS,
+                        radarPosM,
+                        velMps,
+                        radarRx.CenterFrequencyHz,
+                        in trackerCfg,
+                        ref slotNextTrackId![i]);
                 }
-
-                emittedThisTick = true;
-                EntityHandle selfHandle = EntityHandle.Create((uint)i, Entities.Generations[i]);
-                ref readonly ScheduledDwell dwell = ref rfEmittingDwells![r];
-                ref readonly RfEmission radarTx = ref rfBusEmissions![rfEmittingBusIndices![r]];
-
-                int targetCount = BuildRadarTargetDescriptors(i, selfHandle, rfTargetPool!);
-                int survTargetCount = RfCulling.FilterTargets(
-                    rfTargetPool.AsSpan(0, targetCount),
-                    in radarTx,
-                    in radarRx,
-                    posM,
-                    dwell.BeamDirectionWorld,
-                    rfTerrain!,
-                    rfSurvivingIndices!,
-                    out _);
-                for (int k = 0; k < survTargetCount; k++)
-                {
-                    rfFilteredTargets![k] = rfTargetPool![rfSurvivingIndices![k]];
-                }
-
-                int otherEmissionCount = CopyOtherEmissions(busSpan, selfHandle, rfFilteredEmissions!);
-                int survEmissionCount = RfCulling.FilterEmissions(
-                    rfFilteredEmissions.AsSpan(0, otherEmissionCount),
-                    in radarRx,
-                    posM,
-                    dwell.BeamDirectionWorld,
-                    rfTerrain!,
-                    rfSurvivingIndices!,
-                    out _);
-                GatherSurvivingEmissions(rfFilteredEmissions!, rfSurvivingIndices.AsSpan(0, survEmissionCount), rfSurvivingEmissions!);
-
-                Vec3d bodyForward = FrameRotation.Rotate(bodyToWorld, new Vec3d(1.0, 0.0, 0.0));
-                double cosScan = Math.Clamp(
-                    (bodyForward.X * dwell.BeamDirectionWorld.X) +
-                    (bodyForward.Y * dwell.BeamDirectionWorld.Y) +
-                    (bodyForward.Z * dwell.BeamDirectionWorld.Z),
-                    -1.0, 1.0);
-                double scanAngleRad = Math.Acos(cosScan);
-
-                int detCount = FrontEndReceiver.EvaluateRadarTargets(
-                    rfFilteredTargets.AsSpan(0, survTargetCount),
-                    rfSurvivingEmissions.AsSpan(0, survEmissionCount),
-                    in radarTx,
-                    in radarRx,
-                    in DefaultFrontEndConfig,
-                    posM,
-                    velMps,
-                    dwell.BeamDirectionWorld,
-                    scanAngleRad,
-                    dwell.Mode,
-                    ref random[0],
-                    rfDetectionScratch!);
-
-                double expectedRangeRate = ResolveExpectedTrackRangeRate(tracks, slotRadarCommands![i].DesignatedTrackId, posM, velMps, simTimeS, in trackerCfg);
-                int outCount = CounterCountermeasureGate.Evaluate(
-                    rfDetectionScratch.AsSpan(0, detCount),
-                    in radarRx,
-                    in DefaultCcmConfig,
-                    expectedRangeRate,
-                    0.0,
-                    rfCcmOutcomeScratch!);
-
-                TrackerAndFusion.Step(
-                    tracks,
-                    rfCcmOutcomeScratch.AsSpan(0, outCount),
-                    simTimeS,
-                    posM,
-                    velMps,
-                    radarRx.CenterFrequencyHz,
-                    in trackerCfg,
-                    ref slotNextTrackId![i]);
             }
 
             if (!emittedThisTick)
@@ -612,7 +725,7 @@ public sealed partial class SimWorld
                     tracks,
                     ReadOnlySpan<CcmOutcome>.Empty,
                     simTimeS,
-                    posM,
+                    radarPosM,
                     velMps,
                     radarRx.CenterFrequencyHz,
                     in trackerCfg,
@@ -633,8 +746,9 @@ public sealed partial class SimWorld
                 ? EntityHandle.Create((uint)w, Entities.Generations[w])
                 : ordnanceTrackOwners![w];
             uint trackId = ordnanceTrackIds![w];
-            if (trackId == 0 || !Entities.IsAlive(sourceOwner) || slotRadars![sourceOwner.Index] is not { } sourceRadar)
+            if (trackId == 0 || !Entities.IsAlive(sourceOwner) || slotRadars![sourceOwner.Index] is not { } sourceRadar || IsRadarDisabled((int)sourceOwner.Index))
             {
+                ordnanceTracks![w] = default;
                 continue;
             }
 
@@ -761,13 +875,16 @@ public sealed partial class SimWorld
     private void ClearRfSlot(uint idx)
     {
         slotRadars![idx] = null;
+        slotRadarMounts![idx] = default;
         slotRadarCommands![idx] = default;
         slotApertureStates![idx] = default;
         Array.Clear(slotTracks!, (int)idx * MaxTracksPerSlot, MaxTracksPerSlot);
         slotNextTrackId![idx] = 1;
 
         slotRwrs![idx] = null;
+        slotRwrMounts![idx] = default;
         slotEwPods![idx] = null;
+        slotEwPodMounts![idx] = default;
         slotJammerStates![idx] = default;
 
         ordnanceTrackOwners![idx] = default;
@@ -778,13 +895,16 @@ public sealed partial class SimWorld
     private void CopyRfTo(SimWorld destination)
     {
         slotRadars!.CopyTo(destination.slotRadars!, 0);
+        slotRadarMounts!.CopyTo(destination.slotRadarMounts!, 0);
         slotRadarCommands!.CopyTo(destination.slotRadarCommands!, 0);
         slotApertureStates!.CopyTo(destination.slotApertureStates!, 0);
         slotTracks!.CopyTo(destination.slotTracks!, 0);
         slotNextTrackId!.CopyTo(destination.slotNextTrackId!, 0);
 
         slotRwrs!.CopyTo(destination.slotRwrs!, 0);
+        slotRwrMounts!.CopyTo(destination.slotRwrMounts!, 0);
         slotEwPods!.CopyTo(destination.slotEwPods!, 0);
+        slotEwPodMounts!.CopyTo(destination.slotEwPodMounts!, 0);
         slotJammerStates!.CopyTo(destination.slotJammerStates!, 0);
 
         ordnanceTrackOwners!.CopyTo(destination.ordnanceTrackOwners!, 0);

@@ -578,6 +578,8 @@ public static class FrontEndReceiver
                 Mask = MeasurementMask.Azimuth | MeasurementMask.Elevation,
                 Band = e.Band,
                 Mode = e.PrfRegime == RfPrfRegime.Cw ? RfRadarMode.Stt : RfRadarMode.Rws,
+                CenterFrequencyHz = e.CenterFrequencyHz,
+                BandwidthHz = e.BandwidthHz,
                 PrfHz = e.PrfHz,
                 AzRad = az,
                 ElRad = el,
