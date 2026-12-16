@@ -246,8 +246,8 @@ public sealed partial class SimWorld
             world.IngestInputsAndAI(in input);
             world.StepAtmosphereAndKinematics();
             world.ResolveFuzesAndLethality();
-            PublishSignalBuses();
-            StepSensorsAndTrackers();
+            world.PublishSignalBuses();
+            world.StepSensorsAndTrackers();
             world.FlushLifecycleAndLog();
         }
     }
@@ -308,8 +308,21 @@ public sealed partial class SimWorld
             ResolveMultiBodyFuzesAndLethality();
         }
     }
-    private static void PublishSignalBuses() { }
-    private static void StepSensorsAndTrackers() { }
+    private void PublishSignalBuses()
+    {
+        if (isMultiBody)
+        {
+            PublishMultiBodySignalBuses();
+        }
+    }
+
+    private void StepSensorsAndTrackers()
+    {
+        if (isMultiBody)
+        {
+            StepMultiBodySensorsAndTrackers();
+        }
+    }
 
     private void FlushLifecycleAndLog()
     {

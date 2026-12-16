@@ -1043,3 +1043,17 @@ public enum SimEntityKind : byte { None = 0, Airframe = 1, Ordnance = 2, Ballist
   - Section `id == 5` (`flags = 1, version = 1`, `length >= 4` bytes): `SensorMountSpec[]` (`uint count`, then per mount: `byte kind`, `uint utf8ByteLen` + UTF-8 `assetPath`, `Vec3d offsetBodyM` (`3 * double`), unit `Quatd mountToBody` (`4 * double`)). Zero-length section 5 payloads are rejected.
   - Section `id == 6` on `Ballistic` (`flags = 1, version = 1`, 8 bytes): chaff bloom `double PeakRcsM2` (finite `> 0`, `BallisticKind.Chaff` only).
 - `SimDefSet.VerifySensorMounts()` validates that every `SensorMountSpec` on loaded `Airframe`, `Ordnance`, and `Ballistic` definitions resolves to an existing `Radar`, `Rwr`, or `EwPod` entry in the same `SimDefSet` with matching role. `ConfigBaker.VerifyDirectory` runs `VerifySensorMounts()` automatically.
+
+## Slice 3E-3 Causal RF Bus Orchestrator, `EwJammerState`, & Closed-Loop Combat
+
+- **Controls & State Contracts (`SimCore.Contracts`):**
+  - `RadarCommand`: blittable per-platform command (`PowerOn`, `Mode`, `AzimuthCenterRad`, `ElevationTiltRad`, `AzimuthHalfWidthRad`, `DesignatedTrackId`, `DesignatedTargetHint`).
+  - `EwJammerPhase : byte` (`Idle = 0, Capture = 1, WalkOff = 2, Dump = 3, Cooldown = 4`) and blittable `EwJammerState` (`Phase`, `PhaseElapsedS`, `LatchedBand`, `LatchedCenterFreqHz`, `LatchedBandwidthHz`, `LatchedEmitter`, `LatchedThreatDirWorld`, `ActiveDeception`).
+- **Strict Barriered Causal RF Tick (`SimWorld.AdvanceSteps`, `0 B` / `0 Gen-0` warmed):**
+  1. **Radar Emit:** Live platforms with mounted `RadarDefinition` and `RadarCommand.PowerOn` run `ApertureScheduler.Step` + `WaveformEmitter.Emit` onto the shared `RfEmission` bus.
+  2. **EW Pod Emit:** Live platforms with mounted `EwPodDefinition` and `EwJammerState.Phase is Capture or WalkOff` emit onto the shared `RfEmission` bus using their current `ActiveDeception` (1-tick causal delay from prior intercepts).
+  3. **RWR / EW Intercept & Jammer Advance:** Live platforms with `RwrDefinition` or `EwPodDefinition` filter `RfEmission` bus (excluding `e.Emitter == self`) via `RfCulling.FilterEmissions` -> `FrontEndReceiver.EvaluateRwrEsm`, and advance local `EwJammerState` strictly from those intercepts (`EwJammerKernel.Step`).
+  4. **Radar Receive, ECCM & Tracker:** Emitting radars filter 1-way jamming (`RfCulling.FilterEmissions`, excluding self) and 2-way targets (`RfCulling.FilterTargets`) -> `FrontEndReceiver.EvaluateRadarTargets` -> `CounterCountermeasureGate.Evaluate` -> `TrackerAndFusion.Step` (fixed `16` `TrackSlot`s per radar slot).
+  5. **Ordnance Track Update:** Live guided ordnance bound to a launcher track (`BindOrdnanceToLauncherTrack`) or active onboard seeker updates its `OrdnanceTrackEstimate` strictly via `TrackerAndFusion.QueryOrdnanceTrackEstimate(trackId, simTimeS)` (never ground-truth target state).
+- **Canonical Phase 2H Chaff Scattering Path (Separate-Scatterer, Zero Double-Counting):**
+  - Active `BallisticKind.Chaff` entities (`bs.Active && PeakRcsM2 > 0`) are injected into each radar's 2-way target list as separate `RfTargetDescriptor` scatterers with `PositionM = bs.PositionM`, `VelocityMps = bs.VelocityMps`, `BodyToWorld = identity`, isotropic `RcsProfile` = `PeakRcsM2 * bs.Intensity`, `PhysicalLengthM = balDef.CaliberM`, and `SwerlingCase = 1`. `FrontEndConfig.ChaffInCellRcsM2` remains `0.0` during world ticks so chaff is never double-counted.

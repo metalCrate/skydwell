@@ -1448,7 +1448,7 @@ public static class TrackerAndFusion
     }
 
 #if SIM_INVARIANTS
-    private static void AssertTrackInvariants(in TrackSlot trk)
+    internal static void AssertTrackInvariants(in TrackSlot trk)
     {
         if (!double.IsFinite(trk.ModeProbCv) || !double.IsFinite(trk.ModeProbCa) ||
             trk.ModeProbCv <= 0.0 || trk.ModeProbCa <= 0.0 ||

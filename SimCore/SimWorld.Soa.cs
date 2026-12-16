@@ -85,6 +85,8 @@ public sealed partial class SimWorld
             pendingDespawn = new bool[entityCapacity];
             pendingEvents = new CausalEvent[entityCapacity * 3];
             pendingReplays = new PendingFailureReplay[entityCapacity];
+
+            AllocateRfPools(entityCapacity);
         }
     }
 
@@ -144,6 +146,7 @@ public sealed partial class SimWorld
         }
 
         FlightState prepared = FlightDynamics.Prepare(initial);
+        ResolveMounts(assets, airframe.SensorMounts, out RadarDefinition? radar, out RwrDefinition? rwr, out EwPodDefinition? ewPod);
         if (!Entities.TryAllocate(out EntityHandle handle))
         {
             throw new InvalidOperationException("Entity capacity exhausted.");
@@ -161,6 +164,9 @@ public sealed partial class SimWorld
         airframeStates![idx] = prepared;
         airframePrevVelMps![idx] = prepared.VelocityMps;
         slotPrevPosM![idx] = prepared.PositionM;
+        slotRadars![idx] = radar;
+        slotRwrs![idx] = rwr;
+        slotEwPods![idx] = ewPod;
         return handle;
     }
 
@@ -202,6 +208,7 @@ public sealed partial class SimWorld
         }
 
         OrdnanceState prepared = OrdnanceDynamics.Prepare(in initial);
+        ResolveMounts(assets, ordnanceDef.SensorMounts, out RadarDefinition? radar, out RwrDefinition? rwr, out EwPodDefinition? ewPod);
         if (!Entities.TryAllocate(out EntityHandle handle))
         {
             throw new InvalidOperationException("Entity capacity exhausted.");
@@ -218,6 +225,9 @@ public sealed partial class SimWorld
         ordnanceHasWarhead![idx] = hasWarhead;
         ordnanceOwners![idx] = owner;
         slotPrevPosM![idx] = prepared.PositionM;
+        slotRadars![idx] = radar;
+        slotRwrs![idx] = rwr;
+        slotEwPods![idx] = ewPod;
         return handle;
     }
 
@@ -665,6 +675,8 @@ public sealed partial class SimWorld
                 default:
                     throw new InvalidOperationException("Occupied SoA slot has invalid entity kind.");
             }
+
+            CheckRfInvariants(i);
         }
     }
 #endif
@@ -699,6 +711,8 @@ public sealed partial class SimWorld
         destination.pendingEventCount = pendingEventCount;
         pendingReplays!.CopyTo(destination.pendingReplays!, 0);
         destination.pendingReplayCount = pendingReplayCount;
+
+        CopyRfTo(destination);
     }
 
     private static void WriteMultiBodyHash(in SimWorld world, BinaryWriter writer)
@@ -835,6 +849,8 @@ public sealed partial class SimWorld
                         break;
                     }
             }
+
+            WriteRfHash(in world, i, writer);
         }
     }
 
@@ -863,6 +879,8 @@ public sealed partial class SimWorld
         ballisticStates![idx] = default;
         ballisticOwners![idx] = default;
         pendingDespawn![idx] = false;
+
+        ClearRfSlot(idx);
     }
 
     private void EnsureMultiBody()

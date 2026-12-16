@@ -471,4 +471,37 @@ public struct TrackSlot
     public ImmFilterState CvState;
     public ImmFilterState CaState;
 }
+
+public readonly struct RadarCommand
+{
+    public bool PowerOn { get; init; }
+    public RfRadarMode Mode { get; init; }
+    public double AzimuthCenterRad { get; init; }
+    public double ElevationTiltRad { get; init; }
+    public double AzimuthHalfWidthRad { get; init; }
+    public uint DesignatedTrackId { get; init; }
+    public EntityHandle DesignatedTargetHint { get; init; }
+}
+
+public enum EwJammerPhase : byte
+{
+    Idle = 0,
+    Capture = 1,
+    WalkOff = 2,
+    Dump = 3,
+    Cooldown = 4,
+}
+
+public struct EwJammerState
+{
+    public EwJammerPhase Phase;
+    public double PhaseElapsedS;
+    public double TimeSinceInterceptS;
+    public RfBand LatchedBand;
+    public double LatchedCenterFreqHz;
+    public double LatchedBandwidthHz;
+    public EntityHandle LatchedEmitter;
+    public Vec3d LatchedThreatDirWorld;
+    public RfDeceptionParams ActiveDeception;
+}
 #pragma warning restore CA1051
