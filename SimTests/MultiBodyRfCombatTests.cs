@@ -702,6 +702,48 @@ public sealed class MultiBodyRfCombatTests
             assets,
             new DeepNestedTerrain(new TerrainOuter(new TerrainMiddle(new TerrainLeaf(1.0)))),
             new DeepNestedTerrain(new TerrainOuter(new TerrainMiddle(new TerrainLeaf(99.0)))));
+
+        // Shared-reference aliasing: H.Ref -> leafA vs H.Ref -> leafB
+        var sharedA = new TerrainLeaf(1.0);
+        var sharedB = new TerrainLeaf(2.0);
+        AssertTerrainHashesDiffer(
+            assets,
+            new AliasTerrain(sharedA, sharedB, new TerrainHolder(sharedA)),
+            new AliasTerrain(sharedA, sharedB, new TerrainHolder(sharedB)));
+
+        // Deep (> 32 levels) chain differing only at leaf
+        TerrainChainNode chainA = new(1.0, null);
+        TerrainChainNode chainB = new(2.0, null);
+        for (int i = 0; i < 40; i++)
+        {
+            chainA = new(0.0, chainA);
+            chainB = new(0.0, chainB);
+        }
+
+        AssertTerrainHashesDiffer(assets, new ChainTerrain(chainA), new ChainTerrain(chainB));
+    }
+
+    private sealed record TerrainHolder(TerrainLeaf Ref);
+    private sealed class AliasTerrain(TerrainLeaf a, TerrainLeaf b, TerrainHolder holder) : ITerrainService
+    {
+        public TerrainRayHit RaycastLos(Vec3d aM, Vec3d bM) => new() { Occluded = false, MaterialId = SurfaceMaterialId.SoilDryFlat };
+        public SurfaceSample SampleSurface(double xM, double yM) => new() { HeightM = holder.Ref.HeightM + (a.HeightM * 0.0) + (b.HeightM * 0.0), Normal = new Vec3d(0, 0, 1), MaterialId = SurfaceMaterialId.SoilDryFlat };
+    }
+
+    private sealed record TerrainChainNode(double LeafHeightM, TerrainChainNode? Next);
+    private sealed class ChainTerrain(TerrainChainNode root) : ITerrainService
+    {
+        public TerrainRayHit RaycastLos(Vec3d aM, Vec3d bM) => new() { Occluded = false, MaterialId = SurfaceMaterialId.SoilDryFlat };
+        public SurfaceSample SampleSurface(double xM, double yM)
+        {
+            TerrainChainNode cur = root;
+            while (cur.Next is not null)
+            {
+                cur = cur.Next;
+            }
+
+            return new() { HeightM = cur.LeafHeightM, Normal = new Vec3d(0, 0, 1), MaterialId = SurfaceMaterialId.SoilDryFlat };
+        }
     }
 
     private static void AssertTerrainHashesDiffer(SimDefSet assets, ITerrainService tA, ITerrainService tB)

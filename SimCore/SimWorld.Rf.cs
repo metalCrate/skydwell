@@ -154,111 +154,151 @@ public sealed partial class SimWorld
     {
         const ulong fnvOffset = 14695981039346656037UL;
         const ulong fnvPrime = 1099511628211UL;
-        var visited = new System.Collections.Generic.HashSet<object>(
+        var visited = new System.Collections.Generic.Dictionary<object, int>(
             System.Collections.Generic.ReferenceEqualityComparer.Instance);
-        ulong hash = fnvOffset;
-        hash = HashObjectState(hash, terrain, depth: 0, fnvPrime, visited);
-        return hash;
+        var stack = new System.Collections.Generic.Stack<(string? FieldName, object? Obj)>();
+        stack.Push((null, terrain));
+        ulong state = fnvOffset;
 
-        static ulong HashObjectState(
-            ulong state,
-            object? obj,
-            int depth,
-            ulong prime,
-            System.Collections.Generic.HashSet<object> visited)
+        while (stack.Count > 0)
         {
+            (string? fieldName, object? obj) = stack.Pop();
+            if (fieldName is not null)
+            {
+                state = HashString(state, fieldName, fnvPrime);
+            }
+
             if (obj is null)
             {
-                return MixU64(state, 0x9E3779B97F4A7C15UL, prime);
+                state = MixU64(state, 0x9E3779B97F4A7C15UL, fnvPrime);
+                continue;
             }
 
             Type type = obj.GetType();
-            state = HashString(state, type.FullName ?? type.Name, prime);
+            state = HashString(state, type.FullName ?? type.Name, fnvPrime);
 
             if (obj is string str)
             {
-                return HashString(state, str, prime);
+                state = HashString(state, str, fnvPrime);
+                continue;
             }
 
             if (type.IsEnum)
             {
-                return MixU64(state, unchecked((ulong)Convert.ToInt64(obj, System.Globalization.CultureInfo.InvariantCulture)), prime);
+                state = MixU64(state, unchecked((ulong)Convert.ToInt64(obj, System.Globalization.CultureInfo.InvariantCulture)), fnvPrime);
+                continue;
             }
 
+            bool handledPrimitive = true;
             switch (obj)
             {
                 case bool b:
-                    return MixU64(state, b ? 1UL : 0UL, prime);
+                    state = MixU64(state, b ? 1UL : 0UL, fnvPrime);
+                    break;
                 case byte u8:
-                    return MixU64(state, u8, prime);
+                    state = MixU64(state, u8, fnvPrime);
+                    break;
                 case sbyte i8:
-                    return MixU64(state, unchecked((ulong)(long)i8), prime);
+                    state = MixU64(state, unchecked((ulong)(long)i8), fnvPrime);
+                    break;
                 case short i16:
-                    return MixU64(state, unchecked((ulong)(long)i16), prime);
+                    state = MixU64(state, unchecked((ulong)(long)i16), fnvPrime);
+                    break;
                 case ushort u16:
-                    return MixU64(state, u16, prime);
+                    state = MixU64(state, u16, fnvPrime);
+                    break;
                 case char ch:
-                    return MixU64(state, ch, prime);
+                    state = MixU64(state, ch, fnvPrime);
+                    break;
                 case int i32:
-                    return MixU64(state, unchecked((ulong)(long)i32), prime);
+                    state = MixU64(state, unchecked((ulong)(long)i32), fnvPrime);
+                    break;
                 case uint u32:
-                    return MixU64(state, u32, prime);
+                    state = MixU64(state, u32, fnvPrime);
+                    break;
                 case long i64:
-                    return MixU64(state, unchecked((ulong)i64), prime);
+                    state = MixU64(state, unchecked((ulong)i64), fnvPrime);
+                    break;
                 case ulong u64:
-                    return MixU64(state, u64, prime);
+                    state = MixU64(state, u64, fnvPrime);
+                    break;
                 case float f32:
-                    return MixU64(state, unchecked((uint)BitConverter.SingleToInt32Bits(f32)), prime);
+                    state = MixU64(state, unchecked((uint)BitConverter.SingleToInt32Bits(f32)), fnvPrime);
+                    break;
                 case double f64:
-                    return MixU64(state, unchecked((ulong)BitConverter.DoubleToInt64Bits(f64)), prime);
+                    state = MixU64(state, unchecked((ulong)BitConverter.DoubleToInt64Bits(f64)), fnvPrime);
+                    break;
                 case decimal dec:
                     {
                         Span<int> bits = stackalloc int[4];
                         decimal.GetBits(dec, bits);
                         for (int i = 0; i < 4; i++)
                         {
-                            state = MixU64(state, unchecked((uint)bits[i]), prime);
+                            state = MixU64(state, unchecked((uint)bits[i]), fnvPrime);
                         }
 
-                        return state;
+                        break;
                     }
                 case Delegate del:
                     {
-                        state = MixU64(state, unchecked((uint)del.Method.MetadataToken), prime);
-                        if (del.Target is not null && depth < 32)
+                        state = MixU64(state, unchecked((uint)del.Method.MetadataToken), fnvPrime);
+                        if (del.Target is not null)
                         {
-                            state = HashObjectState(state, del.Target, depth + 1, prime, visited);
+                            stack.Push((null, del.Target));
                         }
 
-                        return state;
+                        break;
                     }
+                default:
+                    handledPrimitive = false;
+                    break;
             }
 
-            if (!type.IsValueType && !visited.Add(obj))
+            if (handledPrimitive)
             {
-                return MixU64(state, 0xA5A5A5A5A5A5A5A5UL, prime);
+                continue;
             }
 
-            if (depth >= 32)
+            if (!type.IsValueType)
             {
-                return state;
+                if (visited.TryGetValue(obj, out int existingId))
+                {
+                    state = MixU64(state, 0xA5A5A5A5A5A5A5A5UL, fnvPrime);
+                    state = MixU64(state, unchecked((uint)existingId), fnvPrime);
+                    continue;
+                }
+
+                int newId = visited.Count;
+                visited[obj] = newId;
+                state = MixU64(state, 0x5555555555555555UL, fnvPrime);
+                state = MixU64(state, unchecked((uint)newId), fnvPrime);
             }
 
             if (obj is Array arr)
             {
-                state = MixU64(state, unchecked((uint)arr.Rank), prime);
-                state = MixU64(state, unchecked((uint)arr.Length), prime);
+                state = MixU64(state, unchecked((uint)arr.Rank), fnvPrime);
+                state = MixU64(state, unchecked((uint)arr.Length), fnvPrime);
                 for (int d = 0; d < arr.Rank; d++)
                 {
-                    state = MixU64(state, unchecked((uint)arr.GetLength(d)), prime);
+                    state = MixU64(state, unchecked((uint)arr.GetLength(d)), fnvPrime);
                 }
 
-                foreach (object? item in arr)
+                if (arr.Length > 0)
                 {
-                    state = HashObjectState(state, item, depth + 1, prime, visited);
+                    object?[] flat = new object?[arr.Length];
+                    int idx = 0;
+                    foreach (object? item in arr)
+                    {
+                        flat[idx++] = item;
+                    }
+
+                    for (int i = flat.Length - 1; i >= 0; i--)
+                    {
+                        stack.Push((null, flat[i]));
+                    }
                 }
 
-                return state;
+                continue;
             }
 
             for (Type? cur = type; cur is not null && cur != typeof(object); cur = cur.BaseType)
@@ -269,16 +309,14 @@ public sealed partial class SimWorld
                     System.Reflection.BindingFlags.NonPublic |
                     System.Reflection.BindingFlags.DeclaredOnly);
                 Array.Sort(fields, static (a, b) => string.CompareOrdinal(a.Name, b.Name));
-                for (int i = 0; i < fields.Length; i++)
+                for (int i = fields.Length - 1; i >= 0; i--)
                 {
-                    state = HashString(state, fields[i].Name, prime);
-                    object? val = fields[i].GetValue(obj);
-                    state = HashObjectState(state, val, depth + 1, prime, visited);
+                    stack.Push((fields[i].Name, fields[i].GetValue(obj)));
                 }
             }
-
-            return state;
         }
+
+        return state;
 
         static ulong HashString(ulong state, string s, ulong prime)
         {
