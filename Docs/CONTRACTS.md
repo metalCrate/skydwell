@@ -810,9 +810,9 @@ public readonly struct RfDetection
     public NctrKind Nctr { get; init; }
     public MeasurementMask Mask { get; init; }
     public RfBand Band { get; init; }
+    public RfRadarMode Mode { get; init; }
     public double CenterFrequencyHz { get; init; }
     public double BandwidthHz { get; init; }
-    public RfRadarMode Mode { get; init; }
     public double PrfHz { get; init; }
     public double RangeM { get; init; }
     public double AzRad { get; init; }

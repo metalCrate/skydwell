@@ -721,6 +721,44 @@ public sealed class MultiBodyRfCombatTests
         }
 
         AssertTerrainHashesDiffer(assets, new ChainTerrain(chainA), new ChainTerrain(chainB));
+
+        // IntPtr / Type fields must not infinite-loop and must distinguish values
+        AssertTerrainHashesDiffer(assets, new IntPtrTerrain(new IntPtr(101), typeof(int)), new IntPtrTerrain(new IntPtr(202), typeof(int)));
+
+        // InlineArray elements beyond index 0 must be hashed
+        Inline4Double iaA = default;
+        Inline4Double iaB = default;
+        iaB[3] = 99.0;
+        AssertTerrainHashesDiffer(assets, new InlineArrayTerrain(iaA), new InlineArrayTerrain(iaB));
+
+        // Non-zero array lower bounds must be hashed
+        Array lbA = Array.CreateInstance(typeof(double), [4], [10]);
+        Array lbB = Array.CreateInstance(typeof(double), [4], [20]);
+        AssertTerrainHashesDiffer(assets, new LowerBoundArrayTerrain(lbA), new LowerBoundArrayTerrain(lbB));
+    }
+
+    [System.Runtime.CompilerServices.InlineArray(4)]
+    private struct Inline4Double
+    {
+        private double _e0;
+    }
+
+    private sealed class IntPtrTerrain(IntPtr handle, Type kind) : ITerrainService
+    {
+        public TerrainRayHit RaycastLos(Vec3d aM, Vec3d bM) => new() { Occluded = false, MaterialId = SurfaceMaterialId.SoilDryFlat };
+        public SurfaceSample SampleSurface(double xM, double yM) => new() { HeightM = handle.ToInt64() + kind.Name.Length * 0.0, Normal = new Vec3d(0, 0, 1), MaterialId = SurfaceMaterialId.SoilDryFlat };
+    }
+
+    private sealed class InlineArrayTerrain(Inline4Double values) : ITerrainService
+    {
+        public TerrainRayHit RaycastLos(Vec3d aM, Vec3d bM) => new() { Occluded = false, MaterialId = SurfaceMaterialId.SoilDryFlat };
+        public SurfaceSample SampleSurface(double xM, double yM) => new() { HeightM = values[3], Normal = new Vec3d(0, 0, 1), MaterialId = SurfaceMaterialId.SoilDryFlat };
+    }
+
+    private sealed class LowerBoundArrayTerrain(Array values) : ITerrainService
+    {
+        public TerrainRayHit RaycastLos(Vec3d aM, Vec3d bM) => new() { Occluded = false, MaterialId = SurfaceMaterialId.SoilDryFlat };
+        public SurfaceSample SampleSurface(double xM, double yM) => new() { HeightM = values.GetLowerBound(0), Normal = new Vec3d(0, 0, 1), MaterialId = SurfaceMaterialId.SoilDryFlat };
     }
 
     private sealed record TerrainHolder(TerrainLeaf Ref);

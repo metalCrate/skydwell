@@ -239,6 +239,18 @@ public sealed partial class SimWorld
 
                         break;
                     }
+                case IntPtr ptr:
+                    state = MixU64(state, unchecked((ulong)ptr.ToInt64()), fnvPrime);
+                    break;
+                case UIntPtr uptr:
+                    state = MixU64(state, uptr.ToUInt64(), fnvPrime);
+                    break;
+                case Type typeObj:
+                    state = HashString(state, typeObj.AssemblyQualifiedName ?? typeObj.FullName ?? typeObj.Name, fnvPrime);
+                    break;
+                case System.Reflection.Pointer:
+                    state = MixU64(state, 0x504F494E54455200UL, fnvPrime);
+                    break;
                 case Delegate del:
                     {
                         state = MixU64(state, unchecked((uint)del.Method.MetadataToken), fnvPrime);
@@ -274,12 +286,34 @@ public sealed partial class SimWorld
                 state = MixU64(state, unchecked((uint)newId), fnvPrime);
             }
 
+            if (type.IsValueType &&
+                Attribute.GetCustomAttribute(type, typeof(System.Runtime.CompilerServices.InlineArrayAttribute)) is System.Runtime.CompilerServices.InlineArrayAttribute inlineAttr)
+            {
+                System.Reflection.FieldInfo[] inlineFields = type.GetFields(
+                    System.Reflection.BindingFlags.Instance |
+                    System.Reflection.BindingFlags.Public |
+                    System.Reflection.BindingFlags.NonPublic |
+                    System.Reflection.BindingFlags.DeclaredOnly);
+                if (inlineFields.Length == 1)
+                {
+                    state = MixU64(state, unchecked((uint)inlineAttr.Length), fnvPrime);
+                    object?[] elements = ExtractInlineArrayElements(obj, type, inlineFields[0].FieldType, inlineAttr.Length);
+                    for (int i = elements.Length - 1; i >= 0; i--)
+                    {
+                        stack.Push((null, elements[i]));
+                    }
+
+                    continue;
+                }
+            }
+
             if (obj is Array arr)
             {
                 state = MixU64(state, unchecked((uint)arr.Rank), fnvPrime);
                 state = MixU64(state, unchecked((uint)arr.Length), fnvPrime);
                 for (int d = 0; d < arr.Rank; d++)
                 {
+                    state = MixU64(state, unchecked((uint)arr.GetLowerBound(d)), fnvPrime);
                     state = MixU64(state, unchecked((uint)arr.GetLength(d)), fnvPrime);
                 }
 
@@ -311,12 +345,25 @@ public sealed partial class SimWorld
                 Array.Sort(fields, static (a, b) => string.CompareOrdinal(a.Name, b.Name));
                 for (int i = fields.Length - 1; i >= 0; i--)
                 {
+                    if (type.IsValueType && fields[i].FieldType == type)
+                    {
+                        continue;
+                    }
+
                     stack.Push((fields[i].Name, fields[i].GetValue(obj)));
                 }
             }
         }
 
         return state;
+
+        static object?[] ExtractInlineArrayElements(object boxed, Type structType, Type elemType, int length)
+        {
+            System.Reflection.MethodInfo? method = typeof(SimWorld)
+                .GetMethod(nameof(ExtractInlineArrayElementsCore), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+            System.Reflection.MethodInfo generic = method!.MakeGenericMethod(structType, elemType);
+            return (object?[])generic.Invoke(null, [boxed, length])!;
+        }
 
         static ulong HashString(ulong state, string s, ulong prime)
         {
@@ -340,6 +387,22 @@ public sealed partial class SimWorld
 
             return state;
         }
+    }
+
+    private static object?[] ExtractInlineArrayElementsCore<TStruct, TElem>(object boxed, int length)
+        where TStruct : struct
+    {
+        ref TStruct unboxed = ref System.Runtime.CompilerServices.Unsafe.Unbox<TStruct>(boxed);
+        ReadOnlySpan<TElem> span = System.Runtime.InteropServices.MemoryMarshal.CreateReadOnlySpan(
+            ref System.Runtime.CompilerServices.Unsafe.As<TStruct, TElem>(ref unboxed),
+            length);
+        object?[] result = new object?[length];
+        for (int i = 0; i < length; i++)
+        {
+            result[i] = span[i];
+        }
+
+        return result;
     }
 
     public void SetRadarCommand(EntityHandle handle, in RadarCommand command)
