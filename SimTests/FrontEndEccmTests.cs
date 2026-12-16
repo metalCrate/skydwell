@@ -172,6 +172,25 @@ public sealed class FrontEndEccmTests
         RfTargetDescriptor[] glintClose = [MakeTarget(new Vec3d(500, 0, 5000), new Vec3d(-200, 0, 0), lengthM: 20.0)];
         Assert.Equal(1, FrontEndReceiver.EvaluateRadarTargets(glintClose, [], in tx, in rx, in fe, new Vec3d(0, 0, 5000), default, new Vec3d(1, 0, 0), 0.0, RfRadarMode.Stt, ref rng, det));
         Assert.True(det[0].AngleSigmaRad >= (0.20 * 20.0) / 500.0 - 1e-6);
+
+        // 8. Same-cell chaff S/C is invariant across 10x processingGain (DwellS 0.002 vs 0.02)
+        FrontEndConfig chaffInvFe = MakeFeConfig(chaffRcs: 5.0) with { LookDownClutterSigma0Lin = 0.0, BypassCfarThreshold = true };
+        RfTargetDescriptor[] chaffTgt = [MakeTarget(new Vec3d(5_000, 0, 5000), new Vec3d(-250, 0, 0))];
+        RfEmission txShort = tx with { DwellS = 0.002 };
+        RfEmission txLong = tx with { DwellS = 0.02 };
+        Assert.Equal(1, FrontEndReceiver.EvaluateRadarTargets(chaffTgt, [], in txShort, in rx, in chaffInvFe, new Vec3d(0, 0, 5000), default, new Vec3d(1, 0, 0), 0.0, RfRadarMode.Stt, ref rng, det));
+        double sinrShort = det[0].SinrLin;
+        Assert.Equal(1, FrontEndReceiver.EvaluateRadarTargets(chaffTgt, [], in txLong, in rx, in chaffInvFe, new Vec3d(0, 0, 5000), default, new Vec3d(1, 0, 0), 0.0, RfRadarMode.Stt, ref rng, det));
+        double sinrLong = det[0].SinrLin;
+        Assert.InRange(sinrLong / sinrShort, 0.99, 1.01);
+
+        // 9. Ultra-close high-SNR targets enforce positive hardware/quantization measurement noise floors
+        RfEmission ultraTx = tx with { PeakPowerW = 10_000_000.0 };
+        RfTargetDescriptor[] ultraClose = [MakeTarget(new Vec3d(100, 0, 5000), new Vec3d(-200, 0, 0), lengthM: 0.01)];
+        Assert.Equal(1, FrontEndReceiver.EvaluateRadarTargets(ultraClose, [], in ultraTx, in rx, in fe, new Vec3d(0, 0, 5000), default, new Vec3d(1, 0, 0), 0.0, RfRadarMode.Stt, ref rng, det));
+        Assert.True(det[0].RangeSigmaM >= FrontEndReceiver.MinRangeSigmaM);
+        Assert.True(det[0].AngleSigmaRad >= FrontEndReceiver.MinAngleSigmaRad);
+        Assert.True(det[0].DopplerSigmaHz >= FrontEndReceiver.MinDopplerSigmaHz);
     }
 
     [Fact]

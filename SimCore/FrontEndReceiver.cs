@@ -29,6 +29,10 @@ public readonly struct FrontEndConfig
 /// </summary>
 public static class FrontEndReceiver
 {
+    public const double MinRangeSigmaM = 0.05;
+    public const double MinAngleSigmaRad = 1e-4;
+    public const double MinDopplerSigmaHz = 1.0;
+
     private const double MinSnrForCramerRao = 1e-3;
     private const double MinRangeM = 1.0;
 
@@ -148,6 +152,9 @@ public static class FrontEndReceiver
             : 1.0;
 
         double processingGain = ComputeCoherentProcessingGain(in radarTx);
+        double pulseCompGain = radarTx.Coherence == RfCoherenceMode.NonCoherent
+            ? 1.0
+            : Math.Max(1.0, radarTx.BandwidthHz * radarTx.PulseWidthS);
         double cpiTimeS = Math.Max(1e-6, radarTx.DwellS > 0.0 ? radarTx.DwellS : 1e-3);
         double vUnamb = radarTx.PrfHz > 0.0 ? RfMath.ComputeUnambiguousVelocityMps(wavelengthM, radarTx.PrfHz) : double.PositiveInfinity;
 
@@ -178,7 +185,7 @@ public static class FrontEndReceiver
 
             double avgAlt = 0.5 * (radarPosM.Z + e.PositionM.Z) + config.OriginAltitudeM;
             double atmLoss = RfMath.ComputeAtmosphericLossLin(jRange, e.CenterFrequencyHz, avgAlt, twoWay: false);
-            double bwRatio = Math.Min(1.0, effBwHz / Math.Max(1.0, e.BandwidthHz));
+            double bwRatio = Math.Min(1.0, rxBwHz / Math.Max(1.0, e.BandwidthHz));
             double pJam = RfMath.ComputeOneWayReceivedPowerW(
                 e.ErpW,
                 1.0,
@@ -255,7 +262,7 @@ public static class FrontEndReceiver
 
                 if (radarRx.Coherence == RfCoherenceMode.NonCoherent)
                 {
-                    clutterPowerW += rawGroundClutterW;
+                    clutterPowerW += rawGroundClutterW * processingGain;
                 }
                 else
                 {
@@ -265,8 +272,8 @@ public static class FrontEndReceiver
                         continue; // Target is in the MLC Doppler notch
                     }
 
-                    // SLC floor (sidelobe clutter)
-                    clutterPowerW += rawGroundClutterW * (radarRx.Antenna.SidelobeGainLin / radarRx.Antenna.MainlobeGainLin);
+                    // SLC floor (sidelobe clutter spreads across N_pulses Doppler bins, receiving pulseCompGain)
+                    clutterPowerW += rawGroundClutterW * (radarRx.Antenna.SidelobeGainLin / radarRx.Antenna.MainlobeGainLin) * pulseCompGain;
                 }
             }
 
@@ -293,7 +300,7 @@ public static class FrontEndReceiver
                 }
             }
 
-            // Chaff in cell (if configured)
+            // Chaff in same range-Doppler cell receives full coherent processingGain
             double chaffPowerW = config.ChaffInCellRcsM2 > 0.0
                 ? RfMath.ComputeTwoWayReceivedPowerW(
                     radarTx.PeakPowerW,
@@ -302,7 +309,7 @@ public static class FrontEndReceiver
                     wavelengthM,
                     config.ChaffInCellRcsM2,
                     rangeM,
-                    totalLoss)
+                    totalLoss) * processingGain
                 : 0.0;
 
             // Signal gets coherent processing gain; wideband noise jamming does NOT!
@@ -343,15 +350,15 @@ public static class FrontEndReceiver
                 jammerDetectedBySkin = true;
             }
 
-            // 5. Cramér-Rao + Glint measurement noise
+            // 5. Cramér-Rao + Glint measurement noise (with positive hardware/quantization floors)
             double crSnr = Math.Max(MinSnrForCramerRao, sinrLin);
-            double sigmaR = RfMath.SpeedOfLightMps / (2.0 * effBwHz * Math.Sqrt(2.0 * crSnr));
+            double sigmaR = Math.Max(MinRangeSigmaM, RfMath.SpeedOfLightMps / (2.0 * effBwHz * Math.Sqrt(2.0 * crSnr)));
             double km = Math.Max(0.5, config.MonopulseSlopeKm);
             double sigmaThetaThermal = (2.0 * radarRx.Antenna.HalfBeamwidthRad) / (km * Math.Sqrt(2.0 * crSnr));
             double sigmaGlint = (config.GlintFactor * t.PhysicalLengthM) / rangeM;
-            double sigmaTheta = Math.Sqrt((sigmaThetaThermal * sigmaThetaThermal) + (sigmaGlint * sigmaGlint));
+            double sigmaTheta = Math.Max(MinAngleSigmaRad, Math.Sqrt((sigmaThetaThermal * sigmaThetaThermal) + (sigmaGlint * sigmaGlint)));
             double sigmaVr = wavelengthM / (2.0 * cpiTimeS * Math.Sqrt(2.0 * crSnr));
-            double sigmaDoppler = (2.0 * sigmaVr) / wavelengthM;
+            double sigmaDoppler = Math.Max(MinDopplerSigmaHz, (2.0 * sigmaVr) / wavelengthM);
 
             double trueAz = Math.Atan2(losUnit.Y, losUnit.X);
             double trueEl = Math.Atan2(losUnit.Z, Math.Sqrt((losUnit.X * losUnit.X) + (losUnit.Y * losUnit.Y)));

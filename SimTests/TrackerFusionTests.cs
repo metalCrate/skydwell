@@ -383,8 +383,10 @@ public sealed class TrackerFusionTests
         Assert.Equal(e0.AccelerationMps2.X * Math.Exp(-0.5 / cfg.AccelDecayTauS), eDecay.AccelerationMps2.X, 6);
     }
 
-    [Fact]
-    public void EndToEndPhase3CPlus3DPlus2GInterceptsTargetFromTenHzNoisyRadar()
+    [Theory]
+    [InlineData(0.0)]
+    [InlineData(49.05)] // 5 G lateral evasion
+    public void EndToEndPhase3CPlus3DPlus2GInterceptsTargetFromTenHzNoisyRadar(double targetLateralAccelMps2)
     {
         SimDefSet assets = LoadGuidedAssets();
         var initial = new OrdnanceState(
@@ -499,6 +501,20 @@ public sealed class TrackerFusionTests
             Vec3d m0 = world.OrdnanceState.PositionM;
             Vec3d t0 = tgtPos;
             SimWorld.AdvanceSteps(ref world, default, 1, Dt);
+            if (targetLateralAccelMps2 != 0.0)
+            {
+                double speed = Math.Sqrt((tgtVel.X * tgtVel.X) + (tgtVel.Y * tgtVel.Y));
+                if (speed > 1.0)
+                {
+                    // Rotate target velocity laterally at constant speed (5 G coordinated turn)
+                    double omega = targetLateralAccelMps2 / speed;
+                    double dTheta = omega * Dt;
+                    double cos = Math.Cos(dTheta);
+                    double sin = Math.Sin(dTheta);
+                    tgtVel = new Vec3d((tgtVel.X * cos) - (tgtVel.Y * sin), (tgtVel.X * sin) + (tgtVel.Y * cos), tgtVel.Z);
+                }
+            }
+
             tgtPos = new Vec3d(tgtPos.X + (tgtVel.X * Dt), tgtPos.Y + (tgtVel.Y * Dt), tgtPos.Z + (tgtVel.Z * Dt));
             Vec3d m1 = world.OrdnanceState.PositionM;
             Vec3d t1 = tgtPos;
@@ -520,7 +536,8 @@ public sealed class TrackerFusionTests
             }
         }
 
-        Assert.True(minMiss < 5.0, $"Expected closed-loop 10 Hz radar + 120 Hz guidance intercept < 5.0 m, got {minMiss:F3} m.");
+        double maxMiss = targetLateralAccelMps2 == 0.0 ? 5.0 : 10.0;
+        Assert.True(minMiss < maxMiss, $"Expected closed-loop 10 Hz radar + 120 Hz guidance intercept < {maxMiss:F1} m, got {minMiss:F3} m.");
     }
 
     [Fact]
