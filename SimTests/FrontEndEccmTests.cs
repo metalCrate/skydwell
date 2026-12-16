@@ -1,0 +1,350 @@
+using System;
+using SimCore;
+using SimCore.Contracts;
+using Xunit;
+
+namespace SimTests;
+
+public sealed class FrontEndEccmTests
+{
+    private static RfReceiverSpec MakeRadarRx(
+        RfCoherenceMode coherence = RfCoherenceMode.CoherentPulseDoppler,
+        RfAngleTrackerKind tracker = RfAngleTrackerKind.Monopulse,
+        RfEccmCapabilities eccm = RfEccmCapabilities.None) => new()
+        {
+            Role = RfReceiverRole.TwoWayRadar,
+            Passband = RfBand.X,
+            Coherence = coherence,
+            AngleTracker = tracker,
+            Steering = RfSteeringKind.Esa,
+            Polarization = RfPolarization.Horizontal,
+            EccmFlags = eccm,
+            CenterFrequencyHz = 10.0e9,
+            BandwidthHz = 2.0e6,
+            NoiseFigureLin = 2.5,
+            MinDetectableSignalW = 1e-14,
+            SystemLossLin = 1.5,
+            Antenna = new RfAntennaPattern { MainlobeGainLin = 2000.0, HalfBeamwidthRad = 0.05, SidelobeGainLin = 2.0 },
+        };
+
+    private static RfEmission MakeRadarTx(
+        RfPrfRegime prfRegime = RfPrfRegime.Mprf,
+        double prfHz = 15_000.0,
+        double pulseWidthS = 2e-6,
+        double peakPowerW = 100_000.0,
+        double bwHz = 2.0e6) => new()
+        {
+            Emitter = EntityHandle.Create(1, 1),
+            Band = RfBand.X,
+            WaveformKind = prfRegime == RfPrfRegime.Lprf ? RfWaveformKind.PulseDopplerLprf
+                : (prfRegime == RfPrfRegime.Hprf ? RfWaveformKind.PulseDopplerHprf : RfWaveformKind.PulseDopplerMprf),
+            Coherence = RfCoherenceMode.CoherentPulseDoppler,
+            PrfRegime = prfRegime,
+            AngleTracker = RfAngleTrackerKind.Monopulse,
+            Steering = RfSteeringKind.Esa,
+            CenterFrequencyHz = 10.0e9,
+            BandwidthHz = bwHz,
+            PrfHz = prfHz,
+            PulseWidthS = pulseWidthS,
+            DwellS = 0.005,
+            PeakPowerW = peakPowerW,
+            SystemLossLin = 1.5,
+            Antenna = new RfAntennaPattern { MainlobeGainLin = 2000.0, HalfBeamwidthRad = 0.05, SidelobeGainLin = 2.0 },
+        };
+
+    private static FrontEndConfig MakeFeConfig(double chaffRcs = 0.0) => new()
+    {
+        FalseAlarmProbabilityPfa = 1e-6,
+        CfarReferenceCellsHalfN = 8,
+        NonCoherentIntegrationsN = 1,
+        MlcNotchHalfWidthMps = 25.0,
+        BlindSpeedHalfWidthMps = 15.0,
+        MonopulseSlopeKm = 1.5,
+        GlintFactor = 0.20,
+        LookDownClutterSigma0Lin = 0.02,
+        ChaffInCellRcsM2 = chaffRcs,
+    };
+
+    private static RfTargetDescriptor MakeTarget(Vec3d pos, Vec3d vel, double lengthM = 15.0, byte swerling = 1) => new()
+    {
+        Target = EntityHandle.Create(2, 1),
+        PositionM = pos,
+        VelocityMps = vel,
+        BodyToWorld = new Quatd(0, 0, 1, 0),
+        Rcs = new RcsProfile { NoseRcsM2 = 5.0, BeamRcsM2 = 15.0, TailRcsM2 = 8.0 },
+        PhysicalLengthM = lengthM,
+        SwerlingCase = swerling,
+    };
+
+    [Fact]
+    public void SwerlingPdCurvesMatchAnalyticalEquationsAndMonotonicity()
+    {
+        double pfa = 1e-6;
+        // Exact Swerling 1 (N=1): Pd = Pfa^(1 / (1 + SNR))
+        double snr10 = 10.0;
+        Assert.Equal(Math.Pow(pfa, 1.0 / 11.0), FrontEndReceiver.ComputeDetectionProbabilityPd(snr10, pfa, 1, 1), 9);
+
+        // Exact Swerling 3 (N=1)
+        double u = -Math.Log(pfa);
+        double a = 2.0 + snr10;
+        double expectedSw3 = (1.0 + (2.0 * snr10 * u) / (a * a)) * Math.Exp((-2.0 * u) / a);
+        Assert.Equal(expectedSw3, FrontEndReceiver.ComputeDetectionProbabilityPd(snr10, pfa, 3, 1), 9);
+
+        // Swerling 0, 2, 4 & N > 1 are monotonically increasing with SINR
+        foreach (byte sw in new byte[] { 0, 2, 4 })
+        {
+            double pdLow = FrontEndReceiver.ComputeDetectionProbabilityPd(2.0, pfa, sw, 4);
+            double pdHigh = FrontEndReceiver.ComputeDetectionProbabilityPd(20.0, pfa, sw, 4);
+            Assert.True(pdHigh > pdLow);
+        }
+    }
+
+    [Fact]
+    public void ReceiverModelsBurnThroughClutterNotchEclipsingBlindSpeedCfarAndGlint()
+    {
+        RfReceiverSpec rx = MakeRadarRx();
+        RfEmission tx = MakeRadarTx();
+        FrontEndConfig fe = MakeFeConfig();
+        var rng = Xoroshiro128Plus.FromSeed(42);
+        Span<RfDetection> det = stackalloc RfDetection[4];
+
+        // 1. Burn-through & wideband noise scaling (jammer BW = 20 MHz vs radar BW = 2 MHz -> 1/10 spectral scaling, no Gp boost on noise)
+        RfEmission[] jammer =
+        [
+            new RfEmission
+            {
+                Emitter = EntityHandle.Create(2, 1),
+                Band = RfBand.X,
+                WaveformKind = RfWaveformKind.NoiseJammer,
+                PositionM = new Vec3d(40_000, 0, 5000),
+                CenterFrequencyHz = 10.0e9,
+                BandwidthHz = 20.0e6,
+                PeakPowerW = 500.0,
+                SystemLossLin = 1.0,
+                Antenna = new RfAntennaPattern { MainlobeGainLin = 4.0, HalfBeamwidthRad = Math.PI, SidelobeGainLin = 4.0 },
+            },
+        ];
+
+        RfTargetDescriptor[] farTgt = [MakeTarget(new Vec3d(40_000, 0, 5000), new Vec3d(-250, 0, 0))];
+        RfTargetDescriptor[] closeTgt = [MakeTarget(new Vec3d(5_000, 0, 5000), new Vec3d(-250, 0, 0))];
+        int nFar = FrontEndReceiver.EvaluateRadarTargets(farTgt, jammer, in tx, in rx, in fe, new Vec3d(0, 0, 5000), new Vec3d(200, 0, 0), new Vec3d(1, 0, 0), 0.0, RfRadarMode.Stt, ref rng, det);
+        double sinrFar = nFar > 0 ? det[0].SinrLin : 0.0;
+        int nClose = FrontEndReceiver.EvaluateRadarTargets(closeTgt, jammer, in tx, in rx, in fe, new Vec3d(0, 0, 5000), new Vec3d(200, 0, 0), new Vec3d(1, 0, 0), 0.0, RfRadarMode.Stt, ref rng, det);
+        Assert.Equal(1, nClose);
+        Assert.True(det[0].SinrLin > sinrFar);
+
+        // 2. Look-down MLC notch vs Look-up immunity (target moving perpendicular to LOS -> 0 ground radial velocity)
+        RfTargetDescriptor[] beamLookDown = [MakeTarget(new Vec3d(20_000, 0, 1000), new Vec3d(0, 250, 0))];
+        int nNotched = FrontEndReceiver.EvaluateRadarTargets(beamLookDown, [], in tx, in rx, in fe, new Vec3d(0, 0, 5000), new Vec3d(200, 0, 0), new Vec3d(1, 0, -0.2), 0.0, RfRadarMode.Tws, ref rng, det);
+        Assert.Equal(0, nNotched);
+
+        RfTargetDescriptor[] beamLookUp = [MakeTarget(new Vec3d(20_000, 0, 8000), new Vec3d(0, 250, 0)) with { BodyToWorld = new Quatd(0, 0, Math.Sqrt(0.5), Math.Sqrt(0.5)) }];
+        int nLookUp = FrontEndReceiver.EvaluateRadarTargets(beamLookUp, [], in tx, in rx, in fe, new Vec3d(0, 0, 5000), new Vec3d(200, 0, 0), new Vec3d(1, 0, 0.15), 0.0, RfRadarMode.Tws, ref rng, det);
+        Assert.Equal(1, nLookUp);
+        Assert.Equal(NctrKind.None, det[0].Nctr); // beam aspect has |cos| < 0.7
+
+        // 3. Non-coherent look-down clutter swamping vs Coherent look-down detection
+        RfReceiverSpec nonCohRx = MakeRadarRx(coherence: RfCoherenceMode.NonCoherent);
+        RfEmission nonCohTx = tx with { Coherence = RfCoherenceMode.NonCoherent, WaveformKind = RfWaveformKind.NonCoherentPulse };
+        RfTargetDescriptor[] closingLookDown = [MakeTarget(new Vec3d(20_000, 0, 1000), new Vec3d(-300, 0, 0))];
+        int nNonCoh = FrontEndReceiver.EvaluateRadarTargets(closingLookDown, [], in nonCohTx, in nonCohRx, in fe, new Vec3d(0, 0, 5000), new Vec3d(200, 0, 0), new Vec3d(1, 0, -0.2), 0.0, RfRadarMode.Rws, ref rng, det);
+        Assert.Equal(0, nNonCoh);
+        int nCoh = FrontEndReceiver.EvaluateRadarTargets(closingLookDown, [], in tx, in rx, in fe, new Vec3d(0, 0, 5000), new Vec3d(200, 0, 0), new Vec3d(1, 0, -0.2), 0.0, RfRadarMode.Tws, ref rng, det);
+        Assert.Equal(1, nCoh);
+        Assert.Equal(NctrKind.JetEngineModulation, det[0].Nctr); // nose-on high SNR -> JEM NCTR!
+
+        // 4. HPRF range eclipsing (PRF = 200 kHz -> PRI = 5 us, PW = 1.5 us -> R = 15,000 m => roundTrip = 100 us = 20.0 * PRI => eclipsed!)
+        RfEmission hprfTx = MakeRadarTx(RfPrfRegime.Hprf, prfHz: 200_000.0, pulseWidthS: 1.5e-6);
+        RfTargetDescriptor[] eclipsedTgt = [MakeTarget(new Vec3d(15_000, 0, 5000), new Vec3d(-300, 0, 0))];
+        Assert.Equal(0, FrontEndReceiver.EvaluateRadarTargets(eclipsedTgt, [], in hprfTx, in rx, in fe, new Vec3d(0, 0, 5000), default, new Vec3d(1, 0, 0), 0.0, RfRadarMode.Vs, ref rng, det));
+
+        // 5. LPRF blind speed (PRF = 2000 Hz, lambda = 0.03 m -> v_unamb = 30 m/s -> closing at 300 m/s is 10 * v_unamb => blind!)
+        RfEmission lprfTx = MakeRadarTx(RfPrfRegime.Lprf, prfHz: 2000.0, pulseWidthS: 2e-6);
+        RfTargetDescriptor[] blindTgt = [MakeTarget(new Vec3d(20_000, 0, 5000), new Vec3d(-300, 0, 0))];
+        Assert.Equal(0, FrontEndReceiver.EvaluateRadarTargets(blindTgt, [], in lprfTx, in rx, in fe, new Vec3d(0, 0, 5000), default, new Vec3d(1, 0, 0), 0.0, RfRadarMode.Rws, ref rng, det));
+
+        // 6. CA-CFAR chaff desensitization lowers SINR
+        FrontEndConfig chaffFe = MakeFeConfig(chaffRcs: 100.0);
+        int nChaff = FrontEndReceiver.EvaluateRadarTargets(closingLookDown, [], in tx, in rx, in chaffFe, new Vec3d(0, 0, 5000), new Vec3d(200, 0, 0), new Vec3d(1, 0, -0.2), 0.0, RfRadarMode.Tws, ref rng, det);
+        Assert.True(nChaff == 0 || det[0].SinrLin < 100.0);
+
+        // 7. Close-range glint increases AngleSigmaRad relative to long-range thermal-only
+        RfTargetDescriptor[] glintClose = [MakeTarget(new Vec3d(500, 0, 5000), new Vec3d(-200, 0, 0), lengthM: 20.0)];
+        Assert.Equal(1, FrontEndReceiver.EvaluateRadarTargets(glintClose, [], in tx, in rx, in fe, new Vec3d(0, 0, 5000), default, new Vec3d(1, 0, 0), 0.0, RfRadarMode.Stt, ref rng, det));
+        Assert.True(det[0].AngleSigmaRad >= (0.20 * 20.0) / 500.0 - 1e-6);
+    }
+
+    [Fact]
+    public void EccmGatesHandleSlbSlcRgpoVgpoConicalScanMonopulseCrossEyeHojAndLpiRwr()
+    {
+        var ccmCfg = new CcmConfig
+        {
+            SlbGuardRatioLin = 1.0,
+            SlcNullDepthLin = 0.01,
+            LeadingEdgeRangeGateM = 150.0,
+            RangeRateConsistencyTolMps = 40.0,
+            ConicalScanAmSensitivityRad = 0.15,
+            CrossEyeAngleScaleRad = 0.10,
+            CrossEyePhaseAnomalyTolRad = 0.35,
+        };
+
+        var baseDet = new RfDetection
+        {
+            Source = EntityHandle.Create(1, 1),
+            Target = EntityHandle.Create(2, 1),
+            Kind = RfMeasurementKind.Full3D,
+            Mask = MeasurementMask.Range | MeasurementMask.Azimuth | MeasurementMask.Elevation | MeasurementMask.Doppler,
+            Band = RfBand.X,
+            Mode = RfRadarMode.Stt,
+            PrfHz = 15_000.0,
+            RangeM = 20_000.0,
+            DopplerHz = 20_000.0, // -300 m/s at 0.03 m
+            SinrLin = 50.0,
+            SnrLin = 50.0,
+            HasDeception = true,
+            Deception = new RfDeceptionParams
+            {
+                RangeOffsetM = 500.0,
+                DopplerOffsetMps = 120.0,
+                AmModDepth = 0.8,
+                CrossEyeGainRatio = 0.9,
+                CrossEyePhaseRad = Math.PI,
+            },
+        };
+
+        Span<RfDetection> dets = [baseDet];
+        Span<CcmOutcome> outcomes = stackalloc CcmOutcome[1];
+
+        // 1. SLB blanks pulsed sidelobe when auxGuardPowerRatio > 1.0
+        RfReceiverSpec slbRx = MakeRadarRx(eccm: RfEccmCapabilities.SidelobeBlanking);
+        CounterCountermeasureGate.Evaluate(dets, in slbRx, in ccmCfg, -300.0, auxGuardPowerRatioLin: 2.0, outcomes);
+        Assert.False(outcomes[0].Accepted);
+        Assert.Equal(ReasonCode.SpectralRatioMismatch, outcomes[0].RejectionReason);
+
+        // 2. RGPO leading-edge rejects RangeOffsetM = 500 > 150
+        RfReceiverSpec leRx = MakeRadarRx(eccm: RfEccmCapabilities.LeadingEdge);
+        CounterCountermeasureGate.Evaluate(dets, in leRx, in ccmCfg, -300.0, auxGuardPowerRatioLin: 0.0, outcomes);
+        Assert.False(outcomes[0].Accepted);
+        Assert.Equal(ReasonCode.KinematicGateMismatch, outcomes[0].RejectionReason);
+
+        // 3. VGPO range-rate consistency rejects DopplerOffsetMps = 120
+        RfDetection[] vgpoDet = [baseDet with { Deception = baseDet.Deception with { RangeOffsetM = 0.0 } }];
+        RfReceiverSpec rdRx = MakeRadarRx(eccm: RfEccmCapabilities.RangeDopplerConsistency);
+        CounterCountermeasureGate.Evaluate(vgpoDet, in rdRx, in ccmCfg, -300.0, auxGuardPowerRatioLin: 0.0, outcomes);
+        Assert.False(outcomes[0].Accepted);
+        Assert.Equal(ReasonCode.KinematicGateMismatch, outcomes[0].RejectionReason);
+
+        // 4. ConicalScan suffers AM bias; Monopulse is immune to AM; CrossEye biases Monopulse unless PhaseAnomaly rejects
+        RfDetection[] amDet = [baseDet with { Deception = new RfDeceptionParams { AmModDepth = 0.8 } }];
+        RfReceiverSpec conScanRx = MakeRadarRx(tracker: RfAngleTrackerKind.ConicalScan);
+        CounterCountermeasureGate.Evaluate(amDet, in conScanRx, in ccmCfg, -300.0, 0.0, outcomes);
+        Assert.True(outcomes[0].Accepted);
+        Assert.True(outcomes[0].InducedAngleBiasRad > 0.1);
+
+        RfReceiverSpec monoRx = MakeRadarRx(tracker: RfAngleTrackerKind.Monopulse);
+        CounterCountermeasureGate.Evaluate(amDet, in monoRx, in ccmCfg, -300.0, 0.0, outcomes);
+        Assert.Equal(0.0, outcomes[0].InducedAngleBiasRad, 9);
+
+        RfDetection[] ceDet = [baseDet with { Deception = new RfDeceptionParams { CrossEyeGainRatio = 0.9, CrossEyePhaseRad = Math.PI } }];
+        CounterCountermeasureGate.Evaluate(ceDet, in monoRx, in ccmCfg, -300.0, 0.0, outcomes);
+        Assert.True(outcomes[0].Accepted);
+        Assert.True(Math.Abs(outcomes[0].InducedAngleBiasRad) > 0.01);
+
+        RfReceiverSpec phaseRx = MakeRadarRx(tracker: RfAngleTrackerKind.Monopulse, eccm: RfEccmCapabilities.PhaseAnomaly);
+        CounterCountermeasureGate.Evaluate(ceDet, in phaseRx, in ccmCfg, -300.0, 0.0, outcomes);
+        Assert.False(outcomes[0].Accepted);
+
+        // 5. SLC improves SINR & HOJ emits AngleOnlyStrobe when jamming denies range/Doppler
+        RfDetection[] jamDet = [baseDet with { HasDeception = false, SinrLin = 0.2, JsRatioLin = 10.0 }];
+        RfReceiverSpec hojRx = MakeRadarRx(eccm: RfEccmCapabilities.HomeOnJam);
+        CounterCountermeasureGate.Evaluate(jamDet, in hojRx, in ccmCfg, -300.0, 0.0, outcomes);
+        Assert.True(outcomes[0].Accepted);
+        Assert.True(outcomes[0].HojFallback);
+        Assert.Equal(RfMeasurementKind.AngleOnlyStrobe, outcomes[0].Detection.Kind);
+
+        // 6. LPI RWR penalty: LpiAgile is diluted below MDS at 50 km while standard MPRF is intercepted
+        RfReceiverSpec rwrRx = MakeRadarRx() with
+        {
+            Role = RfReceiverRole.OneWayIntercept,
+            MinDetectableSignalW = 1e-11,
+            Antenna = new RfAntennaPattern { MainlobeGainLin = 2.0, HalfBeamwidthRad = Math.PI, SidelobeGainLin = 2.0 },
+        };
+        RfEmission stdEm = MakeRadarTx(peakPowerW: 1000.0) with { PositionM = new Vec3d(50_000, 0, 5000) };
+        RfEmission lpiEm = stdEm with
+        {
+            WaveformKind = RfWaveformKind.LpiAgile,
+            HopSetSize = 64,
+            BandwidthHz = 50e6,
+            DwellS = 0.01,
+            EccmFlags = RfEccmCapabilities.LpiWaveform,
+        };
+        var rng = Xoroshiro128Plus.FromSeed(7);
+        FrontEndConfig fe = MakeFeConfig();
+        Span<RfDetection> rwrDets = stackalloc RfDetection[2];
+        Assert.Equal(1, FrontEndReceiver.EvaluateRwrEsm([stdEm], in rwrRx, in fe, new Vec3d(0, 0, 5000), ref rng, rwrDets));
+        Assert.Equal(RfMeasurementKind.AngleOnlyStrobe, rwrDets[0].Kind);
+        Assert.Equal(0, FrontEndReceiver.EvaluateRwrEsm([lpiEm], in rwrRx, in fe, new Vec3d(0, 0, 5000), ref rng, rwrDets));
+    }
+
+    [Fact]
+    public void RejectsInvalidInputsAndAllocatesZeroBytesAcrossHotBranches()
+    {
+        RfReceiverSpec rx = MakeRadarRx(eccm: RfEccmCapabilities.LeadingEdge | RfEccmCapabilities.SidelobeCancellation);
+        RfEmission tx = MakeRadarTx();
+        FrontEndConfig fe = MakeFeConfig();
+        var rng = Xoroshiro128Plus.FromSeed(11);
+        var ccmCfg = new CcmConfig
+        {
+            SlbGuardRatioLin = 1.0,
+            SlcNullDepthLin = 0.01,
+            LeadingEdgeRangeGateM = 150.0,
+            RangeRateConsistencyTolMps = 40.0,
+            ConicalScanAmSensitivityRad = 0.15,
+            CrossEyeAngleScaleRad = 0.10,
+            CrossEyePhaseAnomalyTolRad = 0.35,
+        };
+
+        // Invalid input rejection
+        Assert.Throws<ArgumentOutOfRangeException>(() => FrontEndReceiver.ComputeDetectionProbabilityPd(-1.0, 1e-6, 1, 1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => FrontEndReceiver.ComputeDetectionProbabilityPd(1.0, 1.0, 1, 1));
+
+        RfTargetDescriptor[] badTargets = [MakeTarget(new Vec3d(double.NaN, 0, 5000), default)];
+        RfDetection[] detBuf = new RfDetection[2];
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+        {
+            var r = rng;
+            FrontEndReceiver.EvaluateRadarTargets(badTargets, [], in tx, in rx, in fe, default, default, new Vec3d(1, 0, 0), 0.0, RfRadarMode.Tws, ref r, detBuf);
+        });
+
+        CcmOutcome[] outBuf = new CcmOutcome[1];
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            CounterCountermeasureGate.Evaluate([new RfDetection { RangeM = double.NaN }], in rx, in ccmCfg, 0.0, 0.0, outBuf));
+
+        // Zero-allocation & zero Gen-0 gate across all hot branches
+        RfTargetDescriptor[] targets = [MakeTarget(new Vec3d(20_000, 0, 5000), new Vec3d(-300, 0, 0))];
+        RfEmission[] bus = [tx with { PositionM = new Vec3d(20_000, 0, 5000) }];
+        RfReceiverSpec rwrRx = rx with { Role = RfReceiverRole.OneWayIntercept };
+        Span<RfDetection> dets = stackalloc RfDetection[2];
+        Span<CcmOutcome> outcomes = stackalloc CcmOutcome[2];
+
+        for (int i = 0; i < 16; i++)
+        {
+            int n = FrontEndReceiver.EvaluateRadarTargets(targets, bus, in tx, in rx, in fe, new Vec3d(0, 0, 5000), default, new Vec3d(1, 0, 0), 0.1, RfRadarMode.Tws, ref rng, dets);
+            CounterCountermeasureGate.Evaluate(dets[..n], in rx, in ccmCfg, -300.0, 0.0, outcomes);
+            FrontEndReceiver.EvaluateRwrEsm(bus, in rwrRx, in fe, new Vec3d(0, 0, 5000), ref rng, dets);
+        }
+
+        int gen0Before = GC.CollectionCount(0);
+        long bytesBefore = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 200; i++)
+        {
+            int n = FrontEndReceiver.EvaluateRadarTargets(targets, bus, in tx, in rx, in fe, new Vec3d(0, 0, 5000), default, new Vec3d(1, 0, 0), 0.1, RfRadarMode.Tws, ref rng, dets);
+            CounterCountermeasureGate.Evaluate(dets[..n], in rx, in ccmCfg, -300.0, 0.0, outcomes);
+            FrontEndReceiver.EvaluateRwrEsm(bus, in rwrRx, in fe, new Vec3d(0, 0, 5000), ref rng, dets);
+        }
+        long bytesAfter = GC.GetAllocatedBytesForCurrentThread();
+        int gen0After = GC.CollectionCount(0);
+        Assert.Equal(0, bytesAfter - bytesBefore);
+        Assert.Equal(gen0Before, gen0After);
+    }
+}

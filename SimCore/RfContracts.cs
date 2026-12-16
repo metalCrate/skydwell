@@ -233,6 +233,7 @@ public readonly struct RfEmission
     public double DrfmDeltaRangeM { get; init; }
     public double DrfmDeltaVelocityMps { get; init; }
     public double DrfmPhaseOffsetRad { get; init; }
+    public RfDeceptionParams Deception { get; init; }
 }
 
 /// <summary>
@@ -345,4 +346,61 @@ public readonly struct ScheduledDwell
     public double DwellS { get; init; }
     public double AllocatedTrFraction { get; init; }
     public double EffectiveGainLin { get; init; }
+}
+
+public enum RfMeasurementKind : byte
+{
+    Full3D = 0,
+    VelocityAngleOnly = 1,
+    AngleOnlyStrobe = 2,
+}
+
+public enum NctrKind : byte
+{
+    None = 0,
+    JetEngineModulation = 1,
+    HighRangeResolution = 2,
+}
+
+public readonly struct RfDeceptionParams
+{
+    public double RangeOffsetM { get; init; }
+    public double DopplerOffsetMps { get; init; }
+    public double AmModDepth { get; init; }
+    public double CrossEyeGainRatio { get; init; }
+    public double CrossEyePhaseRad { get; init; }
+}
+
+public readonly struct RfDetection
+{
+    public EntityHandle Source { get; init; }
+    public EntityHandle Target { get; init; }
+    public RfMeasurementKind Kind { get; init; }
+    public NctrKind Nctr { get; init; }
+    public MeasurementMask Mask { get; init; }
+    public RfBand Band { get; init; }
+    public RfRadarMode Mode { get; init; }
+    public double PrfHz { get; init; }
+    public double RangeM { get; init; }
+    public double AzRad { get; init; }
+    public double ElRad { get; init; }
+    public double DopplerHz { get; init; }
+    public double RangeSigmaM { get; init; }
+    public double AngleSigmaRad { get; init; }
+    public double DopplerSigmaHz { get; init; }
+    public double SinrLin { get; init; }
+    public double SnrLin { get; init; }
+    public double JsRatioLin { get; init; }
+    public RfEccmCapabilities EccmFlags { get; init; }
+    public bool HasDeception { get; init; }
+    public RfDeceptionParams Deception { get; init; }
+}
+
+public readonly struct CcmOutcome
+{
+    public RfDetection Detection { get; init; }
+    public bool Accepted { get; init; }
+    public ReasonCode RejectionReason { get; init; }
+    public bool HojFallback { get; init; }
+    public double InducedAngleBiasRad { get; init; }
 }

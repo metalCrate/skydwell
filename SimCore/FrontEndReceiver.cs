@@ -1,0 +1,701 @@
+using System;
+using SimCore.Contracts;
+
+namespace SimCore;
+
+/// <summary>
+/// Configuration for Stage 3A <see cref="FrontEndReceiver"/>.
+/// </summary>
+public readonly struct FrontEndConfig
+{
+    public double FalseAlarmProbabilityPfa { get; init; }
+    public int CfarReferenceCellsHalfN { get; init; }
+    public int NonCoherentIntegrationsN { get; init; }
+    public double MlcNotchHalfWidthMps { get; init; }
+    public double BlindSpeedHalfWidthMps { get; init; }
+    public double MonopulseSlopeKm { get; init; }
+    public double GlintFactor { get; init; }
+    public double LookDownClutterSigma0Lin { get; init; }
+    public double ChaffInCellRcsM2 { get; init; }
+    public double OriginAltitudeM { get; init; }
+    public bool BypassCoherentFilter { get; init; }
+    public bool BypassCfarThreshold { get; init; }
+}
+
+/// <summary>
+/// Stage 3A: Pure, stateless, zero-allocation RF front-end receiver kernel
+/// (2-way skin + 1-way jamming/RWR, MLC/SLC clutter, HPRF eclipsing, LPRF blind speeds,
+/// CA-CFAR desensitization, Swerling 0-4 Pd, Cramér-Rao + glint noise, and NCTR hook).
+/// </summary>
+public static class FrontEndReceiver
+{
+    private const double MinSnrForCramerRao = 1e-3;
+    private const double MinRangeM = 1.0;
+
+    /// <summary>
+    /// Computes single-CPI or noncoherently integrated detection probability Pd for Swerling cases 0-4.
+    /// Swerling 1 and 3 (N = 1) use exact closed-form equations; Swerling 0/2/4 and N > 1 use Shnidman/Albersheim.
+    /// </summary>
+    public static double ComputeDetectionProbabilityPd(double sinrLin, double pfa, byte swerlingCase, int nonCoherentN = 1)
+    {
+        if (!double.IsFinite(sinrLin) || sinrLin < 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(sinrLin));
+        }
+
+        if (!double.IsFinite(pfa) || pfa <= 0.0 || pfa >= 1.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(pfa));
+        }
+
+        if (swerlingCase > 4)
+        {
+            throw new ArgumentOutOfRangeException(nameof(swerlingCase));
+        }
+
+        ArgumentOutOfRangeException.ThrowIfLessThan(nonCoherentN, 1);
+
+        if (sinrLin == 0.0)
+        {
+            return pfa;
+        }
+
+        if (nonCoherentN == 1)
+        {
+            if (swerlingCase == 1)
+            {
+                return Math.Clamp(Math.Pow(pfa, 1.0 / (1.0 + sinrLin)), 0.0, 1.0);
+            }
+
+            if (swerlingCase == 3)
+            {
+                double u = -Math.Log(pfa);
+                double a = 2.0 + sinrLin;
+                double pd3 = (1.0 + (2.0 * sinrLin * u) / (a * a)) * Math.Exp((-2.0 * u) / a);
+                return Math.Clamp(pd3, 0.0, 1.0);
+            }
+        }
+
+        // Invert Shnidman/Albersheim required SNR(Pd, Pfa, N, swerling) monotonically over [pfa, 1 - 1e-9].
+        double lo = pfa;
+        double hi = 1.0 - 1e-9;
+        for (int iter = 0; iter < 20; iter++)
+        {
+            double mid = 0.5 * (lo + hi);
+            double reqSnr = ShnidmanRequiredSnrLin(mid, pfa, swerlingCase, nonCoherentN);
+            if (reqSnr <= sinrLin)
+            {
+                lo = mid;
+            }
+            else
+            {
+                hi = mid;
+            }
+        }
+
+        return Math.Clamp(lo, pfa, 1.0);
+    }
+
+    /// <summary>
+    /// Evaluates radar target detections against 2-way skin returns, active jamming emissions on the RF bus,
+    /// look-down clutter (MLC/SLC), HPRF eclipsing, LPRF blind speeds, CA-CFAR, Swerling Pd, and Cramér-Rao + glint noise.
+    /// </summary>
+    public static int EvaluateRadarTargets(
+        ReadOnlySpan<RfTargetDescriptor> targets,
+        ReadOnlySpan<RfEmission> busEmissions,
+        in RfEmission radarTx,
+        in RfReceiverSpec radarRx,
+        in FrontEndConfig config,
+        Vec3d radarPosM,
+        Vec3d radarVelMps,
+        Vec3d radarBoresightWorld,
+        double offBoresightScanAngleRad,
+        RfRadarMode mode,
+        ref Xoroshiro128Plus rng,
+        Span<RfDetection> detections)
+    {
+        ValidateCommon(in radarRx, in config, radarPosM, radarVelMps, radarBoresightWorld, offBoresightScanAngleRad);
+        ValidateEmissionBasic(in radarTx, nameof(radarTx));
+        if (radarRx.Role != RfReceiverRole.TwoWayRadar)
+        {
+            throw new ArgumentOutOfRangeException(nameof(radarRx));
+        }
+
+        if (!Enum.IsDefined(mode))
+        {
+            throw new ArgumentOutOfRangeException(nameof(mode));
+        }
+
+        for (int i = 0; i < targets.Length; i++)
+        {
+            ValidateTargetBasic(in targets[i]);
+        }
+
+        for (int i = 0; i < busEmissions.Length; i++)
+        {
+            ValidateEmissionBasic(in busEmissions[i], nameof(busEmissions));
+        }
+
+        double wavelengthM = RfMath.SpeedOfLightMps / radarTx.CenterFrequencyHz;
+        double rxBwHz = Math.Max(1.0, radarRx.BandwidthHz);
+        double effBwHz = Math.Max(rxBwHz, radarTx.BandwidthHz);
+        double thermalNoiseW = RfMath.ComputeThermalNoisePowerW(radarRx.NoiseFigureLin, rxBwHz);
+        double cfarLossLin = ComputeCfarLossLin(config.CfarReferenceCellsHalfN, config.FalseAlarmProbabilityPfa, config.BypassCfarThreshold);
+
+        // ESA off-boresight scan loss (deferred from Phase 3B): cos(theta_scan)^1.3
+        double esaScanGainScale = radarRx.Steering == RfSteeringKind.Esa
+            ? Math.Pow(Math.Max(0.1, Math.Cos(Math.Min(Math.PI * 0.45, Math.Abs(offBoresightScanAngleRad)))), 1.3)
+            : 1.0;
+
+        double processingGain = ComputeCoherentProcessingGain(in radarTx);
+        double cpiTimeS = Math.Max(1e-6, radarTx.DwellS > 0.0 ? radarTx.DwellS : 1e-3);
+        double vUnamb = radarTx.PrfHz > 0.0 ? RfMath.ComputeUnambiguousVelocityMps(wavelengthM, radarTx.PrfHz) : double.PositiveInfinity;
+
+        Vec3d boresight = SimMath.SafeNormalize(radarBoresightWorld);
+        double cosHalfBeam = Math.Cos(radarRx.Antenna.HalfBeamwidthRad);
+
+        // Accumulate 1-way wideband noise jamming entering mainlobe/sidelobe from busEmissions.
+        double totalJamNoiseW = 0.0;
+        EntityHandle strongestJammer = default;
+        Vec3d strongestJammerDir = boresight;
+        double strongestJamPowerW = 0.0;
+
+        for (int j = 0; j < busEmissions.Length; j++)
+        {
+            ref readonly RfEmission e = ref busEmissions[j];
+            if (e.WaveformKind != RfWaveformKind.NoiseJammer || (e.Band & radarRx.Passband) == 0)
+            {
+                continue;
+            }
+
+            double jDx = e.PositionM.X - radarPosM.X;
+            double jDy = e.PositionM.Y - radarPosM.Y;
+            double jDz = e.PositionM.Z - radarPosM.Z;
+            double jRange = Math.Max(MinRangeM, Math.Sqrt((jDx * jDx) + (jDy * jDy) + (jDz * jDz)));
+            Vec3d jDir = SimMath.SafeNormalize(new Vec3d(jDx, jDy, jDz));
+            double jDot = (jDir.X * boresight.X) + (jDir.Y * boresight.Y) + (jDir.Z * boresight.Z);
+            double rxGain = (jDot >= cosHalfBeam ? radarRx.Antenna.MainlobeGainLin * esaScanGainScale : radarRx.Antenna.SidelobeGainLin);
+
+            double avgAlt = 0.5 * (radarPosM.Z + e.PositionM.Z) + config.OriginAltitudeM;
+            double atmLoss = RfMath.ComputeAtmosphericLossLin(jRange, e.CenterFrequencyHz, avgAlt, twoWay: false);
+            double bwRatio = Math.Min(1.0, effBwHz / Math.Max(1.0, e.BandwidthHz));
+            double pJam = RfMath.ComputeOneWayReceivedPowerW(
+                e.ErpW,
+                1.0,
+                rxGain,
+                wavelengthM,
+                jRange,
+                radarRx.SystemLossLin * atmLoss) * bwRatio;
+
+            totalJamNoiseW += pJam;
+            if (pJam > strongestJamPowerW)
+            {
+                strongestJamPowerW = pJam;
+                strongestJammer = e.Emitter;
+                strongestJammerDir = jDir;
+            }
+        }
+
+        // Chaff in cell acts as additive interference power (scaled at nominal 30 km or target range).
+        int outCount = 0;
+        for (int i = 0; i < targets.Length; i++)
+        {
+            ref readonly RfTargetDescriptor t = ref targets[i];
+            double dx = t.PositionM.X - radarPosM.X;
+            double dy = t.PositionM.Y - radarPosM.Y;
+            double dz = t.PositionM.Z - radarPosM.Z;
+            double rangeM = Math.Max(MinRangeM, Math.Sqrt((dx * dx) + (dy * dy) + (dz * dz)));
+            Vec3d losUnit = SimMath.SafeNormalize(new Vec3d(dx, dy, dz));
+
+            // 1. Target aspect/band RCS & 2-way skin power
+            Vec3d tgtToRadarLocal = RotateWorldToBody(t.BodyToWorld, new Vec3d(-losUnit.X, -losUnit.Y, -losUnit.Z));
+            RcsProfile rcs = t.Rcs;
+            double rcsM2 = RfMath.QueryRcsM2(in rcs, tgtToRadarLocal, tgtToRadarLocal, radarTx.Band);
+
+            double avgAlt = 0.5 * (radarPosM.Z + t.PositionM.Z) + config.OriginAltitudeM;
+            double atmTwoWay = RfMath.ComputeAtmosphericLossLin(rangeM, radarTx.CenterFrequencyHz, avgAlt, twoWay: true);
+            double totalLoss = radarTx.SystemLossLin * radarRx.SystemLossLin * atmTwoWay;
+
+            double skinPowerW = RfMath.ComputeTwoWayReceivedPowerW(
+                radarTx.PeakPowerW,
+                radarTx.Antenna.MainlobeGainLin * esaScanGainScale,
+                radarRx.Antenna.MainlobeGainLin * esaScanGainScale,
+                wavelengthM,
+                rcsM2,
+                rangeM,
+                totalLoss);
+
+            // 2. Ground-referenced radial velocity & closing Doppler
+            double targetGroundRadialV = (t.VelocityMps.X * losUnit.X) + (t.VelocityMps.Y * losUnit.Y) + (t.VelocityMps.Z * losUnit.Z);
+            double relRadialV = ((t.VelocityMps.X - radarVelMps.X) * losUnit.X) +
+                                ((t.VelocityMps.Y - radarVelMps.Y) * losUnit.Y) +
+                                ((t.VelocityMps.Z - radarVelMps.Z) * losUnit.Z);
+            double trueDopplerHz = (-2.0 * relRadialV) / wavelengthM;
+
+            // 3. Look-down clutter, MLC notch, HPRF eclipsing, LPRF blind speeds
+            bool lookDown = losUnit.Z < -1e-4;
+            double clutterPowerW = 0.0;
+            if (lookDown && !config.BypassCoherentFilter)
+            {
+                double rangeCellM = 0.5 * RfMath.SpeedOfLightMps / effBwHz;
+                double patchRcs = Math.Max(1.0, config.LookDownClutterSigma0Lin * (2.0 * rangeM * radarRx.Antenna.HalfBeamwidthRad) * rangeCellM);
+                double rawGroundClutterW = RfMath.ComputeTwoWayReceivedPowerW(
+                    radarTx.PeakPowerW,
+                    radarTx.Antenna.MainlobeGainLin * esaScanGainScale,
+                    radarRx.Antenna.MainlobeGainLin * esaScanGainScale,
+                    wavelengthM,
+                    patchRcs,
+                    rangeM,
+                    totalLoss);
+
+                if (radarRx.Coherence == RfCoherenceMode.NonCoherent)
+                {
+                    clutterPowerW += rawGroundClutterW;
+                }
+                else
+                {
+                    // Coherent MLC notch on ground-referenced radial velocity
+                    if (Math.Abs(targetGroundRadialV) <= config.MlcNotchHalfWidthMps)
+                    {
+                        continue; // Target is in the MLC Doppler notch
+                    }
+
+                    // SLC floor (sidelobe clutter)
+                    clutterPowerW += rawGroundClutterW * (radarRx.Antenna.SidelobeGainLin / radarRx.Antenna.MainlobeGainLin);
+                }
+            }
+
+            // HPRF range eclipsing
+            if (radarTx.PrfRegime == RfPrfRegime.Hprf && radarTx.PrfHz > 0.0 && radarTx.PulseWidthS > 0.0)
+            {
+                double pri = 1.0 / radarTx.PrfHz;
+                double roundTrip = (2.0 * rangeM) / RfMath.SpeedOfLightMps;
+                double phaseInPri = roundTrip - (Math.Floor(roundTrip / pri) * pri);
+                if (phaseInPri < radarTx.PulseWidthS)
+                {
+                    continue; // Return eclipsed by active transmit pulse
+                }
+            }
+
+            // LPRF blind speeds (integer multiples of v_unamb)
+            if (radarTx.PrfRegime == RfPrfRegime.Lprf && double.IsFinite(vUnamb) && vUnamb > 0.0 && !config.BypassCoherentFilter)
+            {
+                double modV = Math.Abs(relRadialV) % vUnamb;
+                double distToBlind = Math.Min(modV, vUnamb - modV);
+                if (distToBlind <= config.BlindSpeedHalfWidthMps)
+                {
+                    continue; // Cancelled by LPRF MTI blind speed
+                }
+            }
+
+            // Chaff in cell (if configured)
+            double chaffPowerW = config.ChaffInCellRcsM2 > 0.0
+                ? RfMath.ComputeTwoWayReceivedPowerW(
+                    radarTx.PeakPowerW,
+                    radarTx.Antenna.MainlobeGainLin * esaScanGainScale,
+                    radarRx.Antenna.MainlobeGainLin * esaScanGainScale,
+                    wavelengthM,
+                    config.ChaffInCellRcsM2,
+                    rangeM,
+                    totalLoss)
+                : 0.0;
+
+            // Signal gets coherent processing gain; wideband noise jamming does NOT!
+            double signalProcessedW = skinPowerW * processingGain;
+            double snrLin = signalProcessedW / thermalNoiseW;
+            double interferenceW = thermalNoiseW + totalJamNoiseW + clutterPowerW + chaffPowerW;
+            double sinrLin = signalProcessedW / (cfarLossLin * interferenceW);
+            double jsRatioLin = totalJamNoiseW / Math.Max(1e-30, signalProcessedW);
+
+            // Check matching DRFM/deception emitter on the bus
+            bool hasDeception = false;
+            RfDeceptionParams deception = default;
+            for (int j = 0; j < busEmissions.Length; j++)
+            {
+                ref readonly RfEmission e = ref busEmissions[j];
+                if (e.Emitter == t.Target &&
+                    (e.WaveformKind is RfWaveformKind.DrfmRepeater or RfWaveformKind.NoiseJammer))
+                {
+                    hasDeception = true;
+                    deception = e.Deception;
+                    break;
+                }
+            }
+
+            // 4. Detection draw (or HOJ strobe emission when jamming masks skin return)
+            double pd = config.BypassCfarThreshold
+                ? 1.0
+                : ComputeDetectionProbabilityPd(sinrLin, config.FalseAlarmProbabilityPfa, t.SwerlingCase, config.NonCoherentIntegrationsN);
+            double draw = NextUnitDouble(ref rng);
+
+            bool hojEligible = (radarRx.EccmFlags & RfEccmCapabilities.HomeOnJam) != 0 && totalJamNoiseW > thermalNoiseW && sinrLin < 1.0;
+            if (draw >= pd && !hojEligible)
+            {
+                continue;
+            }
+
+            // 5. Cramér-Rao + Glint measurement noise
+            double crSnr = Math.Max(MinSnrForCramerRao, sinrLin);
+            double sigmaR = RfMath.SpeedOfLightMps / (2.0 * effBwHz * Math.Sqrt(2.0 * crSnr));
+            double km = Math.Max(0.5, config.MonopulseSlopeKm);
+            double sigmaThetaThermal = (2.0 * radarRx.Antenna.HalfBeamwidthRad) / (km * Math.Sqrt(2.0 * crSnr));
+            double sigmaGlint = (config.GlintFactor * t.PhysicalLengthM) / rangeM;
+            double sigmaTheta = Math.Sqrt((sigmaThetaThermal * sigmaThetaThermal) + (sigmaGlint * sigmaGlint));
+            double sigmaVr = wavelengthM / (2.0 * cpiTimeS * Math.Sqrt(2.0 * crSnr));
+            double sigmaDoppler = (2.0 * sigmaVr) / wavelengthM;
+
+            double trueAz = Math.Atan2(losUnit.Y, losUnit.X);
+            double trueEl = Math.Atan2(losUnit.Z, Math.Sqrt((losUnit.X * losUnit.X) + (losUnit.Y * losUnit.Y)));
+
+            double nR = NextGaussian(ref rng) * sigmaR;
+            double nAz = NextGaussian(ref rng) * sigmaTheta;
+            double nEl = NextGaussian(ref rng) * sigmaTheta;
+            double nDop = NextGaussian(ref rng) * sigmaDoppler;
+
+            bool rangeValid = mode != RfRadarMode.Vs && radarTx.PrfRegime != RfPrfRegime.Hprf && draw < pd;
+            bool dopplerValid = radarRx.Coherence == RfCoherenceMode.CoherentPulseDoppler && draw < pd;
+            RfMeasurementKind measKind = draw >= pd
+                ? RfMeasurementKind.AngleOnlyStrobe
+                : (rangeValid ? RfMeasurementKind.Full3D : RfMeasurementKind.VelocityAngleOnly);
+
+            MeasurementMask mask = MeasurementMask.Azimuth | MeasurementMask.Elevation;
+            if (rangeValid)
+            {
+                mask |= MeasurementMask.Range;
+            }
+
+            if (dopplerValid)
+            {
+                mask |= MeasurementMask.Doppler;
+            }
+
+            // Lightweight aspect/SNR-gated NCTR hook
+            NctrKind nctr = NctrKind.None;
+            if (draw < pd && snrLin >= 10.0)
+            {
+                if (effBwHz >= 100e6)
+                {
+                    nctr = NctrKind.HighRangeResolution;
+                }
+                else if (Math.Abs(tgtToRadarLocal.X) >= 0.7)
+                {
+                    nctr = NctrKind.JetEngineModulation;
+                }
+            }
+
+            if (outCount >= detections.Length)
+            {
+                throw new ArgumentException("Detections span is too small.", nameof(detections));
+            }
+
+            detections[outCount++] = new RfDetection
+            {
+                Source = radarTx.Emitter,
+                Target = t.Target,
+                Kind = measKind,
+                Nctr = nctr,
+                Mask = mask,
+                Band = radarTx.Band,
+                Mode = mode,
+                PrfHz = radarTx.PrfHz,
+                RangeM = rangeValid ? Math.Max(MinRangeM, rangeM + nR) : 0.0,
+                AzRad = trueAz + nAz,
+                ElRad = trueEl + nEl,
+                DopplerHz = dopplerValid ? trueDopplerHz + nDop : 0.0,
+                RangeSigmaM = rangeValid ? sigmaR : 0.0,
+                AngleSigmaRad = sigmaTheta,
+                DopplerSigmaHz = dopplerValid ? sigmaDoppler : 0.0,
+                SinrLin = sinrLin,
+                SnrLin = snrLin,
+                JsRatioLin = jsRatioLin,
+                EccmFlags = radarRx.EccmFlags,
+                HasDeception = hasDeception,
+                Deception = deception,
+            };
+        }
+
+        // If no target generated a strobe/detection but a stand-off jammer is jamming mainlobe/sidelobe and HOJ is active, emit HOJ strobe.
+        if (outCount == 0 && (radarRx.EccmFlags & RfEccmCapabilities.HomeOnJam) != 0 && strongestJamPowerW > thermalNoiseW)
+        {
+            if (outCount >= detections.Length)
+            {
+                throw new ArgumentException("Detections span is too small.", nameof(detections));
+            }
+
+            double jAz = Math.Atan2(strongestJammerDir.Y, strongestJammerDir.X);
+            double jEl = Math.Atan2(strongestJammerDir.Z, Math.Sqrt((strongestJammerDir.X * strongestJammerDir.X) + (strongestJammerDir.Y * strongestJammerDir.Y)));
+            detections[outCount++] = new RfDetection
+            {
+                Source = radarTx.Emitter,
+                Target = strongestJammer,
+                Kind = RfMeasurementKind.AngleOnlyStrobe,
+                Nctr = NctrKind.None,
+                Mask = MeasurementMask.Azimuth | MeasurementMask.Elevation,
+                Band = radarTx.Band,
+                Mode = mode,
+                PrfHz = radarTx.PrfHz,
+                AzRad = jAz,
+                ElRad = jEl,
+                AngleSigmaRad = radarRx.Antenna.HalfBeamwidthRad,
+                SinrLin = 0.0,
+                SnrLin = 0.0,
+                JsRatioLin = strongestJamPowerW / thermalNoiseW,
+                EccmFlags = radarRx.EccmFlags,
+            };
+        }
+
+        return outCount;
+    }
+
+    /// <summary>
+    /// Evaluates 1-way RWR/ESM intercepts, applying LPI processing-gain penalty on <see cref="RfWaveformKind.LpiAgile"/>
+    /// emissions and emitting <see cref="RfMeasurementKind.AngleOnlyStrobe"/> detections.
+    /// </summary>
+    public static int EvaluateRwrEsm(
+        ReadOnlySpan<RfEmission> busEmissions,
+        in RfReceiverSpec rwrRx,
+        in FrontEndConfig config,
+        Vec3d rwrPosM,
+        ref Xoroshiro128Plus rng,
+        Span<RfDetection> detections)
+    {
+        ValidateCommon(in rwrRx, in config, rwrPosM, default, new Vec3d(1, 0, 0), 0.0);
+        if (rwrRx.Role != RfReceiverRole.OneWayIntercept)
+        {
+            throw new ArgumentOutOfRangeException(nameof(rwrRx));
+        }
+
+        for (int i = 0; i < busEmissions.Length; i++)
+        {
+            ValidateEmissionBasic(in busEmissions[i], nameof(busEmissions));
+        }
+
+        double thermalNoiseW = RfMath.ComputeThermalNoisePowerW(rwrRx.NoiseFigureLin, Math.Max(1.0, rwrRx.BandwidthHz));
+        int count = 0;
+
+        for (int i = 0; i < busEmissions.Length; i++)
+        {
+            ref readonly RfEmission e = ref busEmissions[i];
+            if ((e.Band & rwrRx.Passband) == 0)
+            {
+                continue;
+            }
+
+            double dx = e.PositionM.X - rwrPosM.X;
+            double dy = e.PositionM.Y - rwrPosM.Y;
+            double dz = e.PositionM.Z - rwrPosM.Z;
+            double rangeM = Math.Max(MinRangeM, Math.Sqrt((dx * dx) + (dy * dy) + (dz * dz)));
+            double wavelengthM = RfMath.SpeedOfLightMps / e.CenterFrequencyHz;
+            double avgAlt = 0.5 * (e.PositionM.Z + rwrPosM.Z) + config.OriginAltitudeM;
+            double atmLoss = RfMath.ComputeAtmosphericLossLin(rangeM, e.CenterFrequencyHz, avgAlt, twoWay: false);
+
+            double rxPowerW = RfMath.ComputeOneWayReceivedPowerW(
+                e.ErpW,
+                1.0,
+                rwrRx.Antenna.MainlobeGainLin,
+                wavelengthM,
+                rangeM,
+                rwrRx.SystemLossLin * atmLoss);
+
+            // LPI processing-gain penalty: wideband/hopped LPI waveforms dilute intercepted energy in a non-matched RWR.
+            if (e.WaveformKind == RfWaveformKind.LpiAgile || (e.EccmFlags & RfEccmCapabilities.LpiWaveform) != 0)
+            {
+                double hopFactor = Math.Max(1.0, e.HopSetSize);
+                double tbProduct = Math.Max(1.0, e.BandwidthHz * Math.Max(1e-4, e.DwellS));
+                double lpiPenalty = Math.Max(1.0, hopFactor * Math.Sqrt(tbProduct) * 0.01);
+                rxPowerW /= lpiPenalty;
+            }
+
+            if (rxPowerW < rwrRx.MinDetectableSignalW)
+            {
+                continue;
+            }
+
+            double snrLin = rxPowerW / thermalNoiseW;
+            double angleSigma = Math.Max(0.01, rwrRx.Antenna.HalfBeamwidthRad / Math.Sqrt(Math.Max(1.0, 2.0 * snrLin)));
+            double az = Math.Atan2(dy, dx) + NextGaussian(ref rng) * angleSigma;
+            double el = Math.Atan2(dz, Math.Sqrt((dx * dx) + (dy * dy))) + NextGaussian(ref rng) * angleSigma;
+
+            if (count >= detections.Length)
+            {
+                throw new ArgumentException("Detections span is too small.", nameof(detections));
+            }
+
+            detections[count++] = new RfDetection
+            {
+                Source = e.Emitter,
+                Target = e.Emitter,
+                Kind = RfMeasurementKind.AngleOnlyStrobe,
+                Nctr = NctrKind.None,
+                Mask = MeasurementMask.Azimuth | MeasurementMask.Elevation,
+                Band = e.Band,
+                Mode = e.PrfRegime == RfPrfRegime.Cw ? RfRadarMode.Stt : RfRadarMode.Rws,
+                PrfHz = e.PrfHz,
+                AzRad = az,
+                ElRad = el,
+                AngleSigmaRad = angleSigma,
+                SinrLin = snrLin,
+                SnrLin = snrLin,
+                EccmFlags = rwrRx.EccmFlags,
+            };
+        }
+
+        return count;
+    }
+
+    private static double ComputeCoherentProcessingGain(in RfEmission tx)
+    {
+        if (tx.Coherence == RfCoherenceMode.NonCoherent)
+        {
+            return 1.0;
+        }
+
+        double dwellS = tx.DwellS > 0.0 ? tx.DwellS : 1e-3;
+        if (tx.WaveformKind == RfWaveformKind.LpiAgile)
+        {
+            return Math.Max(1.0, tx.BandwidthHz * dwellS);
+        }
+
+        double pulseComp = Math.Max(1.0, tx.BandwidthHz * tx.PulseWidthS);
+        double pulses = tx.PrfRegime == RfPrfRegime.Cw ? 1.0 : Math.Max(1.0, tx.PrfHz * dwellS);
+        return pulseComp * pulses;
+    }
+
+    private static double ComputeCfarLossLin(int halfN, double pfa, bool bypass)
+    {
+        if (bypass || halfN <= 0)
+        {
+            return 1.0;
+        }
+
+        int twoN = 2 * halfN;
+        double alpha = twoN * (Math.Pow(pfa, -1.0 / twoN) - 1.0);
+        return Math.Max(1.0, alpha / (-Math.Log(pfa)));
+    }
+
+    private static double ShnidmanRequiredSnrLin(double pd, double pfa, byte swerlingCase, int n)
+    {
+        double k = swerlingCase switch
+        {
+            0 => double.PositiveInfinity,
+            1 => 1.0,
+            2 => n,
+            3 => 2.0,
+            4 => 2.0 * n,
+            _ => 1.0,
+        };
+
+        double alpha = n < 40 ? 0.0 : 0.25;
+        double eta = Math.Sqrt(-0.8 * Math.Log(4.0 * pfa * (1.0 - pfa))) +
+                     Math.Sign(pd - 0.5) * Math.Sqrt(-0.8 * Math.Log(4.0 * pd * (1.0 - pd)));
+        double xInf = eta * (eta + 2.0 * Math.Sqrt((n / 2.0) + (alpha - 0.25)));
+        double c1 = (((17.7006 * pd - 18.4496) * pd + 14.5339) * pd - 3.525) / k;
+        double c2 = (1.0 / k) * (Math.Exp(27.31 * pd - 25.14) + (pd - 0.8) * (0.7 * Math.Log(1e-5 / pfa) + (2.0 * n - 20.0) / 80.0));
+        double cDb = double.IsInfinity(k) ? 0.0 : (c1 + (pd >= 0.872 ? c2 : 0.0));
+        double cLin = Math.Pow(10.0, cDb * 0.1);
+        return Math.Max(0.0, (cLin * xInf) / n);
+    }
+
+    private static double NextUnitDouble(ref Xoroshiro128Plus rng) =>
+        (rng.NextUInt64() >> 11) * (1.0 / (1UL << 53));
+
+    private static double NextGaussian(ref Xoroshiro128Plus rng)
+    {
+        double u1 = Math.Max(1e-12, NextUnitDouble(ref rng));
+        double u2 = NextUnitDouble(ref rng);
+        return Math.Sqrt(-2.0 * Math.Log(u1)) * Math.Cos(2.0 * Math.PI * u2);
+    }
+
+    private static Vec3d RotateWorldToBody(Quatd bodyToWorld, Vec3d v)
+    {
+        double x = -bodyToWorld.X;
+        double y = -bodyToWorld.Y;
+        double z = -bodyToWorld.Z;
+        double w = bodyToWorld.W;
+        double tx = 2.0 * ((y * v.Z) - (z * v.Y));
+        double ty = 2.0 * ((z * v.X) - (x * v.Z));
+        double tz = 2.0 * ((x * v.Y) - (y * v.X));
+        return new Vec3d(
+            v.X + (w * tx) + ((y * tz) - (z * ty)),
+            v.Y + (w * ty) + ((z * tx) - (x * tz)),
+            v.Z + (w * tz) + ((x * ty) - (y * tx)));
+    }
+
+    private static void ValidateCommon(
+        in RfReceiverSpec rx,
+        in FrontEndConfig cfg,
+        Vec3d pos,
+        Vec3d vel,
+        Vec3d boresight,
+        double scanAngle)
+    {
+        if (!Enum.IsDefined(rx.Role) ||
+            !Enum.IsDefined(rx.Coherence) ||
+            !Enum.IsDefined(rx.AngleTracker) ||
+            !Enum.IsDefined(rx.Steering) ||
+            !double.IsFinite(rx.CenterFrequencyHz) || rx.CenterFrequencyHz <= 0.0 ||
+            !double.IsFinite(rx.BandwidthHz) || rx.BandwidthHz <= 0.0 ||
+            !double.IsFinite(rx.NoiseFigureLin) || rx.NoiseFigureLin <= 0.0 ||
+            !double.IsFinite(rx.MinDetectableSignalW) || rx.MinDetectableSignalW <= 0.0 ||
+            !double.IsFinite(rx.SystemLossLin) || rx.SystemLossLin <= 0.0 ||
+            !double.IsFinite(rx.Antenna.MainlobeGainLin) || rx.Antenna.MainlobeGainLin <= 0.0 ||
+            !double.IsFinite(rx.Antenna.HalfBeamwidthRad) || rx.Antenna.HalfBeamwidthRad <= 0.0 || rx.Antenna.HalfBeamwidthRad > Math.PI ||
+            !double.IsFinite(rx.Antenna.SidelobeGainLin) || rx.Antenna.SidelobeGainLin < 0.0 || rx.Antenna.SidelobeGainLin > rx.Antenna.MainlobeGainLin)
+        {
+            throw new ArgumentOutOfRangeException(nameof(rx));
+        }
+
+        if (!double.IsFinite(cfg.FalseAlarmProbabilityPfa) || cfg.FalseAlarmProbabilityPfa <= 0.0 || cfg.FalseAlarmProbabilityPfa >= 1.0 ||
+            cfg.CfarReferenceCellsHalfN < 0 || cfg.NonCoherentIntegrationsN < 1 ||
+            !double.IsFinite(cfg.MlcNotchHalfWidthMps) || cfg.MlcNotchHalfWidthMps < 0.0 ||
+            !double.IsFinite(cfg.BlindSpeedHalfWidthMps) || cfg.BlindSpeedHalfWidthMps < 0.0 ||
+            !double.IsFinite(cfg.MonopulseSlopeKm) || cfg.MonopulseSlopeKm <= 0.0 ||
+            !double.IsFinite(cfg.GlintFactor) || cfg.GlintFactor < 0.0 ||
+            !double.IsFinite(cfg.LookDownClutterSigma0Lin) || cfg.LookDownClutterSigma0Lin < 0.0 ||
+            !double.IsFinite(cfg.ChaffInCellRcsM2) || cfg.ChaffInCellRcsM2 < 0.0 ||
+            !double.IsFinite(cfg.OriginAltitudeM))
+        {
+            throw new ArgumentOutOfRangeException(nameof(cfg));
+        }
+
+        if (!double.IsFinite(pos.X) || !double.IsFinite(pos.Y) || !double.IsFinite(pos.Z) ||
+            !double.IsFinite(vel.X) || !double.IsFinite(vel.Y) || !double.IsFinite(vel.Z) ||
+            !double.IsFinite(boresight.X) || !double.IsFinite(boresight.Y) || !double.IsFinite(boresight.Z) ||
+            ((boresight.X * boresight.X) + (boresight.Y * boresight.Y) + (boresight.Z * boresight.Z)) <= 0.0 ||
+            !double.IsFinite(scanAngle))
+        {
+            throw new ArgumentOutOfRangeException(nameof(pos));
+        }
+    }
+
+    private static void ValidateEmissionBasic(in RfEmission e, string paramName)
+    {
+        if (!double.IsFinite(e.PositionM.X) || !double.IsFinite(e.PositionM.Y) || !double.IsFinite(e.PositionM.Z) ||
+            !double.IsFinite(e.CenterFrequencyHz) || e.CenterFrequencyHz <= 0.0 ||
+            !double.IsFinite(e.BandwidthHz) || e.BandwidthHz < 0.0 ||
+            !double.IsFinite(e.PeakPowerW) || e.PeakPowerW < 0.0 ||
+            !double.IsFinite(e.SystemLossLin) || e.SystemLossLin <= 0.0 ||
+            !double.IsFinite(e.Antenna.MainlobeGainLin) || e.Antenna.MainlobeGainLin <= 0.0 ||
+            !double.IsFinite(e.Antenna.SidelobeGainLin) || e.Antenna.SidelobeGainLin < 0.0 ||
+            e.Antenna.SidelobeGainLin > e.Antenna.MainlobeGainLin)
+        {
+            throw new ArgumentOutOfRangeException(paramName);
+        }
+    }
+
+    private static void ValidateTargetBasic(in RfTargetDescriptor t)
+    {
+        if (!double.IsFinite(t.PositionM.X) || !double.IsFinite(t.PositionM.Y) || !double.IsFinite(t.PositionM.Z) ||
+            !double.IsFinite(t.VelocityMps.X) || !double.IsFinite(t.VelocityMps.Y) || !double.IsFinite(t.VelocityMps.Z) ||
+            !double.IsFinite(t.BodyToWorld.X) || !double.IsFinite(t.BodyToWorld.Y) || !double.IsFinite(t.BodyToWorld.Z) || !double.IsFinite(t.BodyToWorld.W) ||
+            Math.Abs((t.BodyToWorld.X * t.BodyToWorld.X) + (t.BodyToWorld.Y * t.BodyToWorld.Y) + (t.BodyToWorld.Z * t.BodyToWorld.Z) + (t.BodyToWorld.W * t.BodyToWorld.W) - 1.0) > 1e-6 ||
+            !double.IsFinite(t.Rcs.NoseRcsM2) || t.Rcs.NoseRcsM2 <= 0.0 ||
+            !double.IsFinite(t.Rcs.BeamRcsM2) || t.Rcs.BeamRcsM2 <= 0.0 ||
+            !double.IsFinite(t.Rcs.TailRcsM2) || t.Rcs.TailRcsM2 <= 0.0 ||
+            !double.IsFinite(t.PhysicalLengthM) || t.PhysicalLengthM < 0.0 ||
+            t.SwerlingCase > 4)
+        {
+            throw new ArgumentOutOfRangeException(nameof(t));
+        }
+    }
+}

@@ -642,6 +642,7 @@ public readonly struct RfEmission
     public double DrfmDeltaRangeM { get; init; }
     public double DrfmDeltaVelocityMps { get; init; }
     public double DrfmPhaseOffsetRad { get; init; }
+    public RfDeceptionParams Deception { get; init; }
 }
 
 public readonly struct PulseDescriptorWord
@@ -785,4 +786,58 @@ public readonly struct ScheduledDwell
 }
 ```
 
-`ApertureScheduler.Step` schedules MSA gimbaled bar rasters (finite `MechanicalSlewRateRadps`) and PESA/AESA priority dwell queues (finite `DwellBudgetSPerSec` and `TotalTrModules`) with zero allocations, honoring `5–10 Hz` search/TWS rates and `20–50+ Hz` dedicated STT / active terminal seeker (`t_go < 2 s`) dwells. `WaveformEmitter.Emit` / `EmitBatch` emits validated `RfEmission` descriptors across `NonCoherentPulse`, `ContinuousWave`, `PulseDopplerLprf`/`Mprf`/`Hprf`, `LpiAgile` ($G_p = B \cdot \tau$), `NoiseJammer`, and `DrfmRepeater`.
+`ApertureScheduler.Step` schedules MSA gimbaled bar rasters (finite `MechanicalSlewRateRadps`) and PESA/AESA priority dwell queues (finite `DwellBudgetSPerSec` and `TotalTrModules`) with zero allocations, honoring `5–10 Hz` search/TWS rates and `20–50+ Hz` dedicated STT / active terminal seeker (`t_go < 2 s`) dwells. `WaveformEmitter.Emit` / `EmitBatch` emits validated `RfEmission` descriptors across `NonCoherentPulse`, `ContinuousWave`, `PulseDopplerLprf`/`Mprf`/`Hprf`, `LpiAgile` ($G_p = B \cdot \tau$), `NoiseJammer`, and `DrfmRepeater`. Note: `AllocatedTrFraction` scales `Antenna.MainlobeGainLin` (not `PeakPowerW` separately), and ESA off-boresight scan loss is applied in Stage 3 (`FrontEndReceiver`).
+
+## Phase 3C front-end receiver and CCM gate
+
+```csharp
+namespace SimCore.Contracts;
+
+public enum RfMeasurementKind : byte { Full3D = 0, VelocityAngleOnly = 1, AngleOnlyStrobe = 2 }
+public enum NctrKind : byte { None = 0, JetEngineModulation = 1, HighRangeResolution = 2 }
+
+public readonly struct RfDeceptionParams
+{
+    public double RangeOffsetM { get; init; }
+    public double DopplerOffsetMps { get; init; }
+    public double AmModDepth { get; init; }
+    public double CrossEyeGainRatio { get; init; }
+    public double CrossEyePhaseRad { get; init; }
+}
+
+public readonly struct RfDetection
+{
+    public EntityHandle Source { get; init; }
+    public EntityHandle Target { get; init; }
+    public RfMeasurementKind Kind { get; init; }
+    public NctrKind Nctr { get; init; }
+    public MeasurementMask Mask { get; init; }
+    public RfBand Band { get; init; }
+    public RfRadarMode Mode { get; init; }
+    public double PrfHz { get; init; }
+    public double RangeM { get; init; }
+    public double AzRad { get; init; }
+    public double ElRad { get; init; }
+    public double DopplerHz { get; init; }
+    public double RangeSigmaM { get; init; }
+    public double AngleSigmaRad { get; init; }
+    public double DopplerSigmaHz { get; init; }
+    public double SinrLin { get; init; }
+    public double SnrLin { get; init; }
+    public double JsRatioLin { get; init; }
+    public RfEccmCapabilities EccmFlags { get; init; }
+    public bool HasDeception { get; init; }
+    public RfDeceptionParams Deception { get; init; }
+}
+
+public readonly struct CcmOutcome
+{
+    public RfDetection Detection { get; init; }
+    public bool Accepted { get; init; }
+    public ReasonCode RejectionReason { get; init; }
+    public bool HojFallback { get; init; }
+    public double InducedAngleBiasRad { get; init; }
+}
+```
+
+`FrontEndReceiver` and `CounterCountermeasureGate` are pure, stateless, zero-allocation span kernels decoupled from `SimWorld`. Wideband noise jamming scales by $\min(1, B_{\text{eff}} / B_j)$ without receiving coherent signal-processing gain $G_p$. Look-down MLC notch uses ground-referenced radial velocity $|\vec{v}_{\text{target}} \cdot \hat{u}_{\text{LOS}}| \le \Delta v_{\text{MLC}}$ (immune when looking up above terrain/horizon). Single-CPI Swerling 1 & 3 use exact closed-form $P_d$; Swerling 0/2/4 and $N > 1$ use Albersheim/Shnidman.

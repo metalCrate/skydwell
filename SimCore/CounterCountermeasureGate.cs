@@ -1,0 +1,231 @@
+using System;
+using SimCore.Contracts;
+
+namespace SimCore;
+
+/// <summary>
+/// Configuration for Stage 3B <see cref="CounterCountermeasureGate"/>.
+/// </summary>
+public readonly struct CcmConfig
+{
+    public double SlbGuardRatioLin { get; init; }
+    public double SlcNullDepthLin { get; init; }
+    public double LeadingEdgeRangeGateM { get; init; }
+    public double RangeRateConsistencyTolMps { get; init; }
+    public double ConicalScanAmSensitivityRad { get; init; }
+    public double CrossEyeAngleScaleRad { get; init; }
+    public double CrossEyePhaseAnomalyTolRad { get; init; }
+    public bool BypassCcmGates { get; init; }
+}
+
+/// <summary>
+/// Stage 3B: Pure, stateless, zero-allocation ECM/ECCM arbitration kernel
+/// (SLB/SLC, RGPO leading-edge, VGPO consistency, ConicalScan AM vs Monopulse + CrossEye, and HOJ strobe fallback).
+/// </summary>
+public static class CounterCountermeasureGate
+{
+    /// <summary>
+    /// Evaluates <paramref name="detections"/> through ECCM gates for <paramref name="receiver"/>,
+    /// writing <see cref="CcmOutcome"/> entries to <paramref name="outcomes"/>.
+    /// </summary>
+    public static int Evaluate(
+        ReadOnlySpan<RfDetection> detections,
+        in RfReceiverSpec receiver,
+        in CcmConfig config,
+        double expectedTrackRangeRateMps,
+        double auxGuardPowerRatioLin,
+        Span<CcmOutcome> outcomes)
+    {
+        if (!Enum.IsDefined(receiver.AngleTracker) ||
+            !double.IsFinite(receiver.CenterFrequencyHz) || receiver.CenterFrequencyHz <= 0.0 ||
+            !double.IsFinite(expectedTrackRangeRateMps) ||
+            !double.IsFinite(auxGuardPowerRatioLin) || auxGuardPowerRatioLin < 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(receiver));
+        }
+
+        if (!double.IsFinite(config.SlbGuardRatioLin) || config.SlbGuardRatioLin <= 0.0 ||
+            !double.IsFinite(config.SlcNullDepthLin) || config.SlcNullDepthLin <= 0.0 || config.SlcNullDepthLin > 1.0 ||
+            !double.IsFinite(config.LeadingEdgeRangeGateM) || config.LeadingEdgeRangeGateM <= 0.0 ||
+            !double.IsFinite(config.RangeRateConsistencyTolMps) || config.RangeRateConsistencyTolMps <= 0.0 ||
+            !double.IsFinite(config.ConicalScanAmSensitivityRad) || config.ConicalScanAmSensitivityRad < 0.0 ||
+            !double.IsFinite(config.CrossEyeAngleScaleRad) || config.CrossEyeAngleScaleRad < 0.0 ||
+            !double.IsFinite(config.CrossEyePhaseAnomalyTolRad) || config.CrossEyePhaseAnomalyTolRad < 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(config));
+        }
+
+        if (outcomes.Length < detections.Length)
+        {
+            throw new ArgumentException("Outcomes buffer is too small.", nameof(outcomes));
+        }
+
+        double wavelengthM = RfMath.SpeedOfLightMps / receiver.CenterFrequencyHz;
+
+        for (int i = 0; i < detections.Length; i++)
+        {
+            RfDetection d = detections[i];
+            if (!double.IsFinite(d.RangeM) || !double.IsFinite(d.AzRad) || !double.IsFinite(d.ElRad) ||
+                !double.IsFinite(d.DopplerHz) || !double.IsFinite(d.SinrLin) || !double.IsFinite(d.JsRatioLin))
+            {
+                throw new ArgumentOutOfRangeException(nameof(detections));
+            }
+
+            RfEccmCapabilities eccm = receiver.EccmFlags | d.EccmFlags;
+            bool bypass = config.BypassCcmGates;
+
+            // 1. SLB (Sidelobe Blanking): blank pulsed detections when auxiliary guard channel exceeds mainlobe.
+            if (!bypass && (eccm & RfEccmCapabilities.SidelobeBlanking) != 0 && auxGuardPowerRatioLin > config.SlbGuardRatioLin)
+            {
+                outcomes[i] = new CcmOutcome
+                {
+                    Detection = d,
+                    Accepted = false,
+                    RejectionReason = ReasonCode.SpectralRatioMismatch,
+                };
+                continue;
+            }
+
+            // 2. SLC (Sidelobe Cancellation): attenuate continuous sidelobe noise jamming.
+            if (!bypass && (eccm & RfEccmCapabilities.SidelobeCancellation) != 0 && d.JsRatioLin > 0.0)
+            {
+                double improvedJs = d.JsRatioLin * config.SlcNullDepthLin;
+                double boost = (1.0 + d.JsRatioLin) / Math.Max(1e-12, 1.0 + improvedJs);
+                d = d with
+                {
+                    JsRatioLin = improvedJs,
+                    SinrLin = d.SinrLin * boost,
+                };
+            }
+
+            // 3. RGPO walk-off vs Leading-Edge rejection.
+            if (d.HasDeception && Math.Abs(d.Deception.RangeOffsetM) > config.LeadingEdgeRangeGateM)
+            {
+                if (!bypass && (eccm & RfEccmCapabilities.LeadingEdge) != 0)
+                {
+                    outcomes[i] = new CcmOutcome
+                    {
+                        Detection = d,
+                        Accepted = false,
+                        RejectionReason = ReasonCode.KinematicGateMismatch,
+                    };
+                    continue;
+                }
+
+                d = d with { RangeM = Math.Max(1.0, d.RangeM + d.Deception.RangeOffsetM) };
+            }
+
+            // 4. VGPO walk-off vs Range-Rate / Doppler consistency check.
+            if (d.HasDeception && Math.Abs(d.Deception.DopplerOffsetMps) > 0.0 && (d.Mask & MeasurementMask.Doppler) != 0)
+            {
+                double measuredRangeRate = (-0.5 * d.DopplerHz * wavelengthM) + d.Deception.DopplerOffsetMps;
+                if (!bypass && (eccm & RfEccmCapabilities.RangeDopplerConsistency) != 0 &&
+                    Math.Abs(measuredRangeRate - expectedTrackRangeRateMps) > config.RangeRateConsistencyTolMps)
+                {
+                    outcomes[i] = new CcmOutcome
+                    {
+                        Detection = d,
+                        Accepted = false,
+                        RejectionReason = ReasonCode.KinematicGateMismatch,
+                    };
+                    continue;
+                }
+
+                double dopplerShiftHz = (-2.0 * d.Deception.DopplerOffsetMps) / wavelengthM;
+                d = d with { DopplerHz = d.DopplerHz + dopplerShiftHz };
+            }
+
+            // 5. Angle tracker vulnerability: Conical-Scan AM vs Monopulse immunity + Cross-Eye.
+            double angleBiasRad = 0.0;
+            if (d.HasDeception)
+            {
+                if (receiver.AngleTracker == RfAngleTrackerKind.ConicalScan && d.Deception.AmModDepth > 0.0)
+                {
+                    angleBiasRad += d.Deception.AmModDepth * config.ConicalScanAmSensitivityRad;
+                }
+
+                if (d.Deception.CrossEyeGainRatio > 0.0)
+                {
+                    double g = d.Deception.CrossEyeGainRatio;
+                    double phi = d.Deception.CrossEyePhaseRad;
+                    double denom = 1.0 + (g * g) + (2.0 * g * Math.Cos(phi));
+                    double crossEyeFactor = SimMath.SafeDiv(1.0 - (g * g), Math.Max(0.05, denom), 0.0);
+
+                    if (!bypass && (eccm & RfEccmCapabilities.PhaseAnomaly) != 0 &&
+                        Math.Abs(WrapAnglePi(phi - Math.PI)) <= config.CrossEyePhaseAnomalyTolRad &&
+                        g > 0.7)
+                    {
+                        outcomes[i] = new CcmOutcome
+                        {
+                            Detection = d,
+                            Accepted = false,
+                            RejectionReason = ReasonCode.SpectralRatioMismatch,
+                        };
+                        continue;
+                    }
+
+                    angleBiasRad += config.CrossEyeAngleScaleRad * crossEyeFactor;
+                }
+            }
+
+            if (angleBiasRad != 0.0)
+            {
+                d = d with { AzRad = d.AzRad + angleBiasRad };
+            }
+
+            // 6. HOJ fallback when mainlobe noise denies range/Doppler detection.
+            bool hojFallback = false;
+            if (d.Kind == RfMeasurementKind.AngleOnlyStrobe ||
+                (d.JsRatioLin > 1.0 && d.SinrLin < 1.0 && (eccm & RfEccmCapabilities.HomeOnJam) != 0))
+            {
+                if ((eccm & RfEccmCapabilities.HomeOnJam) == 0 && d.Kind != RfMeasurementKind.AngleOnlyStrobe)
+                {
+                    outcomes[i] = new CcmOutcome
+                    {
+                        Detection = d,
+                        Accepted = false,
+                        RejectionReason = ReasonCode.BurnThroughSnr,
+                    };
+                    continue;
+                }
+
+                hojFallback = true;
+                d = d with
+                {
+                    Kind = RfMeasurementKind.AngleOnlyStrobe,
+                    Mask = MeasurementMask.Azimuth | MeasurementMask.Elevation,
+                    RangeM = 0.0,
+                    DopplerHz = 0.0,
+                    RangeSigmaM = 0.0,
+                    DopplerSigmaHz = 0.0,
+                };
+            }
+
+            outcomes[i] = new CcmOutcome
+            {
+                Detection = d,
+                Accepted = true,
+                RejectionReason = ReasonCode.None,
+                HojFallback = hojFallback,
+                InducedAngleBiasRad = angleBiasRad,
+            };
+        }
+
+        return detections.Length;
+    }
+
+    private static double WrapAnglePi(double angle)
+    {
+        double a = angle % (2.0 * Math.PI);
+        if (a > Math.PI)
+        {
+            a -= 2.0 * Math.PI;
+        }
+        else if (a < -Math.PI)
+        {
+            a += 2.0 * Math.PI;
+        }
+
+        return a;
+    }
+}
