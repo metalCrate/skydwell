@@ -996,3 +996,16 @@ public static class TrackerAndFusion
 ```
 
 `TrackerAndFusion` operates over caller-owned fixed-capacity `Span<TrackSlot>` buffers (`<= 256` tracks) with zero heap allocations (`stackalloc` GNN association scratch). It implements M-of-N initiation, Mahalanobis gating ($d^2 \le \gamma$), deterministic GNN assignment, 2-model CV/CA IMM filtering with spherical-to-Cartesian Jacobian $\mathbf{J}\mathbf{R}_{\text{sph}}\mathbf{J}^T$, optional Doppler scalar updates, Joseph-form symmetric PD covariance updates (verified under `SIM_INVARIANTS`), non-corrupting `AngleOnlyStrobe`/`VelocityAngleOnly` updates, coast-to-drop expiry, and continuous kinematic extrapolation with bounded acceleration decay ($e^{-\Delta t / \tau_a}$) between `5–10 Hz` radar dwells.
+
+## Multi-Body SoA SimWorld Architecture Rules
+
+See also [Sensor Unification](design/SENSOR_UNIFICATION.md). The following three architectural rules are locked for the post-Phase 3 Multi-Body Fixed-Capacity SoA `SimWorld` integration:
+
+1. **Decoupled sensor/EW assets:** Radar, RWR, and EW pods remain standalone `.simdef` config roles (`role: radar`, `role: rwr`, `role: ew_pod`) referenced by platform mount slots on airframes, SAMs, and missiles, while `RcsProfile` stays on the physical body asset (`airframe`, `ordnance`, `ballistic`).
+2. **Strict RF causality (no spooky action at a distance):**
+   - `SimWorld` schedules flat span phases across the shared `RfEmission` bus; no entity may read another entity's internal tracker, lock, or radar state.
+   - Stateful DRFM repeaters (`RGPO`/`VGPO` capture $\rightarrow$ walk-off $\rightarrow$ dump) advance a per-entity `EwJammerState` driven solely by what that platform's own `FrontEndReceiver.EvaluateRwrEsm` physically intercepted on the `RfEmission` bus, then publish `DrfmRepeater` emissions back onto the bus.
+   - Active Phase 2H chaff clouds act strictly as passive scatterers (feeding the passive scatterer / `PassiveReturn` RF path from their own ballistic state and bloom curve), never querying radars.
+3. **Minimal control surface, no UI yet:**
+   - Platform radars are driven via a small blittable `RadarCommand` struct alongside `PlayerInput` (`PowerOn`/silent, `RfRadarMode`, azimuth/bar sector, elevation tilt, designated track ID).
+   - Scope/HUD/RWR display snapshots and UI rendering remain deferred; verify the SoA loop with headless multi-entity closed-loop tests first.
