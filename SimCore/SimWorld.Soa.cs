@@ -83,7 +83,7 @@ public sealed partial class SimWorld
             ballisticOwners = new EntityHandle[entityCapacity];
 
             pendingDespawn = new bool[entityCapacity];
-            pendingEvents = new CausalEvent[entityCapacity * 6];
+            pendingEvents = new CausalEvent[Math.Max(entityCapacity * 6, (entityCapacity * entityCapacity * 2) + (entityCapacity * 4))];
             pendingReplays = new PendingFailureReplay[entityCapacity];
 
             AllocateRfPools(entityCapacity);
@@ -737,6 +737,10 @@ public sealed partial class SimWorld
         if (world.rfTerrain is PlanarTerrainService planar)
         {
             planar.WriteHash(writer);
+        }
+        else
+        {
+            writer.Write(world.rfCustomTerrainDigest);
         }
         writer.Write(world.pendingEventCount);
         writer.Write(world.pendingReplayCount);

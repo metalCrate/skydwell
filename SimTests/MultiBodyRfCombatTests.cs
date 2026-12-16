@@ -660,6 +660,38 @@ public sealed class MultiBodyRfCombatTests
         SimWorld.ComputeStateHash(in slopeB, hashSlopeB);
         Assert.NotEqual(hashSlopeA.ToArray(), hashSlopeB.ToArray());
         Assert.Throws<ArgumentException>(() => SimWorld.CloneForScratch(in slopeA, ref slopeB));
+
+        // Two instances of the same custom ITerrainService class with different occlusion state produce different hashes
+        SimWorld customA = SimWorld.CreateMultiBody(Dt, 404UL, 8, 32, assets.ConfigSetHash);
+        SimWorld customB = SimWorld.CreateMultiBody(Dt, 404UL, 8, 32, assets.ConfigSetHash);
+        customA.SetMultiBodyTerrain(new ConfigurableCustomTerrain(false));
+        customB.SetMultiBodyTerrain(new ConfigurableCustomTerrain(true));
+        Span<byte> hashCustomA = stackalloc byte[32];
+        Span<byte> hashCustomB = stackalloc byte[32];
+        SimWorld.ComputeStateHash(in customA, hashCustomA);
+        SimWorld.ComputeStateHash(in customB, hashCustomB);
+        Assert.NotEqual(hashCustomA.ToArray(), hashCustomB.ToArray());
+        Assert.Throws<ArgumentException>(() => SimWorld.CloneForScratch(in customA, ref customB));
+    }
+
+    private sealed class ConfigurableCustomTerrain(bool occluded) : ITerrainService
+    {
+        public TerrainRayHit RaycastLos(Vec3d aM, Vec3d bM) => new()
+        {
+            Occluded = occluded,
+            HitDistanceM = occluded ? 1000.0 : 0.0,
+            HitPosM = occluded ? new Vec3d((aM.X + bM.X) * 0.5, (aM.Y + bM.Y) * 0.5, (aM.Z + bM.Z) * 0.5) : default,
+            HitNormal = new Vec3d(0, 0, 1),
+            MaterialId = SurfaceMaterialId.RockMountain,
+        };
+
+        public SurfaceSample SampleSurface(double xM, double yM) => new()
+        {
+            HeightM = 0.0,
+            Normal = new Vec3d(0, 0, 1),
+            MaterialId = SurfaceMaterialId.RockMountain,
+            LocalRoughnessSigmaHM = 1.0,
+        };
     }
 
     [Fact]
@@ -732,5 +764,65 @@ public sealed class MultiBodyRfCombatTests
 
         SimWorld.AdvanceSteps(ref world, default, 20, Dt);
         Assert.True(world.GetOrdnanceTrackForTest(missile).Valid);
+    }
+
+    [Fact]
+    public void SixteenPlatformRadarRwrWorldDoesNotTruncateRwrDetectedEvents()
+    {
+        string airYaml = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "FlightFixtures", "air.yaml"));
+        string basePlane = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "FlightFixtures", "synthetic-airframe.yaml"));
+        string platformYaml = basePlane + "\nrcs:\n  nose_m2: 2.0\n  beam_m2: 10.0\n  tail_m2: 4.0\nsensor_mounts:\n  - kind: radar\n    asset: sensors/radar.simdef\n    offset_body_m: [4.0, 0.0, 0.0]\n  - kind: rwr\n    asset: sensors/rwr.simdef\n    offset_body_m: [-2.0, 0.0, 0.5]\n";
+
+        SimDefSet assets = SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>>
+        {
+            ["air.simdef"] = ConfigBaker.Bake(airYaml),
+            ["sensors/radar.simdef"] = ConfigBaker.Bake(BuildRadarYaml(true)),
+            ["sensors/rwr.simdef"] = ConfigBaker.Bake(RwrYaml),
+            ["platform.simdef"] = ConfigBaker.Bake(platformYaml),
+        });
+        assets.VerifySensorMounts();
+
+        const int count = 16;
+        SimWorld world = SimWorld.CreateMultiBody(Dt, 606UL, count, 4096, assets.ConfigSetHash);
+        for (int i = 0; i < count; i++)
+        {
+            double angle = (2.0 * Math.PI * i) / count;
+            double x = 2000.0 * Math.Cos(angle);
+            double y = 2000.0 * Math.Sin(angle);
+            double yaw = angle + Math.PI;
+            Quatd q = new(Math.Cos(yaw * 0.5), 0.0, 0.0, Math.Sin(yaw * 0.5));
+            EntityHandle h = world.SpawnAirframe(
+                assets,
+                "platform.simdef",
+                "air.simdef",
+                null,
+                new FlightState(new Vec3d(x, y, 5000.0), new Vec3d(200.0 * Math.Cos(yaw), 200.0 * Math.Sin(yaw), 0.0), q, default),
+                faction: (byte)((i % 2) + 1));
+            world.SetRadarCommand(h, new RadarCommand { PowerOn = true, Mode = RfRadarMode.Rws, AzimuthHalfWidthRad = Math.PI * 0.5 });
+        }
+
+        int maxSingleTickRwrEvents = 0;
+        Span<CausalEvent> events = stackalloc CausalEvent[512];
+        for (int step = 0; step < 30; step++)
+        {
+            SimWorld.AdvanceSteps(ref world, default, 1, Dt);
+            int nEv = world.Events.Drain(events);
+            int rwrEvents = 0;
+            for (int i = 0; i < nEv; i++)
+            {
+                if (events[i].Code == EventCode.RwrDetected)
+                {
+                    rwrEvents++;
+                }
+            }
+
+            if (rwrEvents > maxSingleTickRwrEvents)
+            {
+                maxSingleTickRwrEvents = rwrEvents;
+            }
+        }
+
+        Assert.Equal(count * (count - 1), maxSingleTickRwrEvents);
+        Assert.Equal(0UL, world.Events.DroppedEventCount);
     }
 }

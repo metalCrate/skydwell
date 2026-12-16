@@ -55,6 +55,7 @@ public sealed partial class SimWorld
     private ITerrainService? rfTerrain;
     private string? rfTerrainPath;
     private bool rfTerrainIsDefault;
+    private ulong rfCustomTerrainDigest;
 
     // Pre-allocated scratch / bus buffers (zero heap allocation per tick).
     private RfEmission[]? rfBusEmissions;
@@ -101,6 +102,7 @@ public sealed partial class SimWorld
         rfTerrain = new PlanarTerrainService(
             new TerrainBounds(-1e9, -1e9, 1e9, 1e9), 0.0, 0.0, 0.0, SurfaceMaterialId.SoilDryFlat, 0.0);
         rfTerrainIsDefault = true;
+        rfCustomTerrainDigest = 0UL;
 
         int busCap = Math.Max(16, entityCapacity * 4);
         rfBusEmissions = new RfEmission[busCap];
@@ -132,6 +134,7 @@ public sealed partial class SimWorld
         rfTerrain = planar;
         rfTerrainPath = key;
         rfTerrainIsDefault = false;
+        rfCustomTerrainDigest = 0UL;
     }
 
     public void SetMultiBodyTerrain(ITerrainService terrain)
@@ -141,6 +144,51 @@ public sealed partial class SimWorld
         rfTerrain = terrain;
         rfTerrainPath = null;
         rfTerrainIsDefault = false;
+        rfCustomTerrainDigest = terrain is PlanarTerrainService
+            ? 0UL
+            : ComputeCustomTerrainDigest(terrain);
+    }
+
+    private static ulong ComputeCustomTerrainDigest(ITerrainService terrain)
+    {
+        ReadOnlySpan<(Vec3d Origin, Vec3d Target)> probes =
+        [
+            (new Vec3d(0.0, 0.0, 100.0), new Vec3d(5000.0, 0.0, 100.0)),
+            (new Vec3d(0.0, 0.0, 100.0), new Vec3d(0.0, 5000.0, 100.0)),
+            (new Vec3d(0.0, 0.0, 100.0), new Vec3d(5000.0, 5000.0, 100.0)),
+            (new Vec3d(0.0, 0.0, 5000.0), new Vec3d(5000.0, 0.0, 5000.0)),
+            (new Vec3d(0.0, 0.0, 1000.0), new Vec3d(20000.0, 0.0, 1000.0)),
+            (new Vec3d(-10000.0, -10000.0, 500.0), new Vec3d(10000.0, 10000.0, 500.0)),
+        ];
+
+        const ulong fnvOffset = 14695981039346656037UL;
+        const ulong fnvPrime = 1099511628211UL;
+        ulong hash = fnvOffset;
+        for (int i = 0; i < probes.Length; i++)
+        {
+            TerrainRayHit hit = terrain.RaycastLos(probes[i].Origin, probes[i].Target);
+            hash = MixU64(hash, hit.Occluded ? 1UL : 0UL, fnvPrime);
+            hash = MixU64(hash, unchecked((ulong)BitConverter.DoubleToInt64Bits(hit.HitDistanceM)), fnvPrime);
+            hash = MixU64(hash, unchecked((ulong)BitConverter.DoubleToInt64Bits(hit.HitPosM.X)), fnvPrime);
+            hash = MixU64(hash, unchecked((ulong)BitConverter.DoubleToInt64Bits(hit.HitPosM.Y)), fnvPrime);
+            hash = MixU64(hash, unchecked((ulong)BitConverter.DoubleToInt64Bits(hit.HitPosM.Z)), fnvPrime);
+            hash = MixU64(hash, unchecked((ulong)BitConverter.DoubleToInt64Bits(hit.HitNormal.X)), fnvPrime);
+            hash = MixU64(hash, unchecked((ulong)BitConverter.DoubleToInt64Bits(hit.HitNormal.Y)), fnvPrime);
+            hash = MixU64(hash, unchecked((ulong)BitConverter.DoubleToInt64Bits(hit.HitNormal.Z)), fnvPrime);
+            hash = MixU64(hash, (ulong)(byte)hit.MaterialId, fnvPrime);
+        }
+
+        return hash;
+
+        static ulong MixU64(ulong state, ulong value, ulong prime)
+        {
+            for (int b = 0; b < 8; b++)
+            {
+                state ^= (value >> (b * 8)) & 0xFFUL;
+                state *= prime;
+            }
+            return state;
+        }
     }
 
     public void SetRadarCommand(EntityHandle handle, in RadarCommand command)
@@ -996,6 +1044,7 @@ public sealed partial class SimWorld
         destination.rfTerrain = rfTerrain;
         destination.rfTerrainPath = rfTerrainPath;
         destination.rfTerrainIsDefault = rfTerrainIsDefault;
+        destination.rfCustomTerrainDigest = rfCustomTerrainDigest;
     }
 
     private static void WriteRfHash(in SimWorld world, int slot, BinaryWriter writer)
