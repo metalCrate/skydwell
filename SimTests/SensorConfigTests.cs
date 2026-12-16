@@ -257,6 +257,13 @@ public sealed class SensorConfigTests
         AirframeDefinition plane = set.Airframes["plane.simdef"];
         Assert.Null(plane.Rcs);
         Assert.Empty(plane.SensorMounts);
+
+        string repoConfigs = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "configs"));
+        if (Directory.Exists(repoConfigs))
+        {
+            SimDefSet cfg = ConfigBaker.VerifyDirectory(repoConfigs);
+            Assert.Equal(0xff34a221fc8e9829UL, cfg.ConfigSetHash);
+        }
     }
 
     [Fact]
@@ -302,6 +309,12 @@ public sealed class SensorConfigTests
         byte[] validRadar = ConfigBaker.Bake(ValidRadarYaml);
         byte[] truncated = validRadar[..(validRadar.Length - 4)];
         Assert.Throws<InvalidDataException>(() => SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>> { ["r.simdef"] = truncated }));
+
+        // Truncated section 1 payload with consistent header lengths exercises ReadRadar bounds
+        byte[] shortPayloadRadar = validRadar[..(validRadar.Length - 8)];
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(shortPayloadRadar.AsSpan(16), (uint)(shortPayloadRadar.Length - SimDef.HeaderSize));
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(shortPayloadRadar.AsSpan(SimDef.HeaderSize + 8), (uint)(shortPayloadRadar.Length - SimDef.HeaderSize - SimDef.SectionHeaderSize));
+        Assert.Throws<InvalidDataException>(() => SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>> { ["r.simdef"] = shortPayloadRadar }));
 
         // High-bit RfBand (0x00010020) in RWR receiver passband (header 20 + section 12 + role 1 = offset 33)
         byte[] badBandRwr = ConfigBaker.Bake(ValidRwrYaml);

@@ -28,7 +28,7 @@ aperture:
   terminal_stt_rate_hz: 50.0
 waveform:
   band: x                       # vhf | uhf | l | s | c | x | ku | k | ka | w | all (or sequence)
-  kind: pulse_doppler_mprf      # non_coherent_pulse | continuous_wave | pulse_doppler_lprf | pulse_doppler_mprf | pulse_doppler_hprf | lpi_agile | noise_jammer | drfm_repeater | passive_return
+  kind: pulse_doppler_mprf      # non_coherent_pulse | continuous_wave | pulse_doppler_lprf | pulse_doppler_mprf | pulse_doppler_hprf | lpi_agile | noise_jammer | drfm_repeater
   coherence: coherent_pulse_doppler # non_coherent | coherent_pulse_doppler
   prf_regime: mprf              # lprf | mprf | hprf | cw
   polarization: horizontal      # horizontal | vertical | circular

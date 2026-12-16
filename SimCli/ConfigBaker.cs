@@ -1449,7 +1449,6 @@ public static class ConfigBaker
         "lpi_agile" => RfWaveformKind.LpiAgile,
         "noise_jammer" => RfWaveformKind.NoiseJammer,
         "drfm_repeater" => RfWaveformKind.DrfmRepeater,
-        "passive_return" => RfWaveformKind.PassiveReturn,
         _ => throw new InvalidDataException($"Unknown RF waveform kind '{text}'."),
     };
 
