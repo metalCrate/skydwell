@@ -722,8 +722,20 @@ public sealed class MultiBodyRfCombatTests
 
         AssertTerrainHashesDiffer(assets, new ChainTerrain(chainA), new ChainTerrain(chainB));
 
-        // IntPtr / Type fields must not infinite-loop and must distinguish values
+        // IntPtr / Type fields must not infinite-loop and must distinguish both IntPtr and Type values
         AssertTerrainHashesDiffer(assets, new IntPtrTerrain(new IntPtr(101), typeof(int)), new IntPtrTerrain(new IntPtr(202), typeof(int)));
+        AssertTerrainHashesDiffer(assets, new IntPtrTerrain(new IntPtr(101), typeof(int)), new IntPtrTerrain(new IntPtr(101), typeof(double)));
+
+        // ulong-backed enum with MSB set must not throw OverflowException
+        AssertTerrainHashesDiffer(assets, new UlongEnumTerrain(UlongMask.High), new UlongEnumTerrain(UlongMask.Low));
+
+        // Multicast & generic delegates must distinguish invocation count and type arguments
+        Func<int> f1 = GenericHelper<int>;
+        Func<double> f2 = GenericHelper<double>;
+        AssertTerrainHashesDiffer(assets, new DelegateTerrain(f1), new DelegateTerrain(f2));
+        Action a1 = static () => { };
+        Action a2 = a1 + a1;
+        AssertTerrainHashesDiffer(assets, new DelegateTerrain(a1), new DelegateTerrain(a2));
 
         // InlineArray elements beyond index 0 must be hashed
         Inline4Double iaA = default;
@@ -759,6 +771,26 @@ public sealed class MultiBodyRfCombatTests
     {
         public TerrainRayHit RaycastLos(Vec3d aM, Vec3d bM) => new() { Occluded = false, MaterialId = SurfaceMaterialId.SoilDryFlat };
         public SurfaceSample SampleSurface(double xM, double yM) => new() { HeightM = values.GetLowerBound(0), Normal = new Vec3d(0, 0, 1), MaterialId = SurfaceMaterialId.SoilDryFlat };
+    }
+
+    private enum UlongMask : ulong
+    {
+        Low = 1UL,
+        High = 1UL << 63,
+    }
+
+    private sealed class UlongEnumTerrain(UlongMask mask) : ITerrainService
+    {
+        public TerrainRayHit RaycastLos(Vec3d aM, Vec3d bM) => new() { Occluded = false, MaterialId = SurfaceMaterialId.SoilDryFlat };
+        public SurfaceSample SampleSurface(double xM, double yM) => new() { HeightM = (double)(ulong)mask, Normal = new Vec3d(0, 0, 1), MaterialId = SurfaceMaterialId.SoilDryFlat };
+    }
+
+    private static T GenericHelper<T>() => default!;
+
+    private sealed class DelegateTerrain(Delegate fn) : ITerrainService
+    {
+        public TerrainRayHit RaycastLos(Vec3d aM, Vec3d bM) => new() { Occluded = false, MaterialId = SurfaceMaterialId.SoilDryFlat };
+        public SurfaceSample SampleSurface(double xM, double yM) => new() { HeightM = fn.Method.Name.Length, Normal = new Vec3d(0, 0, 1), MaterialId = SurfaceMaterialId.SoilDryFlat };
     }
 
     private sealed record TerrainHolder(TerrainLeaf Ref);

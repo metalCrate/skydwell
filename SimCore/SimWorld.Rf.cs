@@ -185,7 +185,10 @@ public sealed partial class SimWorld
 
             if (type.IsEnum)
             {
-                state = MixU64(state, unchecked((ulong)Convert.ToInt64(obj, System.Globalization.CultureInfo.InvariantCulture)), fnvPrime);
+                ulong enumVal = Enum.GetUnderlyingType(type) == typeof(ulong)
+                    ? Convert.ToUInt64(obj, System.Globalization.CultureInfo.InvariantCulture)
+                    : unchecked((ulong)Convert.ToInt64(obj, System.Globalization.CultureInfo.InvariantCulture));
+                state = MixU64(state, enumVal, fnvPrime);
                 continue;
             }
 
@@ -253,10 +256,33 @@ public sealed partial class SimWorld
                     break;
                 case Delegate del:
                     {
-                        state = MixU64(state, unchecked((uint)del.Method.MetadataToken), fnvPrime);
-                        if (del.Target is not null)
+                        Delegate[] list = del.GetInvocationList();
+                        state = MixU64(state, unchecked((uint)list.Length), fnvPrime);
+                        for (int i = list.Length - 1; i >= 0; i--)
                         {
-                            stack.Push((null, del.Target));
+                            Delegate sub = list[i];
+                            System.Reflection.MethodInfo m = sub.Method;
+                            state = HashString(state, m.Name, fnvPrime);
+                            state = HashString(state, m.DeclaringType?.AssemblyQualifiedName ?? string.Empty, fnvPrime);
+                            if (m is not System.Reflection.Emit.DynamicMethod)
+                            {
+                                state = MixU64(state, unchecked((uint)m.MetadataToken), fnvPrime);
+                            }
+
+                            if (m.IsGenericMethod)
+                            {
+                                Type[] genArgs = m.GetGenericArguments();
+                                state = MixU64(state, unchecked((uint)genArgs.Length), fnvPrime);
+                                for (int g = 0; g < genArgs.Length; g++)
+                                {
+                                    state = HashString(state, genArgs[g].AssemblyQualifiedName ?? genArgs[g].FullName ?? genArgs[g].Name, fnvPrime);
+                                }
+                            }
+
+                            if (sub.Target is not null)
+                            {
+                                stack.Push((null, sub.Target));
+                            }
                         }
 
                         break;
