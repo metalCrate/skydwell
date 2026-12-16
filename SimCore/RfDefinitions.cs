@@ -1,0 +1,153 @@
+using System;
+using SimCore.Contracts;
+
+namespace SimCore;
+
+public enum SensorMountKind : byte
+{
+    Radar = 1,
+    Rwr = 2,
+    EwPod = 3,
+}
+
+public readonly struct SensorMountSpec
+{
+    public string AssetPath { get; init; }
+    public SensorMountKind Kind { get; init; }
+    public Vec3d OffsetBodyM { get; init; }
+    public Quatd MountToBody { get; init; }
+}
+
+public readonly struct EwJammerParams
+{
+    public double CaptureTimeS { get; init; }
+    public double RangeWalkOffRateMps { get; init; }
+    public double VelocityWalkOffRateMps2 { get; init; }
+    public double MaxRangeOffsetM { get; init; }
+    public double MaxVelocityOffsetMps { get; init; }
+    public double DumpDurationS { get; init; }
+}
+
+public sealed class RadarDefinition
+{
+    public RadarDefinition(in ApertureConfig aperture, in WaveformConfig waveform, in RfReceiverSpec receiver, in TrackerConfig tracker)
+    {
+        ApertureScheduler.ValidateConfig(in aperture);
+        WaveformEmitter.ValidateWaveform(in waveform);
+        RfDefinitionValidation.ValidateReceiverSpec(in receiver);
+        TrackerAndFusion.ValidateConfig(in tracker);
+        Aperture = aperture;
+        Waveform = waveform;
+        Receiver = receiver;
+        Tracker = tracker;
+    }
+
+    public ApertureConfig Aperture { get; }
+    public WaveformConfig Waveform { get; }
+    public RfReceiverSpec Receiver { get; }
+    public TrackerConfig Tracker { get; }
+}
+
+public sealed class RwrDefinition
+{
+    public RwrDefinition(in RfReceiverSpec receiver)
+    {
+        RfDefinitionValidation.ValidateReceiverSpec(in receiver);
+        Receiver = receiver;
+    }
+
+    public RfReceiverSpec Receiver { get; }
+}
+
+public sealed class EwPodDefinition
+{
+    public EwPodDefinition(in RfReceiverSpec receiver, in WaveformConfig waveform, in EwJammerParams jammer)
+    {
+        RfDefinitionValidation.ValidateReceiverSpec(in receiver);
+        WaveformEmitter.ValidateWaveform(in waveform);
+        RfDefinitionValidation.ValidateJammerParams(in jammer);
+        Receiver = receiver;
+        Waveform = waveform;
+        Jammer = jammer;
+    }
+
+    public RfReceiverSpec Receiver { get; }
+    public WaveformConfig Waveform { get; }
+    public EwJammerParams Jammer { get; }
+}
+
+internal static class RfDefinitionValidation
+{
+    private const RfBand AllBands = RfBand.Vhf | RfBand.Uhf | RfBand.L | RfBand.S | RfBand.C |
+        RfBand.X | RfBand.Ku | RfBand.K | RfBand.Ka | RfBand.W;
+
+    public static void ValidateReceiverSpec(in RfReceiverSpec rx)
+    {
+        if (!Enum.IsDefined(rx.Role) ||
+            rx.Passband == RfBand.None ||
+            (rx.Passband & ~AllBands) != 0 ||
+            !Enum.IsDefined(rx.Coherence) ||
+            !Enum.IsDefined(rx.AngleTracker) ||
+            !Enum.IsDefined(rx.Steering) ||
+            !Enum.IsDefined(rx.Polarization))
+        {
+            throw new ArgumentOutOfRangeException(nameof(rx), "Receiver spec has invalid enum or band flags.");
+        }
+
+        if (!double.IsFinite(rx.CenterFrequencyHz) || rx.CenterFrequencyHz <= 0.0 ||
+            !double.IsFinite(rx.BandwidthHz) || rx.BandwidthHz <= 0.0 ||
+            !double.IsFinite(rx.NoiseFigureLin) || rx.NoiseFigureLin < 1.0 ||
+            !double.IsFinite(rx.MinDetectableSignalW) || rx.MinDetectableSignalW <= 0.0 ||
+            !double.IsFinite(rx.SystemLossLin) || rx.SystemLossLin < 1.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(rx), "Receiver spec has invalid scalar parameters.");
+        }
+
+        RfCulling.ValidateAntenna(rx.Antenna, nameof(rx));
+    }
+
+    public static void ValidateJammerParams(in EwJammerParams jammer)
+    {
+        if (!double.IsFinite(jammer.CaptureTimeS) || jammer.CaptureTimeS < 0.0 ||
+            !double.IsFinite(jammer.RangeWalkOffRateMps) || jammer.RangeWalkOffRateMps < 0.0 ||
+            !double.IsFinite(jammer.VelocityWalkOffRateMps2) || jammer.VelocityWalkOffRateMps2 < 0.0 ||
+            !double.IsFinite(jammer.MaxRangeOffsetM) || jammer.MaxRangeOffsetM < 0.0 ||
+            !double.IsFinite(jammer.MaxVelocityOffsetMps) || jammer.MaxVelocityOffsetMps < 0.0 ||
+            !double.IsFinite(jammer.DumpDurationS) || jammer.DumpDurationS < 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(jammer), "Jammer parameters must be finite and non-negative.");
+        }
+    }
+
+    public static void ValidateRcsProfile(in RcsProfile rcs)
+    {
+        if (!double.IsFinite(rcs.NoseRcsM2) || rcs.NoseRcsM2 <= 0.0 ||
+            !double.IsFinite(rcs.BeamRcsM2) || rcs.BeamRcsM2 <= 0.0 ||
+            !double.IsFinite(rcs.TailRcsM2) || rcs.TailRcsM2 <= 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(rcs), "RCS profile values must be finite and strictly positive.");
+        }
+    }
+
+    public static void ValidateSensorMount(in SensorMountSpec mount)
+    {
+        if (string.IsNullOrEmpty(mount.AssetPath) || !Enum.IsDefined(mount.Kind))
+        {
+            throw new ArgumentException("Sensor mount requires a valid asset path and kind.", nameof(mount));
+        }
+
+        if (!double.IsFinite(mount.OffsetBodyM.X) || !double.IsFinite(mount.OffsetBodyM.Y) || !double.IsFinite(mount.OffsetBodyM.Z))
+        {
+            throw new ArgumentOutOfRangeException(nameof(mount), "Sensor mount offset must be finite.");
+        }
+
+        double q2 = (mount.MountToBody.X * mount.MountToBody.X) +
+                    (mount.MountToBody.Y * mount.MountToBody.Y) +
+                    (mount.MountToBody.Z * mount.MountToBody.Z) +
+                    (mount.MountToBody.W * mount.MountToBody.W);
+        if (!double.IsFinite(q2) || Math.Abs(q2 - 1.0) > 1e-6)
+        {
+            throw new ArgumentOutOfRangeException(nameof(mount), "Sensor mount orientation must be a unit quaternion.");
+        }
+    }
+}

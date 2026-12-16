@@ -570,7 +570,7 @@ public static class ApertureScheduler
         };
     }
 
-    private static void ValidateConfig(in ApertureConfig config)
+    internal static void ValidateConfig(in ApertureConfig config)
     {
         if (!Enum.IsDefined(config.Steering) ||
             !Enum.IsDefined(config.AngleTracker) ||

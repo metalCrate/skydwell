@@ -116,6 +116,29 @@ public sealed class AirframeDefinition
         return copy;
     }
 
+    public RcsProfile? Rcs { get; private set; }
+    public System.Collections.Generic.IReadOnlyList<SensorMountSpec> SensorMounts { get; private set; } = Array.Empty<SensorMountSpec>();
+
+    internal AirframeDefinition WithRcs(in RcsProfile rcs)
+    {
+        RfDefinitionValidation.ValidateRcsProfile(in rcs);
+        var copy = (AirframeDefinition)MemberwiseClone();
+        copy.Rcs = rcs;
+        return copy;
+    }
+
+    internal AirframeDefinition WithSensorMounts(SensorMountSpec[] mounts)
+    {
+        foreach (SensorMountSpec m in mounts)
+        {
+            RfDefinitionValidation.ValidateSensorMount(in m);
+        }
+
+        var copy = (AirframeDefinition)MemberwiseClone();
+        copy.SensorMounts = Array.AsReadOnly(mounts);
+        return copy;
+    }
+
     internal AirframeDefinition WithGroundEffect(GroundEffect effect)
     {
         if (Aerodynamics is not null || !double.IsFinite(effect.SpanM) || effect.SpanM <= 0 ||

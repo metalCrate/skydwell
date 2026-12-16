@@ -1010,7 +1010,7 @@ See also [Sensor Unification](design/SENSOR_UNIFICATION.md). The following three
    - Platform radars are driven via a small blittable `RadarCommand` struct alongside `PlayerInput` (`PowerOn`/silent, `RfRadarMode`, azimuth/bar sector, elevation tilt, designated track ID).
    - Scope/HUD/RWR display snapshots and UI rendering remain deferred; verify the SoA loop with headless multi-entity closed-loop tests first.
 
-## Slice 4A Core SoA `SimWorld` & Multi-Body Lethality
+## Slice 3E-1 Core SoA `SimWorld` & Multi-Body Lethality
 
 ```csharp
 namespace SimCore.Contracts;
@@ -1022,3 +1022,17 @@ public enum SimEntityKind : byte { None = 0, Airframe = 1, Ordnance = 2, Ballist
 - Slot-indexed SoA arrays store `SimEntityKind`, `FlightState`/`PlayerInput`/`SubsystemKills`, `OrdnanceState`/`OrdnanceGuidanceState`/`OrdnanceTrackEstimate`/`WarheadParameters`, and `BallisticState` without per-tick heap allocations (`0 B` / `0 Gen-0` warmed ticks).
 - Deterministic slot iteration (`0 .. capacity - 1`) steps kinematics, captures segment start/end positions/velocities, and runs `ResolveFuzesAndLethality` across active armed ordnance vs. live airframes via `TerminalLethality.Evaluate` (skipping `owner` and same nonzero `faction`; `faction == 0` is neutral/unassigned and does not grant same-faction immunity), applying `SubsystemKills` and queuing despawns, causal events (`FuzeTriggered`, `SubsystemDisabled`, `EntityDestroyed`), and optional failure replays (`SetFailureReplayStream`) for Phase 6 commit in `FlushLifecycleAndLog`.
 - `CloneForScratch`, `ComputeStateHash`, and `#if SIM_INVARIANTS` sweeps cover all occupied SoA slots while preserving bit-exact backward compatibility for single-body `SimWorld` modes.
+
+## Slice 3E-2 Decoupled Sensor/EW `.simdef` Assets & Body `RcsProfile`
+
+- `SimDefRole`: `Radar = 7`, `Rwr = 8`, `EwPod = 9`.
+- `SensorMountKind : byte`: `Radar = 1`, `Rwr = 2`, `EwPod = 3`.
+- Standalone `.simdef` binary section `id == 1` (`flags = 1, version = 1`, little-endian):
+  - `SimDefRole.Radar` (`RadarDefinition`): `ApertureConfig` + `WaveformConfig` + `RfReceiverSpec` + `TrackerConfig`.
+  - `SimDefRole.Rwr` (`RwrDefinition`): `RfReceiverSpec`.
+  - `SimDefRole.EwPod` (`EwPodDefinition`): `RfReceiverSpec` + `WaveformConfig` + `EwJammerParams` (`CaptureTimeS`, `RangeWalkOffRateMps`, `VelocityWalkOffRateMps2`, `MaxRangeOffsetM`, `MaxVelocityOffsetMps`, `DumpDurationS`).
+- Optional body sections on `Airframe`, `Ordnance`, and `Ballistic` (omitted when absent in YAML so existing `configs/` bytes and `ConfigSetHash` remain unchanged):
+  - Section `id == 4` (`flags = 1, version = 1`, 24 bytes): `RcsProfile` (`NoseRcsM2`, `BeamRcsM2`, `TailRcsM2`, each finite and `> 0`).
+  - Section `id == 5` (`flags = 1, version = 1`): `SensorMountSpec[]` (`uint count`, then per mount: `byte kind`, length-prefixed UTF-8 `assetPath`, `Vec3d offsetBodyM`, unit `Quatd mountToBody`).
+  - Section `id == 6` on `Ballistic` (`flags = 1, version = 1`, 8 bytes): chaff bloom `PeakRcsM2` (finite `> 0`).
+- `SimDefSet.VerifySensorMounts()` validates that every `SensorMountSpec` on loaded `Airframe`, `Ordnance`, and `Ballistic` definitions resolves to an existing `Radar`, `Rwr`, or `EwPod` entry in the same `SimDefSet` with matching role. `ConfigBaker.VerifyDirectory` runs `VerifySensorMounts()` automatically.

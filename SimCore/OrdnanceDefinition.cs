@@ -160,6 +160,29 @@ public sealed class OrdnanceDefinition
     private readonly OrdnanceDragPoint[] dragCurve;
     private readonly OrdnanceMotorStage[] motorStages;
 
+    public RcsProfile? Rcs { get; private set; }
+    public System.Collections.Generic.IReadOnlyList<SensorMountSpec> SensorMounts { get; private set; } = Array.Empty<SensorMountSpec>();
+
+    internal OrdnanceDefinition WithRcs(in RcsProfile rcs)
+    {
+        RfDefinitionValidation.ValidateRcsProfile(in rcs);
+        var copy = (OrdnanceDefinition)MemberwiseClone();
+        copy.Rcs = rcs;
+        return copy;
+    }
+
+    internal OrdnanceDefinition WithSensorMounts(SensorMountSpec[] mounts)
+    {
+        foreach (SensorMountSpec m in mounts)
+        {
+            RfDefinitionValidation.ValidateSensorMount(in m);
+        }
+
+        var copy = (OrdnanceDefinition)MemberwiseClone();
+        copy.SensorMounts = Array.AsReadOnly(mounts);
+        return copy;
+    }
+
     public OrdnanceDefinition(
         double launchMassKg,
         double axialInertiaKgM2,

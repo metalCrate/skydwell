@@ -428,7 +428,7 @@ public static class RfCulling
         }
     }
 
-    private static void ValidateAntenna(RfAntennaPattern antenna, string paramName)
+    internal static void ValidateAntenna(RfAntennaPattern antenna, string paramName)
     {
         if (!double.IsFinite(antenna.MainlobeGainLin) || antenna.MainlobeGainLin <= 0.0 ||
             !double.IsFinite(antenna.HalfBeamwidthRad) ||

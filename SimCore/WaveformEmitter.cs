@@ -162,7 +162,7 @@ public static class WaveformEmitter
         }
     }
 
-    private static void ValidateWaveform(in WaveformConfig w)
+    internal static void ValidateWaveform(in WaveformConfig w)
     {
         const RfBand ValidBandsMask =
             RfBand.Vhf | RfBand.Uhf | RfBand.L | RfBand.S | RfBand.C |

@@ -83,6 +83,9 @@ public static class ConfigBaker
             "airframe" => (ushort)SimDefRole.Airframe,
             "ordnance" => (ushort)SimDefRole.Ordnance,
             "ballistic" => (ushort)SimDefRole.Ballistic,
+            "radar" => (ushort)SimDefRole.Radar,
+            "rwr" => (ushort)SimDefRole.Rwr,
+            "ew_pod" => (ushort)SimDefRole.EwPod,
             _ => throw new InvalidDataException($"Unsupported asset role '{role}'.")
         });
         encoding.Write((ushort)1);
@@ -96,6 +99,9 @@ public static class ConfigBaker
         ushort schema = 1;
         GroundEffect? groundEffect = null;
         Fields? gear = null;
+        Fields? rcsFields = null;
+        YamlSequenceNode? mountSeq = null;
+        double? peakRcsM2 = null;
         switch (role)
         {
             case "atmosphere":
@@ -108,13 +114,29 @@ public static class ConfigBaker
                 ValidateProvenance(fields.Mapping("meta"));
                 groundEffect = ReadGroundEffect(fields);
                 gear = fields.OptionalMapping("landing_gear");
+                rcsFields = fields.OptionalMapping("rcs");
+                mountSeq = fields.OptionalSequence("sensor_mounts");
                 schema = WriteAirframe(encoding, fields);
                 break;
             case "ordnance":
+                rcsFields = fields.OptionalMapping("rcs");
+                mountSeq = fields.OptionalSequence("sensor_mounts");
                 schema = WriteOrdnance(encoding, fields);
                 break;
             case "ballistic":
+                rcsFields = fields.OptionalMapping("rcs");
+                mountSeq = fields.OptionalSequence("sensor_mounts");
+                peakRcsM2 = fields.OptionalNumber("peak_rcs_m2");
                 WriteBallistic(encoding, fields);
+                break;
+            case "radar":
+                WriteRadar(encoding, fields);
+                break;
+            case "rwr":
+                WriteRwr(encoding, fields);
+                break;
+            case "ew_pod":
+                WriteEwPod(encoding, fields);
                 break;
         }
 
@@ -126,6 +148,7 @@ public static class ConfigBaker
         encoding.Write(schema);
         pack.Position = SimDef.HeaderSize + 8;
         encoding.Write(length - SimDef.HeaderSize - SimDef.SectionHeaderSize);
+        ushort sectionCount = 1;
         if (groundEffect is { } effect)
         {
             // Section 2, required: span and lift gain. The definition section is unchanged.
@@ -137,8 +160,9 @@ public static class ConfigBaker
             encoding.Write(2u * sizeof(double));
             encoding.Write(effect.SpanM);
             encoding.Write(effect.LiftGainLin);
+            sectionCount++;
             pack.Position = 14;
-            encoding.Write((ushort)2);
+            encoding.Write(sectionCount);
             encoding.Write(checked((uint)pack.Length) - SimDef.HeaderSize);
         }
 
@@ -165,13 +189,67 @@ public static class ConfigBaker
             }
 
             gear.Finish();
+            sectionCount++;
             pack.Position = 14;
-            encoding.Write((ushort)(groundEffect is null ? 2 : 3));
+            encoding.Write(sectionCount);
+            encoding.Write(checked((uint)pack.Length) - SimDef.HeaderSize);
+        }
+
+        if (rcsFields is not null)
+        {
+            pack.Position = pack.Length;
+            encoding.Write((ushort)4);
+            encoding.Write((ushort)1);
+            encoding.Write((ushort)1);
+            encoding.Write((ushort)0);
+            encoding.Write(3u * sizeof(double));
+            encoding.Write(rcsFields.Number("nose_m2"));
+            encoding.Write(rcsFields.Number("beam_m2"));
+            encoding.Write(rcsFields.Number("tail_m2"));
+            rcsFields.Finish();
+            sectionCount++;
+            pack.Position = 14;
+            encoding.Write(sectionCount);
+            encoding.Write(checked((uint)pack.Length) - SimDef.HeaderSize);
+        }
+
+        if (mountSeq is not null)
+        {
+            pack.Position = pack.Length;
+            long sectionStart = pack.Position;
+            encoding.Write((ushort)5);
+            encoding.Write((ushort)1);
+            encoding.Write((ushort)1);
+            encoding.Write((ushort)0);
+            encoding.Write(0u);
+            long payloadStart = pack.Position;
+            WriteSensorMounts(encoding, mountSeq);
+            uint payloadLen = checked((uint)(pack.Position - payloadStart));
+            pack.Position = sectionStart + 8;
+            encoding.Write(payloadLen);
+            sectionCount++;
+            pack.Position = 14;
+            encoding.Write(sectionCount);
+            encoding.Write(checked((uint)pack.Length) - SimDef.HeaderSize);
+        }
+
+        if (peakRcsM2 is { } peakRcs)
+        {
+            pack.Position = pack.Length;
+            encoding.Write((ushort)6);
+            encoding.Write((ushort)1);
+            encoding.Write((ushort)1);
+            encoding.Write((ushort)0);
+            encoding.Write((uint)sizeof(double));
+            encoding.Write(peakRcs);
+            sectionCount++;
+            pack.Position = 14;
+            encoding.Write(sectionCount);
             encoding.Write(checked((uint)pack.Length) - SimDef.HeaderSize);
         }
 
         byte[] result = pack.ToArray();
-        if (role is "airframe" or "ordnance" or "ballistic" || gear is not null)
+        if (role is "airframe" or "ordnance" or "ballistic" or "radar" or "rwr" or "ew_pod" || gear is not null)
         {
             SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>> { [$"{role}.simdef"] = result });
         }
@@ -189,7 +267,9 @@ public static class ConfigBaker
             throw new InvalidDataException("Repeated bakes did not produce identical packs.");
         }
 
-        return SimDef.Load(first);
+        SimDefSet set = SimDef.Load(first);
+        set.VerifySensorMounts();
+        return set;
     }
 
     public static SimDefSet PublishDirectory(string sourceRoot, string destination)
@@ -210,6 +290,7 @@ public static class ConfigBaker
 
         var packs = BakeDirectory(root);
         SimDefSet expected = SimDef.Load(packs);
+        expected.VerifySensorMounts();
         string temporary = Path.Combine(Path.GetDirectoryName(fullDestination)!, Path.GetRandomFileName());
         Directory.CreateDirectory(temporary);
         try
@@ -1100,6 +1181,344 @@ public static class ConfigBaker
         fields.Finish();
     }
 
+    private static void WriteRadar(BinaryWriter writer, Fields fields)
+    {
+        WriteApertureConfig(writer, fields.Mapping("aperture"));
+        WriteWaveformConfig(writer, fields.Mapping("waveform"));
+        WriteReceiverSpec(writer, fields.Mapping("receiver"));
+        WriteTrackerConfig(writer, fields.Mapping("tracker"));
+    }
+
+    private static void WriteRwr(BinaryWriter writer, Fields fields)
+    {
+        WriteReceiverSpec(writer, fields.Mapping("receiver"));
+    }
+
+    private static void WriteEwPod(BinaryWriter writer, Fields fields)
+    {
+        WriteReceiverSpec(writer, fields.Mapping("receiver"));
+        WriteWaveformConfig(writer, fields.Mapping("waveform"));
+        WriteJammerParams(writer, fields.Mapping("jammer"));
+    }
+
+    private static void WriteSensorMounts(BinaryWriter writer, YamlSequenceNode seq)
+    {
+        if (seq.Children.Count > 256)
+        {
+            throw new InvalidDataException("Too many sensor mounts.");
+        }
+
+        writer.Write(checked((uint)seq.Children.Count));
+        foreach (YamlNode node in seq.Children)
+        {
+            var mount = new Fields(node);
+            SensorMountKind kind = ParseSensorMountKind(mount.Text("kind"));
+            string assetPath = SimDef.NormalizePackPath(mount.Text("asset"));
+            double[] offset = ReadFixedDoubleVector(
+                mount.OptionalSequence("offset_body_m") ?? throw new InvalidDataException("Missing sequence 'offset_body_m'."),
+                3, "offset_body_m");
+            double[] quat = mount.OptionalSequence("mount_to_body") is { } qSeq
+                ? ReadFixedDoubleVector(qSeq, 4, "mount_to_body")
+                : [0.0, 0.0, 0.0, 1.0];
+            mount.Finish();
+
+            writer.Write((byte)kind);
+            byte[] pathBytes = System.Text.Encoding.UTF8.GetBytes(assetPath);
+            writer.Write(checked((uint)pathBytes.Length));
+            writer.Write(pathBytes);
+            writer.Write(offset[0]);
+            writer.Write(offset[1]);
+            writer.Write(offset[2]);
+            writer.Write(quat[0]);
+            writer.Write(quat[1]);
+            writer.Write(quat[2]);
+            writer.Write(quat[3]);
+        }
+    }
+
+    private static double[] ReadFixedDoubleVector(YamlSequenceNode seq, int expectedCount, string name)
+    {
+        if (seq.Children.Count != expectedCount)
+        {
+            throw new InvalidDataException($"'{name}' requires exactly {expectedCount} numbers.");
+        }
+
+        var values = new double[expectedCount];
+        for (int i = 0; i < expectedCount; i++)
+        {
+            if (seq.Children[i] is not YamlScalarNode scalar ||
+                !double.TryParse(scalar.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out double v) ||
+                !double.IsFinite(v))
+            {
+                throw new InvalidDataException($"Expected finite number in '{name}'.");
+            }
+
+            values[i] = v;
+        }
+
+        return values;
+    }
+
+    private static void WriteAntennaPattern(BinaryWriter writer, Fields antenna)
+    {
+        writer.Write(antenna.Number("mainlobe_gain_lin"));
+        writer.Write(antenna.Number("sidelobe_gain_lin"));
+        writer.Write(antenna.Number("half_beamwidth_rad"));
+        antenna.Finish();
+    }
+
+    private static void WriteReceiverSpec(BinaryWriter writer, Fields rx)
+    {
+        writer.Write((byte)ParseReceiverRole(rx.Text("role")));
+        writer.Write((uint)ParseRfBandField(rx, "passband"));
+        writer.Write((byte)ParseCoherence(rx.Text("coherence")));
+        writer.Write((byte)ParseAngleTracker(rx.Text("angle_tracker")));
+        writer.Write((byte)ParseSteering(rx.Text("steering")));
+        writer.Write((byte)ParsePolarization(rx.Text("polarization")));
+        writer.Write((uint)ParseEccmFlags(rx.OptionalSequence("eccm_flags")));
+        writer.Write(rx.Number("center_frequency_hz"));
+        writer.Write(rx.Number("bandwidth_hz"));
+        writer.Write(rx.Number("noise_figure_lin"));
+        writer.Write(rx.Number("min_detectable_signal_w"));
+        writer.Write(rx.Number("system_loss_lin"));
+        WriteAntennaPattern(writer, rx.Mapping("antenna"));
+        rx.Finish();
+    }
+
+    private static void WriteApertureConfig(BinaryWriter writer, Fields ap)
+    {
+        writer.Write((byte)ParseSteering(ap.Text("steering")));
+        writer.Write((byte)ParseAngleTracker(ap.Text("angle_tracker")));
+        WriteAntennaPattern(writer, ap.Mapping("antenna"));
+        writer.Write(ap.Number("azimuth_half_width_rad"));
+        writer.Write(ap.Number("elevation_half_width_rad"));
+        writer.Write(ParseByte(ap.Text("bar_count"), "bar_count"));
+        writer.Write(ap.Number("mechanical_slew_rate_radps"));
+        writer.Write(ap.Number("dwell_budget_s_per_sec"));
+        writer.Write(ParseUShort(ap.Text("total_tr_modules"), "total_tr_modules"));
+        writer.Write(ap.Number("nominal_dwell_s"));
+        writer.Write(ap.Number("ram_dwell_s"));
+        writer.Write(ap.Number("search_rate_hz"));
+        writer.Write(ap.Number("track_rate_hz"));
+        writer.Write(ap.Number("terminal_stt_rate_hz"));
+        ap.Finish();
+    }
+
+    private static void WriteWaveformConfig(BinaryWriter writer, Fields wf)
+    {
+        writer.Write((uint)ParseRfBandField(wf, "band"));
+        writer.Write((byte)ParseWaveformKind(wf.Text("kind")));
+        writer.Write((byte)ParseCoherence(wf.Text("coherence")));
+        writer.Write((byte)ParsePrfRegime(wf.Text("prf_regime")));
+        writer.Write((byte)ParsePolarization(wf.Text("polarization")));
+        writer.Write((uint)ParseEccmFlags(wf.OptionalSequence("eccm_flags")));
+        writer.Write(wf.Number("center_frequency_hz"));
+        writer.Write(wf.Number("bandwidth_hz"));
+        writer.Write(wf.Number("prf_hz"));
+        writer.Write(wf.Number("pulse_width_s"));
+        writer.Write(wf.Unsigned("hop_set_size", 1) is var hops && hops <= ushort.MaxValue
+            ? (ushort)hops
+            : throw new InvalidDataException("'hop_set_size' exceeds ushort range."));
+        writer.Write(wf.Number("peak_power_w"));
+        writer.Write(wf.Number("system_loss_lin"));
+        if (wf.OptionalMapping("deception") is { } dec)
+        {
+            writer.Write(dec.OptionalNumber("range_offset_m") ?? 0.0);
+            writer.Write(dec.OptionalNumber("doppler_offset_mps") ?? 0.0);
+            writer.Write(dec.OptionalNumber("am_mod_depth") ?? 0.0);
+            writer.Write(dec.OptionalNumber("cross_eye_gain_ratio") ?? 0.0);
+            writer.Write(dec.OptionalNumber("cross_eye_phase_rad") ?? 0.0);
+            dec.Finish();
+        }
+        else
+        {
+            writer.Write(0.0);
+            writer.Write(0.0);
+            writer.Write(0.0);
+            writer.Write(0.0);
+            writer.Write(0.0);
+        }
+
+        wf.Finish();
+    }
+
+    private static void WriteTrackerConfig(BinaryWriter writer, Fields trk)
+    {
+        writer.Write(ParseByte(trk.Text("init_m"), "init_m"));
+        writer.Write(ParseByte(trk.Text("init_n"), "init_n"));
+        writer.Write(trk.Number("coast_threshold_s"));
+        writer.Write(trk.Number("drop_threshold_s"));
+        writer.Write(trk.Number("gate_gamma"));
+        writer.Write(trk.Number("default_angle_range_m"));
+        writer.Write(trk.Number("accel_decay_tau_s"));
+        Fields imm = trk.Mapping("imm");
+        writer.Write(imm.Number("cv_process_noise_m2ps3"));
+        writer.Write(imm.Number("ca_process_noise_m2ps5"));
+        writer.Write(imm.Number("transition_cv_to_cv"));
+        writer.Write(imm.Number("transition_ca_to_ca"));
+        writer.Write(imm.Number("initial_vel_sigma_mps"));
+        writer.Write(imm.Number("initial_accel_sigma_mps2"));
+        imm.Finish();
+        trk.Finish();
+    }
+
+    private static void WriteJammerParams(BinaryWriter writer, Fields jam)
+    {
+        writer.Write(jam.Number("capture_time_s"));
+        writer.Write(jam.Number("range_walk_off_rate_mps"));
+        writer.Write(jam.Number("velocity_walk_off_rate_mps2"));
+        writer.Write(jam.Number("max_range_offset_m"));
+        writer.Write(jam.Number("max_velocity_offset_mps"));
+        writer.Write(jam.Number("dump_duration_s"));
+        jam.Finish();
+    }
+
+    private static byte ParseByte(string text, string name) =>
+        byte.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out byte v)
+            ? v : throw new InvalidDataException($"Expected unsigned byte for '{name}'.");
+
+    private static ushort ParseUShort(string text, string name) =>
+        ushort.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out ushort v)
+            ? v : throw new InvalidDataException($"Expected unsigned 16-bit integer for '{name}'.");
+
+    private static SensorMountKind ParseSensorMountKind(string text) => text switch
+    {
+        "radar" => SensorMountKind.Radar,
+        "rwr" => SensorMountKind.Rwr,
+        "ew_pod" => SensorMountKind.EwPod,
+        _ => throw new InvalidDataException($"Unknown sensor mount kind '{text}'."),
+    };
+
+    private static RfReceiverRole ParseReceiverRole(string text) => text switch
+    {
+        "two_way_radar" => RfReceiverRole.TwoWayRadar,
+        "one_way_intercept" => RfReceiverRole.OneWayIntercept,
+        _ => throw new InvalidDataException($"Unknown RF receiver role '{text}'."),
+    };
+
+    private static RfCoherenceMode ParseCoherence(string text) => text switch
+    {
+        "non_coherent" => RfCoherenceMode.NonCoherent,
+        "coherent_pulse_doppler" => RfCoherenceMode.CoherentPulseDoppler,
+        _ => throw new InvalidDataException($"Unknown RF coherence mode '{text}'."),
+    };
+
+    private static RfAngleTrackerKind ParseAngleTracker(string text) => text switch
+    {
+        "conical_scan" => RfAngleTrackerKind.ConicalScan,
+        "monopulse" => RfAngleTrackerKind.Monopulse,
+        _ => throw new InvalidDataException($"Unknown RF angle tracker '{text}'."),
+    };
+
+    private static RfSteeringKind ParseSteering(string text) => text switch
+    {
+        "msa" => RfSteeringKind.Msa,
+        "esa" => RfSteeringKind.Esa,
+        _ => throw new InvalidDataException($"Unknown RF steering kind '{text}'."),
+    };
+
+    private static RfPolarization ParsePolarization(string text) => text switch
+    {
+        "vertical" => RfPolarization.Vertical,
+        "horizontal" => RfPolarization.Horizontal,
+        "circular" => RfPolarization.Circular,
+        _ => throw new InvalidDataException($"Unknown RF polarization '{text}'."),
+    };
+
+    private static RfWaveformKind ParseWaveformKind(string text) => text switch
+    {
+        "non_coherent_pulse" => RfWaveformKind.NonCoherentPulse,
+        "continuous_wave" => RfWaveformKind.ContinuousWave,
+        "pulse_doppler_lprf" => RfWaveformKind.PulseDopplerLprf,
+        "pulse_doppler_mprf" => RfWaveformKind.PulseDopplerMprf,
+        "pulse_doppler_hprf" => RfWaveformKind.PulseDopplerHprf,
+        "lpi_agile" => RfWaveformKind.LpiAgile,
+        "noise_jammer" => RfWaveformKind.NoiseJammer,
+        "drfm_repeater" => RfWaveformKind.DrfmRepeater,
+        "passive_return" => RfWaveformKind.PassiveReturn,
+        _ => throw new InvalidDataException($"Unknown RF waveform kind '{text}'."),
+    };
+
+    private static RfPrfRegime ParsePrfRegime(string text) => text switch
+    {
+        "lprf" => RfPrfRegime.Lprf,
+        "mprf" => RfPrfRegime.Mprf,
+        "hprf" => RfPrfRegime.Hprf,
+        "cw" => RfPrfRegime.Cw,
+        _ => throw new InvalidDataException($"Unknown RF PRF regime '{text}'."),
+    };
+
+    private static RfBand ParseRfBandSingle(string text) => text switch
+    {
+        "vhf" => RfBand.Vhf,
+        "uhf" => RfBand.Uhf,
+        "l" => RfBand.L,
+        "s" => RfBand.S,
+        "c" => RfBand.C,
+        "x" => RfBand.X,
+        "ku" => RfBand.Ku,
+        "k" => RfBand.K,
+        "ka" => RfBand.Ka,
+        "w" => RfBand.W,
+        "all" => RfBand.Vhf | RfBand.Uhf | RfBand.L | RfBand.S | RfBand.C | RfBand.X | RfBand.Ku | RfBand.K | RfBand.Ka | RfBand.W,
+        _ => throw new InvalidDataException($"Unknown RF band '{text}'."),
+    };
+
+    private static RfBand ParseRfBandField(Fields fields, string name)
+    {
+        if (fields.IsSequence(name))
+        {
+            YamlSequenceNode seq = fields.OptionalSequence(name)!;
+            RfBand combined = RfBand.None;
+            foreach (YamlNode node in seq.Children)
+            {
+                if (node is not YamlScalarNode scalar || scalar.Value is null)
+                {
+                    throw new InvalidDataException($"Expected band scalar in '{name}'.");
+                }
+
+                combined |= ParseRfBandSingle(scalar.Value);
+            }
+
+            return combined;
+        }
+
+        return ParseRfBandSingle(fields.Text(name));
+    }
+
+    private static RfEccmCapabilities ParseEccmFlags(YamlSequenceNode? seq)
+    {
+        if (seq is null)
+        {
+            return RfEccmCapabilities.None;
+        }
+
+        RfEccmCapabilities flags = RfEccmCapabilities.None;
+        foreach (YamlNode node in seq.Children)
+        {
+            if (node is not YamlScalarNode scalar || scalar.Value is null)
+            {
+                throw new InvalidDataException("Expected ECCM flag scalar.");
+            }
+
+            flags |= scalar.Value switch
+            {
+                "slb" or "sidelobe_blanking" => RfEccmCapabilities.SidelobeBlanking,
+                "slc" or "sidelobe_cancellation" => RfEccmCapabilities.SidelobeCancellation,
+                "leading_edge" or "rgpo_leading_edge" => RfEccmCapabilities.LeadingEdge,
+                "range_doppler_consistency" or "vgpo_consistency" => RfEccmCapabilities.RangeDopplerConsistency,
+                "phase_anomaly" => RfEccmCapabilities.PhaseAnomaly,
+                "frequency_agility" or "freq_agility" => RfEccmCapabilities.FrequencyAgility,
+                "lpi_waveform" => RfEccmCapabilities.LpiWaveform,
+                "pri_jitter" => RfEccmCapabilities.PriJitter,
+                "hoj" or "home_on_jam" => RfEccmCapabilities.HomeOnJam,
+                _ => throw new InvalidDataException($"Unknown ECCM flag '{scalar.Value}'."),
+            };
+        }
+
+        return flags;
+    }
+
     private sealed class Fields
     {
         private readonly Dictionary<string, YamlNode> values = new(StringComparer.Ordinal);
@@ -1203,6 +1622,8 @@ public static class ConfigBaker
 
         // Looks without consuming the key.
         public bool Has(string name) => values.ContainsKey(name);
+
+        public bool IsSequence(string name) => values.TryGetValue(name, out var node) && node is YamlSequenceNode;
 
         public YamlSequenceNode? OptionalSequence(string name)
         {

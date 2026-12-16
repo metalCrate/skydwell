@@ -15,7 +15,10 @@ public enum SimDefRole : ushort
     Airframe = 3,
     Ordnance = 4,
     Ballistic = 5,
-    Dlz = 6
+    Dlz = 6,
+    Radar = 7,
+    Rwr = 8,
+    EwPod = 9
 }
 
 public sealed class SimDefSet
@@ -23,7 +26,8 @@ public sealed class SimDefSet
     internal SimDefSet(Dictionary<string, AtmosphereService> atmospheres,
         Dictionary<string, PlanarTerrainService> terrains, Dictionary<string, AirframeDefinition> airframes,
         Dictionary<string, OrdnanceDefinition> ordnances, Dictionary<string, BallisticDefinition> ballistics,
-        Dictionary<string, DlzTable> dlzTables, ulong configSetHash)
+        Dictionary<string, DlzTable> dlzTables, Dictionary<string, RadarDefinition> radars,
+        Dictionary<string, RwrDefinition> rwrs, Dictionary<string, EwPodDefinition> ewPods, ulong configSetHash)
     {
         Atmospheres = new ReadOnlyDictionary<string, AtmosphereService>(atmospheres);
         Terrains = new ReadOnlyDictionary<string, PlanarTerrainService>(terrains);
@@ -31,6 +35,9 @@ public sealed class SimDefSet
         Ordnances = new ReadOnlyDictionary<string, OrdnanceDefinition>(ordnances);
         Ballistics = new ReadOnlyDictionary<string, BallisticDefinition>(ballistics);
         DlzTables = new ReadOnlyDictionary<string, DlzTable>(dlzTables);
+        Radars = new ReadOnlyDictionary<string, RadarDefinition>(radars);
+        Rwrs = new ReadOnlyDictionary<string, RwrDefinition>(rwrs);
+        EwPods = new ReadOnlyDictionary<string, EwPodDefinition>(ewPods);
         ConfigSetHash = configSetHash;
     }
 
@@ -40,7 +47,48 @@ public sealed class SimDefSet
     public IReadOnlyDictionary<string, OrdnanceDefinition> Ordnances { get; }
     public IReadOnlyDictionary<string, BallisticDefinition> Ballistics { get; }
     public IReadOnlyDictionary<string, DlzTable> DlzTables { get; }
+    public IReadOnlyDictionary<string, RadarDefinition> Radars { get; }
+    public IReadOnlyDictionary<string, RwrDefinition> Rwrs { get; }
+    public IReadOnlyDictionary<string, EwPodDefinition> EwPods { get; }
     public ulong ConfigSetHash { get; }
+
+    public void VerifySensorMounts()
+    {
+        foreach (var pair in Airframes)
+        {
+            VerifyMountList(pair.Key, pair.Value.SensorMounts);
+        }
+
+        foreach (var pair in Ordnances)
+        {
+            VerifyMountList(pair.Key, pair.Value.SensorMounts);
+        }
+
+        foreach (var pair in Ballistics)
+        {
+            VerifyMountList(pair.Key, pair.Value.SensorMounts);
+        }
+    }
+
+    private void VerifyMountList(string ownerPath, IReadOnlyList<SensorMountSpec> mounts)
+    {
+        for (int i = 0; i < mounts.Count; i++)
+        {
+            SensorMountSpec mount = mounts[i];
+            string target = SimDef.NormalizePackPath(mount.AssetPath);
+            bool found = mount.Kind switch
+            {
+                SensorMountKind.Radar => Radars.ContainsKey(target),
+                SensorMountKind.Rwr => Rwrs.ContainsKey(target),
+                SensorMountKind.EwPod => EwPods.ContainsKey(target),
+                _ => false,
+            };
+            if (!found)
+            {
+                throw new InvalidDataException("Sensor mount does not resolve to a compatible asset.");
+            }
+        }
+    }
 }
 
 public static class SimDef
@@ -146,10 +194,14 @@ public static class SimDef
         var ordnances = new Dictionary<string, OrdnanceDefinition>(StringComparer.Ordinal);
         var ballistics = new Dictionary<string, BallisticDefinition>(StringComparer.Ordinal);
         var dlzTables = new Dictionary<string, DlzTable>(StringComparer.Ordinal);
+        var radars = new Dictionary<string, RadarDefinition>(StringComparer.Ordinal);
+        var rwrs = new Dictionary<string, RwrDefinition>(StringComparer.Ordinal);
+        var ewPods = new Dictionary<string, EwPodDefinition>(StringComparer.Ordinal);
         foreach (var pack in ordered)
         {
             ReadOnlySpan<byte> payload = DefinitionPayload(pack.Value.Span, out SimDefRole role, out ushort schema,
-                out ReadOnlySpan<byte> groundEffect, out ReadOnlySpan<byte> gear);
+                out ReadOnlySpan<byte> groundEffect, out ReadOnlySpan<byte> gear,
+                out ReadOnlySpan<byte> rcsSection, out ReadOnlySpan<byte> mountsSection, out ReadOnlySpan<byte> peakRcsSection);
             try
             {
                 switch (role)
@@ -175,16 +227,62 @@ public static class SimDef
                                 ReadDouble(ref gear), ReadDouble(ref gear)));
                         }
 
+                        if (!rcsSection.IsEmpty)
+                        {
+                            airframe = airframe.WithRcs(ReadRcsProfile(ref rcsSection));
+                        }
+
+                        if (!mountsSection.IsEmpty)
+                        {
+                            airframe = airframe.WithSensorMounts(ReadSensorMounts(mountsSection));
+                        }
+
                         airframes.Add(pack.Key, airframe);
                         break;
                     case SimDefRole.Ordnance:
-                        ordnances.Add(pack.Key, ReadOrdnance(payload, schema));
+                        OrdnanceDefinition ordnance = ReadOrdnance(payload, schema);
+                        if (!rcsSection.IsEmpty)
+                        {
+                            ordnance = ordnance.WithRcs(ReadRcsProfile(ref rcsSection));
+                        }
+
+                        if (!mountsSection.IsEmpty)
+                        {
+                            ordnance = ordnance.WithSensorMounts(ReadSensorMounts(mountsSection));
+                        }
+
+                        ordnances.Add(pack.Key, ordnance);
                         break;
                     case SimDefRole.Ballistic:
-                        ballistics.Add(pack.Key, ReadBallistic(payload));
+                        BallisticDefinition ballistic = ReadBallistic(payload);
+                        if (!rcsSection.IsEmpty)
+                        {
+                            ballistic = ballistic.WithRcs(ReadRcsProfile(ref rcsSection));
+                        }
+
+                        if (!mountsSection.IsEmpty)
+                        {
+                            ballistic = ballistic.WithSensorMounts(ReadSensorMounts(mountsSection));
+                        }
+
+                        if (!peakRcsSection.IsEmpty)
+                        {
+                            ballistic = ballistic.WithPeakRcsM2(ReadDouble(ref peakRcsSection));
+                        }
+
+                        ballistics.Add(pack.Key, ballistic);
                         break;
                     case SimDefRole.Dlz:
                         dlzTables.Add(pack.Key, ReadDlz(payload));
+                        break;
+                    case SimDefRole.Radar:
+                        radars.Add(pack.Key, ReadRadar(payload));
+                        break;
+                    case SimDefRole.Rwr:
+                        rwrs.Add(pack.Key, ReadRwr(payload));
+                        break;
+                    case SimDefRole.EwPod:
+                        ewPods.Add(pack.Key, ReadEwPod(payload));
                         break;
                     default:
                         throw new InvalidDataException("Unsupported production pack role.");
@@ -201,7 +299,7 @@ public static class SimDef
             BinaryPrimitives.ReadUInt64BigEndian(digest.AsSpan(8)) ^
             BinaryPrimitives.ReadUInt64BigEndian(digest.AsSpan(16)) ^
             BinaryPrimitives.ReadUInt64BigEndian(digest.AsSpan(24));
-        return new SimDefSet(atmospheres, terrains, airframes, ordnances, ballistics, dlzTables, folded);
+        return new SimDefSet(atmospheres, terrains, airframes, ordnances, ballistics, dlzTables, radars, rwrs, ewPods, folded);
     }
 
     public static byte[] ComputeConfigSetDigest(IReadOnlyDictionary<string, ReadOnlyMemory<byte>> packs) => Hash(Order(packs));
@@ -242,10 +340,14 @@ public static class SimDef
     }
 
     private static ReadOnlySpan<byte> DefinitionPayload(ReadOnlySpan<byte> pack, out SimDefRole role, out ushort schema,
-        out ReadOnlySpan<byte> groundEffect, out ReadOnlySpan<byte> gear)
+        out ReadOnlySpan<byte> groundEffect, out ReadOnlySpan<byte> gear,
+        out ReadOnlySpan<byte> rcsSection, out ReadOnlySpan<byte> mountsSection, out ReadOnlySpan<byte> peakRcsSection)
     {
         gear = default;
         groundEffect = default;
+        rcsSection = default;
+        mountsSection = default;
+        peakRcsSection = default;
         if (pack.Length < HeaderSize || pack.Length > MaxPackBytes || !pack[..8].SequenceEqual(Magic) ||
             BinaryPrimitives.ReadUInt16LittleEndian(pack[8..]) != 1 ||
             BinaryPrimitives.ReadUInt32LittleEndian(pack[16..]) != pack.Length - HeaderSize)
@@ -254,7 +356,8 @@ public static class SimDef
         }
 
         role = (SimDefRole)BinaryPrimitives.ReadUInt16LittleEndian(pack[12..]);
-        if (role is not (SimDefRole.Atmosphere or SimDefRole.Terrain or SimDefRole.Airframe or SimDefRole.Ordnance or SimDefRole.Ballistic or SimDefRole.Dlz))
+        if (role is not (SimDefRole.Atmosphere or SimDefRole.Terrain or SimDefRole.Airframe or SimDefRole.Ordnance or
+            SimDefRole.Ballistic or SimDefRole.Dlz or SimDefRole.Radar or SimDefRole.Rwr or SimDefRole.EwPod))
         {
             throw new InvalidDataException("Unsupported production pack role.");
         }
@@ -311,6 +414,33 @@ public static class SimDef
                 }
 
                 groundEffect = payload;
+            }
+            else if (id == 4 && role is (SimDefRole.Airframe or SimDefRole.Ordnance or SimDefRole.Ballistic))
+            {
+                if (flags != 1 || version != 1 || payload.Length != 3 * sizeof(double))
+                {
+                    throw new InvalidDataException("Incompatible RCS section.");
+                }
+
+                rcsSection = payload;
+            }
+            else if (id == 5 && role is (SimDefRole.Airframe or SimDefRole.Ordnance or SimDefRole.Ballistic))
+            {
+                if (flags != 1 || version != 1)
+                {
+                    throw new InvalidDataException("Incompatible sensor mounts section.");
+                }
+
+                mountsSection = payload;
+            }
+            else if (id == 6 && role == SimDefRole.Ballistic)
+            {
+                if (flags != 1 || version != 1 || payload.Length != sizeof(double))
+                {
+                    throw new InvalidDataException("Incompatible ballistic peak RCS section.");
+                }
+
+                peakRcsSection = payload;
             }
             else if (flags == 1)
             {
@@ -943,8 +1073,234 @@ public static class SimDef
 
     private static double ReadDouble(ref ReadOnlySpan<byte> bytes)
     {
+        if (bytes.Length < 8)
+        {
+            throw new InvalidDataException("Truncated 64-bit float.");
+        }
+
         double value = BinaryPrimitives.ReadDoubleLittleEndian(bytes);
         bytes = bytes[8..];
         return value;
+    }
+
+    private static byte ReadByte(ref ReadOnlySpan<byte> bytes)
+    {
+        if (bytes.Length < 1)
+        {
+            throw new InvalidDataException("Truncated byte.");
+        }
+
+        byte value = bytes[0];
+        bytes = bytes[1..];
+        return value;
+    }
+
+    private static ushort ReadUInt16(ref ReadOnlySpan<byte> bytes)
+    {
+        if (bytes.Length < 2)
+        {
+            throw new InvalidDataException("Truncated 16-bit integer.");
+        }
+
+        ushort value = BinaryPrimitives.ReadUInt16LittleEndian(bytes);
+        bytes = bytes[2..];
+        return value;
+    }
+
+    private static Contracts.Quatd ReadQuat(ref ReadOnlySpan<byte> bytes) =>
+        new(ReadDouble(ref bytes), ReadDouble(ref bytes), ReadDouble(ref bytes), ReadDouble(ref bytes));
+
+    private static string ReadUtf8String(ref ReadOnlySpan<byte> bytes)
+    {
+        uint len = ReadUInt32(ref bytes);
+        if (len > (uint)bytes.Length || len > 4096u)
+        {
+            throw new InvalidDataException("Invalid string length.");
+        }
+
+        string text = System.Text.Encoding.UTF8.GetString(bytes[..(int)len]);
+        bytes = bytes[(int)len..];
+        return text;
+    }
+
+    private static Contracts.RcsProfile ReadRcsProfile(ref ReadOnlySpan<byte> bytes) =>
+        new()
+        {
+            NoseRcsM2 = ReadDouble(ref bytes),
+            BeamRcsM2 = ReadDouble(ref bytes),
+            TailRcsM2 = ReadDouble(ref bytes),
+        };
+
+    private static SensorMountSpec[] ReadSensorMounts(ReadOnlySpan<byte> bytes)
+    {
+        uint count = ReadUInt32(ref bytes);
+        if (count > 256u)
+        {
+            throw new InvalidDataException("Too many sensor mounts.");
+        }
+
+        var mounts = new SensorMountSpec[(int)count];
+        for (int i = 0; i < mounts.Length; i++)
+        {
+            var kind = (SensorMountKind)ReadByte(ref bytes);
+            string assetPath = NormalizePackPath(ReadUtf8String(ref bytes));
+            Contracts.Vec3d offset = ReadVector(ref bytes);
+            Contracts.Quatd mountToBody = ReadQuat(ref bytes);
+            mounts[i] = new SensorMountSpec
+            {
+                Kind = kind,
+                AssetPath = assetPath,
+                OffsetBodyM = offset,
+                MountToBody = mountToBody,
+            };
+        }
+
+        if (!bytes.IsEmpty)
+        {
+            throw new InvalidDataException("Unexpected trailing bytes in sensor mounts section.");
+        }
+
+        return mounts;
+    }
+
+    private static Contracts.RfAntennaPattern ReadAntennaPattern(ref ReadOnlySpan<byte> bytes) =>
+        new()
+        {
+            MainlobeGainLin = ReadDouble(ref bytes),
+            SidelobeGainLin = ReadDouble(ref bytes),
+            HalfBeamwidthRad = ReadDouble(ref bytes),
+        };
+
+    private static Contracts.RfReceiverSpec ReadReceiverSpec(ref ReadOnlySpan<byte> bytes) =>
+        new()
+        {
+            Role = (Contracts.RfReceiverRole)ReadByte(ref bytes),
+            Passband = (Contracts.RfBand)ReadUInt32(ref bytes),
+            Coherence = (Contracts.RfCoherenceMode)ReadByte(ref bytes),
+            AngleTracker = (Contracts.RfAngleTrackerKind)ReadByte(ref bytes),
+            Steering = (Contracts.RfSteeringKind)ReadByte(ref bytes),
+            Polarization = (Contracts.RfPolarization)ReadByte(ref bytes),
+            EccmFlags = (Contracts.RfEccmCapabilities)ReadUInt32(ref bytes),
+            CenterFrequencyHz = ReadDouble(ref bytes),
+            BandwidthHz = ReadDouble(ref bytes),
+            NoiseFigureLin = ReadDouble(ref bytes),
+            MinDetectableSignalW = ReadDouble(ref bytes),
+            SystemLossLin = ReadDouble(ref bytes),
+            Antenna = ReadAntennaPattern(ref bytes),
+        };
+
+    private static Contracts.ApertureConfig ReadApertureConfig(ref ReadOnlySpan<byte> bytes) =>
+        new()
+        {
+            Steering = (Contracts.RfSteeringKind)ReadByte(ref bytes),
+            AngleTracker = (Contracts.RfAngleTrackerKind)ReadByte(ref bytes),
+            Antenna = ReadAntennaPattern(ref bytes),
+            AzimuthHalfWidthRad = ReadDouble(ref bytes),
+            ElevationHalfWidthRad = ReadDouble(ref bytes),
+            BarCount = ReadByte(ref bytes),
+            MechanicalSlewRateRadps = ReadDouble(ref bytes),
+            DwellBudgetSPerSec = ReadDouble(ref bytes),
+            TotalTrModules = ReadUInt16(ref bytes),
+            NominalDwellS = ReadDouble(ref bytes),
+            RamDwellS = ReadDouble(ref bytes),
+            SearchRateHz = ReadDouble(ref bytes),
+            TrackRateHz = ReadDouble(ref bytes),
+            TerminalSttRateHz = ReadDouble(ref bytes),
+        };
+
+    private static WaveformConfig ReadWaveformConfig(ref ReadOnlySpan<byte> bytes) =>
+        new()
+        {
+            Band = (Contracts.RfBand)ReadUInt32(ref bytes),
+            WaveformKind = (Contracts.RfWaveformKind)ReadByte(ref bytes),
+            Coherence = (Contracts.RfCoherenceMode)ReadByte(ref bytes),
+            PrfRegime = (Contracts.RfPrfRegime)ReadByte(ref bytes),
+            Polarization = (Contracts.RfPolarization)ReadByte(ref bytes),
+            EccmFlags = (Contracts.RfEccmCapabilities)ReadUInt32(ref bytes),
+            CenterFrequencyHz = ReadDouble(ref bytes),
+            BandwidthHz = ReadDouble(ref bytes),
+            PrfHz = ReadDouble(ref bytes),
+            PulseWidthS = ReadDouble(ref bytes),
+            HopSetSize = ReadUInt16(ref bytes),
+            PeakPowerW = ReadDouble(ref bytes),
+            SystemLossLin = ReadDouble(ref bytes),
+            Deception = new Contracts.RfDeceptionParams
+            {
+                RangeOffsetM = ReadDouble(ref bytes),
+                DopplerOffsetMps = ReadDouble(ref bytes),
+                AmModDepth = ReadDouble(ref bytes),
+                CrossEyeGainRatio = ReadDouble(ref bytes),
+                CrossEyePhaseRad = ReadDouble(ref bytes),
+            },
+        };
+
+    private static Contracts.TrackerConfig ReadTrackerConfig(ref ReadOnlySpan<byte> bytes) =>
+        new()
+        {
+            InitM = ReadByte(ref bytes),
+            InitN = ReadByte(ref bytes),
+            CoastThresholdS = ReadDouble(ref bytes),
+            DropThresholdS = ReadDouble(ref bytes),
+            GateGamma = ReadDouble(ref bytes),
+            DefaultAngleRangeM = ReadDouble(ref bytes),
+            AccelDecayTauS = ReadDouble(ref bytes),
+            Imm = new Contracts.ImmModelParams
+            {
+                CvProcessNoiseM2ps3 = ReadDouble(ref bytes),
+                CaProcessNoiseM2ps5 = ReadDouble(ref bytes),
+                TransitionCvToCv = ReadDouble(ref bytes),
+                TransitionCaToCa = ReadDouble(ref bytes),
+                InitialVelSigmaMps = ReadDouble(ref bytes),
+                InitialAccelSigmaMps2 = ReadDouble(ref bytes),
+            },
+        };
+
+    private static EwJammerParams ReadJammerParams(ref ReadOnlySpan<byte> bytes) =>
+        new()
+        {
+            CaptureTimeS = ReadDouble(ref bytes),
+            RangeWalkOffRateMps = ReadDouble(ref bytes),
+            VelocityWalkOffRateMps2 = ReadDouble(ref bytes),
+            MaxRangeOffsetM = ReadDouble(ref bytes),
+            MaxVelocityOffsetMps = ReadDouble(ref bytes),
+            DumpDurationS = ReadDouble(ref bytes),
+        };
+
+    private static RadarDefinition ReadRadar(ReadOnlySpan<byte> payload)
+    {
+        Contracts.ApertureConfig aperture = ReadApertureConfig(ref payload);
+        WaveformConfig waveform = ReadWaveformConfig(ref payload);
+        Contracts.RfReceiverSpec receiver = ReadReceiverSpec(ref payload);
+        Contracts.TrackerConfig tracker = ReadTrackerConfig(ref payload);
+        if (!payload.IsEmpty)
+        {
+            throw new InvalidDataException("Unexpected trailing bytes in radar payload.");
+        }
+
+        return new RadarDefinition(in aperture, in waveform, in receiver, in tracker);
+    }
+
+    private static RwrDefinition ReadRwr(ReadOnlySpan<byte> payload)
+    {
+        Contracts.RfReceiverSpec receiver = ReadReceiverSpec(ref payload);
+        if (!payload.IsEmpty)
+        {
+            throw new InvalidDataException("Unexpected trailing bytes in rwr payload.");
+        }
+
+        return new RwrDefinition(in receiver);
+    }
+
+    private static EwPodDefinition ReadEwPod(ReadOnlySpan<byte> payload)
+    {
+        Contracts.RfReceiverSpec receiver = ReadReceiverSpec(ref payload);
+        WaveformConfig waveform = ReadWaveformConfig(ref payload);
+        EwJammerParams jammer = ReadJammerParams(ref payload);
+        if (!payload.IsEmpty)
+        {
+            throw new InvalidDataException("Unexpected trailing bytes in ew_pod payload.");
+        }
+
+        return new EwPodDefinition(in receiver, in waveform, in jammer);
     }
 }

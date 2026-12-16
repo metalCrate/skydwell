@@ -1398,7 +1398,7 @@ public static class TrackerAndFusion
         }
     }
 
-    private static void ValidateConfig(in TrackerConfig config)
+    internal static void ValidateConfig(in TrackerConfig config)
     {
         if (config.InitM < 1 || config.InitN < config.InitM || config.InitN > 31 ||
             !double.IsFinite(config.CoastThresholdS) || config.CoastThresholdS < 0.0 ||

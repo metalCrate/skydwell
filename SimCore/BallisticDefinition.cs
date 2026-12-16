@@ -27,6 +27,42 @@ public sealed class BallisticDefinition
 {
     private readonly OrdnanceDragPoint[] cdCurve;
 
+    public RcsProfile? Rcs { get; private set; }
+    public System.Collections.Generic.IReadOnlyList<SensorMountSpec> SensorMounts { get; private set; } = Array.Empty<SensorMountSpec>();
+    public double? PeakRcsM2 { get; private set; }
+
+    internal BallisticDefinition WithRcs(in RcsProfile rcs)
+    {
+        RfDefinitionValidation.ValidateRcsProfile(in rcs);
+        var copy = (BallisticDefinition)MemberwiseClone();
+        copy.Rcs = rcs;
+        return copy;
+    }
+
+    internal BallisticDefinition WithSensorMounts(SensorMountSpec[] mounts)
+    {
+        foreach (SensorMountSpec m in mounts)
+        {
+            RfDefinitionValidation.ValidateSensorMount(in m);
+        }
+
+        var copy = (BallisticDefinition)MemberwiseClone();
+        copy.SensorMounts = Array.AsReadOnly(mounts);
+        return copy;
+    }
+
+    internal BallisticDefinition WithPeakRcsM2(double peakRcsM2)
+    {
+        if (Kind != BallisticKind.Chaff || !double.IsFinite(peakRcsM2) || peakRcsM2 <= 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(peakRcsM2), "Peak RCS requires a chaff ballistic definition and a finite positive value.");
+        }
+
+        var copy = (BallisticDefinition)MemberwiseClone();
+        copy.PeakRcsM2 = peakRcsM2;
+        return copy;
+    }
+
     public BallisticDefinition(
         BallisticKind kind,
         double massKg,
