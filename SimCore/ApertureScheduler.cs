@@ -67,12 +67,7 @@ public static class ApertureScheduler
             }
         }
 
-        if (outputDwells.Length < 1 && requests.Length > 0)
-        {
-            throw new ArgumentException("Output dwell buffer is too small.", nameof(outputDwells));
-        }
-
-        if (config.Steering == RfSteeringKind.Msa && outputDwells.Length < 1)
+        if (outputDwells.Length < Math.Max(1, requests.Length))
         {
             throw new ArgumentException("Output dwell buffer is too small.", nameof(outputDwells));
         }
@@ -356,12 +351,16 @@ public static class ApertureScheduler
             count == 0 &&
             TryConsumeBudget(ref state, config.DwellBudgetSPerSec, config.NominalDwellS))
         {
-            double nextAz = state.AzimuthLocalRad + (config.Antenna.HalfBeamwidthRad * 2.0 * state.AzScanDir);
-            if (config.AzimuthHalfWidthRad > 0.0 && Math.Abs(nextAz) > config.AzimuthHalfWidthRad)
+            double nextAz = 0.0;
+            if (config.AzimuthHalfWidthRad > 0.0)
             {
-                state.AzScanDir = (sbyte)-state.AzScanDir;
-                nextAz = Math.Clamp(nextAz, -config.AzimuthHalfWidthRad, config.AzimuthHalfWidthRad);
-                AdvanceBar(in config, ref state);
+                nextAz = state.AzimuthLocalRad + (config.Antenna.HalfBeamwidthRad * 2.0 * state.AzScanDir);
+                if (Math.Abs(nextAz) > config.AzimuthHalfWidthRad)
+                {
+                    state.AzScanDir = (sbyte)-state.AzScanDir;
+                    nextAz = Math.Clamp(nextAz, -config.AzimuthHalfWidthRad, config.AzimuthHalfWidthRad);
+                    AdvanceBar(in config, ref state);
+                }
             }
 
             state.AzimuthLocalRad = nextAz;

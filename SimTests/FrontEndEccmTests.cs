@@ -570,9 +570,10 @@ public sealed class FrontEndEccmTests
 
         // #3 & #11: CCM upfront validation throws before mutating outcomes[0] when outcomes[1] has infinite Deception
         var ccmCfg = new CcmConfig { SlbGuardRatioLin = 1.0, SlcNullDepthLin = 0.01, LeadingEdgeRangeGateM = 150.0, RangeRateConsistencyTolMps = 40.0 };
-        RfDetection[] pair = [dets[0], dets[0] with { HasDeception = true, Deception = new RfDeceptionParams { RangeOffsetM = double.PositiveInfinity } }];
+        RfDetection cleanDet = dets[0] with { HasDeception = false, SinrLin = 20.0, JsRatioLin = 0.0 };
+        RfDetection[] pair = [cleanDet, cleanDet with { HasDeception = true, Deception = new RfDeceptionParams { RangeOffsetM = double.PositiveInfinity } }];
         var outcomesArr = new CcmOutcome[2];
         Assert.Throws<ArgumentOutOfRangeException>(() => CounterCountermeasureGate.Evaluate(pair, in rx, in ccmCfg, 0.0, 0.0, outcomesArr));
-        Assert.False(outcomesArr[0].Accepted);
+        Assert.Equal(default, outcomesArr[0]);
     }
 }

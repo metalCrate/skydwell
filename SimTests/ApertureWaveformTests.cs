@@ -356,5 +356,21 @@ public sealed class ApertureWaveformTests
         Assert.Equal(1, ApertureScheduler.Step(in msaZeroWidth, ref st, [], default, new Quatd(0, 0, 0, 1), 5.0, outArr));
         Assert.Equal(0.0, st.AzimuthLocalRad);
         Assert.Equal(0, ApertureScheduler.Step(in msaZeroWidth, ref st, [], default, new Quatd(0, 0, 0, 1), 0.05, outArr)); // no burst!
+
+        // #382 F1 & F2: ESA zero-width AzimuthLocalRad stays clamped at 0 and ESA short output buffer throws atomically
+        ApertureConfig esaZeroWidth = multiEsa with { AzimuthHalfWidthRad = 0.0, SearchRateHz = 5.0 };
+        var esaSt = default(ApertureState);
+        DwellRequest[] twoReqs =
+        [
+            new DwellRequest { Target = EntityHandle.Create(1, 1), TargetPosM = new Vec3d(10_000, 0, 0), RequestedMode = RfRadarMode.Stt, Priority = 10 },
+            new DwellRequest { Target = EntityHandle.Create(2, 1), TargetPosM = new Vec3d(10_000, 1000, 0), RequestedMode = RfRadarMode.Tws, Priority = 5 },
+        ];
+        Assert.Throws<ArgumentException>(() =>
+            ApertureScheduler.Step(in esaZeroWidth, ref esaSt, twoReqs, default, new Quatd(0, 0, 0, 1), 0.1, outArr));
+        Assert.Equal(0.0, esaSt.BudgetWindowS);
+        Assert.Equal(0u, esaSt.PrfScheduleStep);
+
+        Assert.Equal(1, ApertureScheduler.Step(in esaZeroWidth, ref esaSt, [], default, new Quatd(0, 0, 0, 1), 0.25, outArr));
+        Assert.Equal(0.0, esaSt.AzimuthLocalRad);
     }
 }

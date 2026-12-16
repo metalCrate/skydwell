@@ -359,7 +359,7 @@ public static class RfCulling
 
         if (!Enum.IsDefined(receiver.Role) ||
             !double.IsFinite(receiver.CenterFrequencyHz) || receiver.CenterFrequencyHz <= 0.0 ||
-            !double.IsFinite(receiver.BandwidthHz) || receiver.BandwidthHz <= 0.0 ||
+            !double.IsFinite(receiver.BandwidthHz) || receiver.BandwidthHz < 1.0 ||
             !double.IsFinite(receiver.NoiseFigureLin) || receiver.NoiseFigureLin <= 0.0 ||
             !double.IsFinite(receiver.MinDetectableSignalW) || receiver.MinDetectableSignalW <= 0.0 ||
             !double.IsFinite(receiver.SystemLossLin) || receiver.SystemLossLin <= 0.0)
@@ -417,7 +417,7 @@ public static class RfCulling
     {
         if (!double.IsFinite(antenna.MainlobeGainLin) || antenna.MainlobeGainLin <= 0.0 ||
             !double.IsFinite(antenna.HalfBeamwidthRad) ||
-            antenna.HalfBeamwidthRad < 0.0 || antenna.HalfBeamwidthRad > Math.PI ||
+            antenna.HalfBeamwidthRad <= 0.0 || antenna.HalfBeamwidthRad > Math.PI ||
             !double.IsFinite(antenna.SidelobeGainLin) ||
             antenna.SidelobeGainLin < 0.0 ||
             antenna.SidelobeGainLin > antenna.MainlobeGainLin)

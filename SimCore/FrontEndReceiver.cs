@@ -352,8 +352,8 @@ public static class FrontEndReceiver
                     }
 
                     Vec3d eDir = SimMath.SafeNormalize(new Vec3d(eDx, eDy, eDz));
-                    double eDotLos = (eDir.X * losUnit.X) + (eDir.Y * losUnit.Y) + (eDir.Z * losUnit.Z);
-                    if (eDotLos < cosRxHalfBeam)
+                    double eDotBore = (eDir.X * boresight.X) + (eDir.Y * boresight.Y) + (eDir.Z * boresight.Z);
+                    if (eDotBore < cosRxHalfBeam)
                     {
                         continue;
                     }
