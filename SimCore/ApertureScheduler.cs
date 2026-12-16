@@ -1,0 +1,419 @@
+using System;
+using SimCore.Contracts;
+
+namespace SimCore;
+
+/// <summary>
+/// Mutable value-type state for <see cref="ApertureScheduler"/>.
+/// </summary>
+public struct ApertureState
+{
+    public double AzimuthLocalRad { get; set; }
+    public double ElevationLocalRad { get; set; }
+    public byte CurrentBar { get; set; }
+    public sbyte AzScanDir { get; set; }
+    public double SearchAccumS { get; set; }
+    public double TrackAccumS { get; set; }
+    public double SttAccumS { get; set; }
+    public double BudgetWindowS { get; set; }
+    public double UsedDwellSInWindow { get; set; }
+    public uint PrfScheduleStep { get; set; }
+}
+
+/// <summary>
+/// Stage 1: Pure, zero-allocation MSA raster & ESA priority dwell scheduler.
+/// </summary>
+public static class ApertureScheduler
+{
+    /// <summary>
+    /// Advances the aperture by <paramref name="dt"/> seconds and writes scheduled dwells to <paramref name="outputDwells"/>.
+    /// Supports 5-10 Hz search/TWS/SAM updates and 20-50+ Hz STT / active terminal seeker dwells within finite time/T-R budgets.
+    /// </summary>
+    public static int Step(
+        in ApertureConfig config,
+        ref ApertureState state,
+        ReadOnlySpan<DwellRequest> requests,
+        Vec3d platformPosM,
+        Quatd platformBodyToWorld,
+        double dt,
+        Span<ScheduledDwell> outputDwells)
+    {
+        ValidateConfig(in config);
+        ValidateQuaternion(platformBodyToWorld, nameof(platformBodyToWorld));
+        if (!double.IsFinite(platformPosM.X) || !double.IsFinite(platformPosM.Y) || !double.IsFinite(platformPosM.Z))
+        {
+            throw new ArgumentOutOfRangeException(nameof(platformPosM));
+        }
+
+        if (!double.IsFinite(dt) || dt <= 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(dt));
+        }
+
+        if (state.AzScanDir == 0)
+        {
+            state.AzScanDir = 1;
+        }
+
+        // Reset 1-second rolling dwell-time budget window deterministically.
+        state.BudgetWindowS += dt;
+        if (state.BudgetWindowS >= 1.0)
+        {
+            state.BudgetWindowS -= Math.Floor(state.BudgetWindowS);
+            state.UsedDwellSInWindow = 0.0;
+        }
+
+        for (int i = 0; i < requests.Length; i++)
+        {
+            ref readonly DwellRequest r = ref requests[i];
+            if (!double.IsFinite(r.TargetPosM.X) || !double.IsFinite(r.TargetPosM.Y) || !double.IsFinite(r.TargetPosM.Z) ||
+                !double.IsFinite(r.DesiredRateHz) || r.DesiredRateHz < 0.0 ||
+                !Enum.IsDefined(r.RequestedMode))
+            {
+                throw new ArgumentOutOfRangeException(nameof(requests));
+            }
+        }
+
+        int count = 0;
+        if (config.Steering == RfSteeringKind.Msa)
+        {
+            count = StepMsa(in config, ref state, requests, platformPosM, platformBodyToWorld, dt, outputDwells);
+        }
+        else
+        {
+            count = StepEsa(in config, ref state, requests, platformPosM, platformBodyToWorld, dt, outputDwells);
+        }
+
+        state.PrfScheduleStep++;
+        return count;
+    }
+
+    private static int StepMsa(
+        in ApertureConfig config,
+        ref ApertureState state,
+        ReadOnlySpan<DwellRequest> requests,
+        Vec3d platformPosM,
+        Quatd platformBodyToWorld,
+        double dt,
+        Span<ScheduledDwell> outputDwells)
+    {
+        // Check for highest-priority STT / ACM / RAM request first: MSA stops rastering to lock onto one target.
+        int bestSttIdx = FindHighestPriorityIndex(requests, sttOrAcmOnly: true);
+        if (bestSttIdx >= 0)
+        {
+            ref readonly DwellRequest stt = ref requests[bestSttIdx];
+            ComputeLocalAngles(platformPosM, platformBodyToWorld, stt.TargetPosM, out double targetAz, out double targetEl, out Vec3d worldDir);
+
+            double maxSlew = config.MechanicalSlewRateRadps * dt;
+            state.AzimuthLocalRad = MoveToward(state.AzimuthLocalRad, targetAz, maxSlew);
+            state.ElevationLocalRad = MoveToward(state.ElevationLocalRad, targetEl, maxSlew);
+
+            double angErr = Math.Sqrt(
+                (state.AzimuthLocalRad - targetAz) * (state.AzimuthLocalRad - targetAz) +
+                (state.ElevationLocalRad - targetEl) * (state.ElevationLocalRad - targetEl));
+            double rateHz = stt.DesiredRateHz > 0.0 ? stt.DesiredRateHz : config.TerminalSttRateHz;
+            state.SttAccumS += dt;
+            double periodS = 1.0 / Math.Max(1.0, rateHz);
+            if (angErr <= config.Antenna.HalfBeamwidthRad && state.SttAccumS >= periodS - 1e-12)
+            {
+                state.SttAccumS -= periodS;
+                double dwellS = stt.RequestedMode == RfRadarMode.Ram ? config.RamDwellS : config.NominalDwellS;
+                if (!TryConsumeBudget(ref state, config.DwellBudgetSPerSec, dwellS))
+                {
+                    return 0;
+                }
+
+                EmitDwell(outputDwells, 0, stt.Target, stt.RequestedMode, worldDir,
+                    state.AzimuthLocalRad, state.ElevationLocalRad, dwellS, 1.0, config.Antenna.MainlobeGainLin);
+                return 1;
+            }
+
+            return 0;
+        }
+
+        // Otherwise advance mechanical bar raster.
+        double azStep = config.MechanicalSlewRateRadps * dt * state.AzScanDir;
+        double nextAz = state.AzimuthLocalRad + azStep;
+        if (config.AzimuthHalfWidthRad > 0.0)
+        {
+            if (nextAz > config.AzimuthHalfWidthRad)
+            {
+                nextAz = config.AzimuthHalfWidthRad;
+                state.AzScanDir = -1;
+                AdvanceBar(in config, ref state);
+            }
+            else if (nextAz < -config.AzimuthHalfWidthRad)
+            {
+                nextAz = -config.AzimuthHalfWidthRad;
+                state.AzScanDir = 1;
+                AdvanceBar(in config, ref state);
+            }
+        }
+
+        state.AzimuthLocalRad = nextAz;
+        state.ElevationLocalRad = BarElevation(in config, state.CurrentBar);
+
+        state.SearchAccumS += dt;
+        double searchPeriod = 1.0 / Math.Max(0.1, config.SearchRateHz);
+        if (state.SearchAccumS < searchPeriod - 1e-12)
+        {
+            return 0;
+        }
+
+        state.SearchAccumS -= searchPeriod;
+        if (!TryConsumeBudget(ref state, config.DwellBudgetSPerSec, config.NominalDwellS))
+        {
+            return 0;
+        }
+
+        Vec3d beamLocal = LocalAnglesToUnitVec(state.AzimuthLocalRad, state.ElevationLocalRad);
+        Vec3d beamWorld = FrameRotation.Rotate(platformBodyToWorld, beamLocal);
+        RfRadarMode mode = requests.Length > 0 ? requests[0].RequestedMode : RfRadarMode.Rws;
+        EmitDwell(outputDwells, 0, default, mode, beamWorld,
+            state.AzimuthLocalRad, state.ElevationLocalRad, config.NominalDwellS, 1.0, config.Antenna.MainlobeGainLin);
+        return 1;
+    }
+
+    private static int StepEsa(
+        in ApertureConfig config,
+        ref ApertureState state,
+        ReadOnlySpan<DwellRequest> requests,
+        Vec3d platformPosM,
+        Quatd platformBodyToWorld,
+        double dt,
+        Span<ScheduledDwell> outputDwells)
+    {
+        int count = 0;
+        double tPrev = state.SttAccumS;
+        double tNext = tPrev + dt;
+        state.SttAccumS = tNext;
+
+        // 1. Priority STT / active terminal seeker / RAM dwells (20-50+ Hz capable).
+        for (int pass = 0; pass < 3; pass++)
+        {
+            for (int i = 0; i < requests.Length; i++)
+            {
+                ref readonly DwellRequest r = ref requests[i];
+                bool isHighPriority = r.IsActiveTerminalSeeker || r.RequestedMode is RfRadarMode.Stt or RfRadarMode.Acm or RfRadarMode.Ram;
+                bool isTrack = !isHighPriority && r.RequestedMode is RfRadarMode.Tws or RfRadarMode.Sam;
+                bool isSearch = !isHighPriority && !isTrack;
+
+                if ((pass == 0 && !isHighPriority) || (pass == 1 && !isTrack) || (pass == 2 && !isSearch))
+                {
+                    continue;
+                }
+
+                double defaultHz = isHighPriority ? config.TerminalSttRateHz : (isTrack ? config.TrackRateHz : config.SearchRateHz);
+                double rateHz = Math.Max(0.1, r.DesiredRateHz > 0.0 ? r.DesiredRateHz : defaultHz);
+                if (Math.Floor(tPrev * rateHz + 1e-12) >= Math.Floor(tNext * rateHz + 1e-12))
+                {
+                    continue;
+                }
+
+                double dwellS = r.RequestedMode == RfRadarMode.Ram ? config.RamDwellS : config.NominalDwellS;
+                if (!TryConsumeBudget(ref state, config.DwellBudgetSPerSec, dwellS))
+                {
+                    // Budget exhausted: lower-priority search/track dwells defer gracefully.
+                    continue;
+                }
+
+                ComputeLocalAngles(platformPosM, platformBodyToWorld, r.TargetPosM, out double az, out double el, out Vec3d worldDir);
+                state.AzimuthLocalRad = az;
+                state.ElevationLocalRad = el;
+
+                double trFraction = isHighPriority ? 1.0 : Math.Min(1.0, Math.Max(0.25, 1.0 / Math.Max(1, requests.Length)));
+                double gainLin = config.Antenna.MainlobeGainLin * trFraction;
+                EmitDwell(outputDwells, count++, r.Target, r.RequestedMode, worldDir, az, el, dwellS, trFraction, gainLin);
+            }
+        }
+
+        // Emit background ESA search beam on search cadence if no explicit search request was scheduled and budget allows.
+        double searchHz = Math.Max(0.1, config.SearchRateHz);
+        if (Math.Floor(tPrev * searchHz + 1e-12) < Math.Floor(tNext * searchHz + 1e-12) &&
+            count == 0 &&
+            TryConsumeBudget(ref state, config.DwellBudgetSPerSec, config.NominalDwellS))
+        {
+            double nextAz = state.AzimuthLocalRad + (config.Antenna.HalfBeamwidthRad * 2.0 * state.AzScanDir);
+            if (config.AzimuthHalfWidthRad > 0.0 && Math.Abs(nextAz) > config.AzimuthHalfWidthRad)
+            {
+                state.AzScanDir = (sbyte)-state.AzScanDir;
+                nextAz = Math.Clamp(nextAz, -config.AzimuthHalfWidthRad, config.AzimuthHalfWidthRad);
+                AdvanceBar(in config, ref state);
+            }
+
+            state.AzimuthLocalRad = nextAz;
+            state.ElevationLocalRad = BarElevation(in config, state.CurrentBar);
+            Vec3d beamWorld = FrameRotation.Rotate(platformBodyToWorld, LocalAnglesToUnitVec(state.AzimuthLocalRad, state.ElevationLocalRad));
+            EmitDwell(outputDwells, count++, default, RfRadarMode.Rws, beamWorld,
+                state.AzimuthLocalRad, state.ElevationLocalRad, config.NominalDwellS, 1.0, config.Antenna.MainlobeGainLin);
+        }
+
+        return count;
+    }
+
+    private static int FindHighestPriorityIndex(ReadOnlySpan<DwellRequest> requests, bool sttOrAcmOnly)
+    {
+        int bestIdx = -1;
+        int bestScore = -1;
+        for (int i = 0; i < requests.Length; i++)
+        {
+            ref readonly DwellRequest r = ref requests[i];
+            if (sttOrAcmOnly && !r.IsActiveTerminalSeeker &&
+                r.RequestedMode is not (RfRadarMode.Stt or RfRadarMode.Acm or RfRadarMode.Ram))
+            {
+                continue;
+            }
+
+            int score = (r.IsActiveTerminalSeeker ? 1000 : 0) + r.Priority;
+            if (score > bestScore)
+            {
+                bestScore = score;
+                bestIdx = i;
+            }
+        }
+
+        return bestIdx;
+    }
+
+    private static bool TryConsumeBudget(ref ApertureState state, double budgetSPerSec, double dwellS)
+    {
+        if (state.UsedDwellSInWindow + dwellS > budgetSPerSec + 1e-12)
+        {
+            return false;
+        }
+
+        state.UsedDwellSInWindow += dwellS;
+        return true;
+    }
+
+    private static void AdvanceBar(in ApertureConfig config, ref ApertureState state)
+    {
+        if (config.BarCount <= 1)
+        {
+            state.CurrentBar = 0;
+            return;
+        }
+
+        state.CurrentBar = (byte)((state.CurrentBar + 1) % config.BarCount);
+    }
+
+    private static double BarElevation(in ApertureConfig config, byte bar)
+    {
+        if (config.BarCount <= 1 || config.ElevationHalfWidthRad <= 0.0)
+        {
+            return 0.0;
+        }
+
+        double frac = (bar / (double)(config.BarCount - 1)) * 2.0 - 1.0;
+        return frac * config.ElevationHalfWidthRad;
+    }
+
+    private static void ComputeLocalAngles(
+        Vec3d platformPosM,
+        Quatd bodyToWorld,
+        Vec3d targetPosM,
+        out double azRad,
+        out double elRad,
+        out Vec3d worldDir)
+    {
+        Vec3d deltaWorld = new Vec3d(
+            targetPosM.X - platformPosM.X,
+            targetPosM.Y - platformPosM.Y,
+            targetPosM.Z - platformPosM.Z);
+        worldDir = SimMath.SafeNormalize(deltaWorld);
+        if ((worldDir.X * worldDir.X) + (worldDir.Y * worldDir.Y) + (worldDir.Z * worldDir.Z) <= 0.0)
+        {
+            worldDir = new Vec3d(1, 0, 0);
+        }
+
+        Vec3d local = FrameRotation.Rotate(FrameRotation.Inverse(bodyToWorld), worldDir);
+        double horiz = Math.Sqrt((local.X * local.X) + (local.Y * local.Y));
+        azRad = Math.Atan2(local.Y, local.X);
+        elRad = Math.Atan2(local.Z, horiz);
+    }
+
+    private static Vec3d LocalAnglesToUnitVec(double azRad, double elRad)
+    {
+        (double sinAz, double cosAz) = Math.SinCos(azRad);
+        (double sinEl, double cosEl) = Math.SinCos(elRad);
+        return new Vec3d(cosEl * cosAz, cosEl * sinAz, sinEl);
+    }
+
+    private static double MoveToward(double current, double target, double maxDelta)
+    {
+        double diff = target - current;
+        if (Math.Abs(diff) <= maxDelta)
+        {
+            return target;
+        }
+
+        return current + Math.CopySign(maxDelta, diff);
+    }
+
+    private static void EmitDwell(
+        Span<ScheduledDwell> output,
+        int index,
+        EntityHandle target,
+        RfRadarMode mode,
+        Vec3d beamWorld,
+        double azRad,
+        double elRad,
+        double dwellS,
+        double trFraction,
+        double gainLin)
+    {
+        if (index >= output.Length)
+        {
+            throw new ArgumentException("Output dwell buffer is too small.", nameof(output));
+        }
+
+        output[index] = new ScheduledDwell
+        {
+            Target = target,
+            Mode = mode,
+            BeamDirectionWorld = beamWorld,
+            AzimuthLocalRad = azRad,
+            ElevationLocalRad = elRad,
+            DwellS = dwellS,
+            AllocatedTrFraction = trFraction,
+            EffectiveGainLin = gainLin,
+        };
+    }
+
+    private static void ValidateConfig(in ApertureConfig config)
+    {
+        if (!Enum.IsDefined(config.Steering) ||
+            !Enum.IsDefined(config.AngleTracker) ||
+            !double.IsFinite(config.Antenna.MainlobeGainLin) || config.Antenna.MainlobeGainLin <= 0.0 ||
+            !double.IsFinite(config.Antenna.HalfBeamwidthRad) || config.Antenna.HalfBeamwidthRad <= 0.0 || config.Antenna.HalfBeamwidthRad > Math.PI ||
+            !double.IsFinite(config.Antenna.SidelobeGainLin) || config.Antenna.SidelobeGainLin < 0.0 || config.Antenna.SidelobeGainLin > config.Antenna.MainlobeGainLin ||
+            !double.IsFinite(config.AzimuthHalfWidthRad) || config.AzimuthHalfWidthRad < 0.0 || config.AzimuthHalfWidthRad > Math.PI ||
+            !double.IsFinite(config.ElevationHalfWidthRad) || config.ElevationHalfWidthRad < 0.0 || config.ElevationHalfWidthRad > Math.PI * 0.5 ||
+            config.BarCount == 0 ||
+            !double.IsFinite(config.MechanicalSlewRateRadps) || config.MechanicalSlewRateRadps < 0.0 ||
+            !double.IsFinite(config.DwellBudgetSPerSec) || config.DwellBudgetSPerSec <= 0.0 ||
+            config.TotalTrModules == 0 ||
+            !double.IsFinite(config.NominalDwellS) || config.NominalDwellS <= 0.0 ||
+            !double.IsFinite(config.RamDwellS) || config.RamDwellS <= 0.0 ||
+            !double.IsFinite(config.SearchRateHz) || config.SearchRateHz <= 0.0 ||
+            !double.IsFinite(config.TrackRateHz) || config.TrackRateHz <= 0.0 ||
+            !double.IsFinite(config.TerminalSttRateHz) || config.TerminalSttRateHz <= 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(config));
+        }
+    }
+
+    private static void ValidateQuaternion(Quatd q, string name)
+    {
+        if (!double.IsFinite(q.X) || !double.IsFinite(q.Y) || !double.IsFinite(q.Z) || !double.IsFinite(q.W))
+        {
+            throw new ArgumentOutOfRangeException(name);
+        }
+
+        double normSq = (q.X * q.X) + (q.Y * q.Y) + (q.Z * q.Z) + (q.W * q.W);
+        if (Math.Abs(normSq - 1.0) > 1e-6)
+        {
+            throw new ArgumentOutOfRangeException(name);
+        }
+    }
+}

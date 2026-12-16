@@ -295,3 +295,54 @@ public readonly struct RfTargetDescriptor
     public double PhysicalLengthM { get; init; }
     public byte SwerlingCase { get; init; }
 }
+
+public enum RfRadarMode : byte
+{
+    Rws = 0,
+    Vs = 1,
+    Tws = 2,
+    Sam = 3,
+    Stt = 4,
+    Acm = 5,
+    Ram = 6,
+}
+
+public readonly struct ApertureConfig
+{
+    public RfSteeringKind Steering { get; init; }
+    public RfAngleTrackerKind AngleTracker { get; init; }
+    public RfAntennaPattern Antenna { get; init; }
+    public double AzimuthHalfWidthRad { get; init; }
+    public double ElevationHalfWidthRad { get; init; }
+    public byte BarCount { get; init; }
+    public double MechanicalSlewRateRadps { get; init; }
+    public double DwellBudgetSPerSec { get; init; }
+    public ushort TotalTrModules { get; init; }
+    public double NominalDwellS { get; init; }
+    public double RamDwellS { get; init; }
+    public double SearchRateHz { get; init; }
+    public double TrackRateHz { get; init; }
+    public double TerminalSttRateHz { get; init; }
+}
+
+public readonly struct DwellRequest
+{
+    public EntityHandle Target { get; init; }
+    public Vec3d TargetPosM { get; init; }
+    public RfRadarMode RequestedMode { get; init; }
+    public byte Priority { get; init; }
+    public double DesiredRateHz { get; init; }
+    public bool IsActiveTerminalSeeker { get; init; }
+}
+
+public readonly struct ScheduledDwell
+{
+    public EntityHandle Target { get; init; }
+    public RfRadarMode Mode { get; init; }
+    public Vec3d BeamDirectionWorld { get; init; }
+    public double AzimuthLocalRad { get; init; }
+    public double ElevationLocalRad { get; init; }
+    public double DwellS { get; init; }
+    public double AllocatedTrFraction { get; init; }
+    public double EffectiveGainLin { get; init; }
+}

@@ -736,3 +736,53 @@ public static class RfCulling
 `RfCulling` validates all receiver, transmitter, emission, and target inputs unconditionally before culling (so malformed entries are rejected regardless of band/horizon order), requires `0 <= SidelobeGainLin <= MainlobeGainLin` (absolute linear gain), and runs the canonical 5-step cheapest-first culling funnel (`1. Band bitmask & [f - B/2, f + B/2] frequency overlap -> 2. Free-space range / 4/3-Earth horizon / atmospheric loss / MDS -> 3. Aperture + absolute SidelobeGainLin -> 4. Terrain LOS raycast -> 5. Stage 3 DSP`) with zero managed allocations:
 - `RfCulling.FilterEmissions` evaluates 1-way $R^{-2}$ RF bus emissions (`OneWayIntercept` RWR/ESM receives all matching waveforms; `TwoWayRadar` receives `NoiseJammer`, `DrfmRepeater`, and `PassiveReturn` chaff/decoy returns, culling active radar waveforms as `CulledByRole`) using `PeakPowerW * MainlobeGainLin / SystemLossLin` and `L_atm`, preserving off-boresight stand-off jammers and wide-angle RWR/ESM receivers via `SidelobeGainLin`.
 - `RfCulling.FilterTargets` evaluates 2-way $R^{-4}$ monostatic radar skin returns against `ReadOnlySpan<RfTargetDescriptor>` using `radarTx.PeakPowerW`, `radarTx.Antenna.MainlobeGainLin`, `radarRx.Antenna.MainlobeGainLin` (or `SidelobeGainLin` off-boresight), `L_atm^2`, and each target's aspect/band RCS via `RfMath.QueryRcsM2`.
+
+## Phase 3B aperture scheduler and waveform emitter
+
+```csharp
+namespace SimCore.Contracts;
+
+public enum RfRadarMode : byte { Rws = 0, Vs = 1, Tws = 2, Sam = 3, Stt = 4, Acm = 5, Ram = 6 }
+
+public readonly struct ApertureConfig
+{
+    public RfSteeringKind Steering { get; init; }
+    public RfAngleTrackerKind AngleTracker { get; init; }
+    public RfAntennaPattern Antenna { get; init; }
+    public double AzimuthHalfWidthRad { get; init; }
+    public double ElevationHalfWidthRad { get; init; }
+    public byte BarCount { get; init; }
+    public double MechanicalSlewRateRadps { get; init; }
+    public double DwellBudgetSPerSec { get; init; }
+    public ushort TotalTrModules { get; init; }
+    public double NominalDwellS { get; init; }
+    public double RamDwellS { get; init; }
+    public double SearchRateHz { get; init; }
+    public double TrackRateHz { get; init; }
+    public double TerminalSttRateHz { get; init; }
+}
+
+public readonly struct DwellRequest
+{
+    public EntityHandle Target { get; init; }
+    public Vec3d TargetPosM { get; init; }
+    public RfRadarMode RequestedMode { get; init; }
+    public byte Priority { get; init; }
+    public double DesiredRateHz { get; init; }
+    public bool IsActiveTerminalSeeker { get; init; }
+}
+
+public readonly struct ScheduledDwell
+{
+    public EntityHandle Target { get; init; }
+    public RfRadarMode Mode { get; init; }
+    public Vec3d BeamDirectionWorld { get; init; }
+    public double AzimuthLocalRad { get; init; }
+    public double ElevationLocalRad { get; init; }
+    public double DwellS { get; init; }
+    public double AllocatedTrFraction { get; init; }
+    public double EffectiveGainLin { get; init; }
+}
+```
+
+`ApertureScheduler.Step` schedules MSA gimbaled bar rasters (finite `MechanicalSlewRateRadps`) and PESA/AESA priority dwell queues (finite `DwellBudgetSPerSec` and `TotalTrModules`) with zero allocations, honoring `5–10 Hz` search/TWS rates and `20–50+ Hz` dedicated STT / active terminal seeker (`t_go < 2 s`) dwells. `WaveformEmitter.Emit` / `EmitBatch` emits validated `RfEmission` descriptors across `NonCoherentPulse`, `ContinuousWave`, `PulseDopplerLprf`/`Mprf`/`Hprf`, `LpiAgile` ($G_p = B \cdot \tau$), `NoiseJammer`, and `DrfmRepeater`.
