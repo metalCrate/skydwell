@@ -70,6 +70,7 @@ public sealed partial class SimWorld
     private RfEmission[]? rfSurvivingEmissions;
     private int[]? rfSurvivingIndices;
     private RfTargetDescriptor[]? rfTargetPool;
+    private int rfTargetPoolCount;
     private RfTargetDescriptor[]? rfFilteredTargets;
     private double[]? rfSurvivingRxPower;
     private double[]? rfFilteredTargetRcs;
@@ -453,6 +454,10 @@ public sealed partial class SimWorld
     /// <summary>Diagnostics of the most recent SARH seeker tick (tests only; not hashed state).</summary>
     internal SarhSeekerDiagnostics GetSarhSeekerDiagnosticsForTest(EntityHandle ordnanceHandle) =>
         sarhDiagnosticsScratch![ordnanceHandle.Index];
+
+    /// <summary>Most recently built RF target pool (tests only; not hashed state).</summary>
+    internal ReadOnlySpan<RfTargetDescriptor> GetRadarTargetPoolForTest() =>
+        rfTargetPool.AsSpan(0, rfTargetPoolCount);
 
     private bool IsRadarDisabled(int slot) =>
         slotKind![slot] == SimEntityKind.Airframe &&
@@ -1056,6 +1061,7 @@ public sealed partial class SimWorld
             }
         }
 
+        rfTargetPoolCount = count;
         return count;
     }
 

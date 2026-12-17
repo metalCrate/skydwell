@@ -713,7 +713,7 @@ public readonly struct RfTargetDescriptor
     public RcsProfile Rcs { get; init; }
     public double PhysicalLengthM { get; init; }
     public byte SwerlingCase { get; init; }
-    public double InCellChaffRcsM2 { get; init; } // Slice 3F-1: per-target same-cell chaff RCS, already band-weighted
+    public double InCellChaffRcsM2 { get; init; } // per-target same-cell chaff RCS: dipole-resonance-weighted and coherent-Doppler-decorrelated
 }
 ```
 

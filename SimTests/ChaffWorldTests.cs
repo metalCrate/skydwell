@@ -377,6 +377,53 @@ public sealed class ChaffWorldTests
         return (chaffTrack, targetTrack);
     }
 
+    [Fact]
+    public void WorldResolvedChaffReturnUsesDipoleResonanceRatherThanBandScale()
+    {
+        // Ka-band radar (band multiplier 0.85) looking at resolved chaff whose authored dipole design is 10 GHz.
+        // At 35 GHz the Lorentzian is 1/(1+12.5^2) ~= 0.00636, far below the old aircraft-style 0.85 band scale.
+        const double carrierHz = 35.0e9;
+        SimDefSet assets = LoadWorldAssets(coherent: true, radarBand: "ka", radarFrequencyHz: carrierHz);
+        SimWorld world = SimWorld.CreateMultiBody(Dt, 81UL, 16, 256, assets.ConfigSetHash);
+        (EntityHandle shooter, EntityHandle target) = SpawnPair(world, assets);
+        EntityHandle cloud = world.SpawnBallistic(assets, "resonant.simdef", "air.simdef",
+            new BallisticState(new Vec3d(1900, 20, 5000), TargetInitVel, 0.0, true, 1.0), owner: target, faction: 2);
+        world.SetRadarCommand(shooter, new RadarCommand { PowerOn = true, Mode = RfRadarMode.Stt });
+
+        RfTargetDescriptor descriptor = default;
+        bool found = false;
+        for (int tick = 0; tick < 10 && !found; tick++)
+        {
+            SimWorld.AdvanceSteps(ref world, default, 1, Dt);
+            ReadOnlySpan<RfTargetDescriptor> pool = world.GetRadarTargetPoolForTest();
+            for (int i = 0; i < pool.Length; i++)
+            {
+                if (pool[i].Target == cloud)
+                {
+                    descriptor = pool[i];
+                    found = true;
+                    break;
+                }
+            }
+        }
+
+        Assert.True(found, "Expected the resolved resonant cloud in the radar target pool built by SimWorld.");
+        Assert.Equal(0.0, descriptor.InCellChaffRcsM2, 12);
+        Assert.True(world.TryGetBallisticState(cloud, out BallisticState cloudState));
+        BallisticDefinition chaffDefinition = assets.Ballistics["resonant.simdef"];
+        double effectiveRcsM2 = chaffDefinition.PeakRcsM2!.Value * cloudState.Intensity;
+        double expectedResolvedRcsM2 = effectiveRcsM2 * ChaffObscuration.ResonanceLin(carrierHz, 10.0e9, 2.0e9);
+
+        // QueryRcsM2 is the path actually used by RfCulling/FrontEndReceiver/SarhSeekerKernel on the descriptor.
+        RcsProfile resolvedProfile = descriptor.Rcs;
+        double evaluatedRcsM2 = RfMath.QueryRcsM2(in resolvedProfile, new Vec3d(1, 0, 0), new Vec3d(1, 0, 0), RfBand.Ka);
+        Assert.Equal(expectedResolvedRcsM2, evaluatedRcsM2, 12);
+        Assert.True(evaluatedRcsM2 < effectiveRcsM2 * 0.01,
+            $"Expected off-resonance resolved chaff RCS << effective RCS, got {evaluatedRcsM2:E4} from effective {effectiveRcsM2:E4}.");
+        Assert.True(evaluatedRcsM2 < effectiveRcsM2 * 0.85 * 0.1,
+            "Resolved chaff RCS must not use the aircraft-style 0.85 Ka band multiplier.");
+    }
+
     private static int CountOccupied(SimWorld world)
     {
         int occupied = 0;
@@ -391,7 +438,7 @@ public sealed class ChaffWorldTests
         return occupied;
     }
 
-    private static SimDefSet LoadWorldAssets(bool coherent)
+    private static SimDefSet LoadWorldAssets(bool coherent, string radarBand = "x", double radarFrequencyHz = 10.0e9)
     {
         string airYaml = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "FlightFixtures", "air.yaml"));
         string basePlane = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "FlightFixtures", "synthetic-airframe.yaml"));
@@ -400,7 +447,7 @@ public sealed class ChaffWorldTests
         var set = SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>>
         {
             ["air.simdef"] = ConfigBaker.Bake(airYaml),
-            ["sensors/radar.simdef"] = ConfigBaker.Bake(BuildRadarYaml(coherent)),
+            ["sensors/radar.simdef"] = ConfigBaker.Bake(BuildRadarYaml(coherent, radarBand, radarFrequencyHz)),
             ["shooter.simdef"] = ConfigBaker.Bake(shooterYaml),
             ["target.simdef"] = ConfigBaker.Bake(targetYaml),
             ["plain.simdef"] = ConfigBaker.Bake(ChaffYaml("chaff", cd: 1.2, peakRcsM2: 5.0, obscuration: string.Empty)),
@@ -408,6 +455,7 @@ public sealed class ChaffWorldTests
             ["chaff.simdef"] = ConfigBaker.Bake(ChaffYaml("chaff", cd: 1.2, peakRcsM2: 30.0, obscuration: string.Empty)),
             ["heavy.simdef"] = ConfigBaker.Bake(ChaffYaml("chaff", cd: 1.2, peakRcsM2: 30000.0, obscuration: string.Empty)),
             ["screen.simdef"] = ConfigBaker.Bake(ChaffYaml("chaff", cd: 1.2, peakRcsM2: 5.0, obscuration: ObscurationBlock(5.0, 20.0, 0.05, 100000.0, 10.0e9, 2.0e9, 1.0))),
+            ["resonant.simdef"] = ConfigBaker.Bake(ChaffYaml("chaff", cd: 1.2, peakRcsM2: 5.0, obscuration: ObscurationBlock(5.0, 20.0, 0.05, 2500.0, 10.0e9, 2.0e9, 1.0))),
             ["dispersed.simdef"] = ConfigBaker.Bake(ChaffYaml("chaff", cd: 1.2, peakRcsM2: 30.0, obscuration: string.Empty, dispersionRad: 0.05)),
             ["flare.simdef"] = ConfigBaker.Bake(ChaffYaml("flare", cd: 1.2, peakRcsM2: 0.0, obscuration: string.Empty, decoy: true)),
         });
@@ -441,7 +489,7 @@ public sealed class ChaffWorldTests
         (peakRcsM2 > 0.0 ? $"peak_rcs_m2: {peakRcsM2.ToString("R", CultureInfo.InvariantCulture)}\n" : string.Empty) +
         obscuration;
 
-    private static string BuildRadarYaml(bool coherent)
+    private static string BuildRadarYaml(bool coherent, string band = "x", double centerFrequencyHz = 10.0e9)
     {
         string kind = coherent ? "pulse_doppler_mprf" : "non_coherent_pulse";
         string coherence = coherent ? "coherent_pulse_doppler" : "non_coherent";
@@ -468,13 +516,13 @@ public sealed class ChaffWorldTests
               track_rate_hz: 30.0
               terminal_stt_rate_hz: 60.0
             waveform:
-              band: x
+              band: {{band}}
               kind: {{kind}}
               coherence: {{coherence}}
               prf_regime: {{prfRegime}}
               polarization: horizontal
               eccm_flags: []
-              center_frequency_hz: 10000000000.0
+              center_frequency_hz: {{centerFrequencyHz.ToString("R", CultureInfo.InvariantCulture)}}
               bandwidth_hz: 200000.0
               prf_hz: {{prfHz.ToString("R", CultureInfo.InvariantCulture)}}
               pulse_width_s: 0.000002
@@ -483,13 +531,13 @@ public sealed class ChaffWorldTests
               system_loss_lin: 1.5
             receiver:
               role: two_way_radar
-              passband: x
+              passband: {{band}}
               coherence: {{coherence}}
               angle_tracker: monopulse
               steering: esa
               polarization: horizontal
               eccm_flags: []
-              center_frequency_hz: 10000000000.0
+              center_frequency_hz: {{centerFrequencyHz.ToString("R", CultureInfo.InvariantCulture)}}
               bandwidth_hz: 200000.0
               noise_figure_lin: 2.5
               min_detectable_signal_w: 1e-14

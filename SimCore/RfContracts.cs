@@ -294,8 +294,10 @@ public readonly struct RfTargetDescriptor
     public byte SwerlingCase { get; init; }
 
     /// <summary>
-    /// Same-cell chaff RCS (m^2) already band-weighted by the dwell's resolution-cell partitioning; added to
-    /// the <c>FrontEndConfig</c>-level legacy scalar interference. Zero for resolved chaff descriptors.
+    /// Same-cell chaff RCS (m^2) produced by the dwell's resolution-cell partitioning: weighted by dipole
+    /// resonance at the cell carrier and, for coherent reception, decorrelated by internal Doppler spread over
+    /// the coherent integration time. It is not the aircraft-style band-scaled RCS. Added to the
+    /// <c>FrontEndConfig</c>-level legacy scalar interference. Zero for resolved chaff descriptors.
     /// </summary>
     public double InCellChaffRcsM2 { get; init; }
 }
