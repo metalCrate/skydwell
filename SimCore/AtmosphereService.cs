@@ -68,12 +68,9 @@ public sealed class AtmosphereService : IAtmosphereService
     private const double Gravity = 9.80665;
     private const double SeaLevelK = 288.15;
     private const double SeaLevelPa = 101325;
-    private const double LapseRate = 0.0065;
-    private const double TropopauseM = 11000;
-    private const double CeilingM = 20000;
-    private const double CeilingGeometricM = EarthRadiusM * CeilingM / (EarthRadiusM - CeilingM);
-    private static readonly double TropopauseK = SeaLevelK - LapseRate * TropopauseM;
-    private static readonly double TropopausePa = TropospherePressure(TropopauseK);
+    private const double TopGeopotentialM = 84_852;
+    private const double TopGeometricM = EarthRadiusM * TopGeopotentialM / (EarthRadiusM - TopGeopotentialM);
+    private static readonly AtmosphereLayer[] Layers = BuildLayers();
     private readonly double originAltitudeM;
     private readonly WindKnot[] knots;
     private readonly GustField? gust;
@@ -93,7 +90,7 @@ public sealed class AtmosphereService : IAtmosphereService
         foreach (WindKnot knot in this.knots)
         {
             Vec3d wind = knot.VelocityMps;
-            if (!(knot.AltitudeM > previous && knot.AltitudeM <= CeilingM) || knot.AltitudeM < 0 ||
+            if (!(knot.AltitudeM > previous && knot.AltitudeM <= TopGeopotentialM) || knot.AltitudeM < 0 ||
                 !double.IsFinite(Math.Abs(wind.X) + Math.Abs(amplitude.X)) ||
                 !double.IsFinite(Math.Abs(wind.Y) + Math.Abs(amplitude.Y)) ||
                 !double.IsFinite(Math.Abs(wind.Z) + Math.Abs(amplitude.Z)))
@@ -119,12 +116,12 @@ public sealed class AtmosphereService : IAtmosphereService
             throw new ArgumentOutOfRangeException(nameof(simTimeS));
         }
 
-        double geometricM = Math.Clamp(originAltitudeM + positionM.Z, 0, CeilingGeometricM);
-        double altitudeM = Math.Min(CeilingM, EarthRadiusM * geometricM / (EarthRadiusM + geometricM));
-        double temperatureK = SeaLevelK - LapseRate * Math.Min(altitudeM, TropopauseM);
-        double pressurePa = altitudeM <= TropopauseM
-            ? TropospherePressure(temperatureK)
-            : TropopausePa * Math.Exp(-Gravity * (altitudeM - TropopauseM) / (GasConstant * TropopauseK));
+        double geometricM = Math.Clamp(originAltitudeM + positionM.Z, 0, TopGeometricM);
+        double altitudeM = Math.Min(TopGeopotentialM, EarthRadiusM * geometricM / (EarthRadiusM + geometricM));
+        AtmosphereLayer layer = Layers[FindLayer(altitudeM)];
+        double deltaGeopotentialM = altitudeM - layer.BaseGeopotentialM;
+        double temperatureK = layer.BaseTemperatureK + layer.LapseRateKPerM * deltaGeopotentialM;
+        double pressurePa = LayerPressure(in layer, deltaGeopotentialM);
         Vec3d wind = SampleWind(altitudeM);
         Vec3d gustWind = gust?.Sample(positionM, simTimeS) ?? default;
 
@@ -140,8 +137,52 @@ public sealed class AtmosphereService : IAtmosphereService
     internal static bool IsFinite(Vec3d value) =>
         double.IsFinite(value.X) && double.IsFinite(value.Y) && double.IsFinite(value.Z);
 
-    private static double TropospherePressure(double temperatureK) =>
-        SeaLevelPa * Math.Pow(temperatureK / SeaLevelK, Gravity / (GasConstant * LapseRate));
+    private static AtmosphereLayer[] BuildLayers()
+    {
+        // U.S. Standard Atmosphere 1976 layer bases through 84.852 km geopotential.
+        // The top layer's base is at 71 km; its -2.0 K/km gradient yields 186.946 K at the model top.
+        ReadOnlySpan<double> baseGeopotentialM = [0, 11_000, 20_000, 32_000, 47_000, 51_000, 71_000];
+        ReadOnlySpan<double> baseTemperatureK = [288.15, 216.65, 216.65, 228.65, 270.65, 270.65, 214.65];
+        ReadOnlySpan<double> lapseRateKPerM = [-0.0065, 0.0, 0.0010, 0.0028, 0.0, -0.0028, -0.0020];
+        var layers = new AtmosphereLayer[baseGeopotentialM.Length];
+        double basePressurePa = SeaLevelPa;
+        for (int i = 0; i < layers.Length; i++)
+        {
+            if (i > 0)
+            {
+                AtmosphereLayer previous = layers[i - 1];
+                basePressurePa = LayerPressure(in previous, baseGeopotentialM[i] - previous.BaseGeopotentialM);
+            }
+
+            layers[i] = new AtmosphereLayer(baseGeopotentialM[i], baseTemperatureK[i], basePressurePa, lapseRateKPerM[i]);
+        }
+
+        return layers;
+    }
+
+    private static double LayerPressure(in AtmosphereLayer layer, double deltaGeopotentialM)
+    {
+        if (layer.LapseRateKPerM == 0.0)
+        {
+            return layer.BasePressurePa * Math.Exp(-Gravity * deltaGeopotentialM / (GasConstant * layer.BaseTemperatureK));
+        }
+
+        double temperatureK = layer.BaseTemperatureK + layer.LapseRateKPerM * deltaGeopotentialM;
+        return layer.BasePressurePa * Math.Pow(
+            temperatureK / layer.BaseTemperatureK,
+            -Gravity / (GasConstant * layer.LapseRateKPerM));
+    }
+
+    private static int FindLayer(double geopotentialM)
+    {
+        int index = Layers.Length - 1;
+        while (index > 0 && geopotentialM < Layers[index].BaseGeopotentialM)
+        {
+            index--;
+        }
+
+        return index;
+    }
 
     private Vec3d SampleWind(double altitudeM)
     {
@@ -165,5 +206,21 @@ public sealed class AtmosphereService : IAtmosphereService
         }
 
         return knots[^1].VelocityMps;
+    }
+
+    private readonly struct AtmosphereLayer
+    {
+        internal AtmosphereLayer(double baseGeopotentialM, double baseTemperatureK, double basePressurePa, double lapseRateKPerM)
+        {
+            BaseGeopotentialM = baseGeopotentialM;
+            BaseTemperatureK = baseTemperatureK;
+            BasePressurePa = basePressurePa;
+            LapseRateKPerM = lapseRateKPerM;
+        }
+
+        internal double BaseGeopotentialM { get; }
+        internal double BaseTemperatureK { get; }
+        internal double BasePressurePa { get; }
+        internal double LapseRateKPerM { get; }
     }
 }

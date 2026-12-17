@@ -30,10 +30,10 @@ An audit ID appears once in its owning bucket. Where a single finding spans buck
 
 ## Current state
 
-- **Main progress:** 0 / 35 main audit items verified. **R1-C1 implemented** (awaiting batch B1 review); R1-A1 next. Code tree before this commit was clean at `b318e76`.
+- **Main progress:** 0 / 35 main audit items verified. **R1-C1 and R1-A1 are implemented** in batch B1 and awaiting independent review. R1-C1 changed no existing expectations; R1-A1 changes no existing expectations (only adds above-20 km coverage and wind-knot bound coverage).
 - **Deferred buckets:** R4 extras (audit #46 plus non-audit polish) and Future ROADMAP steps (10 audit items plus sub-items) are recorded but deliberately not being implemented now.
-- **Active batch (B1):** **R1-C1** (gate zero-limit fin/TVC authority, part of #40) is implemented; **R1-A1** (#41 USSA-76 extension) is next. User selected this order on 2026-12-17. Both are self-contained, non-schema R1 correctness fixes; run one independent review on the batch before B2.
-- **Next action after B1 review:** update the tracker with verdict/findings and pick the next coherent main batch (candidate: R1-E1 #37 then R1-D1 #32 part; needs D2 approval because R1-E1 changes an existing W-band test expectation).
+- **Active batch (B1):** **R1-C1** (gate zero-limit fin/TVC authority, part of #40) and **R1-A1** (#41 USSA-76 extension) are implemented and the full B1 gate has passed. Commit this candidate and run one independent review on the batch before B2.
+- **Next action after B1 review:** record verdict/findings; fix/recheck if needed; mark B1 verified; then pick the next coherent main batch (candidate: R1-E1 #37 then R1-D1 #32 part). R1-E1 changes an existing `TrackerFusionTests` expectation, so prepare a D2 justification and ask the user before editing it.
 - **Why not the whole R1 wave:** preflight found that R1-A, R1-C, R1-D and R1-E each bundle ready fixes with items requiring a contract/schema decision or a physics-model decision. Starting them as four parallel epics would repeat the debt this small-batch cadence is meant to avoid.
 
 ## Decisions
@@ -45,7 +45,7 @@ User answers were recorded on 2026-12-17. Further technical decisions are record
 | **D1** | **Scope and cadence.** User: split the checklist into main items, R4 extras, and items that belong to future steps of the main ROADMAP. Work main items only for now; do not batch-fix everything; fix a coherent small batch and run an independent review. The three buckets below implement this. | **Answered** | User, 2026-12-17 |
 | **D2** | **Changed expectations.** User: ask for explicit user approval with justification for every change to an existing expected value, digest, hash or tolerance. No existing expectation may be edited silently; record old → new and the physical reason in the Changed-expectations log before committing. New tests only may be added without approval. | **Answered** | User, 2026-12-17 |
 | **D3** | **Post-v1 scope.** User: the post-v1 items (R2-E bistatic chaff cell / channel coding and R3-D/E polarization mismatch) land in the post-v1/future section of the checklist to be delegated later; they are not part of current main work. No ADR/scope pull-in is needed now. | **Answered — deferred** | User, 2026-12-17 |
-| **D4** | **R1-A ceiling.** Proposed implementation: full USSA-76 lapse-rate layers through 84.852 km geopotential (satisfies "at least 80 km" and uses the standard model's full conventional top), integrate pressure per layer, clamp at the documented model top, and extend the wind-knot upper bound consistently (or explicitly document winds above 20 km as last-knot hold). | Proposed lead decision | Lead, note in R1-A1 report |
+| **D4** | **R1-A ceiling.** Applied lead decision: full USSA-76 lapse-rate layers through 84.852 km geopotential (satisfies "at least 80 km" and uses the standard model's full conventional top), pressure integrated per layer, clamp at documented model top, wind knots allowed through 84.852 km geopotential and last knot held above. | Applied in R1-A1 | Lead; recorded in R1-A1 report and `Docs/CONTRACTS.md` |
 | **D5** | **R1-D #31 field of regard.** Proposed: do not reuse `AzimuthHalfWidthRad` / `ElevationHalfWidthRad` (search scan volume; `ElevationHalfWidthRad == 0` on the reference cold-war/WWII MSA radars; Az is command-overridable). Either add dedicated gimbal/FOR config fields in a small X contract-first slice, or defer #31 to R3-D/E. | Proposed lead decision | Lead, after D1/D2 |
 | **D6** | **R1-C #40 unguided lift.** Proposed: implement fin/TVC gating now; hold `CnAlpha` until there is an authored field or an explicit constant policy. A silent hardcoded `CnAlpha` is debt, not a fix. | Proposed lead decision | Lead, note in R1-C2 report |
 | **D7** | **R2-X midcourse datalink.** Proposed: write a short ADR/design note first choosing explicit `RfEmission` messages vs a dedicated datalink bus, capacity, cadence, link budget, receive cone, RWR visibility and snapshot/SoA representation. Do not start coding from "or dedicated bus packets". | Proposed lead decision | Lead, at R2-X design gate |
@@ -74,8 +74,8 @@ Read-only static verification; no code or tests were changed for preflight. Runt
 ### PF-03 — R1-A (Environment)
 
 - **#41 verified:** `AtmosphereService` clamps at 20 km geopotential and uses a single isothermal layer above 11 km. USSA-76 layers and per-layer pressure integration are required. The wind-knot validation is also capped at the old 20 km `CeilingM` and must be aligned with the new model top. No binary `.simdef` layout change is needed, but `Docs/CONTRACTS.md` currently locks the 20 km clamp and must be updated with the slice.
-- **#45 is future-proofing, not a present defect:** every current `RaycastLos` caller is RF. Adding an abstract parameter/member to `ITerrainService` would break terrain test doubles in E/X tests; use an additive default-interface overload or equivalent. Keep the existing two-argument call at 4/3 Earth for backward compatibility. Optical geometric radius is 6,371 km.
-- The real A tests are in `WorldServiceTests.cs`, not the roadmap's `AtmosphereTests.cs`/`TerrainTests.cs`. R1-A1 (#41) is ready after a ceiling choice; R1-A2 (#45) is a small additive API slice.
+- **#45 is future-proofing, not a present defect:** every current `RaycastLos` caller is RF. Adding an abstract parameter/member to `ITerrainService` would break terrain test doubles in E/X tests; if implemented later, use an additive default-interface overload or equivalent and keep the existing two-argument call at 4/3 Earth. Optical geometric radius is 6,371 km. Per D1, #45/R1-A2 is in the Future ROADMAP bucket (Phase 4), not current work.
+- The real A tests are in `WorldServiceTests.cs`, not the roadmap's `AtmosphereTests.cs`/`TerrainTests.cs`. R1-A1 (#41) is implemented in batch B1 with new reference rows at 25/40/60/80 km and the 84.852 km top, top/sea-level clamp tests, and wind-knot range tests through the model top; `Docs/CONTRACTS.md` now specifies the extended model.
 
 ### PF-04 — R1-C (Ordnance and lethality)
 
@@ -200,7 +200,7 @@ Status is per audit finding. A finding with work in more than one task stays `Op
 | 38 | Medium | FrequencyAgility/PriJitter dead; polarization unused; ESA sub-array beamwidth | R3-D/E | D/X | Open | Agility/jitter and ESA width in main scope; polarization sub-item moved to Future per D3 |
 | 39 | High | Warhead omits V_frag/blast; aspect-independent target sphere/subset assumptions | R1-C + R3-C | C | Open | R1-C3 V_frag (model note needed); R3-C blast/vulnerability profile; D2 approval |
 | 40 | High | Control allocation dilutes fins when TVC limit is zero; unguided lacks CnAlpha lift | R1-C | C | In progress | R1-C1 gating implemented in batch B1: `GuidedOrdnanceTests.FinOnlyAuthorityDoesNotDependOnUnusedTvcArmMoment` and `TvcOnlyAuthorityDoesNotDependOnUnusedFinAerodynamics` (both fail on old code, pass on fix); R1-C2 unguided lift remains open (D6) |
-| 41 | High | Atmosphere density/pressure/temperature freeze above 20 km | R1-A | A (+X docs) | Open | R1-A1 active batch B1; USSA-76 layers; contracts and `WorldServiceTests` |
+| 41 | High | Atmosphere density/pressure/temperature freeze above 20 km | R1-A | A (+X docs) | Implemented — awaiting B1 review | R1-A1: USSA-76 layers to 84.852 km top; analytical rows at 25/40/60/80/84.852 km; clamp + wind-bound tests; `Docs/CONTRACTS.md` updated; full B1 gate passed |
 
 ## R4 extras — deferred polish (not current work)
 
@@ -250,7 +250,7 @@ Future sub-items without their own audit ID:
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | S0 | — | Done (docs only) | Lead | this commit | `git status` clean; no code changed | n/a (tracker only) | Preflight checklist; roadmap errata logged in PF-01/PF-02 |
 | R1-C1 | #40 (part) | Implemented — awaiting batch B1 review | Lead | this commit | Added 2 regressions; both fail on old authority formula and pass on fix. Full standard suite 441/437/0/4; focused GuidedOrdnance 13/13, TerminalLethality 11/11; format pass; Release 0 warnings/errors | Batch B1 independent review after R1-A1 | Gate fin/TVC authority terms on their own nonzero limits; no existing expectations changed |
-| R1-A1 | #41 | Pending (batch B1) | Lead | — | Analytical USSA-76 tests at 25/40/60/top km; contract/test updates | Batch B1 independent review after R1-C1 | USSA-76 layers/pressure through model top; D4 proposed |
+| R1-A1 | #41 | Implemented — awaiting batch B1 review | Lead | this commit | Added 7 test cases (5 reference rows incl. 25/40/60/80/84.852 km, top/sea clamp, wind-bound range); full standard 448/444/0/4; SIM_INVARIANTS 450/446/0/4; format/build/config/Pk/analyzers pass | Batch B1 independent review after R1-C1 | USSA-76 layers/pressure through 84.852 km top; D4 applied; no existing expectations changed |
 
 ## Verification ledger
 
@@ -259,7 +259,8 @@ Record the exact output summary for each slice. "Inherited" is not a substitute 
 | Slice | Commit | Format | Release build | Standard tests (D/P/F/S) | Invariant tests (D/P/F/S) | verify-configs | monte-carlo-pk | Other gates | Report |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Baseline `d203060` (inherited) | `d203060` | pass | 0 warn / 0 err | 439 / 435 / 0 / 4 | 441 / 437 / 0 / 4 | pass (`airframes=3`, hash `0xf2e7be50c99d562e`) | 19 rows, 3800 trials, digest `0x296e6cabdf19cdee`, alloc/timing pass | analyzer fixtures previously pass; invariant binary rebuilt to normal after invariant run | `Docs/Reports/PHASE_3F_IMPLEMENTATION_REPORT.md` |
-| R1-C1 | this commit | pass | 0 warn / 0 err | 441 / 437 / 0 / 4 | pending B1 gate | pending B1 gate | pending B1 gate | focused GuidedOrdnance 13/13, TerminalLethality 11/11; old-code sensitivity confirmed (2 new tests fail) | pending B1 review |
+| R1-C1 | `eacf41b` | pass | 0 warn / 0 err | 441 / 437 / 0 / 4 at slice commit | covered by B1 candidate run: 450 / 446 / 0 / 4 | pass (`airframes=3`, hash `0xf2e7be50c99d562e`) | 19 rows, 3800 trials, digest `0x296e6cabdf19cdee`, alloc/timing pass | focused GuidedOrdnance 13/13, TerminalLethality 11/11; old-code sensitivity confirmed (2 new tests fail) | pending B1 review |
+| R1-A1 | this commit | pass | 0 warn / 0 err | 448 / 444 / 0 / 4 | 450 / 446 / 0 / 4 | pass (`airframes=3`, hash `0xf2e7be50c99d562e`) | 19 rows, 3800 trials / 76000 dwells, digest `0x296e6cabdf19cdee`, alloc 0 B/76000+ etc + timing 841 ms pass | analyzer fixtures via equivalent loop (pwsh 7 unavailable): Clean pass; RS0030 Linq/Random/Clock/ExplicitConcat; SKY001 Interpolation; SKY002 Add/AddAssign; normal Release rebuilt after invariant run | pending B1 review |
 
 ## Changed-expectations / baseline approvals (D2)
 
@@ -279,9 +280,8 @@ No changes yet. For each entry: slice, test/baseline or pinned hash, old value �
 
 ## Next action
 
-1. D1–D3 are answered and reflected above. D4–D8 remain proposed lead decisions; user may override.
-2. **Batch B1 — R1-C1** (#40 part): add fin-only/TVC-only authority regressions, gate each authority term on its own limit, run full gate, commit. No existing expectation changes are expected; if a legacy test changes, stop and request D2 approval before editing it.
-3. **Batch B1 — R1-A1** (#41): write analytical USSA-76 tests for 25/40/60/top km first, implement layers/pressure/wind-bound and `CONTRACTS.md` update. If any existing expectation needs to change, request D2 approval.
-4. After B1 is green, commit candidate and run one independent review of B1 (both commits or the combined candidate diff). Record report/findings; fix any findings, recheck, then mark B1 verified.
-5. Next batch from main items: candidate **R1-E1** (#37) + **R1-D1** (#32 coherent/CW part), but R1-E1 needs explicit D2 approval for the existing W-band expectation before editing. Confirm with user/record approval first.
-6. Continue small main batches, updating this file after each. Do not start contract-dependent main slices (R1-D3–D8, R2-D/E, R3) until their contract decisions are recorded; do not touch R4 extras or Future items unless the user redirects.
+1. D1–D3 are answered and reflected above. D4 is applied; D5–D8 remain proposed lead decisions; user may override.
+2. **B1 code complete:** R1-C1 (`eacf41b`) and R1-A1 (this commit). The B1 gate has passed with no existing expectations changed. No D2 approval is needed for B1.
+3. Run one independent review of B1's combined candidate diff (R1-C1 + R1-A1). Record reviewer identity, reviewed SHA, verdict, findings and report path; fix/recheck any findings before marking R1-C1 and #41 as verified. Only the independent reviewer may sign off.
+4. After B1 review closure, next main batch candidate: **R1-E1** (#37) + **R1-D1** (#32 coherent/CW part). Before editing any existing expectation for R1-E1 (notably `TrackerFusionTests.cs:398-402`), send the user a D2 approval request with old/new values and physical justification; do not update it unilaterally.
+5. Continue small main batches, updating this file after each. Do not start contract-dependent main slices (R1-D3–D8, R2-D/E, R3) until their contract decisions are recorded; do not touch R4 extras or Future items unless the user redirects.

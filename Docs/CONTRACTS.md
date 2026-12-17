@@ -335,13 +335,23 @@ public interface IAtmosphereService
 
 Position is in world meters. World configuration supplies the geometric mean-sea-level altitude of the ENU origin in meters, so geometric altitude is that offset plus world Z. Time is elapsed simulation seconds from world creation, including the simulation epoch restored by replay. Wind is the air velocity **toward** the returned ENU vector, including the gust contribution. Consumers subtract that vector from their ground-relative velocity. Throw `ArgumentOutOfRangeException` for non-finite position or time or negative time.
 
-Use the dry standard atmosphere profile through 20,000 geopotential meters. Clamp geometric altitude to the geometric heights corresponding to 0 and 20,000 geopotential meters before converting with `h = r*z/(r+z)`, where `r = 6_356_766 m`. Require a finite origin altitude. Use `g = 9.80665 m/s²`, `R = 287.05287 J/(kg·K)` and `gamma = 1.4`. Start at `T0 = 288.15 K` and `p0 = 101325 Pa`.
+Use the dry U.S. Standard Atmosphere 1976 profile from 0 through 84,852 geopotential meters. Let `r = 6_356_766 m`. Clamp geometric mean-sea-level altitude to `[0, z_top]`, where `z_top = r*H_top/(r-H_top)` and `H_top = 84_852 m`, before converting with `h = r*z/(r+z)`; clamp `h` at `H_top` as well to absorb round-off. Require a finite origin altitude. Use `g = 9.80665 m/s²`, `R = 287.05287 J/(kg·K)` and `gamma = 1.4`. Start at `T0 = 288.15 K` and `p0 = 101325 Pa`. The supported range and the clamp above `H_top` are simulator policy.
 
-- From 0 through 11,000 m, `T = T0 - 0.0065*h` and `p = p0*(T/T0)^(g/(R*0.0065))`.
-- Above 11,000 m, use the temperature and pressure computed at 11,000 m as the base `Tb` and `pb`. Then `T = Tb` and `p = pb*exp(-g*(h-11000)/(R*Tb))`.
-- Return `p/(R*T)` for density and `sqrt(gamma*R*T)` for sound speed.
+The layer bases are:
 
-Winds aloft are an ordered set of strictly increasing geopotential-altitude knots in the supported range, each with a finite ENU velocity. Interpolate velocity component-wise, return the knot value at an exact knot, and hold the nearest endpoint beyond the configured knots. An empty profile gives zero background wind. Add the configured deterministic gust field sampled at the original world position and simulation time. A disabled gust field returns zero. An enabled field defines its spatial and time domain in world units, returns zero outside that domain, and tapers to zero at its boundary. Gust generation may use a world seed and immutable precomputed data. Sampling consumes no mutable RNG state and remains independent of call order. Reject invalid model configuration before the world starts, including values whose configured wind and gust bounds cannot be added finitely.
+| Base geopotential `h_b` (m) | Base temperature `T_b` (K) | Lapse rate `L_b` (K/m) |
+| --- | --- | --- |
+| 0 | 288.15 | -0.0065 |
+| 11,000 | 216.65 | 0.0 |
+| 20,000 | 216.65 | +0.0010 |
+| 32,000 | 228.65 | +0.0028 |
+| 47,000 | 270.65 | 0.0 |
+| 51,000 | 270.65 | -0.0028 |
+| 71,000 | 214.65 | -0.0020 |
+
+The base pressure `p_b` at each layer base is obtained by integrating upward from `p0`: for a layer with base `(T_b, p_b)`, thickness `Δh = h - h_b`, and lapse `L_b`, `T = T_b + L_b*Δh`; if `L_b == 0`, `p = p_b*exp(-g*Δh/(R*T_b))`, otherwise `p = p_b*(T/T_b)^(-g/(R*L_b))`. The 71,000 m layer reaches 186.946 K at `H_top = 84,852 m`. Return `p/(R*T)` for density and `sqrt(gamma*R*T)` for sound speed.
+
+Winds aloft are an ordered set of strictly increasing geopotential-altitude knots in `[0, 84,852] m`, each with a finite ENU velocity. Interpolate velocity component-wise, return the knot value at an exact knot, and hold the nearest endpoint beyond the configured knots (including above the model top). An empty profile gives zero background wind. Add the configured deterministic gust field sampled at the original world position and simulation time. A disabled gust field returns zero. An enabled field defines its spatial and time domain in world units, returns zero outside that domain, and tapers to zero at its boundary. Gust generation may use a world seed and immutable precomputed data. Sampling consumes no mutable RNG state and remains independent of call order. Reject invalid model configuration before the world starts, including values whose configured wind and gust bounds cannot be added finitely.
 
 The layer values follow the [U.S. Standard Atmosphere reference](https://www.ngdc.noaa.gov/stp/space-weather/online-publications/miscellaneous/us-standard-atmosphere-1976/us-standard-atmosphere_st76-1562_noaa.pdf#page=20). The supported altitude range and clamping are simulator policy.
 

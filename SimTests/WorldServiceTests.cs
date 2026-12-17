@@ -11,6 +11,11 @@ public sealed class WorldServiceTests
     [InlineData(0, 288.15, 1.225000018, 340.293988026)]
     [InlineData(11000, 216.65, 0.363917648, 295.069493509)]
     [InlineData(20000, 216.65, 0.088034685, 295.069493509)]
+    [InlineData(25000, 221.65, 0.03946571655883877, 298.45498168015223)]
+    [InlineData(40000, 251.05, 0.0038509935926590456, 317.6326057238142)]
+    [InlineData(60000, 245.45, 0.00028831915511117254, 314.0700204064374)]
+    [InlineData(80000, 196.65, 1.570042113233358e-05, 281.12012670689376)]
+    [InlineData(84852, 186.946, 6.957822285572007e-06, 274.0962242881649)]
     public void AtmosphereMatchesReference(double altitudeM, double temperature, double density, double soundSpeed)
     {
         const double radiusM = 6_356_766;
@@ -20,6 +25,51 @@ public sealed class WorldServiceTests
         Assert.InRange(sample.TemperatureK, temperature - 1e-9, temperature + 1e-9);
         Assert.InRange(sample.DensityKgM3, density - 1e-8, density + 1e-8);
         Assert.InRange(sample.SpeedOfSoundMps, soundSpeed - 1e-6, soundSpeed + 1e-6);
+    }
+
+    [Fact]
+    public void AtmosphereClampsAtModelTopAndSeaLevel()
+    {
+        const double radiusM = 6_356_766;
+        const double topGeopotentialM = 84_852;
+        double topGeometricM = radiusM * topGeopotentialM / (radiusM - topGeopotentialM);
+        var atmosphere = new AtmosphereService(0, []);
+
+        AtmosphereSample atTop = atmosphere.Sample(new Vec3d(0, 0, topGeometricM), 0);
+        AtmosphereSample aboveTop = atmosphere.Sample(new Vec3d(0, 0, topGeometricM + 50_000), 0);
+        AtmosphereSample farAbove = atmosphere.Sample(new Vec3d(0, 0, 1e30), 0);
+        foreach (AtmosphereSample sample in new[] { aboveTop, farAbove })
+        {
+            Assert.Equal(atTop.TemperatureK, sample.TemperatureK, 12);
+            Assert.Equal(atTop.DensityKgM3, sample.DensityKgM3, 12);
+            Assert.Equal(atTop.SpeedOfSoundMps, sample.SpeedOfSoundMps, 12);
+        }
+
+        AtmosphereSample atSeaLevel = atmosphere.Sample(default, 0);
+        AtmosphereSample belowSeaLevel = atmosphere.Sample(new Vec3d(0, 0, -5000), 0);
+        Assert.Equal(atSeaLevel.TemperatureK, belowSeaLevel.TemperatureK, 12);
+        Assert.Equal(atSeaLevel.DensityKgM3, belowSeaLevel.DensityKgM3, 12);
+        Assert.Equal(atSeaLevel.SpeedOfSoundMps, belowSeaLevel.SpeedOfSoundMps, 12);
+    }
+
+    [Fact]
+    public void AtmosphereAcceptsWindKnotsThroughModelTop()
+    {
+        var knots = new[]
+        {
+            new WindKnot(0, new Vec3d(1, 0, 0)),
+            new WindKnot(60_000, new Vec3d(9, 0, 0)),
+        };
+        var atmosphere = new AtmosphereService(0, knots);
+        const double radiusM = 6_356_766;
+        double geometric30Km = radiusM * 30_000 / (radiusM - 30_000);
+        Assert.Equal(5.0, atmosphere.Sample(new Vec3d(0, 0, geometric30Km), 0).WindMps.X, 12);
+
+        double geometricTop = radiusM * 84_852 / (radiusM - 84_852);
+        Assert.Equal(9.0, atmosphere.Sample(new Vec3d(0, 0, geometricTop), 0).WindMps.X, 12);
+        Assert.Throws<ArgumentException>(() => new AtmosphereService(0, [new WindKnot(84_853, new Vec3d(1, 0, 0))]));
+        Assert.Throws<ArgumentException>(() => new AtmosphereService(0, [new WindKnot(-1, new Vec3d(1, 0, 0))]));
+        Assert.Throws<ArgumentException>(() => new AtmosphereService(0, [new WindKnot(2000, new Vec3d(1, 0, 0)), new WindKnot(2000, new Vec3d(2, 0, 0))]));
     }
 
     [Fact]
