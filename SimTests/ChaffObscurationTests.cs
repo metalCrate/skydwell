@@ -148,7 +148,7 @@ public sealed class ChaffObscurationTests
         var cell = new ChaffCellSpec
         {
             RadarPosM = radar,
-            WavelengthM = 0.03,
+            WavelengthM = C / 10.0e9,
             RangeHalfWidthM = 50.0,
             AngleHalfWidthRad = 0.05,
             DopplerHalfWidthHz = 500.0,
@@ -287,6 +287,67 @@ public sealed class ChaffObscurationTests
         ChaffCloudDescriptor[] legacy = [Cloud(new Vec3d(20000, 0, 0), new Vec3d(-250, 0, 0), rcs: 30.0)];
         Assert.Equal(0, ChaffObscuration.PartitionInCellRcsM2(targets, legacy, AtFrequency(125.0e6, RfBand.Vhf), inCell, resolved));
         Assert.Equal(30.0, inCell[0], 12);
+    }
+
+    [Fact]
+    public void PartitionDecorrelatesCoherentInCellChaffByDopplerSpreadAndDwell()
+    {
+        Vec3d radar = new(0, 0, 0);
+        RfTargetDescriptor[] targets = [Target(new Vec3d(20000, 0, 0), new Vec3d(-250, 0, 0))];
+        double[] inCell = new double[1];
+        int[] resolved = new int[1];
+        ChaffCloudDescriptor[] spreadCloud = [Cloud(new Vec3d(20000, 0, 0), new Vec3d(-250, 0, 0), rcs: 30.0, designHz: 10.0e9, halfWidthHz: 2.0e9, spread: 5.0)];
+        double lambdaM = C / 10.0e9;
+        ChaffCellSpec Coherent(double integrationTimeS) => new()
+        {
+            RadarPosM = radar,
+            WavelengthM = C / 10.0e9,
+            RangeHalfWidthM = 50.0,
+            AngleHalfWidthRad = 0.05,
+            DopplerHalfWidthHz = 500.0,
+            HasDoppler = true,
+            Band = RfBand.X,
+            CoherentIntegrationTimeS = integrationTimeS,
+        };
+
+        // T = 0.01 s, spread = 5 m/s, lambda = c / 10 GHz: decorrelation = 1 / (1 + 2*5*0.01/lambda).
+        Assert.Equal(0, ChaffObscuration.PartitionInCellRcsM2(targets, spreadCloud, Coherent(0.01), inCell, resolved));
+        Assert.Equal(30.0 / (1.0 + (2.0 * 5.0 * 0.01 / lambdaM)), inCell[0], 12);
+
+        // Doubling the coherent integration time further decorrelates.
+        Assert.Equal(0, ChaffObscuration.PartitionInCellRcsM2(targets, spreadCloud, Coherent(0.02), inCell, resolved));
+        Assert.Equal(30.0 / (1.0 + (2.0 * 5.0 * 0.02 / lambdaM)), inCell[0], 12);
+
+        // Zero integration time (legacy callers) and zero spread both disable decorrelation.
+        Assert.Equal(0, ChaffObscuration.PartitionInCellRcsM2(targets, spreadCloud, Coherent(0.0), inCell, resolved));
+        Assert.Equal(30.0, inCell[0], 12);
+        ChaffCloudDescriptor[] noSpread = [Cloud(new Vec3d(20000, 0, 0), new Vec3d(-250, 0, 0), rcs: 30.0, designHz: 10.0e9, halfWidthHz: 2.0e9, spread: 0.0)];
+        Assert.Equal(0, ChaffObscuration.PartitionInCellRcsM2(targets, noSpread, Coherent(0.01), inCell, resolved));
+        Assert.Equal(30.0, inCell[0], 12);
+
+        // Non-coherent (non-Doppler) reception has no coherent integration to decorrelate.
+        ChaffCellSpec nonCoherent = Coherent(0.01) with { HasDoppler = false, AngleHalfWidthRad = Math.PI };
+        Assert.Equal(0, ChaffObscuration.PartitionInCellRcsM2(targets, spreadCloud, nonCoherent, inCell, resolved));
+        Assert.Equal(30.0, inCell[0], 12);
+
+        // Invalid coherent integration time is rejected with the other cell geometry.
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            ChaffObscuration.PartitionInCellRcsM2(targets, spreadCloud, Coherent(-0.01), inCell, resolved));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            ChaffObscuration.PartitionInCellRcsM2(targets, spreadCloud, Coherent(double.NaN), inCell, resolved));
+    }
+
+    [Fact]
+    public void ResolvedChaffRcsUsesDipoleResonanceAtCarrierFrequency()
+    {
+        Assert.Equal(30.0, ChaffObscuration.ResolvedChaffRcsM2(30.0, 10.0e9, 10.0e9, 2.0e9), 12);
+        Assert.Equal(30.0 / 25.37890625, ChaffObscuration.ResolvedChaffRcsM2(30.0, 125.0e6, 10.0e9, 2.0e9), 12);
+        Assert.Equal(30.0 / 157.25, ChaffObscuration.ResolvedChaffRcsM2(30.0, 35.0e9, 10.0e9, 2.0e9), 12);
+        // Legacy cloud without an authored dipole design is non-resonant (unity).
+        Assert.Equal(30.0, ChaffObscuration.ResolvedChaffRcsM2(30.0, 125.0e6, 0.0, 0.0), 12);
+        Assert.Throws<ArgumentOutOfRangeException>(() => ChaffObscuration.ResolvedChaffRcsM2(-1.0, 10.0e9, 10.0e9, 2.0e9));
+        Assert.Throws<ArgumentOutOfRangeException>(() => ChaffObscuration.ResolvedChaffRcsM2(double.NaN, 10.0e9, 10.0e9, 2.0e9));
+        Assert.Throws<ArgumentOutOfRangeException>(() => ChaffObscuration.ResolvedChaffRcsM2(30.0, 0.0, 10.0e9, 2.0e9));
     }
 
     [Fact]

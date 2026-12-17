@@ -339,6 +339,7 @@ internal sealed class PkEngagement
                     DopplerHalfWidthHz = PkModel.ChaffDopplerCellHalfWidthHz,
                     HasDoppler = radarKind == PkRadarKind.CoherentMprf,
                     Band = RfBand.X,
+                    CoherentIntegrationTimeS = PkModel.RadarDwellS,
                 };
                 _ = ChaffObscuration.PartitionInCellRcsM2(
                     targetPool.AsSpan(0, 1),

@@ -103,7 +103,8 @@ public readonly struct ChaffCloudDescriptor
 /// Receiver resolution-cell description for monostatic chaff partitioning. The cell is evaluated around
 /// each non-chaff target: range gate, angular beamwidth and (for coherent pulse-Doppler waveforms) Doppler gate.
 /// The carrier frequency used for dipole resonance is <c>SpeedOfLightMps / WavelengthM</c>; <see cref="Band"/>
-/// is retained as cell metadata for callers and is not used to scale in-cell RCS.
+/// is retained as cell metadata for callers and is not used to scale in-cell RCS. For coherent reception,
+/// <see cref="CoherentIntegrationTimeS"/> controls in-cell chaff Doppler decorrelation; zero disables it.
 /// </summary>
 public readonly struct ChaffCellSpec
 {
@@ -114,6 +115,12 @@ public readonly struct ChaffCellSpec
     public double DopplerHalfWidthHz { get; init; }
     public bool HasDoppler { get; init; }
     public RfBand Band { get; init; }
+
+    /// <summary>
+    /// Coherent integration time (seconds) used to decorrelate in-cell chaff by its internal Doppler spread.
+    /// Nonnegative; zero disables decorrelation for legacy callers. Ignored when <see cref="HasDoppler"/> is false.
+    /// </summary>
+    public double CoherentIntegrationTimeS { get; init; }
 }
 
 /// <summary>
@@ -179,6 +186,21 @@ public static class ChaffObscuration
         {
             throw new ArgumentOutOfRangeException(nameof(cloud), "Chaff cloud radius, RCS, extinction, resonance and Doppler spread must be finite and nonnegative.");
         }
+    }
+
+    /// <summary>
+    /// Effective resolved-chaff RCS after the dipole resonance at <paramref name="frequencyHz"/>:
+    /// <c>effectiveRcsM2 * ResonanceLin(frequencyHz, designFrequencyHz, halfWidthHz)</c>. The caller must
+    /// account for the radar RCS band multiplier separately where its RF path applies one.
+    /// </summary>
+    public static double ResolvedChaffRcsM2(double effectiveRcsM2, double frequencyHz, double designFrequencyHz, double halfWidthHz)
+    {
+        if (!double.IsFinite(effectiveRcsM2) || effectiveRcsM2 < 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(effectiveRcsM2), "Effective chaff RCS must be finite and nonnegative.");
+        }
+
+        return effectiveRcsM2 * ResonanceLin(frequencyHz, designFrequencyHz, halfWidthHz);
     }
 
     /// <summary>
@@ -290,7 +312,8 @@ public static class ChaffObscuration
     /// <summary>
     /// Partitions chaff clouds against the non-chaff radar targets of one dwell.
     /// A cloud with positive effective RCS is attributed to the nearest in-cell target (single owner) and adds
-    /// <c>EffectiveRcsM2 * ResonanceLin(c / WavelengthM, DesignFrequencyHz, ResonanceHalfWidthHz)</c> to that
+    /// <c>EffectiveRcsM2 * ResonanceLin(c / WavelengthM, DesignFrequencyHz, ResonanceHalfWidthHz) * decorrelation</c>
+    /// (where coherent in-cell chaff is decorrelated by its Doppler spread over the coherent integration time) to that
     /// target's in-cell interference RCS. A cloud that is in no
     /// target's range/angle/Doppler cell has its index appended to <paramref name="resolvedCloudIndices"/> so it can be
     /// exposed as an independent competing scatterer. A cloud is never both in-cell and resolved on the same dwell.
@@ -321,7 +344,8 @@ public static class ChaffObscuration
         if (!double.IsFinite(cell.WavelengthM) || cell.WavelengthM <= 0.0 ||
             !double.IsFinite(cell.RangeHalfWidthM) || cell.RangeHalfWidthM < 0.0 ||
             !double.IsFinite(cell.AngleHalfWidthRad) || cell.AngleHalfWidthRad < 0.0 || cell.AngleHalfWidthRad > Math.PI ||
-            !double.IsFinite(cell.DopplerHalfWidthHz) || cell.DopplerHalfWidthHz < 0.0)
+            !double.IsFinite(cell.DopplerHalfWidthHz) || cell.DopplerHalfWidthHz < 0.0 ||
+            !double.IsFinite(cell.CoherentIntegrationTimeS) || cell.CoherentIntegrationTimeS < 0.0)
         {
             throw new ArgumentOutOfRangeException(nameof(cell), "Chaff cell geometry must be finite with positive wavelength and nonnegative half-widths.");
         }
@@ -359,7 +383,15 @@ public static class ChaffObscuration
             ref readonly ChaffCloudDescriptor cloud = ref clouds[i];
             ValidateCloud(in cloud);
             double resonance = ResonanceLin(carrierFrequencyHz, cloud.DesignFrequencyHz, cloud.ResonanceHalfWidthHz);
-            double contribution = cloud.EffectiveRcsM2 * resonance;
+            double decorrelation = 1.0;
+            if (cell.HasDoppler && cloud.DopplerSpreadMps > 0.0 && cell.CoherentIntegrationTimeS > 0.0)
+            {
+                decorrelation = Math.Min(
+                    1.0,
+                    1.0 / (1.0 + ((2.0 * cloud.DopplerSpreadMps * cell.CoherentIntegrationTimeS) / wavelengthM)));
+            }
+
+            double contribution = cloud.EffectiveRcsM2 * resonance * decorrelation;
             if (!(contribution > 0.0))
             {
                 continue;

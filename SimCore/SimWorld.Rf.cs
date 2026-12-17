@@ -1015,6 +1015,7 @@ public sealed partial class SimWorld
                 DopplerHalfWidthHz = 1.0 / cpiTimeS,
                 HasDoppler = radarRx.Coherence == RfCoherenceMode.CoherentPulseDoppler,
                 Band = radarTx.Band,
+                CoherentIntegrationTimeS = cpiTimeS,
             };
             Span<double> inCellRcs = rfInCellChaffScratch.AsSpan(0, count);
             Span<int> resolvedIndices = rfResolvedChaffScratch.AsSpan(0, clouds.Length);
@@ -1033,7 +1034,15 @@ public sealed partial class SimWorld
                     throw new InvalidOperationException("Radar target descriptor capacity exceeded by resolved chaff.");
                 }
 
-                double rcs = cloud.EffectiveRcsM2;
+                // RfMath.QueryRcsM2 applies the aircraft-style BandResonanceMultiplier to every RcsProfile.
+                // Resolved chaff is isotropic, so pre-compensate that multiplier here and supply the dipole
+                // resonance at the actual carrier; QueryRcsM2 then returns exactly EffectiveRcsM2 * resonance.
+                double resolvedRcs = ChaffObscuration.ResolvedChaffRcsM2(
+                    cloud.EffectiveRcsM2,
+                    RfMath.SpeedOfLightMps / wavelengthM,
+                    cloud.DesignFrequencyHz,
+                    cloud.ResonanceHalfWidthHz);
+                double rcs = resolvedRcs / RfMath.BandResonanceMultiplier(radarTx.Band);
                 dest[count++] = new RfTargetDescriptor
                 {
                     Target = cloud.Cloud,
