@@ -1,5 +1,7 @@
 # SARH and chaff — current implementation state
 
+> **Historical baseline snapshot (pre-Phase 3F).** This note records the implementation at `5b0afa7` / `d0da3a5`, before the Phase 3F work. It is superseded for current behavior by the merged Phase 3F implementation and [PHASE_3F_SARH_AND_CHAFF_OBSCURATION.md](../Handoffs/PHASE_3F_SARH_AND_CHAFF_OBSCURATION.md), `Docs/CONTRACTS.md` and `Docs/ORDNANCE_SCHEMA.md`. Keep this text as the design-baseline evidence; do not cite its gaps as current.
+
 Date: 2026-12-17
 Repository state: `d0da3a5` (local `main`, 16 commits ahead of `origin/main`)
 Audience: lead design agent for the tandem SARH + chaff-obscuration work

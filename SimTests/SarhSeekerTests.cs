@@ -1271,6 +1271,9 @@ public sealed class SarhSeekerTests
         Assert.True(run.SeekerEverLocked, "Expected SARH seeker to acquire before Leg-1 chaff screen.");
         Assert.False(run.TargetDestroyed, $"Leg-1-only chaff should break SARH lock and miss; steps={run.Steps}, minMiss={run.MinMissDistanceM:F1} m, final={run.FinalSeekerState}.");
         Assert.True(run.SeekerEverLost, $"Expected seeker to reach Lost after Leg-1 chaff; final={run.FinalSeekerState}");
+        Assert.True(run.FirstLostDiagnostics.Leg1ChaffLossLin > 1.0,
+            $"Expected the Leg-1-only screen to attenuate illuminator->target; diag={run.FirstLostDiagnostics}.");
+        Assert.Equal(1.0, run.FirstLostDiagnostics.Leg2ChaffLossLin, 12);
     }
 
     [Fact]
@@ -1282,6 +1285,9 @@ public sealed class SarhSeekerTests
         Assert.False(run.TargetDestroyed, $"Leg-2-only chaff should break SARH lock and miss even with clear illuminator->target LOS; steps={run.Steps}, minMiss={run.MinMissDistanceM:F1} m, final={run.FinalSeekerState}.");
         Assert.True(run.SeekerEverLost, $"Expected seeker to reach Lost after Leg-2 chaff; final={run.FinalSeekerState}");
         Assert.True(run.LauncherFirmAtEnd, "Launcher radar should retain a firm monostatic target track while Leg-2-only chaff screens the missile seeker.");
+        Assert.Equal(1.0, run.FirstLostDiagnostics.Leg1ChaffLossLin, 12);
+        Assert.True(run.FirstLostDiagnostics.Leg2ChaffLossLin > 1.0,
+            $"Expected the Leg-2-only screen to attenuate target->missile; diag={run.FirstLostDiagnostics}.");
     }
 
     [Fact]

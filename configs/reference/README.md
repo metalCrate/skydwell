@@ -81,8 +81,7 @@ ordnance pack section 7). The seeker is an independent passive receiver
 It never reads the launcher's `TrackSlot`; each tick it evaluates the actual
 emitted illuminator boresight/antenna toward the target (Leg 1) and its own
 receive aperture toward the target-scattered return (Leg 2) through terrain,
-4/3-Earth horizon, atmosphere and (when the unified chaff kernel is present)
-chaff extinction. A separate rear-reference antenna pattern can gate lock
+4/3-Earth horizon, atmosphere and unified chaff path extinction. A separate rear-reference antenna pattern can gate lock
 (`require_rear_reference`) and `require_continuous_illumination` selects pure
 SARH versus an optional launcher-track midcourse datalink with `handoff_range_m`.
 
