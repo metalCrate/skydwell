@@ -397,9 +397,63 @@ public sealed class TrackerFusionTests
 
         TrackSlot[] wTracks = new TrackSlot[2];
         double lambdaW = RfMath.SpeedOfLightMps / 94.0e9;
-        CcmOutcome wBandDet = noneNctr with { Detection = noneNctr.Detection with { Band = RfBand.W, DopplerHz = (2.0 * 300.0) / lambdaW } };
+        CcmOutcome wBandDet = noneNctr with
+        {
+            Detection = noneNctr.Detection with
+            {
+                Band = RfBand.W,
+                CenterFrequencyHz = 94.0e9,
+                DopplerHz = (2.0 * 300.0) / lambdaW,
+            },
+        };
         TrackerAndFusion.Step(wTracks, [wBandDet], 0.0, default, default, 10.0e9, in cfg, ref nextId);
         Assert.Equal(-300.0, wTracks[0].LastRangeRateMps, 6);
+    }
+
+    [Fact]
+    public void TrackerDopplerPrefersDetectionCenterThenSensorCenterOverBandDefaults()
+    {
+        TrackerConfig cfg = MakeConfig(initM: 1, initN: 2);
+        uint nextId = 1;
+        CcmOutcome baseDet = MakeAccepted3D(new Vec3d(10_000, 0, 5000), new Vec3d(-250, 0, 0), EntityHandle.Create(21, 1));
+
+        // Detection center frequency wins over both the 10 GHz sensor center and the X-band default.
+        const double detectionCenterHz = 9.5e9;
+        double lambdaDet = RfMath.SpeedOfLightMps / detectionCenterHz;
+        CcmOutcome detCenter = baseDet with
+        {
+            Detection = baseDet.Detection with
+            {
+                Band = RfBand.X,
+                CenterFrequencyHz = detectionCenterHz,
+                DopplerHz = (2.0 * 300.0) / lambdaDet,
+            },
+        };
+        TrackSlot[] detCenterTracks = new TrackSlot[2];
+        TrackerAndFusion.Step(detCenterTracks, [detCenter], 0.0, default, default, 10.0e9, in cfg, ref nextId);
+        Assert.Equal(-300.0, detCenterTracks[0].LastRangeRateMps, 6);
+
+        // With no measured detection center, the sensor center wins over the W-band default.
+        const double sensorCenterHz = 9.5e9;
+        double lambdaSensor = RfMath.SpeedOfLightMps / sensorCenterHz;
+        CcmOutcome sensorCenter = baseDet with
+        {
+            Detection = baseDet.Detection with
+            {
+                Band = RfBand.W,
+                CenterFrequencyHz = 0.0,
+                DopplerHz = (2.0 * 300.0) / lambdaSensor,
+            },
+        };
+        TrackSlot[] sensorCenterTracks = new TrackSlot[2];
+        TrackerAndFusion.Step(sensorCenterTracks, [sensorCenter], 0.0, default, default, sensorCenterHz, in cfg, ref nextId);
+        Assert.Equal(-300.0, sensorCenterTracks[0].LastRangeRateMps, 6);
+
+        // Invalid measured carrier is rejected instead of silently producing a biased radial velocity.
+        CcmOutcome invalidCenter = baseDet with { Detection = baseDet.Detection with { CenterFrequencyHz = -1.0 } };
+        TrackSlot[] invalidTracks = new TrackSlot[2];
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            TrackerAndFusion.Step(invalidTracks, [invalidCenter], 0.0, default, default, 10.0e9, in cfg, ref nextId));
     }
 
     [Theory]

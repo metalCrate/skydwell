@@ -394,8 +394,11 @@ public static class FrontEndReceiver
                 }
             }
 
-            // LPRF blind speeds (integer multiples of v_unamb)
-            if (radarTx.PrfRegime == RfPrfRegime.Lprf && double.IsFinite(vUnamb) && vUnamb > 0.0 && !config.BypassCoherentFilter)
+            // LPRF MTI blind speeds apply only to coherent pulse-Doppler processing;
+            // non-coherent (e.g. WWII) radars have no coherent Doppler filter to notch them.
+            if (radarTx.PrfRegime == RfPrfRegime.Lprf &&
+                radarRx.Coherence == RfCoherenceMode.CoherentPulseDoppler &&
+                double.IsFinite(vUnamb) && vUnamb > 0.0 && !config.BypassCoherentFilter)
             {
                 double modV = Math.Abs(relRadialV) % vUnamb;
                 double distToBlind = Math.Min(modV, vUnamb - modV);
@@ -749,20 +752,15 @@ public static class FrontEndReceiver
 
     private static double ComputeCoherentProcessingGain(in RfEmission tx)
     {
-        if (tx.Coherence == RfCoherenceMode.NonCoherent)
-        {
-            return 1.0;
-        }
-
         double dwellS = tx.DwellS > 0.0 ? tx.DwellS : 1e-3;
-        if (tx.WaveformKind == RfWaveformKind.LpiAgile)
-        {
-            return Math.Max(1.0, tx.BandwidthHz * dwellS);
-        }
-
-        double pulseComp = Math.Max(1.0, tx.BandwidthHz * tx.PulseWidthS);
-        double pulses = tx.PrfRegime == RfPrfRegime.Cw ? 1.0 : Math.Max(1.0, tx.PrfHz * dwellS);
-        return pulseComp * pulses;
+        return WaveformEmitter.ComputeProcessingGainLin(
+            tx.Coherence,
+            tx.WaveformKind,
+            tx.PrfRegime,
+            tx.BandwidthHz,
+            tx.PrfHz,
+            tx.PulseWidthS,
+            dwellS);
     }
 
     private static double ComputeCfarLossLin(int halfN, double pfa, bool bypass)

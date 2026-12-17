@@ -30,7 +30,8 @@ public readonly struct WaveformConfig
 public static class WaveformEmitter
 {
     /// <summary>
-    /// Computes coherent / pulse-compression processing gain G_p = max(1, B * tau_pulse) * N_pulses (or B * dwell for LPI).
+    /// Computes coherent / pulse-compression processing gain G_p = max(1, B * tau_pulse) * N_pulses
+    /// for pulsed waveforms, or B * dwell for coherent CW/LPI integration. Non-coherent waveforms get 1.
     /// </summary>
     public static double ComputeProcessingGainLin(in WaveformConfig waveform, double dwellS)
     {
@@ -40,20 +41,39 @@ public static class WaveformEmitter
             throw new ArgumentOutOfRangeException(nameof(dwellS));
         }
 
-        if (waveform.Coherence == RfCoherenceMode.NonCoherent)
+        return ComputeProcessingGainLin(
+            waveform.Coherence,
+            waveform.WaveformKind,
+            waveform.PrfRegime,
+            waveform.BandwidthHz,
+            waveform.PrfHz,
+            waveform.PulseWidthS,
+            dwellS);
+    }
+
+    internal static double ComputeProcessingGainLin(
+        RfCoherenceMode coherence,
+        RfWaveformKind waveformKind,
+        RfPrfRegime prfRegime,
+        double bandwidthHz,
+        double prfHz,
+        double pulseWidthS,
+        double dwellS)
+    {
+        if (coherence == RfCoherenceMode.NonCoherent)
         {
             return 1.0;
         }
 
-        if (waveform.WaveformKind == RfWaveformKind.LpiAgile)
+        // Coherent CW has no pulse train to count; its post-detection integration gain is
+        // the time-bandwidth product over the dwell. LPI agile uses the same coherent dwell.
+        if (waveformKind == RfWaveformKind.LpiAgile || prfRegime == RfPrfRegime.Cw)
         {
-            return Math.Max(1.0, waveform.BandwidthHz * dwellS);
+            return Math.Max(1.0, bandwidthHz * dwellS);
         }
 
-        double pulseCompression = Math.Max(1.0, waveform.BandwidthHz * waveform.PulseWidthS);
-        double pulses = waveform.PrfRegime == RfPrfRegime.Cw
-            ? 1.0
-            : Math.Max(1.0, waveform.PrfHz * dwellS);
+        double pulseCompression = Math.Max(1.0, bandwidthHz * pulseWidthS);
+        double pulses = Math.Max(1.0, prfHz * dwellS);
         return pulseCompression * pulses;
     }
 

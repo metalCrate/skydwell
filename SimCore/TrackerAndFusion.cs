@@ -1292,8 +1292,21 @@ public static class TrackerAndFusion
         return true;
     }
 
-    private static double GetEffectiveFrequencyHz(in RfDetection det, double fallbackFreqHz)
+    private static double GetEffectiveFrequencyHz(in RfDetection det, double sensorCenterFreqHz)
     {
+        // Use the carrier actually measured by the receiver first (e.g. 9.5 GHz MPRF,
+        // 125 MHz Freya, 560 MHz Wuerzburg), then the sensor's tuned center. Band-center
+        // constants are only a last-resort fallback for legacy detections with neither.
+        if (det.CenterFrequencyHz > 0.0)
+        {
+            return det.CenterFrequencyHz;
+        }
+
+        if (sensorCenterFreqHz > 0.0)
+        {
+            return sensorCenterFreqHz;
+        }
+
         return det.Band switch
         {
             RfBand.Vhf => 150e6,
@@ -1306,7 +1319,7 @@ public static class TrackerAndFusion
             RfBand.K => 22.0e9,
             RfBand.Ka => 35.0e9,
             RfBand.W => 94.0e9,
-            _ => fallbackFreqHz,
+            _ => 10.0e9,
         };
     }
 
@@ -1388,6 +1401,7 @@ public static class TrackerAndFusion
                 !double.IsFinite(d.RangeM) || d.RangeM < 0.0 ||
                 !double.IsFinite(d.AzRad) ||
                 !double.IsFinite(d.ElRad) ||
+                !double.IsFinite(d.CenterFrequencyHz) || d.CenterFrequencyHz < 0.0 ||
                 !double.IsFinite(d.DopplerHz) ||
                 !double.IsFinite(d.RangeSigmaM) || d.RangeSigmaM < 0.0 ||
                 !double.IsFinite(d.AngleSigmaRad) || d.AngleSigmaRad < 0.0 ||

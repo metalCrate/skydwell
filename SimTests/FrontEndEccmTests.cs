@@ -194,6 +194,83 @@ public sealed class FrontEndEccmTests
     }
 
     [Fact]
+    public void NonCoherentLprfRadarIsNotSubjectToCoherentBlindSpeedCancellation()
+    {
+        FrontEndConfig fe = MakeFeConfig() with { LookDownClutterSigma0Lin = 0.0, BypassCfarThreshold = true };
+        RfTargetDescriptor[] beamingTarget = [MakeTarget(new Vec3d(10_000, 0, 5000), new Vec3d(-300, 0, 0))];
+        Span<RfDetection> detections = stackalloc RfDetection[2];
+
+        // PRF 2 kHz at 10 GHz gives v_unamb ~= 30 m/s; 300 m/s closing is a blind-speed multiple.
+        // A non-coherent LPRF radar has no coherent MTI filter, so the target must remain detectable.
+        RfReceiverSpec nonCoherentRx = MakeRadarRx(coherence: RfCoherenceMode.NonCoherent);
+        RfEmission nonCoherentTx = MakeRadarTx(RfPrfRegime.Lprf, prfHz: 2000.0, pulseWidthS: 2e-6) with
+        {
+            Coherence = RfCoherenceMode.NonCoherent,
+            WaveformKind = RfWaveformKind.NonCoherentPulse,
+        };
+        var rng = Xoroshiro128Plus.FromSeed(41);
+        int nonCoherentCount = FrontEndReceiver.EvaluateRadarTargets(
+            beamingTarget, [], in nonCoherentTx, in nonCoherentRx, in fe,
+            new Vec3d(0, 0, 5000), default, new Vec3d(1, 0, 0), 0.0, RfRadarMode.Rws, ref rng, detections);
+        Assert.Equal(1, nonCoherentCount);
+
+        // The same geometry with coherent pulse-Doppler processing must still hit the blind-speed notch.
+        RfEmission coherentTx = MakeRadarTx(RfPrfRegime.Lprf, prfHz: 2000.0, pulseWidthS: 2e-6);
+        RfReceiverSpec coherentRx = MakeRadarRx();
+        int coherentCount = FrontEndReceiver.EvaluateRadarTargets(
+            beamingTarget, [], in coherentTx, in coherentRx, in fe,
+            new Vec3d(0, 0, 5000), default, new Vec3d(1, 0, 0), 0.0, RfRadarMode.Rws, ref rng, detections);
+        Assert.Equal(0, coherentCount);
+    }
+
+    [Fact]
+    public void CoherentCwProcessingGainUsesDwellTimeBandwidthProduct()
+    {
+        var cwWaveform = new WaveformConfig
+        {
+            Band = RfBand.X,
+            WaveformKind = RfWaveformKind.ContinuousWave,
+            Coherence = RfCoherenceMode.CoherentPulseDoppler,
+            PrfRegime = RfPrfRegime.Cw,
+            Polarization = RfPolarization.Horizontal,
+            CenterFrequencyHz = 10.0e9,
+            BandwidthHz = 2.0e6,
+            PrfHz = 0.0,
+            PulseWidthS = 2e-6,
+            PeakPowerW = 100_000.0,
+            SystemLossLin = 1.5,
+        };
+        Assert.Equal(2.0e6 * 0.005, WaveformEmitter.ComputeProcessingGainLin(in cwWaveform, 0.005), 6);
+        Assert.Equal(2.0e6 * 0.02, WaveformEmitter.ComputeProcessingGainLin(in cwWaveform, 0.02), 6);
+        var nonCoherentCw = cwWaveform with { Coherence = RfCoherenceMode.NonCoherent };
+        Assert.Equal(1.0, WaveformEmitter.ComputeProcessingGainLin(in nonCoherentCw, 0.005), 9);
+
+        // The receiver's coherent CW path must use the same dwell-time gain: 4x dwell gives 4x SNR.
+        FrontEndConfig fe = MakeFeConfig() with { LookDownClutterSigma0Lin = 0.0, BypassCfarThreshold = true };
+        RfReceiverSpec rx = MakeRadarRx();
+        RfEmission shortTx = MakeRadarTx() with
+        {
+            WaveformKind = RfWaveformKind.ContinuousWave,
+            PrfRegime = RfPrfRegime.Cw,
+            PrfHz = 0.0,
+            DwellS = 0.005,
+        };
+        RfEmission longTx = shortTx with { DwellS = 0.02 };
+        RfTargetDescriptor[] target = [MakeTarget(new Vec3d(10_000, 0, 5000), new Vec3d(-250, 0, 0))];
+        Span<RfDetection> detections = stackalloc RfDetection[2];
+        var rng = Xoroshiro128Plus.FromSeed(43);
+        Assert.Equal(1, FrontEndReceiver.EvaluateRadarTargets(
+            target, [], in shortTx, in rx, in fe,
+            new Vec3d(0, 0, 5000), default, new Vec3d(1, 0, 0), 0.0, RfRadarMode.Stt, ref rng, detections));
+        double shortSnr = detections[0].SnrLin;
+        Assert.Equal(1, FrontEndReceiver.EvaluateRadarTargets(
+            target, [], in longTx, in rx, in fe,
+            new Vec3d(0, 0, 5000), default, new Vec3d(1, 0, 0), 0.0, RfRadarMode.Stt, ref rng, detections));
+        double longSnr = detections[0].SnrLin;
+        Assert.Equal(4.0, longSnr / shortSnr, 6);
+    }
+
+    [Fact]
     public void EccmGatesHandleSlbSlcRgpoVgpoConicalScanMonopulseCrossEyeHojAndLpiRwr()
     {
         var ccmCfg = new CcmConfig
