@@ -7,6 +7,225 @@ namespace SimTests;
 
 public sealed class ApertureWaveformTests
 {
+    private static ApertureConfig MakeMsaTrackConfig() => MakeEsaConfig() with
+    {
+        Steering = RfSteeringKind.Msa,
+        Antenna = new RfAntennaPattern { MainlobeGainLin = 2000.0, HalfBeamwidthRad = 0.05, SidelobeGainLin = 2.0 },
+        MechanicalSlewRateRadps = 2.0,
+        DwellBudgetSPerSec = 1.0,
+        NominalDwellS = 0.001,
+        RamDwellS = 0.005,
+        TrackRateHz = 100.0,
+        TerminalSttRateHz = 100.0,
+    };
+
+    private static WaveformConfig MakeWaveformConfig() => new()
+    {
+        Band = RfBand.X,
+        WaveformKind = RfWaveformKind.PulseDopplerMprf,
+        Coherence = RfCoherenceMode.CoherentPulseDoppler,
+        PrfRegime = RfPrfRegime.Mprf,
+        Polarization = RfPolarization.Horizontal,
+        CenterFrequencyHz = 10.0e9,
+        BandwidthHz = 50.0e6,
+        PrfHz = 15_000.0,
+        PulseWidthS = 2e-6,
+        PeakPowerW = 500.0,
+        SystemLossLin = 1.5,
+    };
+
+    private static Vec3d RotateLocal(Quatd bodyToWorld, double azRad, double elRad)
+    {
+        (double sinAz, double cosAz) = Math.SinCos(azRad);
+        (double sinEl, double cosEl) = Math.SinCos(elRad);
+        return FrameRotation.Rotate(bodyToWorld, new Vec3d(cosEl * cosAz, cosEl * sinAz, sinEl));
+    }
+
+    private static Vec3d Scaled(Vec3d v, double scale) => new(v.X * scale, v.Y * scale, v.Z * scale);
+
+    private static double AngleBetween(Vec3d a, Vec3d b)
+    {
+        double dot = (a.X * b.X) + (a.Y * b.Y) + (a.Z * b.Z);
+        return Math.Acos(Math.Clamp(dot, -1.0, 1.0));
+    }
+
+    [Theory]
+    [InlineData(RfRadarMode.Stt)]
+    [InlineData(RfRadarMode.Acm)]
+    [InlineData(RfRadarMode.Ram)]
+    public void MsaTerminalTrackDwellPublishesActualLaggingDishBoresight(RfRadarMode mode)
+    {
+        ApertureConfig msa = MakeMsaTrackConfig();
+        var state = new ApertureState();
+        Span<ScheduledDwell> dwells = stackalloc ScheduledDwell[4];
+        var body = new Quatd(0, 0, Math.Sin(0.35), Math.Cos(0.35)); // 0.7 rad yaw
+        const double dt = 0.01;
+        const double targetLocalAz = 0.06;
+        Vec3d targetPos = Scaled(RotateLocal(body, targetLocalAz, 0.0), 10_000.0);
+        var target = EntityHandle.Create(7, 1);
+        DwellRequest[] requests =
+        [
+            new DwellRequest
+            {
+                Target = target,
+                TargetPosM = targetPos,
+                RequestedMode = mode,
+                Priority = 10,
+                DesiredRateHz = 100.0,
+            },
+        ];
+
+        int n = ApertureScheduler.Step(in msa, ref state, requests, default, body, dt, dwells);
+
+        Assert.Equal(1, n);
+        Assert.Equal(mode, dwells[0].Mode);
+        Assert.Equal(target, dwells[0].Target);
+        double expectedAz = msa.MechanicalSlewRateRadps * dt;
+        Assert.Equal(expectedAz, state.AzimuthLocalRad, 12);
+        Assert.Equal(0.0, state.ElevationLocalRad, 12);
+        Assert.Equal(expectedAz, dwells[0].AzimuthLocalRad, 12);
+
+        Vec3d expectedBeam = RotateLocal(body, state.AzimuthLocalRad, state.ElevationLocalRad);
+        Vec3d targetDir = SimMath.SafeNormalize(targetPos);
+        Vec3d beam = dwells[0].BeamDirectionWorld;
+        Assert.Equal(expectedBeam.X, beam.X, 12);
+        Assert.Equal(expectedBeam.Y, beam.Y, 12);
+        Assert.Equal(expectedBeam.Z, beam.Z, 12);
+        Assert.Equal(1.0, Math.Sqrt((beam.X * beam.X) + (beam.Y * beam.Y) + (beam.Z * beam.Z)), 12);
+
+        // The dish lags the target by 0.04 rad, still inside the 0.05 rad half-beamwidth.
+        // The old code emitted the exact target direction (zero reported pointing error).
+        double lagRad = AngleBetween(beam, targetDir);
+        Assert.InRange(lagRad, 0.039, 0.041);
+
+        // WaveformEmitter carries the actual dish boresight onto the RF bus.
+        WaveformConfig waveform = MakeWaveformConfig();
+        WaveformEmitter.Emit(in msa, in waveform, in dwells[0], EntityHandle.Create(9, 1),
+            default, new Vec3d(250, 0, 0), out RfEmission emission);
+        Assert.Equal(beam.X, emission.BeamDirection.X, 12);
+        Assert.Equal(beam.Y, emission.BeamDirection.Y, 12);
+        Assert.Equal(beam.Z, emission.BeamDirection.Z, 12);
+    }
+
+    [Fact]
+    public void MsaSamDwellPublishesActualLaggingDishBoresight()
+    {
+        ApertureConfig msa = MakeMsaTrackConfig();
+        var state = new ApertureState();
+        Span<ScheduledDwell> dwells = stackalloc ScheduledDwell[4];
+        var body = new Quatd(0, 0, Math.Sin(0.35), Math.Cos(0.35));
+        const double dt = 0.01;
+        Vec3d targetPos = Scaled(RotateLocal(body, 0.06, 0.0), 10_000.0);
+        var target = EntityHandle.Create(5, 1);
+        DwellRequest[] requests =
+        [
+            new DwellRequest
+            {
+                Target = target,
+                TargetPosM = targetPos,
+                RequestedMode = RfRadarMode.Sam,
+                Priority = 5,
+                DesiredRateHz = 100.0,
+            },
+        ];
+
+        int n = ApertureScheduler.Step(in msa, ref state, requests, default, body, dt, dwells);
+
+        Assert.Equal(1, n);
+        Assert.Equal(RfRadarMode.Sam, dwells[0].Mode);
+        Assert.Equal(target, dwells[0].Target);
+        Assert.Equal(0.02, state.AzimuthLocalRad, 12);
+        Vec3d expectedBeam = RotateLocal(body, state.AzimuthLocalRad, state.ElevationLocalRad);
+        Vec3d beam = dwells[0].BeamDirectionWorld;
+        Assert.Equal(expectedBeam.X, beam.X, 12);
+        Assert.Equal(expectedBeam.Y, beam.Y, 12);
+        Assert.Equal(expectedBeam.Z, beam.Z, 12);
+        double lagRad = AngleBetween(beam, SimMath.SafeNormalize(targetPos));
+        Assert.InRange(lagRad, 0.039, 0.041);
+    }
+
+    [Fact]
+    public void MsaSttWaitsForHalfBeamGateThenEmitsActualDishBoresight()
+    {
+        ApertureConfig msa = MakeMsaTrackConfig();
+        var state = new ApertureState();
+        Span<ScheduledDwell> dwells = stackalloc ScheduledDwell[4];
+        var identity = new Quatd(0, 0, 0, 1);
+        const double dt = 0.01;
+        const double targetAz = 0.2;
+        Vec3d targetPos = new(10_000.0 * Math.Cos(targetAz), 10_000.0 * Math.Sin(targetAz), 0.0);
+        DwellRequest[] requests =
+        [
+            new DwellRequest
+            {
+                Target = EntityHandle.Create(1, 1),
+                TargetPosM = targetPos,
+                RequestedMode = RfRadarMode.Stt,
+                Priority = 10,
+                DesiredRateHz = 100.0,
+            },
+        ];
+
+        // The dish advances 0.02 rad per tick. The gate opens on tick 8, when angErr = 0.04 <= 0.05.
+        for (int tick = 1; tick <= 7; tick++)
+        {
+            int n = ApertureScheduler.Step(in msa, ref state, requests, default, identity, dt, dwells);
+            Assert.Equal(0, n);
+            Assert.Equal(0.02 * tick, state.AzimuthLocalRad, 10);
+        }
+
+        int emitted = ApertureScheduler.Step(in msa, ref state, requests, default, identity, dt, dwells);
+        Assert.Equal(1, emitted);
+        Assert.Equal(0.16, state.AzimuthLocalRad, 10);
+        Vec3d beam = dwells[0].BeamDirectionWorld;
+        Assert.Equal(Math.Cos(state.AzimuthLocalRad), beam.X, 10);
+        Assert.Equal(Math.Sin(state.AzimuthLocalRad), beam.Y, 10);
+        Assert.Equal(0.0, beam.Z, 12);
+        double lagRad = AngleBetween(beam, SimMath.SafeNormalize(targetPos));
+        Assert.InRange(lagRad, 0.039, 0.041);
+    }
+
+    [Fact]
+    public void MsaSttConvergedTrackingPublishesTargetLos()
+    {
+        ApertureConfig msa = MakeMsaTrackConfig();
+        var state = new ApertureState();
+        Span<ScheduledDwell> dwells = stackalloc ScheduledDwell[4];
+        var identity = new Quatd(0, 0, 0, 1);
+        const double dt = 0.01;
+        const double targetAz = 0.06;
+        Vec3d targetPos = new(10_000.0 * Math.Cos(targetAz), 10_000.0 * Math.Sin(targetAz), 0.0);
+        Vec3d targetDir = SimMath.SafeNormalize(targetPos);
+        DwellRequest[] requests =
+        [
+            new DwellRequest
+            {
+                Target = EntityHandle.Create(1, 1),
+                TargetPosM = targetPos,
+                RequestedMode = RfRadarMode.Stt,
+                Priority = 10,
+                DesiredRateHz = 100.0,
+            },
+        ];
+
+        ScheduledDwell last = default;
+        int total = 0;
+        for (int tick = 0; tick < 20; tick++)
+        {
+            int n = ApertureScheduler.Step(in msa, ref state, requests, default, identity, dt, dwells);
+            Assert.Equal(1, n);
+            last = dwells[0];
+            total++;
+        }
+
+        Assert.Equal(20, total);
+        Assert.Equal(targetAz, state.AzimuthLocalRad, 12);
+        Assert.Equal(targetDir.X, last.BeamDirectionWorld.X, 12);
+        Assert.Equal(targetDir.Y, last.BeamDirectionWorld.Y, 12);
+        Assert.Equal(targetDir.Z, last.BeamDirectionWorld.Z, 12);
+        Assert.True(AngleBetween(last.BeamDirectionWorld, targetDir) < 1e-12);
+    }
+
     private static ApertureConfig MakeEsaConfig() => new()
     {
         Steering = RfSteeringKind.Esa,
@@ -166,6 +385,11 @@ public sealed class ApertureWaveformTests
                 if (dwells[k].Mode == RfRadarMode.Stt)
                 {
                     sttCount++;
+                    // ESA keeps its commanded electronic beam on the target (no mechanical lag).
+                    Vec3d targetDir = SimMath.SafeNormalize(new Vec3d(15_000, 500, 0));
+                    Assert.Equal(targetDir.X, dwells[k].BeamDirectionWorld.X, 12);
+                    Assert.Equal(targetDir.Y, dwells[k].BeamDirectionWorld.Y, 12);
+                    Assert.Equal(targetDir.Z, dwells[k].BeamDirectionWorld.Z, 12);
                 }
                 else if (dwells[k].Mode == RfRadarMode.Tws)
                 {

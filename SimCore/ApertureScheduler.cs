@@ -134,7 +134,7 @@ public static class ApertureScheduler
         if (bestSttIdx >= 0)
         {
             ref readonly DwellRequest stt = ref requests[bestSttIdx];
-            ComputeLocalAngles(platformPosM, platformBodyToWorld, stt.TargetPosM, out double targetAz, out double targetEl, out Vec3d worldDir);
+            ComputeLocalAngles(platformPosM, platformBodyToWorld, stt.TargetPosM, out double targetAz, out double targetEl, out _);
 
             double maxSlew = config.MechanicalSlewRateRadps * dt;
             state.AzimuthLocalRad = MoveToward(state.AzimuthLocalRad, targetAz, maxSlew);
@@ -143,6 +143,7 @@ public static class ApertureScheduler
             double dAz = WrapAnglePi(state.AzimuthLocalRad - targetAz);
             double dEl = state.ElevationLocalRad - targetEl;
             double angErr = Math.Sqrt((dAz * dAz) + (dEl * dEl));
+            Vec3d trackBeamWorld = FrameRotation.Rotate(platformBodyToWorld, LocalAnglesToUnitVec(state.AzimuthLocalRad, state.ElevationLocalRad));
             double rateHz = stt.DesiredRateHz > 0.0 ? stt.DesiredRateHz : config.TerminalSttRateHz;
             double periodS = 1.0 / Math.Max(1.0, rateHz);
             state.SttAccumS = Math.Min(state.SttAccumS + dt, periodS);
@@ -155,7 +156,7 @@ public static class ApertureScheduler
                     return 0;
                 }
 
-                EmitDwell(outputDwells, 0, stt.Target, stt.RequestedMode, worldDir,
+                EmitDwell(outputDwells, 0, stt.Target, stt.RequestedMode, trackBeamWorld,
                     state.AzimuthLocalRad, state.ElevationLocalRad, dwellS, 1.0, config.Antenna.MainlobeGainLin);
                 return 1;
             }
@@ -173,7 +174,7 @@ public static class ApertureScheduler
             state.TrackAccumS = Math.Min(state.TrackAccumS + dt, samPeriodS);
             if (state.TrackAccumS >= samPeriodS - 1e-12)
             {
-                ComputeLocalAngles(platformPosM, platformBodyToWorld, sam.TargetPosM, out double targetAz, out double targetEl, out Vec3d worldDir);
+                ComputeLocalAngles(platformPosM, platformBodyToWorld, sam.TargetPosM, out double targetAz, out double targetEl, out _);
                 double maxSlew = config.MechanicalSlewRateRadps * dt;
                 state.AzimuthLocalRad = MoveToward(state.AzimuthLocalRad, targetAz, maxSlew);
                 state.ElevationLocalRad = MoveToward(state.ElevationLocalRad, targetEl, maxSlew);
@@ -181,11 +182,12 @@ public static class ApertureScheduler
                 double dAz = WrapAnglePi(state.AzimuthLocalRad - targetAz);
                 double dEl = state.ElevationLocalRad - targetEl;
                 double angErr = Math.Sqrt((dAz * dAz) + (dEl * dEl));
+                Vec3d trackBeamWorld = FrameRotation.Rotate(platformBodyToWorld, LocalAnglesToUnitVec(state.AzimuthLocalRad, state.ElevationLocalRad));
                 if (angErr <= config.Antenna.HalfBeamwidthRad &&
                     TryConsumeBudget(ref state, config.DwellBudgetSPerSec, config.NominalDwellS))
                 {
                     state.TrackAccumS -= samPeriodS;
-                    EmitDwell(outputDwells, 0, sam.Target, RfRadarMode.Sam, worldDir,
+                    EmitDwell(outputDwells, 0, sam.Target, RfRadarMode.Sam, trackBeamWorld,
                         state.AzimuthLocalRad, state.ElevationLocalRad, config.NominalDwellS, 1.0, config.Antenna.MainlobeGainLin);
                     return 1;
                 }
