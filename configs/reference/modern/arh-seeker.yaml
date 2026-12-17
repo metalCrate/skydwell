@@ -1,0 +1,73 @@
+# Reference package: Active radar seeker for the modern ARH missile (X-band, ESA).
+#
+# ILLUSTRATIVE / SYNTHETIC VALUES ONLY. No historical calibration, primary-source
+# provenance or real-system performance is claimed. This standalone `role: radar`
+# asset is mounted on reference/modern/arh-missile.simdef. The engine has no
+# dedicated seeker role; an active radar homing (ARH) missile is represented by a
+# guided ordnance with an onboard `radar` sensor mount, activated at runtime with
+# SimWorld.SetOrdnanceActiveSeeker. See configs/reference/README.md.
+role: radar
+aperture:
+  steering: esa
+  angle_tracker: monopulse
+  antenna:
+    mainlobe_gain_lin: 200.0
+    sidelobe_gain_lin: 0.2
+    half_beamwidth_rad: 0.08
+  azimuth_half_width_rad: 0.7
+  elevation_half_width_rad: 0.5
+  bar_count: 1
+  mechanical_slew_rate_radps: 2.0
+  dwell_budget_s_per_sec: 0.95
+  total_tr_modules: 256
+  nominal_dwell_s: 0.01
+  ram_dwell_s: 0.005
+  search_rate_hz: 20.0
+  track_rate_hz: 40.0
+  terminal_stt_rate_hz: 60.0
+waveform:
+  band: x
+  kind: pulse_doppler_mprf
+  coherence: coherent_pulse_doppler
+  prf_regime: mprf
+  polarization: horizontal
+  eccm_flags: [slb, slc, leading_edge, range_doppler_consistency, phase_anomaly]
+  center_frequency_hz: 10000000000.0
+  bandwidth_hz: 2000000.0
+  prf_hz: 20000.0
+  pulse_width_s: 0.000001
+  hop_set_size: 4
+  peak_power_w: 2000.0
+  system_loss_lin: 1.5
+receiver:
+  role: two_way_radar
+  passband: x
+  coherence: coherent_pulse_doppler
+  angle_tracker: monopulse
+  steering: esa
+  polarization: horizontal
+  eccm_flags: [slb, slc, leading_edge, range_doppler_consistency, phase_anomaly]
+  center_frequency_hz: 10000000000.0
+  bandwidth_hz: 2000000.0
+  noise_figure_lin: 3.0
+  min_detectable_signal_w: 1.0e-16
+  system_loss_lin: 1.5
+  antenna:
+    mainlobe_gain_lin: 200.0
+    sidelobe_gain_lin: 0.2
+    half_beamwidth_rad: 0.08
+tracker:
+  init_m: 2
+  init_n: 5
+  coast_threshold_s: 0.5
+  drop_threshold_s: 1.5
+  gate_gamma: 500.0
+  default_angle_range_m: 20000.0
+  accel_decay_tau_s: 0.8
+  imm:
+    cv_process_noise_m2ps3: 10.0
+    ca_process_noise_m2ps5: 200.0
+    transition_cv_to_cv: 0.95
+    transition_ca_to_ca: 0.90
+    initial_vel_sigma_mps: 60.0
+    initial_accel_sigma_mps2: 40.0

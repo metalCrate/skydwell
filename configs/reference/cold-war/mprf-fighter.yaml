@@ -1,0 +1,62 @@
+# Reference package: Cold War-style MPRF fighter platform carrying the MPRF radar.
+#
+# ILLUSTRATIVE / SYNTHETIC VALUES ONLY. No historical calibration or
+# primary-source provenance is claimed. The flight-dynamic coefficients are
+# synthetic placeholders adapted from configs/synthetic-airframe.yaml and do not
+# describe any real aircraft; the RCS/fit values exist only to let the reference
+# radar and active-seeker tests exercise realistic geometry.
+#
+# Scope note: this package supplies the fighter + MPRF radar half of the Roadmap's
+# "Cold War MPRF fighter + SARH missile" deliverable. It deliberately contains no
+# SARH missile; the engine has no passive radar seeker/illumination receiver, and
+# BindOrdnanceToLauncherTrack is a track handoff only. See configs/reference/README.md.
+role: airframe
+meta:
+  schema_version: 1
+  status: draft
+  sources: []
+  estimates:
+    - "Every value is illustrative synthetic data; flight dynamics are placeholders and describe no real aircraft."
+    - "RCS and sensor-mount geometry are illustrative only and are not calibrated to any real airframe."
+mass_kg: 9000
+inertia: { x_kg_m2: 13000, y_kg_m2: 38000, z_kg_m2: 50000 }
+maximum_thrust_n: 65000
+right_wing:
+  offset: { x_m: 0, y_m: 3, z_m: 0 }
+  area_m2: 8
+  lift_zero_lin: 0.25
+  lift_slope_per_rad: 4.5
+  drag_zero_lin: 0.03
+  induced_drag_lin: 0.05
+  incidence_limit_deg: 15
+  control_limit_rad: 0.2
+horizontal_tail:
+  offset: { x_m: -4, y_m: 0, z_m: 0 }
+  area_m2: 2
+  lift_zero_lin: 0
+  lift_slope_per_rad: 2.8
+  drag_zero_lin: 0.02
+  induced_drag_lin: 0.05
+  incidence_limit_rad: 0.25
+  control_limit_rad: 0.25
+vertical_tail:
+  offset: { x_m: -4, y_m: 0, z_m: -0.5 }
+  area_m2: 1.5
+  lift_zero_lin: 0
+  lift_slope_per_rad: 2.8
+  drag_zero_lin: 0.02
+  induced_drag_lin: 0.05
+  incidence_limit_rad: 0.25
+  control_limit_rad: 0.2
+fuselage:
+  offset: { x_m: 0, y_m: 0, z_m: 0 }
+  area_m2: 1
+  drag_zero_lin: 0.3
+rcs:
+  nose_m2: 3.0
+  beam_m2: 12.0
+  tail_m2: 6.0
+sensor_mounts:
+  - kind: radar
+    asset: reference/cold-war/mprf-fighter-radar.simdef
+    offset_body_m: [4.0, 0.0, 0.0]

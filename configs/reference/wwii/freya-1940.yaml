@@ -1,0 +1,71 @@
+# Reference package: 1940 Freya-style VHF early-warning radar (WWII).
+#
+# ILLUSTRATIVE / SYNTHETIC VALUES ONLY. No historical calibration, primary-source
+# provenance or real-system performance is claimed. The round frequency, power,
+# gain, beamwidth and timing values below are chosen to exercise the mechanical
+# search, non-coherent pulse and conical-scan AM angle-tracking path in Phase 3.
+# See configs/reference/README.md for scope and modelling limits.
+role: radar
+aperture:
+  steering: msa
+  angle_tracker: conical_scan
+  antenna:
+    mainlobe_gain_lin: 200.0
+    sidelobe_gain_lin: 0.5
+    half_beamwidth_rad: 0.12
+  azimuth_half_width_rad: 1.0471975511965976
+  elevation_half_width_rad: 0.0
+  bar_count: 1
+  mechanical_slew_rate_radps: 0.25
+  dwell_budget_s_per_sec: 0.9
+  total_tr_modules: 1
+  nominal_dwell_s: 0.02
+  ram_dwell_s: 0.01
+  search_rate_hz: 10.0
+  track_rate_hz: 10.0
+  terminal_stt_rate_hz: 20.0
+waveform:
+  band: vhf
+  kind: non_coherent_pulse
+  coherence: non_coherent
+  prf_regime: lprf
+  polarization: horizontal
+  eccm_flags: []
+  center_frequency_hz: 125000000.0
+  bandwidth_hz: 1000000.0
+  prf_hz: 500.0
+  pulse_width_s: 0.000004
+  peak_power_w: 100000.0
+  system_loss_lin: 2.0
+receiver:
+  role: two_way_radar
+  passband: vhf
+  coherence: non_coherent
+  angle_tracker: conical_scan
+  steering: msa
+  polarization: horizontal
+  eccm_flags: []
+  center_frequency_hz: 125000000.0
+  bandwidth_hz: 1000000.0
+  noise_figure_lin: 4.0
+  min_detectable_signal_w: 1.0e-15
+  system_loss_lin: 2.0
+  antenna:
+    mainlobe_gain_lin: 200.0
+    sidelobe_gain_lin: 0.5
+    half_beamwidth_rad: 0.12
+tracker:
+  init_m: 3
+  init_n: 25
+  coast_threshold_s: 5.0
+  drop_threshold_s: 15.0
+  gate_gamma: 500.0
+  default_angle_range_m: 180000.0
+  accel_decay_tau_s: 2.0
+  imm:
+    cv_process_noise_m2ps3: 5.0
+    ca_process_noise_m2ps5: 25.0
+    transition_cv_to_cv: 0.97
+    transition_ca_to_ca: 0.93
+    initial_vel_sigma_mps: 40.0
+    initial_accel_sigma_mps2: 10.0

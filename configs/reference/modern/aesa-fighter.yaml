@@ -1,0 +1,63 @@
+# Reference package: Modern AESA fighter platform with AESA radar, RWR/ESM and DRFM pod.
+#
+# ILLUSTRATIVE / SYNTHETIC VALUES ONLY. No historical calibration or
+# primary-source provenance is claimed. The flight-dynamic coefficients are
+# synthetic placeholders adapted from configs/synthetic-airframe.yaml and do not
+# describe any real aircraft; the RCS, sensor-mount geometry and low-observable
+# signature values are illustrative only.
+role: airframe
+meta:
+  schema_version: 1
+  status: draft
+  sources: []
+  estimates:
+    - "Every value is illustrative synthetic data; flight dynamics are placeholders and describe no real aircraft."
+    - "RCS, sensor-mount geometry and RWR/ESM/DRFM fit are illustrative only and are not calibrated to any real airframe or pod."
+mass_kg: 12000
+inertia: { x_kg_m2: 18000, y_kg_m2: 50000, z_kg_m2: 65000 }
+maximum_thrust_n: 90000
+right_wing:
+  offset: { x_m: 0, y_m: 3, z_m: 0 }
+  area_m2: 8
+  lift_zero_lin: 0.25
+  lift_slope_per_rad: 4.5
+  drag_zero_lin: 0.03
+  induced_drag_lin: 0.05
+  incidence_limit_deg: 15
+  control_limit_rad: 0.2
+horizontal_tail:
+  offset: { x_m: -4, y_m: 0, z_m: 0 }
+  area_m2: 2
+  lift_zero_lin: 0
+  lift_slope_per_rad: 2.8
+  drag_zero_lin: 0.02
+  induced_drag_lin: 0.05
+  incidence_limit_rad: 0.25
+  control_limit_rad: 0.25
+vertical_tail:
+  offset: { x_m: -4, y_m: 0, z_m: -0.5 }
+  area_m2: 1.5
+  lift_zero_lin: 0
+  lift_slope_per_rad: 2.8
+  drag_zero_lin: 0.02
+  induced_drag_lin: 0.05
+  incidence_limit_rad: 0.25
+  control_limit_rad: 0.2
+fuselage:
+  offset: { x_m: 0, y_m: 0, z_m: 0 }
+  area_m2: 1
+  drag_zero_lin: 0.3
+rcs:
+  nose_m2: 0.1
+  beam_m2: 1.5
+  tail_m2: 0.4
+sensor_mounts:
+  - kind: radar
+    asset: reference/modern/aesa-radar.simdef
+    offset_body_m: [3.0, 0.0, 0.3]
+  - kind: rwr
+    asset: reference/modern/rwr-esm.simdef
+    offset_body_m: [-4.0, 0.0, 0.6]
+  - kind: ew_pod
+    asset: reference/modern/drfm-pod.simdef
+    offset_body_m: [0.0, 2.0, -0.5]

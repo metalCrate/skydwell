@@ -1,0 +1,510 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using SimCli;
+using SimCore;
+using SimCore.Contracts;
+using Xunit;
+
+namespace SimTests;
+
+/// <summary>
+/// Acceptance tests for the illustrative Roadmap Phase 3 reference configuration
+/// packages under configs/reference: WWII conical-scan radars, the Cold War MPRF
+/// fighter radar (without a SARH missile; see configs/reference/README.md), and
+/// the modern AESA fighter + ARH missile + DRFM pod + RWR/ESM package.
+/// </summary>
+public sealed class ReferenceConfigTests
+{
+    private const double Dt = 1.0 / 120.0;
+    private const ulong ExpectedConfigSetHash = 0xed8afce1c998f5e1UL;
+    private const string AirKey = "standard-atmosphere.simdef";
+    private const string TerrainKey = "flat-grass.simdef";
+
+    private const string FreyaKey = "reference/wwii/freya-1940.simdef";
+    private const string WurzburgKey = "reference/wwii/wuerzburg-riese-1943.simdef";
+    private const string ColdWarFighterKey = "reference/cold-war/mprf-fighter.simdef";
+    private const string ColdWarRadarKey = "reference/cold-war/mprf-fighter-radar.simdef";
+    private const string ModernFighterKey = "reference/modern/aesa-fighter.simdef";
+    private const string AesaRadarKey = "reference/modern/aesa-radar.simdef";
+    private const string RwrEsmKey = "reference/modern/rwr-esm.simdef";
+    private const string DrfmPodKey = "reference/modern/drfm-pod.simdef";
+    private const string ArhSeekerKey = "reference/modern/arh-seeker.simdef";
+    private const string ArhMissileKey = "reference/modern/arh-missile.simdef";
+
+    private const string FreyaTestPlatformKey = "test/reference-radar-platform-freya.simdef";
+    private const string WurzburgTestPlatformKey = "test/reference-radar-platform-wurzburg.simdef";
+
+    [Fact]
+    public void ReferenceConfigInventoryBakesDeterministicallyAndResolvesMounts()
+    {
+        string root = RepoConfigRoot();
+        SimDefSet first = ConfigBaker.VerifyDirectory(root);
+        SimDefSet second = ConfigBaker.VerifyDirectory(root);
+
+        Assert.Equal(ExpectedConfigSetHash, first.ConfigSetHash);
+        Assert.Equal(ExpectedConfigSetHash, second.ConfigSetHash);
+        first.VerifySensorMounts();
+
+        // Full inventory of the configs/ root: the three original assets plus the
+        // reference packages. The CLI summary currently reports only atmospheres,
+        // terrains, config-set hash and airframes, so the remaining counts are
+        // asserted here rather than inferred from CLI output.
+        Assert.Single(first.Atmospheres);
+        Assert.Single(first.Terrains);
+        Assert.Equal(3, first.Airframes.Count);
+        Assert.Single(first.Ordnances);
+        Assert.Empty(first.Ballistics);
+        Assert.Empty(first.DlzTables);
+        Assert.Equal(5, first.Radars.Count);
+        Assert.Single(first.Rwrs);
+        Assert.Single(first.EwPods);
+
+        Assert.True(first.Airframes.ContainsKey(ColdWarFighterKey));
+        Assert.True(first.Airframes.ContainsKey(ModernFighterKey));
+        Assert.True(first.Radars.ContainsKey(FreyaKey));
+        Assert.True(first.Radars.ContainsKey(WurzburgKey));
+        Assert.True(first.Radars.ContainsKey(ColdWarRadarKey));
+        Assert.True(first.Radars.ContainsKey(AesaRadarKey));
+        Assert.True(first.Radars.ContainsKey(ArhSeekerKey));
+        Assert.True(first.Rwrs.ContainsKey(RwrEsmKey));
+        Assert.True(first.EwPods.ContainsKey(DrfmPodKey));
+        Assert.True(first.Ordnances.ContainsKey(ArhMissileKey));
+
+        // Only the engine-supported active radar homing missile is shipped. No
+        // asset claims SARH, and the Cold War package deliberately has no ordnance
+        // while the passive-seeker / illumination model is unresolved.
+        Assert.DoesNotContain(first.Ordnances.Keys, key => key.Contains("sarh", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(first.Radars.Keys, key => key.Contains("sarh", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(first.Airframes.Keys, key => key.Contains("sarh", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(first.Ordnances.Keys, key => key.StartsWith("reference/cold-war/", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void WorldWarTwoConicalScanRadarsAreAmBiasedWhileMonopulseIsImmune()
+    {
+        SimDefSet assets = LoadReferenceAssets(withTestPlatforms: false);
+        RadarDefinition freya = assets.Radars[FreyaKey];
+        RadarDefinition wurzburg = assets.Radars[WurzburgKey];
+        RadarDefinition coldWarMprf = assets.Radars[ColdWarRadarKey];
+        RadarDefinition aesa = assets.Radars[AesaRadarKey];
+
+        AssertConicalScanRadar(freya, RfBand.Vhf, 125_000_000.0, 200.0, 0.12);
+        AssertConicalScanRadar(wurzburg, RfBand.Uhf, 560_000_000.0, 1000.0, 0.035);
+
+        // Loaded receiver specs drive Stage 4: conical-scan AM deception induces an
+        // angle bias on both WWII sets, while the later monopulse sets ignore it.
+        CcmOutcome freyaOutcome = EvaluateAmDeceivedDetection(freya);
+        Assert.True(freyaOutcome.Accepted, "Freya conical-scan receiver should accept an AM-deceived detection into the tracker.");
+        Assert.True(freyaOutcome.InducedAngleBiasRad > 0.1, $"Freya conical-scan AM bias was {freyaOutcome.InducedAngleBiasRad:F3} rad.");
+
+        CcmOutcome wurzburgOutcome = EvaluateAmDeceivedDetection(wurzburg);
+        Assert.True(wurzburgOutcome.Accepted, "Würzburg-Riese conical-scan receiver should accept an AM-deceived detection into the tracker.");
+        Assert.True(wurzburgOutcome.InducedAngleBiasRad > 0.1, $"Würzburg-Riese conical-scan AM bias was {wurzburgOutcome.InducedAngleBiasRad:F3} rad.");
+
+        CcmOutcome coldWarOutcome = EvaluateAmDeceivedDetection(coldWarMprf);
+        Assert.True(coldWarOutcome.Accepted);
+        Assert.Equal(0.0, coldWarOutcome.InducedAngleBiasRad, 9);
+
+        CcmOutcome aesaOutcome = EvaluateAmDeceivedDetection(aesa);
+        Assert.True(aesaOutcome.Accepted);
+        Assert.Equal(0.0, aesaOutcome.InducedAngleBiasRad, 9);
+    }
+
+    [Fact]
+    public void ColdWarPackageCarriesMprfMechanicallyScannedRadarWithoutClaimingSarh()
+    {
+        SimDefSet assets = LoadReferenceAssets(withTestPlatforms: false);
+
+        AirframeDefinition fighter = assets.Airframes[ColdWarFighterKey];
+        Assert.NotNull(fighter.Rcs);
+        Assert.Equal(3.0, fighter.Rcs!.Value.NoseRcsM2);
+        Assert.Equal(12.0, fighter.Rcs!.Value.BeamRcsM2);
+        SensorMountSpec mount = Assert.Single(fighter.SensorMounts);
+        Assert.Equal(SensorMountKind.Radar, mount.Kind);
+        Assert.Equal(ColdWarRadarKey, mount.AssetPath);
+
+        RadarDefinition radar = assets.Radars[ColdWarRadarKey];
+        Assert.Equal(RfSteeringKind.Msa, radar.Aperture.Steering);
+        Assert.Equal(RfAngleTrackerKind.Monopulse, radar.Aperture.AngleTracker);
+        Assert.Equal(RfSteeringKind.Msa, radar.Receiver.Steering);
+        Assert.Equal(RfAngleTrackerKind.Monopulse, radar.Receiver.AngleTracker);
+        Assert.Equal(RfReceiverRole.TwoWayRadar, radar.Receiver.Role);
+        Assert.Equal(RfWaveformKind.PulseDopplerMprf, radar.Waveform.WaveformKind);
+        Assert.Equal(RfCoherenceMode.CoherentPulseDoppler, radar.Waveform.Coherence);
+        Assert.Equal(RfPrfRegime.Mprf, radar.Waveform.PrfRegime);
+        Assert.Equal(RfBand.X, radar.Waveform.Band);
+        Assert.Equal(RfBand.X, radar.Receiver.Passband);
+        Assert.Equal(9_500_000_000.0, radar.Waveform.CenterFrequencyHz);
+        Assert.Equal(9_500_000_000.0, radar.Receiver.CenterFrequencyHz);
+        Assert.Equal(15_000.0, radar.Waveform.PrfHz);
+        Assert.Equal(0.04, radar.Aperture.Antenna.HalfBeamwidthRad);
+
+        // Cold War set carries limited ECCM and lacks modern LPI/agility/home-on-jam;
+        // that is what distinguishes it from the modern AESA asset.
+        const RfEccmCapabilities ColdWarEccm = RfEccmCapabilities.SidelobeBlanking | RfEccmCapabilities.LeadingEdge;
+        Assert.Equal(ColdWarEccm, radar.Receiver.EccmFlags);
+        Assert.Equal(ColdWarEccm, radar.Waveform.EccmFlags);
+        Assert.False(radar.Receiver.EccmFlags.HasFlag(RfEccmCapabilities.LpiWaveform));
+        Assert.False(radar.Receiver.EccmFlags.HasFlag(RfEccmCapabilities.FrequencyAgility));
+        Assert.False(radar.Receiver.EccmFlags.HasFlag(RfEccmCapabilities.HomeOnJam));
+    }
+
+    [Fact]
+    public void ModernPackageCarriesAesaArhSeekerDrfmAndRwrEsmTraits()
+    {
+        SimDefSet assets = LoadReferenceAssets(withTestPlatforms: false);
+
+        RadarDefinition aesa = assets.Radars[AesaRadarKey];
+        Assert.Equal(RfSteeringKind.Esa, aesa.Aperture.Steering);
+        Assert.Equal(RfAngleTrackerKind.Monopulse, aesa.Aperture.AngleTracker);
+        Assert.Equal(RfSteeringKind.Esa, aesa.Receiver.Steering);
+        Assert.Equal(RfAngleTrackerKind.Monopulse, aesa.Receiver.AngleTracker);
+        Assert.Equal(RfReceiverRole.TwoWayRadar, aesa.Receiver.Role);
+        Assert.Equal(RfWaveformKind.LpiAgile, aesa.Waveform.WaveformKind);
+        Assert.Equal(RfCoherenceMode.CoherentPulseDoppler, aesa.Waveform.Coherence);
+        Assert.Equal(RfPrfRegime.Mprf, aesa.Waveform.PrfRegime);
+        Assert.Equal(RfBand.X, aesa.Waveform.Band);
+        Assert.Equal(RfBand.X, aesa.Receiver.Passband);
+        Assert.Equal(10_000_000_000.0, aesa.Waveform.CenterFrequencyHz);
+        Assert.Equal(10_000_000_000.0, aesa.Receiver.CenterFrequencyHz);
+        Assert.Equal(500_000_000.0, aesa.Waveform.BandwidthHz);
+        Assert.Equal(500_000_000.0, aesa.Receiver.BandwidthHz);
+        Assert.Equal(32, aesa.Waveform.HopSetSize);
+        Assert.Equal(1200, aesa.Aperture.TotalTrModules);
+        Assert.Equal(0.04, aesa.Aperture.Antenna.HalfBeamwidthRad);
+        Assert.Equal(15.0, aesa.Aperture.SearchRateHz);
+        Assert.Equal(30.0, aesa.Aperture.TrackRateHz);
+        Assert.Equal(60.0, aesa.Aperture.TerminalSttRateHz);
+
+        const RfEccmCapabilities ModernEccm = RfEccmCapabilities.SidelobeBlanking | RfEccmCapabilities.SidelobeCancellation |
+            RfEccmCapabilities.LeadingEdge | RfEccmCapabilities.RangeDopplerConsistency | RfEccmCapabilities.PhaseAnomaly |
+            RfEccmCapabilities.FrequencyAgility | RfEccmCapabilities.LpiWaveform | RfEccmCapabilities.PriJitter |
+            RfEccmCapabilities.HomeOnJam;
+        Assert.Equal(ModernEccm, aesa.Waveform.EccmFlags);
+        Assert.Equal(ModernEccm, aesa.Receiver.EccmFlags);
+
+        // ARH seeker: small ESA active radar mounted on the missile.
+        RadarDefinition seeker = assets.Radars[ArhSeekerKey];
+        Assert.Equal(RfSteeringKind.Esa, seeker.Aperture.Steering);
+        Assert.Equal(RfAngleTrackerKind.Monopulse, seeker.Aperture.AngleTracker);
+        Assert.Equal(RfSteeringKind.Esa, seeker.Receiver.Steering);
+        Assert.Equal(RfReceiverRole.TwoWayRadar, seeker.Receiver.Role);
+        Assert.Equal(RfWaveformKind.PulseDopplerMprf, seeker.Waveform.WaveformKind);
+        Assert.Equal(RfCoherenceMode.CoherentPulseDoppler, seeker.Waveform.Coherence);
+        Assert.Equal(RfPrfRegime.Mprf, seeker.Waveform.PrfRegime);
+        Assert.Equal(RfBand.X, seeker.Waveform.Band);
+        Assert.Equal(10_000_000_000.0, seeker.Waveform.CenterFrequencyHz);
+        Assert.Equal(256, seeker.Aperture.TotalTrModules);
+        Assert.Equal(60.0, seeker.Aperture.TerminalSttRateHz);
+
+        // RWR/ESM: one-way intercept, wide multi-band passband, full-sphere pattern.
+        RwrDefinition rwr = assets.Rwrs[RwrEsmKey];
+        Assert.Equal(RfReceiverRole.OneWayIntercept, rwr.Receiver.Role);
+        Assert.Equal(RfBand.S | RfBand.C | RfBand.X | RfBand.Ku | RfBand.K | RfBand.Ka, rwr.Receiver.Passband);
+        Assert.Equal(RfCoherenceMode.NonCoherent, rwr.Receiver.Coherence);
+        Assert.Equal(Math.PI, rwr.Receiver.Antenna.HalfBeamwidthRad);
+        Assert.Equal(RfEccmCapabilities.None, rwr.Receiver.EccmFlags);
+        Assert.Equal(4.0, rwr.Receiver.Antenna.MainlobeGainLin);
+
+        // DRFM pod: one-way intercept receiver plus coherent repeater and walk-off parameters.
+        EwPodDefinition pod = assets.EwPods[DrfmPodKey];
+        Assert.Equal(RfReceiverRole.OneWayIntercept, pod.Receiver.Role);
+        Assert.Equal(RfWaveformKind.DrfmRepeater, pod.Waveform.WaveformKind);
+        Assert.Equal(RfCoherenceMode.CoherentPulseDoppler, pod.Waveform.Coherence);
+        Assert.Equal(RfPrfRegime.Mprf, pod.Waveform.PrfRegime);
+        Assert.Equal(RfBand.X, pod.Waveform.Band);
+        Assert.Equal(10_000_000_000.0, pod.Waveform.CenterFrequencyHz);
+        Assert.Equal(120.0, pod.Waveform.Deception.RangeOffsetM);
+        Assert.Equal(30.0, pod.Waveform.Deception.DopplerOffsetMps);
+        Assert.Equal(0.25, pod.Waveform.Deception.AmModDepth);
+        Assert.Equal(0.0, pod.Waveform.Deception.CrossEyeGainRatio);
+        Assert.Equal(0.05, pod.Jammer.CaptureTimeS);
+        Assert.Equal(120.0, pod.Jammer.RangeWalkOffRateMps);
+        Assert.Equal(20.0, pod.Jammer.VelocityWalkOffRateMps2);
+        Assert.Equal(1500.0, pod.Jammer.MaxRangeOffsetM);
+        Assert.Equal(250.0, pod.Jammer.MaxVelocityOffsetMps);
+        Assert.Equal(0.5, pod.Jammer.DumpDurationS);
+
+        // ARH missile: guided 6-DOF body with an onboard active radar mount.
+        OrdnanceDefinition arh = assets.Ordnances[ArhMissileKey];
+        Assert.NotNull(arh.Guidance);
+        Assert.NotNull(arh.Rcs);
+        Assert.Equal(150.0, arh.LaunchMassKg);
+        Assert.Equal(1, arh.MotorStages.Length);
+        SensorMountSpec seekerMount = Assert.Single(arh.SensorMounts);
+        Assert.Equal(SensorMountKind.Radar, seekerMount.Kind);
+        Assert.Equal(ArhSeekerKey, seekerMount.AssetPath);
+        Assert.Equal(0.02, arh.Rcs!.Value.NoseRcsM2);
+
+        // Modern fighter mounts AESA radar, RWR/ESM and DRFM pod on one platform.
+        AirframeDefinition fighter = assets.Airframes[ModernFighterKey];
+        Assert.NotNull(fighter.Rcs);
+        Assert.Equal(0.1, fighter.Rcs!.Value.NoseRcsM2);
+        Assert.Equal(1.5, fighter.Rcs!.Value.BeamRcsM2);
+        Assert.Equal(3, fighter.SensorMounts.Count);
+        Assert.Equal(SensorMountKind.Radar, fighter.SensorMounts[0].Kind);
+        Assert.Equal(AesaRadarKey, fighter.SensorMounts[0].AssetPath);
+        Assert.Equal(SensorMountKind.Rwr, fighter.SensorMounts[1].Kind);
+        Assert.Equal(RwrEsmKey, fighter.SensorMounts[1].AssetPath);
+        Assert.Equal(SensorMountKind.EwPod, fighter.SensorMounts[2].Kind);
+        Assert.Equal(DrfmPodKey, fighter.SensorMounts[2].AssetPath);
+        Assert.Equal(3.0, fighter.SensorMounts[0].OffsetBodyM.X);
+        Assert.Equal(-4.0, fighter.SensorMounts[1].OffsetBodyM.X);
+        Assert.Equal(2.0, fighter.SensorMounts[2].OffsetBodyM.Y);
+    }
+
+    [Theory]
+    [InlineData("Freya RWS search", FreyaTestPlatformKey, ColdWarFighterKey, 35000.0, RfRadarMode.Rws, true, 600, 2000.0)]
+    [InlineData("Würzburg-Riese MSA STT", WurzburgTestPlatformKey, ColdWarFighterKey, 25000.0, RfRadarMode.Stt, false, 240, 500.0)]
+    [InlineData("Cold War MPRF MSA STT", ColdWarFighterKey, ColdWarFighterKey, 40000.0, RfRadarMode.Stt, false, 240, 500.0)]
+    [InlineData("Modern AESA STT", ModernFighterKey, ModernFighterKey, 40000.0, RfRadarMode.Stt, false, 240, 500.0)]
+    public void ReferenceRadarDefinitionsTrackTargetsInWorld(string label, string radarAirframe, string targetAirframe,
+        double rangeM, RfRadarMode mode, bool targetBeamAspect, int maxTicks, double maxTrackErrorM)
+    {
+        SimDefSet assets = LoadReferenceAssets(withTestPlatforms: true);
+        SimWorld world = SimWorld.CreateMultiBody(Dt, 1001UL, 16, 4096, assets.ConfigSetHash);
+        FlightState shooterInit = Flight(0, 0, 5000, 200, 0, 0, 0);
+        FlightState targetInit = targetBeamAspect
+            ? Flight(rangeM, 0, 5000, 0, 150, 0, Math.PI / 2)
+            : Flight(rangeM, 0, 5000, -150, 0, 0, Math.PI);
+        EntityHandle shooter = world.SpawnAirframe(assets, radarAirframe, AirKey, TerrainKey, in shooterInit, faction: 1);
+        EntityHandle target = world.SpawnAirframe(assets, targetAirframe, AirKey, TerrainKey, in targetInit, faction: 2);
+        world.SetAirframeInput(shooter, new PlayerInput { ThrottleLin = 0.7 });
+        world.SetAirframeInput(target, new PlayerInput { ThrottleLin = 0.7 });
+        world.SetRadarCommand(shooter, new RadarCommand { PowerOn = true, Mode = mode });
+
+        Span<TrackSlot> tracks = stackalloc TrackSlot[SimWorld.MaxTracksPerSlot];
+        long firmTick = -1;
+        uint firmTrackId = 0;
+        for (int step = 0; step < maxTicks; step++)
+        {
+            SimWorld.AdvanceSteps(ref world, default, 1, Dt);
+            int count = world.GetActiveRadarTracks(shooter, tracks);
+            for (int t = 0; t < count; t++)
+            {
+                if (tracks[t].LastTargetHint == target && tracks[t].State == TrackLifecycleState.Firm)
+                {
+                    firmTick = (long)world.Tick;
+                    firmTrackId = tracks[t].TrackId;
+                }
+            }
+
+            if (firmTick > 0 && (long)world.Tick >= firmTick + 12)
+            {
+                break;
+            }
+        }
+
+        Assert.True(firmTick > 0, $"{label}: expected a firm radar track on the reference target.");
+        Assert.NotEqual(0u, firmTrackId);
+        Assert.True(world.TryGetAirframeState(target, out FlightState truth, out _));
+        Assert.True(world.TryGetRadarTrackEstimate(shooter, firmTrackId, world.Tick * Dt, out OrdnanceTrackEstimate estimate),
+            $"{label}: expected a track estimate for firm track {firmTrackId}.");
+        Assert.True(estimate.Valid);
+        double dx = estimate.PositionM.X - truth.PositionM.X;
+        double dy = estimate.PositionM.Y - truth.PositionM.Y;
+        double dz = estimate.PositionM.Z - truth.PositionM.Z;
+        double errorM = Math.Sqrt((dx * dx) + (dy * dy) + (dz * dz));
+        // The wide-beam, non-coherent WWII Freya set only gets a few hits during
+        // its first raster pass, so its early track is allowed a looser (but still
+        // bounded) error than the narrow-beam coherent fire-control sets.
+        Assert.True(errorM < maxTrackErrorM, $"{label}: firm track error {errorM:F1} m exceeded {maxTrackErrorM:F0} m.");
+    }
+
+    [Fact]
+    public void ModernRwrEsmInterceptsAesaWhileDrfmPodCapturesAndWalksOff()
+    {
+        SimDefSet assets = LoadReferenceAssets(withTestPlatforms: false);
+        SimWorld world = SimWorld.CreateMultiBody(Dt, 2002UL, 16, 4096, assets.ConfigSetHash);
+        FlightState shooterInit = Flight(0, 0, 5000, 200, 0, 0, 0);
+        FlightState targetInit = Flight(5000, 0, 5000, -150, 0, 0, Math.PI);
+        EntityHandle shooter = world.SpawnAirframe(assets, ModernFighterKey, AirKey, TerrainKey, in shooterInit, faction: 1);
+        EntityHandle target = world.SpawnAirframe(assets, ModernFighterKey, AirKey, TerrainKey, in targetInit, faction: 2);
+        world.SetRadarCommand(shooter, new RadarCommand { PowerOn = true, Mode = RfRadarMode.Stt });
+
+        bool sawRwr = false;
+        bool sawCapture = false;
+        bool sawWalkOff = false;
+        double maxRangeOffsetM = 0.0;
+        EwJammerState lastWalkOff = default;
+        Span<CausalEvent> events = stackalloc CausalEvent[512];
+        for (int tick = 0; tick < 120; tick++)
+        {
+            SimWorld.AdvanceSteps(ref world, default, 1, Dt);
+            int eventCount = world.Events.Drain(events);
+            for (int e = 0; e < eventCount; e++)
+            {
+                if (events[e].Code == EventCode.RwrDetected && events[e].Subject == target && events[e].Target == shooter)
+                {
+                    sawRwr = true;
+                }
+            }
+
+            if (world.TryGetJammerState(target, out EwJammerState jammer))
+            {
+                if (jammer.Phase == EwJammerPhase.Capture)
+                {
+                    sawCapture = true;
+                }
+                else if (jammer.Phase == EwJammerPhase.WalkOff)
+                {
+                    sawWalkOff = true;
+                    lastWalkOff = jammer;
+                    maxRangeOffsetM = Math.Max(maxRangeOffsetM, jammer.ActiveDeception.RangeOffsetM);
+                }
+            }
+        }
+
+        Assert.True(sawRwr, "Expected the modern target RWR/ESM to causally intercept the AESA radar and emit RwrDetected.");
+        Assert.True(sawCapture, "Expected the modern DRFM pod to enter Capture from the RWR/ESM intercept.");
+        Assert.True(sawWalkOff, "Expected the modern DRFM pod to advance to WalkOff.");
+        Assert.True(maxRangeOffsetM > 50.0, $"Expected RGPO range walk-off above 50 m, got {maxRangeOffsetM:F1} m.");
+        Assert.Equal(shooter, lastWalkOff.LatchedEmitter);
+        Assert.Equal(RfBand.X, lastWalkOff.LatchedBand);
+        Assert.Equal(10_000_000_000.0, lastWalkOff.LatchedCenterFreqHz);
+        Assert.Equal(500_000_000.0, lastWalkOff.LatchedBandwidthHz);
+        Assert.Equal(0.25, lastWalkOff.ActiveDeception.AmModDepth);
+    }
+
+    [Fact]
+    public void ArhMissileActiveOnboardSeekerTracksWithoutLauncherBinding()
+    {
+        SimDefSet assets = LoadReferenceAssets(withTestPlatforms: false);
+        SimWorld world = SimWorld.CreateMultiBody(Dt, 3003UL, 16, 4096, assets.ConfigSetHash);
+        EntityHandle target = world.SpawnAirframe(assets, ModernFighterKey, AirKey, TerrainKey,
+            Flight(2000, 0, 5000, -150, 0, 0, Math.PI), faction: 2);
+        EntityHandle missile = world.SpawnOrdnance(assets, ArhMissileKey, AirKey,
+            new OrdnanceState(new Vec3d(0, 0, 5000), new Vec3d(300, 0, 0), new Quatd(0, 0, 0, 1), default, 0.0), faction: 1);
+        world.SetRadarCommand(missile, new RadarCommand { PowerOn = true, Mode = RfRadarMode.Stt });
+
+        // A guided missile with no launcher track binding and no active-seeker flag
+        // has no track source: the onboard radar alone is not silently activated.
+        SimWorld.AdvanceSteps(ref world, default, 10, Dt);
+        Assert.False(world.GetOrdnanceTrackForTest(missile).Valid);
+
+        // Activate the missile's own mounted seeker; no BindOrdnanceToLauncherTrack call.
+        world.SetOrdnanceActiveSeeker(missile, true);
+        SimWorld.AdvanceSteps(ref world, default, 40, Dt);
+
+        OrdnanceTrackEstimate estimate = world.GetOrdnanceTrackForTest(missile);
+        Assert.True(estimate.Valid, "Expected the ARH missile's active onboard seeker to provide a track without launcher binding.");
+        Assert.True(world.TryGetAirframeState(target, out FlightState truth, out _));
+        double dx = estimate.PositionM.X - truth.PositionM.X;
+        double dy = estimate.PositionM.Y - truth.PositionM.Y;
+        double dz = estimate.PositionM.Z - truth.PositionM.Z;
+        double errorM = Math.Sqrt((dx * dx) + (dy * dy) + (dz * dz));
+        Assert.True(errorM < 50.0, $"Expected active-seeker track within 50 m of truth, got {errorM:F2} m.");
+    }
+
+    private static string RepoConfigRoot()
+    {
+        foreach (string start in new[] { AppContext.BaseDirectory, Directory.GetCurrentDirectory() })
+        {
+            for (DirectoryInfo? directory = new(start); directory is not null; directory = directory.Parent)
+            {
+                string candidate = Path.Combine(directory.FullName, "configs");
+                if (File.Exists(Path.Combine(candidate, "reference", "README.md")))
+                {
+                    return candidate;
+                }
+            }
+        }
+
+        throw new DirectoryNotFoundException("Could not locate the repository configs/ directory from the test host.");
+    }
+
+    private static SimDefSet LoadReferenceAssets(bool withTestPlatforms)
+    {
+        string root = RepoConfigRoot();
+        SortedDictionary<string, ReadOnlyMemory<byte>> packs = ConfigBaker.BakeDirectory(root);
+        if (withTestPlatforms)
+        {
+            // Synthetic radar carriers used only to mount the standalone WWII radar
+            // definitions in world scenarios. They are not repository config assets.
+            string basePlane = File.ReadAllText(Path.Combine(root, "synthetic-airframe.yaml"));
+            packs["test/reference-radar-platform-freya.simdef"] = ConfigBaker.Bake(AppendRadarMount(basePlane, FreyaKey));
+            packs["test/reference-radar-platform-wurzburg.simdef"] = ConfigBaker.Bake(AppendRadarMount(basePlane, WurzburgKey));
+        }
+
+        SimDefSet assets = SimDef.Load(packs);
+        assets.VerifySensorMounts();
+        return assets;
+    }
+
+    private static string AppendRadarMount(string basePlane, string radarAsset) =>
+        basePlane + "\nrcs:\n  nose_m2: 3.0\n  beam_m2: 12.0\n  tail_m2: 6.0\nsensor_mounts:\n  - kind: radar\n    asset: " +
+        radarAsset + "\n    offset_body_m: [0.0, 0.0, 0.0]\n";
+
+    private static FlightState Flight(double x, double y, double z, double vx, double vy, double vz, double yaw)
+    {
+        double half = yaw * 0.5;
+        return new FlightState(new Vec3d(x, y, z), new Vec3d(vx, vy, vz), new Quatd(0.0, 0.0, Math.Sin(half), Math.Cos(half)), default);
+    }
+
+    private static void AssertConicalScanRadar(RadarDefinition radar, RfBand expectedBand, double expectedFrequencyHz,
+        double expectedMainlobeGainLin, double expectedHalfBeamwidthRad)
+    {
+        Assert.Equal(RfSteeringKind.Msa, radar.Aperture.Steering);
+        Assert.Equal(RfAngleTrackerKind.ConicalScan, radar.Aperture.AngleTracker);
+        Assert.Equal(RfSteeringKind.Msa, radar.Receiver.Steering);
+        Assert.Equal(RfAngleTrackerKind.ConicalScan, radar.Receiver.AngleTracker);
+        Assert.Equal(RfReceiverRole.TwoWayRadar, radar.Receiver.Role);
+        Assert.Equal(RfWaveformKind.NonCoherentPulse, radar.Waveform.WaveformKind);
+        Assert.Equal(RfCoherenceMode.NonCoherent, radar.Waveform.Coherence);
+        Assert.Equal(RfCoherenceMode.NonCoherent, radar.Receiver.Coherence);
+        Assert.Equal(RfPrfRegime.Lprf, radar.Waveform.PrfRegime);
+        Assert.Equal(expectedBand, radar.Waveform.Band);
+        Assert.Equal(expectedBand, radar.Receiver.Passband);
+        Assert.Equal(expectedFrequencyHz, radar.Waveform.CenterFrequencyHz);
+        Assert.Equal(expectedFrequencyHz, radar.Receiver.CenterFrequencyHz);
+        Assert.Equal(expectedMainlobeGainLin, radar.Aperture.Antenna.MainlobeGainLin);
+        Assert.Equal(expectedMainlobeGainLin, radar.Receiver.Antenna.MainlobeGainLin);
+        Assert.Equal(expectedHalfBeamwidthRad, radar.Aperture.Antenna.HalfBeamwidthRad);
+        Assert.Equal(RfEccmCapabilities.None, radar.Waveform.EccmFlags);
+        Assert.Equal(RfEccmCapabilities.None, radar.Receiver.EccmFlags);
+        Assert.Equal(1, radar.Aperture.BarCount);
+        Assert.Equal(0.0, radar.Aperture.ElevationHalfWidthRad);
+        Assert.Equal(RfBand.None, radar.Waveform.Band & ~expectedBand);
+    }
+
+    private static CcmOutcome EvaluateAmDeceivedDetection(RadarDefinition radar)
+    {
+        // Same illustrative Stage 4 parameters as FrontEndEccmTests: AM-only
+        // deception, no range/velocity offset, no guard-channel power.
+        var ccm = new CcmConfig
+        {
+            SlbGuardRatioLin = 1.0,
+            SlcNullDepthLin = 0.01,
+            LeadingEdgeRangeGateM = 150.0,
+            RangeRateConsistencyTolMps = 40.0,
+            ConicalScanAmSensitivityRad = 0.15,
+            CrossEyeAngleScaleRad = 0.10,
+            CrossEyePhaseAnomalyTolRad = 0.35,
+        };
+        RfDetection[] detections =
+        [
+            new RfDetection
+            {
+                Source = EntityHandle.Create(1, 1),
+                Target = EntityHandle.Create(2, 1),
+                Kind = RfMeasurementKind.Full3D,
+                Mask = MeasurementMask.Range | MeasurementMask.Azimuth | MeasurementMask.Elevation | MeasurementMask.Doppler,
+                Band = radar.Receiver.Passband,
+                Mode = RfRadarMode.Stt,
+                PrfHz = 15_000.0,
+                RangeM = 20_000.0,
+                DopplerHz = 20_000.0,
+                SinrLin = 50.0,
+                SnrLin = 50.0,
+                HasDeception = true,
+                Deception = new RfDeceptionParams { AmModDepth = 0.8 },
+            },
+        ];
+        Span<CcmOutcome> outcomes = stackalloc CcmOutcome[1];
+        RfReceiverSpec receiver = radar.Receiver;
+        CounterCountermeasureGate.Evaluate(detections, in receiver, in ccm, expectedTrackRangeRateMps: -300.0,
+            auxGuardPowerRatioLin: 0.0, outcomes);
+        return outcomes[0];
+    }
+}

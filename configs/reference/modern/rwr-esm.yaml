@@ -1,0 +1,25 @@
+# Reference package: Modern wideband RWR/ESM receiver (one-way intercept, full sphere).
+#
+# ILLUSTRATIVE / SYNTHETIC VALUES ONLY. No historical calibration, primary-source
+# provenance or real-system performance is claimed. The single `role: rwr` asset is
+# the engine's one-way intercept sensor for both radar warning (RWR) and electronic
+# support measures (ESM); the current schema has one full-sphere beam pattern and no
+# elevation-coverage mask. See configs/reference/README.md for scope and limits.
+role: rwr
+receiver:
+  role: one_way_intercept
+  passband: [s, c, x, ku, k, ka]
+  coherence: non_coherent
+  angle_tracker: monopulse
+  steering: esa
+  polarization: circular
+  eccm_flags: []
+  center_frequency_hz: 10000000000.0
+  bandwidth_hz: 12000000000.0
+  noise_figure_lin: 4.0
+  min_detectable_signal_w: 1.0e-11
+  system_loss_lin: 1.5
+  antenna:
+    mainlobe_gain_lin: 4.0
+    sidelobe_gain_lin: 1.0
+    half_beamwidth_rad: 3.141592653589793

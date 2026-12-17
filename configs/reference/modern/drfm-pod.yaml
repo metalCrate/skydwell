@@ -1,0 +1,51 @@
+# Reference package: Modern DRFM self-protection pod (digital radio-frequency memory repeater).
+#
+# ILLUSTRATIVE / SYNTHETIC VALUES ONLY. No historical calibration, primary-source
+# provenance or real-system performance is claimed. The pod is a `role: ew_pod`
+# asset: a one-way intercept receiver, a `drfm_repeater` deception waveform and the
+# jammer state-machine parameters. Range/velocity walk-off values are illustrative.
+# See configs/reference/README.md for scope and modelling limits.
+role: ew_pod
+receiver:
+  role: one_way_intercept
+  passband: [s, c, x, ku]
+  coherence: non_coherent
+  angle_tracker: monopulse
+  steering: esa
+  polarization: horizontal
+  eccm_flags: []
+  center_frequency_hz: 10000000000.0
+  bandwidth_hz: 8000000000.0
+  noise_figure_lin: 3.5
+  min_detectable_signal_w: 1.0e-11
+  system_loss_lin: 1.4
+  antenna:
+    mainlobe_gain_lin: 10.0
+    sidelobe_gain_lin: 1.0
+    half_beamwidth_rad: 3.141592653589793
+waveform:
+  band: x
+  kind: drfm_repeater
+  coherence: coherent_pulse_doppler
+  prf_regime: mprf
+  polarization: horizontal
+  eccm_flags: []
+  center_frequency_hz: 10000000000.0
+  bandwidth_hz: 500000000.0
+  prf_hz: 15000.0
+  pulse_width_s: 0.000002
+  peak_power_w: 500.0
+  system_loss_lin: 1.2
+  deception:
+    range_offset_m: 120.0
+    doppler_offset_mps: 30.0
+    am_mod_depth: 0.25
+    cross_eye_gain_ratio: 0.0
+    cross_eye_phase_rad: 0.0
+jammer:
+  capture_time_s: 0.05
+  range_walk_off_rate_mps: 120.0
+  velocity_walk_off_rate_mps2: 20.0
+  max_range_offset_m: 1500.0
+  max_velocity_offset_mps: 250.0
+  dump_duration_s: 0.5
