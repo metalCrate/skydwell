@@ -44,8 +44,17 @@ internal static class Program
                 case ["bake-dlz", string packDir, string ordnanceKey, string atmosphereKey, string gridYaml, string outputPack]:
                     BakeDlz(packDir, ordnanceKey, atmosphereKey, gridYaml, outputPack);
                     return 0;
+                case ["monte-carlo-pk"]:
+                    return RunMonteCarloPk(new PkRunOptions());
+                case ["monte-carlo-pk", string trials]:
+                    if (!int.TryParse(trials, NumberStyles.None, CultureInfo.InvariantCulture, out int trialCount))
+                    {
+                        throw new ArgumentException("Monte Carlo trials must be a positive integer.");
+                    }
+
+                    return RunMonteCarloPk(new PkRunOptions { Trials = trialCount });
                 default:
-                    Console.Error.WriteLine("Usage: SimCli [verify-configs <yaml-directory> | bake-configs <yaml-directory> <new-output-directory> | run-airframe <pack-directory> <airframe> <atmosphere> <terrain> <steps> | performance <pack-directory> <airframe> <gross_mass_kg> <altitude_m[@climb_cas_mps]>... | em <pack-directory> <airframe> <gross_mass_kg> <altitude_m> | roll <pack-directory> <airframe> <gross_mass_kg> <altitude_m> <cas_mps> <load_factor> <angle_deg> [trace] | bake-dlz <pack-directory> <ordnance> <atmosphere> <grid-yaml> <output-simdef>]");
+                    Console.Error.WriteLine("Usage: SimCli [verify-configs <yaml-directory> | bake-configs <yaml-directory> <new-output-directory> | run-airframe <pack-directory> <airframe> <atmosphere> <terrain> <steps> | performance <pack-directory> <airframe> <gross_mass_kg> <altitude_m[@climb_cas_mps]>... | em <pack-directory> <airframe> <gross_mass_kg> <altitude_m> | roll <pack-directory> <airframe> <gross_mass_kg> <altitude_m> <cas_mps> <load_factor> <angle_deg> [trace] | bake-dlz <pack-directory> <ordnance> <atmosphere> <grid-yaml> <output-simdef> | monte-carlo-pk [trials]]");
                     return 2;
             }
         }
@@ -58,6 +67,13 @@ internal static class Program
 
     private static void PrintConfigSet(SimDefSet set) => Console.WriteLine(FormattableString.Invariant(
         $"atmospheres={set.Atmospheres.Count} terrains={set.Terrains.Count} config-set-hash=0x{set.ConfigSetHash:x16} airframes={set.Airframes.Count}"));
+
+    private static int RunMonteCarloPk(PkRunOptions options)
+    {
+        PkSuiteResult result = PkMonteCarlo.Run(options);
+        Console.Write(PkReport.Format(result));
+        return result.AllocationGatePassed && result.TimingGatePassed ? 0 : 1;
+    }
 
     private static void BakeDlz(string packDir, string ordnanceKey, string atmosphereKey, string gridYaml, string outputPack)
     {
