@@ -640,7 +640,7 @@ public sealed class RfCullingTests
             // 3: off-boresight, range passes but sidelobe power is below MDS; public attributes aperture.
             MakeRadarTarget(new Vec3d(0, 30_000, 5_000), faceOrigin180Z),
             // 4: in-aperture, free-space bound passes but atmospheric two-way MDS check fails.
-            MakeRadarTarget(new Vec3d(42_000, 0, 10), faceOrigin180Z),
+            MakeRadarTarget(new Vec3d(42_000, 0, 1_000), faceOrigin180Z),
             // 5: second off-boresight survivor via sidelobe.
             MakeRadarTarget(new Vec3d(2_000, 500, 100), faceOrigin180Z),
             // 6: another off-boresight aperture cull.
@@ -663,10 +663,15 @@ public sealed class RfCullingTests
             ((atmosphericOnly.PositionM.X - lowPos.X) * (atmosphericOnly.PositionM.X - lowPos.X)) +
             ((atmosphericOnly.PositionM.Y - lowPos.Y) * (atmosphericOnly.PositionM.Y - lowPos.Y)) +
             ((atmosphericOnly.PositionM.Z - lowPos.Z) * (atmosphericOnly.PositionM.Z - lowPos.Z)));
+        Assert.True(RfMath.ComputeRadioHorizonM(lowPos.Z, atmosphericOnly.PositionM.Z) > atmRangeM);
         Vec3d atmosphericTargetToRadar = SimMath.SafeNormalize(new Vec3d(
             lowPos.X - atmosphericOnly.PositionM.X,
             lowPos.Y - atmosphericOnly.PositionM.Y,
             lowPos.Z - atmosphericOnly.PositionM.Z));
+        Vec3d atmosphericRadarToTarget = new(
+            -atmosphericTargetToRadar.X, -atmosphericTargetToRadar.Y, -atmosphericTargetToRadar.Z);
+        double atmosphericCosScan = (atmosphericRadarToTarget.X * boresight.X) + (atmosphericRadarToTarget.Y * boresight.Y) + (atmosphericRadarToTarget.Z * boresight.Z);
+        Assert.True(atmosphericCosScan >= Math.Cos(radarRx.Antenna.HalfBeamwidthRad));
         Vec3d atmosphericDirLocal = FrameRotation.Rotate(FrameRotation.Inverse(atmosphericOnly.BodyToWorld), atmosphericTargetToRadar);
         RcsProfile atmosphericRcs = atmosphericOnly.Rcs;
         double atmosphericRcsM2 = RfMath.QueryRcsM2(in atmosphericRcs, atmosphericDirLocal, atmosphericDirLocal, radarTx.Band);
