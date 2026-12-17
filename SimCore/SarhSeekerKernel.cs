@@ -689,11 +689,12 @@ public static class SarhSeekerKernel
                 spec.Receiver.SystemLossLin * jAtm) * bwRatio;
         }
 
-        // Bistatic equivalent of same-cell chaff interference. The unified 3F-1
-        // partition stamps per-target band-weighted RCS on the descriptor; it is
-        // added at the target's bistatic range/gains as a consistent approximation
-        // to an in-cell chaff return. A cloud is either in this cell or a resolved
-        // target descriptor, never both, so there is no double count.
+        // Bistatic equivalent of same-cell chaff interference. The unified partition
+        // stamps per-target same-cell chaff RCS on the descriptor after dipole
+        // resonance at the illuminator carrier and coherent Doppler decorrelation;
+        // it is added at the target's bistatic range/gains as a consistent
+        // approximation to an in-cell chaff return. A cloud is either in this cell
+        // or a resolved target descriptor, never both, so there is no double count.
         if (!double.IsFinite(target.InCellChaffRcsM2) || target.InCellChaffRcsM2 < 0.0 ||
             !double.IsFinite(frontEndConfig.ChaffInCellRcsM2) || frontEndConfig.ChaffInCellRcsM2 < 0.0)
         {
