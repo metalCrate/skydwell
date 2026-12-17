@@ -335,7 +335,7 @@ public interface IAtmosphereService
 
 Position is in world meters. World configuration supplies the geometric mean-sea-level altitude of the ENU origin in meters, so geometric altitude is that offset plus world Z. Time is elapsed simulation seconds from world creation, including the simulation epoch restored by replay. Wind is the air velocity **toward** the returned ENU vector, including the gust contribution. Consumers subtract that vector from their ground-relative velocity. Throw `ArgumentOutOfRangeException` for non-finite position or time or negative time.
 
-Use the dry U.S. Standard Atmosphere 1976 profile from 0 through 84,852 geopotential meters. Let `r = 6_356_766 m`. Clamp geometric mean-sea-level altitude to `[0, z_top]`, where `z_top = r*H_top/(r-H_top)` and `H_top = 84_852 m`, before converting with `h = r*z/(r+z)`; clamp `h` at `H_top` as well to absorb round-off. Require a finite origin altitude. Use `g = 9.80665 m/s²`, `R = 287.05287 J/(kg·K)` and `gamma = 1.4`. Start at `T0 = 288.15 K` and `p0 = 101325 Pa`. The supported range and the clamp above `H_top` are simulator policy.
+Use the dry U.S. Standard Atmosphere 1976 profile from 0 through 84,852 geopotential meters. Let `r = 6_356_766 m`. Clamp geometric mean-sea-level altitude to `[0, z_top]`, where `z_top = r*H_top/(r-H_top)` and `H_top = 84_852 m`, before converting with `h = r*z/(r+z)`; clamp `h` at `H_top` as well to absorb round-off. Require a finite origin altitude. Use `g = 9.80665 m/s²`, `R = 287.05287 J/(kg·K)` and `gamma = 1.4`. Start at `T0 = 288.15 K` and `p0 = 101325 Pa`.
 
 The layer bases are:
 
