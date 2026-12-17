@@ -7,6 +7,7 @@ namespace SimCore;
 public sealed partial class SimWorld
 {
     private const uint MultiBodySchemaVersion = 13;
+    private const int MaxDispenseClouds = 16;
 
     private readonly bool isMultiBody;
     private readonly SimEntityKind[]? slotKind;
@@ -291,6 +292,139 @@ public sealed partial class SimWorld
         slotEwPods![idx] = ewPod;
         slotEwPodMounts![idx] = ewMount;
         return handle;
+    }
+
+    /// <summary>
+    /// Deterministic chaff dispenser / corridor release from a live parent platform. Spawns
+    /// <paramref name="cloudCount"/> chaff clouds (in ascending index order) that inherit the parent's position
+    /// and velocity plus a body-frame ejection impulse. Cloud i is laid back along the parent's recent
+    /// straight-line path by <c>i / (cloudCount - 1) * releaseSpanS</c> seconds of parent motion, with a fresh
+    /// release state (FlightTimeS = 0) so every cloud blooms from the same initial intensity. Each cloud emits
+    /// <see cref="EventCode.ChaffDeployed"/> with <c>Subject = parent</c>, <c>Target = cloud</c>. Every argument,
+    /// the entity/event capacity and the parent state are validated before the first mutation, so a failed call
+    /// leaves the entity pool, RNG streams, event ring and state hash untouched.
+    /// </summary>
+    /// <param name="applyDispersion">When true, applies the ballot definition's Gaussian launch dispersion from the world RNG.</param>
+    /// <param name="firstCloud">Handle of the first spawned cloud (cloud 0), or default on failure (exception).</param>
+    /// <returns>Number of clouds spawned (equal to <paramref name="cloudCount"/>).</returns>
+    public int DispenseChaff(
+        SimDefSet assets,
+        string ballisticKey,
+        string atmosphereKey,
+        EntityHandle parent,
+        out EntityHandle firstCloud,
+        int cloudCount = 1,
+        double releaseSpanS = 0.0,
+        in Vec3d ejectionVelocityBodyMps = default,
+        bool applyDispersion = false)
+    {
+        EnsureMultiBody();
+        ArgumentNullException.ThrowIfNull(assets);
+        string balKey = SimDef.NormalizePackPath(ballisticKey);
+        string airKey = SimDef.NormalizePackPath(atmosphereKey);
+        if (!assets.Ballistics.TryGetValue(balKey, out BallisticDefinition? balDef))
+        {
+            throw new ArgumentException("Unknown ballistic config key.", nameof(ballisticKey));
+        }
+
+        if (balDef.Kind != BallisticKind.Chaff)
+        {
+            throw new ArgumentException("DispenseChaff requires a chaff ballistic definition.", nameof(ballisticKey));
+        }
+
+        if (!assets.Atmospheres.TryGetValue(airKey, out _))
+        {
+            throw new ArgumentException("Unknown atmosphere config key.", nameof(atmosphereKey));
+        }
+
+        if (!Entities.IsAlive(parent))
+        {
+            throw new ArgumentException("Handle does not reference a live dispenser parent.", nameof(parent));
+        }
+
+        if (!TryGetSlotKinematics((int)parent.Index, out Vec3d parentPosM, out Vec3d parentVelMps, out Quatd parentBodyToWorld))
+        {
+            throw new ArgumentException("Dispenser parent has no live kinematics.", nameof(parent));
+        }
+
+        if (cloudCount < 1 || cloudCount > MaxDispenseClouds)
+        {
+            throw new ArgumentOutOfRangeException(nameof(cloudCount), "Chaff burst size must be between 1 and MaxDispenseClouds.");
+        }
+
+        if (!double.IsFinite(releaseSpanS) || releaseSpanS < 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(releaseSpanS), "Chaff release span must be finite and nonnegative.");
+        }
+
+        if (!double.IsFinite(ejectionVelocityBodyMps.X) || !double.IsFinite(ejectionVelocityBodyMps.Y) ||
+            !double.IsFinite(ejectionVelocityBodyMps.Z))
+        {
+            throw new ArgumentOutOfRangeException(nameof(ejectionVelocityBodyMps), "Chaff ejection velocity must be finite.");
+        }
+
+        int capacity = Entities.Generations.Length;
+        int occupied = 0;
+        for (int i = 0; i < capacity; i++)
+        {
+            if (Entities.Occupied[i])
+            {
+                occupied++;
+            }
+        }
+
+        if (capacity - occupied < cloudCount)
+        {
+            throw new InvalidOperationException("Entity capacity exhausted.");
+        }
+
+        if (Events.Count + cloudCount > Events.Entries.Length)
+        {
+            throw new InvalidOperationException("Causal event ring capacity exhausted.");
+        }
+
+        Vec3d ejectionWorldMps = FrameRotation.Rotate(parentBodyToWorld, ejectionVelocityBodyMps);
+        byte faction = slotFaction![parent.Index];
+        EntityHandle first = default;
+        for (int i = 0; i < cloudCount; i++)
+        {
+            double fraction = cloudCount == 1 ? 0.0 : (double)i / (cloudCount - 1);
+            double trailS = fraction * releaseSpanS;
+            var releasePosM = new Vec3d(
+                parentPosM.X - (parentVelMps.X * trailS),
+                parentPosM.Y - (parentVelMps.Y * trailS),
+                parentPosM.Z - (parentVelMps.Z * trailS));
+            var releaseVelMps = new Vec3d(
+                parentVelMps.X + ejectionWorldMps.X,
+                parentVelMps.Y + ejectionWorldMps.Y,
+                parentVelMps.Z + ejectionWorldMps.Z);
+            var initial = new BallisticState(releasePosM, releaseVelMps, 0.0, true, balDef.EvaluateIntensity(0.0));
+            EntityHandle cloud = SpawnBallistic(
+                assets,
+                ballisticKey,
+                atmosphereKey,
+                in initial,
+                owner: parent,
+                applyDispersion: applyDispersion,
+                faction: faction);
+            if (i == 0)
+            {
+                first = cloud;
+            }
+
+            var evt = new CausalEvent
+            {
+                Tick = Tick,
+                Code = EventCode.ChaffDeployed,
+                Reason = ReasonCode.None,
+                Subject = parent,
+                Target = cloud,
+            };
+            Events.TryAppend(in evt);
+        }
+
+        firstCloud = first;
+        return cloudCount;
     }
 
     public bool Despawn(EntityHandle handle)

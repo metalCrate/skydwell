@@ -6,68 +6,19 @@ namespace SimCore;
 public sealed partial class SimWorld
 {
     /// <summary>
-    /// Collects active chaff clouds for the provisional 3F-2 path-extinction
-    /// shim. This is replaced by the 3F-1 unified chaff descriptor/kernel when
-    /// the branches merge; only active, positive-intensity chaff entities with
-    /// a physical position participate.
-    /// </summary>
-    private int BuildSarhChaffScratch()
-    {
-        int count = 0;
-        int capacity = Entities.Generations.Length;
-        for (int t = 0; t < capacity; t++)
-        {
-            if (!Entities.Occupied[t] || pendingDespawn![t] || slotKind![t] != SimEntityKind.Ballistic)
-            {
-                continue;
-            }
-
-            BallisticDefinition balDef = ballisticSetups![t]!.Definition;
-            BallisticState bs = ballisticStates![t];
-            if (balDef.Kind != BallisticKind.Chaff || !bs.Active || bs.Intensity <= 0.0)
-            {
-                continue;
-            }
-
-            sarhChaffScratch![count++] = SarhChaffExtinction.FromBallistic(in bs, balDef);
-        }
-
-        return count;
-    }
-
-    /// <summary>
     /// Barrier 5 passive SARH update. Pure passive seekers consume only the
-    /// published RF emission bus, physical target descriptors (with RCS),
-    /// terrain, atmosphere and active chaff clouds. The launcher's TrackSlot is
+    /// published RF emission bus, physical target descriptors (with RCS and
+    /// unified 3F-1 per-target in-cell chaff interference), terrain, atmosphere
+    /// and the unified active-chaff cloud span. The launcher's TrackSlot is
     /// never read for a pure SARH seeker (RequireContinuousIllumination=true).
     /// A non-continuous seeker with a separately bound launcher may use the
     /// launcher track as a midcourse datalink before terminal SARH lock (or
     /// while outside HandoffRangeM); once terminal lock is established the
     /// missile flies on its own seeker estimate.
     /// </summary>
-    private void UpdateSarhOrdnance(int w, SarhSeekerSpec spec, double simTimeS, int chaffCount)
+    private void UpdateSarhOrdnance(int w, SarhSeekerSpec spec, double simTimeS, ReadOnlySpan<ChaffCloudDescriptor> chaffClouds)
     {
         EntityHandle self = EntityHandle.Create((uint)w, Entities.Generations[w]);
-        int rawTargetCount = BuildRadarTargetDescriptors(w, self, sarhTargetScratch!);
-        int targetCount = 0;
-        for (int t = 0; t < rawTargetCount; t++)
-        {
-            RfTargetDescriptor descriptor = sarhTargetScratch![t];
-            int targetIndex = (int)descriptor.Target.Index;
-            if (targetIndex >= 0 && targetIndex < Entities.Generations.Length &&
-                slotKind![targetIndex] == SimEntityKind.Ballistic &&
-                ballisticSetups![targetIndex]!.Definition.Kind == BallisticKind.Chaff)
-            {
-                // Resolved chaff false returns are owned by the 3F-1
-                // partition/GNN work. In this slice active chaff clouds affect
-                // both propagation legs (extinction); they are never also
-                // inserted as independent seeker targets.
-                continue;
-            }
-
-            sarhTargetScratch[targetCount++] = descriptor;
-        }
-
         EntityHandle preferred = default;
         EntityHandle boundOwner = ordnanceTrackOwners![w];
         if (boundOwner != default && Entities.IsAlive(boundOwner) && slotRadars![boundOwner.Index] is not null)
@@ -76,6 +27,45 @@ public sealed partial class SimWorld
         }
 
         SarhSeekerState prior = ordnanceSarhStates![w];
+        RfReceiverSpec seekerRx = spec.Receiver;
+        int targetCount = 0;
+
+        // Build the seeker's physical target pool with the unified 3F-1
+        // non-chaff/resolved-chaff partition. The cell uses the seeker's own
+        // aperture/bandwidth at the missile position while the actual dwell
+        // supplies the illumination waveform bandwidth and CPI.
+        int illumIndex = SarhSeekerKernel.SelectIllumination(
+            rfBusEmissions.AsSpan(0, rfBusCount),
+            rfBusModes.AsSpan(0, rfBusCount),
+            seekerRx,
+            prior.Illuminator,
+            preferred);
+        if (illumIndex >= 0)
+        {
+            RfEmission illumination = rfBusEmissions![illumIndex];
+            RfRadarMode dwellMode = rfBusModes![illumIndex];
+            // Range/angle/Doppler cell is receiver-local: use the seeker pattern
+            // as the cell antenna, not the illuminator's transmit beamwidth.
+            RfEmission cellTx = illumination with { Antenna = seekerRx.Antenna };
+            ScheduledDwell cellDwell = new()
+            {
+                Target = default,
+                Mode = dwellMode,
+                BeamDirectionWorld = illumination.BeamDirection,
+                DwellS = illumination.DwellS > 0.0 ? illumination.DwellS : 1e-3,
+                AllocatedTrFraction = 1.0,
+                EffectiveGainLin = illumination.Antenna.MainlobeGainLin,
+            };
+            targetCount = BuildRadarTargetDescriptors(
+                w,
+                self,
+                sarhTargetScratch!,
+                ordnanceStates![w].PositionM,
+                in cellTx,
+                in seekerRx,
+                in cellDwell);
+        }
+
         _ = SarhSeekerKernel.EvaluateSarhSeeker(
             rfBusEmissions.AsSpan(0, rfBusCount),
             rfBusModes.AsSpan(0, rfBusCount),
@@ -89,8 +79,7 @@ public sealed partial class SimWorld
             simTimeS,
             Dt,
             in DefaultFrontEndConfig,
-            sarhChaffScratch.AsSpan(0, chaffCount),
-            0.0,
+            chaffClouds,
             preferred,
             ref random[0],
             out SarhSeekerState next,

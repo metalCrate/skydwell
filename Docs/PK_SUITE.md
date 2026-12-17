@@ -50,9 +50,11 @@ for every trial and update. Per update (`t = 0.1, 0.2, ..., 2.0 s`) with a fixed
 
 1. **Chaff substep** (chaff rows only): advance every active `BallisticState` cloud by one update period (`0.1 s`) with
    `BallisticDynamics.Step`, release a fresh cloud at the target's mid-update position/velocity, and fine-step it
-   through its bloom for half an update period (`5 x 10 ms`). Aggregate the bloomed RCS (`peak_rcs_m2 * Intensity`) of clouds in
-   the aircraft's resolution cell to produce the `FrontEndConfig.ChaffInCellRcsM2` input. This is the only scalar the
-   front-end accepts for same-cell chaff.
+   through its bloom for half an update period (`5 x 10 ms`). Project the clouds into `ChaffCloudDescriptor` values
+   (`EffectiveRcsM2 = peak_rcs_m2 * Intensity`) and call the shared `SimCore.ChaffObscuration.PartitionInCellRcsM2`
+   kernel; its output is written to the aircraft `RfTargetDescriptor.InCellChaffRcsM2` for that dwell (the legacy
+   `FrontEndConfig.ChaffInCellRcsM2` stays `0.0`). `PkChaff` has no `chaff_obscuration:` block, so its extinction is
+   exactly unity and `RfCulling.FilterTargets` runs without a chaff span on the Pk path.
 2. **Radar dwell substep** (one emitted dwell of `5 ms` per update):
    * `WaveformEmitter.Emit` produces the radar `RfEmission` from `ApertureConfig` + `WaveformConfig` + `ScheduledDwell`.
    * `RfCulling.FilterTargets` runs the 2-way culling funnel against the aircraft `RfTargetDescriptor` (aspect/band RCS
@@ -102,12 +104,16 @@ statistics and the measured allocation counters.
 
 ### Chaff in-cell model
 
-`FrontEndReceiver` accepts only one scalar for same-cell chaff (`ChaffInCellRcsM2`), so the harness derives it from the
-physical corridor. A cloud counts when its slant range is within `ChaffRangeCellHalfWidthM = c / (4 B) = 37.47 m` of
-the aircraft. For a **coherent** radar the cloud must additionally be within `ChaffDopplerCellHalfWidthHz = 1000 Hz`
-of the aircraft's Doppler (`2 * |v_chaff·los - v_aircraft·los| / lambda`); a **non-coherent** radar has no Doppler
-resolution and applies only the range-cell test. The sum of `30 m² * Intensity` over in-cell clouds is passed as
-`ChaffInCellRcsM2`; `FrontEndReceiver` then adds it with full coherent processing gain and CA-CFAR desensitisation.
+The harness routes same-cell membership through the same `SimCore.ChaffObscuration.PartitionInCellRcsM2` helper the
+world uses, with a `ChaffCellSpec` of `RangeHalfWidthM = ChaffRangeCellHalfWidthM = c / (4 B) = 37.47 m`,
+`AngleHalfWidthRad = pi` (no angular gating; the Pk radar is boresighted on the aircraft), and, for **coherent** rows
+only, `DopplerHalfWidthHz = ChaffDopplerCellHalfWidthHz = 1000 Hz` with `DopplerSpreadMps = 0` (X-band resonance
+scale `1.0`). A cloud counts when its slant range is within the range half-width and, for a coherent radar,
+`2 * |v_chaff·los - v_aircraft·los| / lambda <= 1000 Hz`; a **non-coherent** radar has no Doppler resolution and
+applies only the range-cell test. The sum of `30 m² * Intensity` over the aircraft-owned in-cell clouds is added as
+`RfTargetDescriptor.InCellChaffRcsM2`; `FrontEndReceiver` then adds it with full coherent processing gain and CA-CFAR
+desensitisation. Resolved (out-of-cell) Pk clouds are **not** added as competing Pk target descriptors in this slice,
+so the scenario matrix and outcome digest are unchanged.
 The chaff definition is the Phase 2H ballistic cloud (`0.2 kg`, `0.05 m` calibre, Cd 1.2, bloom 20 ms ×15 area, burn
 10 s, peak RCS 30 m²). A fresh cloud is released at the mid-update target position/velocity so it is never exactly
 co-moving with the aircraft when observed. Observed maxima for one trial: non-coherent head-on `90 m²` in cell,
@@ -246,12 +252,12 @@ Not covered / explicitly remaining gaps:
 * **Not a full integrated `SimWorld` Pk.** The harness composes the kernels at the dwell level; it does not run
   `SimWorld.AdvanceSteps`, 6-DOF flight, autopilots, missile guidance, fuzing or warhead lethality. "Kill" is a
   terminal fire-control solution within position/velocity tolerances, not a warhead fuze event.
-* **Chaff obscuration in `SimWorld` is unchanged.** `SimWorld.Rf.cs` still hardcodes
-  `FrontEndConfig.ChaffInCellRcsM2 = 0.0`; the world path only injects chaff as separate scatterer tracks. The
-  in-cell aggregation (range cell + 1 kHz Doppler gate) lives in the Pk harness because the kernel takes a scalar;
-  chaff-as-false-track capture is not part of this Pk matrix (separate scatterer tracking is covered by
-  `MultiBodyRfCombatTests`). No corridor model was added to `SimWorld`, and `ChaffDeployed` events are still not
-  emitted by the world.
+* **Pk chaff is masking-only and non-obscuring.** Slice 3F-1 moved same-cell partitioning and chaff path extinction
+  into `SimCore` and wired `SimWorld` (per-target `InCellChaffRcsM2`, single-owner in-cell vs resolved partitioning,
+  `DispenseChaff` + `ChaffDeployed`, shared helper in `PkEngagement`). This Pk matrix still applies only the in-cell
+  scalar to the aircraft: resolved Pk clouds are not tracked as false targets and `PkChaff` has no
+  `chaff_obscuration:` block (extinction unity). Chaff false-track capture is covered by world tests instead
+  (`ChaffWorldTests`, `MultiBodyRfCombatTests`).
 * **Chaff vs non-Doppler rows use a corridor** (one cloud per update) so that some cloud is always inside the range
   cell; a single burst would fly out of a non-Doppler radar's range cell as the aircraft maneuvers away.
 * **Burn-through rows use stand-off noise jamming** (fixed 1 kW / 20 dB emitter, 80 km abeam, sidelobe entry via a

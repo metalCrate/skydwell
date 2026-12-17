@@ -87,8 +87,7 @@ public static class SarhSeekerKernel
         double simTimeS,
         double dt,
         in FrontEndConfig frontEndConfig,
-        ReadOnlySpan<SarhChaffCloud> chaffClouds,
-        double inCellChaffRcsM2,
+        ReadOnlySpan<ChaffCloudDescriptor> chaffClouds,
         EntityHandle preferredIlluminator,
         ref Xoroshiro128Plus rng,
         out SarhSeekerState next,
@@ -107,11 +106,6 @@ public static class SarhSeekerKernel
             throw new ArgumentOutOfRangeException(nameof(dt));
         }
 
-        if (!double.IsFinite(inCellChaffRcsM2) || inCellChaffRcsM2 < 0.0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(inCellChaffRcsM2));
-        }
-
         if (!IsFinite(missilePosM) || !IsFinite(missileVelMps))
         {
             throw new ArgumentOutOfRangeException(nameof(missilePosM));
@@ -120,7 +114,7 @@ public static class SarhSeekerKernel
         SarhSeekerDiagnostics diag = default;
         Vec3d missileForward = Normalize(FrameRotation.Rotate(missileBodyToWorld, new Vec3d(1.0, 0.0, 0.0)));
 
-        int illumIndex = FindIllumination(busEmissions, busModes, spec.Receiver, prior.Illuminator, preferredIlluminator);
+        int illumIndex = SelectIllumination(busEmissions, busModes, spec.Receiver, prior.Illuminator, preferredIlluminator);
         if (illumIndex < 0)
         {
             diag = diag with { IlluminationValid = false };
@@ -218,7 +212,6 @@ public static class SarhSeekerKernel
                 frontEndConfig,
                 chaffClouds,
                 busEmissions,
-                inCellChaffRcsM2,
                 gateDoppler,
                 trackedPathRate,
                 ref rng,
@@ -344,13 +337,24 @@ public static class SarhSeekerKernel
         return new OrdnanceTrackEstimate(true, position, velocity, default);
     }
 
-    private static int FindIllumination(
+    /// <summary>
+    /// Selects the illumination emission deterministically: the latched emitter
+    /// if still eligible, else the preferred launcher hint, else the first
+    /// eligible bus emission. Exposed so <see cref="SimWorld"/> can build the
+    /// seeker's chaff-partitioned target pool against the same actual dwell.
+    /// </summary>
+    public static int SelectIllumination(
         ReadOnlySpan<RfEmission> bus,
         ReadOnlySpan<RfRadarMode> modes,
         RfReceiverSpec receiver,
         EntityHandle latched,
         EntityHandle preferred)
     {
+        if (modes.Length != bus.Length)
+        {
+            throw new ArgumentException("Emission mode span must match the emission bus span.", nameof(modes));
+        }
+
         if (latched != default)
         {
             for (int i = 0; i < bus.Length; i++)
@@ -434,9 +438,8 @@ public static class SarhSeekerKernel
         Vec3d missileForward,
         ITerrainService terrain,
         in FrontEndConfig frontEndConfig,
-        ReadOnlySpan<SarhChaffCloud> chaffClouds,
+        ReadOnlySpan<ChaffCloudDescriptor> chaffClouds,
         ReadOnlySpan<RfEmission> busEmissions,
-        double inCellChaffRcsM2,
         bool gateDoppler,
         double trackedPathRate,
         ref Xoroshiro128Plus rng,
@@ -527,8 +530,14 @@ public static class SarhSeekerKernel
         double f = emission.CenterFrequencyHz;
         double l1Atm = RfMath.ComputeAtmosphericLossLin(r1, f, 0.5 * (txAlt + tgtAlt), twoWay: false);
         double l2Atm = RfMath.ComputeAtmosphericLossLin(r2, f, 0.5 * (tgtAlt + mslAlt), twoWay: false);
-        double l1Chaff = SarhChaffExtinction.ComputeChaffPathAttenuationLin(txPos, tPos, f, chaffClouds);
-        double l2Chaff = SarhChaffExtinction.ComputeChaffPathAttenuationLin(tPos, missilePosM, f, chaffClouds);
+        // Unified 3F-1 chaff chord extinction on both legs. A resolved chaff
+        // descriptor's own cloud is excluded from both legs so its return is
+        // not attenuated by the cloud that produced it.
+        EntityHandle excludeCloud = target.Target;
+        double l1Chaff = ChaffObscuration.ComputeChaffPathAttenuationLin(
+            txPos, tPos, f, chaffClouds, ChaffObscuration.DefaultMaxOpticalDepth, excludeCloud);
+        double l2Chaff = ChaffObscuration.ComputeChaffPathAttenuationLin(
+            tPos, missilePosM, f, chaffClouds, ChaffObscuration.DefaultMaxOpticalDepth, excludeCloud);
         diag = diag with
         {
             Leg1AtmLossLin = l1Atm,
@@ -682,8 +691,18 @@ public static class SarhSeekerKernel
                 spec.Receiver.SystemLossLin * jAtm) * bwRatio;
         }
 
-        // Bistatic equivalent of same-cell chaff interference; the 3F-1
-        // partitioning kernel owns which clouds are in-cell.
+        // Bistatic equivalent of same-cell chaff interference. The unified 3F-1
+        // partition stamps per-target band-weighted RCS on the descriptor; it is
+        // added at the target's bistatic range/gains as a consistent approximation
+        // to an in-cell chaff return. A cloud is either in this cell or a resolved
+        // target descriptor, never both, so there is no double count.
+        if (!double.IsFinite(target.InCellChaffRcsM2) || target.InCellChaffRcsM2 < 0.0 ||
+            !double.IsFinite(frontEndConfig.ChaffInCellRcsM2) || frontEndConfig.ChaffInCellRcsM2 < 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(target), "In-cell chaff RCS must be finite and nonnegative.");
+        }
+
+        double inCellChaffRcsM2 = target.InCellChaffRcsM2 + frontEndConfig.ChaffInCellRcsM2;
         double chaffCellPowerW = inCellChaffRcsM2 > 0.0
             ? RfMath.ComputeBistaticReceivedPowerW(
                 emission.PeakPowerW,
@@ -780,7 +799,7 @@ public static class SarhSeekerKernel
         Vec3d missileForward,
         ITerrainService terrain,
         in FrontEndConfig frontEndConfig,
-        ReadOnlySpan<SarhChaffCloud> chaffClouds,
+        ReadOnlySpan<ChaffCloudDescriptor> chaffClouds,
         out double receivedPowerW,
         out bool culledBand,
         out bool culledHorizon,
@@ -848,7 +867,8 @@ public static class SarhSeekerKernel
         double f = emission.CenterFrequencyHz;
         double wavelength = RfMath.SpeedOfLightMps / f;
         double atm = RfMath.ComputeAtmosphericLossLin(rangeM, f, 0.5 * (txAlt + mslAlt), twoWay: false);
-        double chaff = SarhChaffExtinction.ComputeChaffPathAttenuationLin(emission.PositionM, missilePosM, f, chaffClouds);
+        double chaff = ChaffObscuration.ComputeChaffPathAttenuationLin(
+            emission.PositionM, missilePosM, f, chaffClouds, ChaffObscuration.DefaultMaxOpticalDepth, default);
         double loss = emission.SystemLossLin * spec.Receiver.SystemLossLin * atm * chaff;
         receivedPowerW = RfMath.ComputeOneWayReceivedPowerW(
             emission.PeakPowerW,

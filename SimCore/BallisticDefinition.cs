@@ -31,6 +31,9 @@ public sealed class BallisticDefinition
     public System.Collections.Generic.IReadOnlyList<SensorMountSpec> SensorMounts { get; private set; } = Array.Empty<SensorMountSpec>();
     public double? PeakRcsM2 { get; private set; }
 
+    /// <summary>Optional physical chaff-cloud volume/extinction parameters; null keeps chaff as a pure resolved scatterer.</summary>
+    public ChaffObscurationParameters? Obscuration { get; private set; }
+
     internal BallisticDefinition WithRcs(in RcsProfile rcs)
     {
         RfDefinitionValidation.ValidateRcsProfile(in rcs);
@@ -56,6 +59,19 @@ public sealed class BallisticDefinition
 
         var copy = (BallisticDefinition)MemberwiseClone();
         copy.PeakRcsM2 = peakRcsM2;
+        return copy;
+    }
+
+    internal BallisticDefinition WithChaffObscuration(in ChaffObscurationParameters obscuration)
+    {
+        if (Kind != BallisticKind.Chaff)
+        {
+            throw new ArgumentException("Chaff obscuration parameters require a chaff ballistic definition.", nameof(obscuration));
+        }
+
+        obscuration.Validate();
+        var copy = (BallisticDefinition)MemberwiseClone();
+        copy.Obscuration = obscuration;
         return copy;
     }
 
@@ -226,5 +242,57 @@ public sealed class BallisticDefinition
 
         double bloom = Math.Clamp(flightTimeS / d.BloomTimeS, 0.0, 1.0);
         return d.PeakIntensity * (0.2 + 0.8 * bloom);
+    }
+
+    /// <summary>
+    /// Current bloomed chaff cloud radius r(t) in metres: linear from InitialRadiusM to MaxCloudRadiusM over
+    /// BloomTimeS. Returns 0 for non-chaff definitions or chaff without obscuration parameters.
+    /// </summary>
+    public double EvaluateCloudRadiusM(double flightTimeS)
+    {
+        if (!double.IsFinite(flightTimeS))
+        {
+            throw new ArgumentOutOfRangeException(nameof(flightTimeS));
+        }
+
+        if (Kind != BallisticKind.Chaff || Obscuration is not { } o)
+        {
+            return 0.0;
+        }
+
+        double bloom = Math.Clamp(flightTimeS / o.BloomTimeS, 0.0, 1.0);
+        return o.InitialRadiusM + ((o.MaxCloudRadiusM - o.InitialRadiusM) * bloom);
+    }
+
+    /// <summary>
+    /// Volumetric extinction coefficient alpha (1/m) at the cloud centre:
+    /// <c>sigma_m * MassKg * intensity * BandExtinctionScale / ((4/3) * pi * r(t)^3)</c>.
+    /// Returns 0 for non-chaff definitions, chaff without obscuration parameters, or zero intensity.
+    /// </summary>
+    public double EvaluateChaffExtinctionCoeffPerM(double flightTimeS, double intensity)
+    {
+        if (!double.IsFinite(flightTimeS))
+        {
+            throw new ArgumentOutOfRangeException(nameof(flightTimeS));
+        }
+
+        if (!double.IsFinite(intensity) || intensity < 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(intensity));
+        }
+
+        if (Kind != BallisticKind.Chaff || Obscuration is not { } o)
+        {
+            return 0.0;
+        }
+
+        double radiusM = EvaluateCloudRadiusM(flightTimeS);
+        if (!(radiusM > 0.0))
+        {
+            return 0.0;
+        }
+
+        double volumeM3 = (4.0 / 3.0) * Math.PI * radiusM * radiusM * radiusM;
+        return o.ExtinctionCrossSectionM2PerKg * MassKg * intensity * o.BandExtinctionScale / volumeM3;
     }
 }

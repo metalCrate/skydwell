@@ -589,13 +589,13 @@ Bounded normal force is `cn_max * tanh(cn_alpha * sin(alpha) / cn_max)` opposing
 
 `SarhSeekerSpec` is immutable and validated: `RfReceiverSpec Receiver` (`role=OneWayIntercept`), `GimbalLimitRad` in `(0, pi/2]`, `DopplerGateHalfWidthMps > 0`, `MinClosingSpeedMps >= 0`, `CoastDurationS > 0`, `DropThresholdS >= CoastDurationS`, `RequireContinuousIllumination`, `RequireRearReference`, `HandoffRangeM >= 0` (0 disables), and optional `RearReferenceAntenna` required when `RequireRearReference`. `SarhSeekerState` (value record struct) is stored per ordnance slot in `SimWorld` SoA (`ordnanceSarhStates`, owned/copied/hashed only in `SimWorld.Soa.cs`): `Phase` (`Searching/Locked/Coasting/Lost`, with `Locked/Coasting/Lost/Searching` convenience booleans), `Illuminator`, `Target`, `CenterFrequencyHz`, `LastDetectTimeS`, `TrackedPathRateMps`, `DopplerHz`, `LosDirWorld`, `LosRateWorldRadps`, `ClosingSpeedMps`, `RangeAssumedM`, `LastSnrLin`, `LastSinrLin`, `RearReferenceValid`. `SimWorld.TryGetOrdnanceSeekerState(handle, out state)` is the public read accessor. Multi-body snapshot schema is `13`; the state and `ordnanceTracks` are included in `WriteMultiBodyHash`, `CopyMultiBodyTo`, `ClearSoaSlot` and `#if SIM_INVARIANTS` finite/lock checks.
 
-`SarhSeekerKernel` is a pure, stateless, zero-allocation span kernel in `SimCore/SarhSeekerKernel.cs`. `EvaluateSarhSeeker(busEmissions, busModes, targets, terrain, spec, prior, missilePosM, missileVelMps, missileBodyToWorld, simTimeS, dt, frontEndConfig, chaffClouds, inCellChaffRcsM2, preferredIlluminator, ref rng, out next, out estimate, out diagnostics)` consumes only the RF bus plus physical target descriptors, terrain, atmosphere, and chaff cloud geometry; it never reads tracker state or launcher `TrackSlot`. Illuminator eligibility: live emitting radar in `Stt`/`Ram` dwell mode or `Cw`/`Hprf` regime, waveform not EW/passive/reserved, in-band/frequency overlap with the passive receiver. The dwell mode is supplied alongside the bus because `RfEmission` has no mode field.
+`SarhSeekerKernel` is a pure, stateless, zero-allocation span kernel in `SimCore/SarhSeekerKernel.cs`. `EvaluateSarhSeeker(busEmissions, busModes, targets, terrain, spec, prior, missilePosM, missileVelMps, missileBodyToWorld, simTimeS, dt, frontEndConfig, chaffClouds, preferredIlluminator, ref rng, out next, out estimate, out diagnostics)` consumes only the RF bus plus physical target descriptors, terrain, atmosphere, and the unified chaff cloud geometry; it never reads tracker state or launcher `TrackSlot`. Illuminator eligibility: live emitting radar in `Stt`/`Ram` dwell mode or `Cw`/`Hprf` regime, waveform not EW/passive/reserved, in-band/frequency overlap with the passive receiver. The dwell mode is supplied alongside the bus because `RfEmission` has no mode field. `SelectIllumination(...)` exposes the same deterministic latched/preferred/first-eligible selection to `SimWorld` so the seeker's target pool is partitioned against the actual illuminating dwell.
 
-Link/geometry: Leg 1 transmit gain uses the actual `RfEmission.BeamDirection` and `RfEmission.Antenna` mainlobe/sidelobe selection; Leg 2 uses the seeker's own body-forward gimbal limit and its own receive pattern. Both legs evaluate 4/3-Earth radio horizon, `ITerrainService.RaycastLos`, ITU-R P.676 one-way atmospheric loss and chaff path attenuation. Bistatic RCS uses `RfMath.QueryRcsM2` with both target-local endpoint directions and `RfMath.ComputeBistaticReceivedPowerW` with `totalLoss = emission.SystemLossLin * receiver.SystemLossLin * L_atm1 * L_atm2 * L_chaff1 * L_chaff2`. Bistatic path rate is `(v_t-v_tx).u1 + (v_t-v_msl).u2`, Doppler `-pathRate/lambda`; the tracking gate is `|pathRate - TrackedPathRateMps| <= DopplerGateHalfWidthMps` and `MinClosingSpeedMps` gates `-pathRate`. Coherent look-down applies the MLC notch on half the target ground-radial projection along both legs and a sidelobe-clutter floor; non-coherent look-down adds clutter with processing gain. Noise/CFAR/processing gain/Swerling Pd/CRLB/glint formulas mirror `FrontEndReceiver` using its defaults; detection consumes one uniform draw and detected returns consume three Gaussian draws from `random[0]`. Rear-reference (when required) is an independent one-way illuminator-to-missile direct path using its own aft-facing antenna pattern, the actual illuminator transmit pattern toward the missile, separate MDS threshold (`receiver.MinDetectableSignalW`), LOS/horizon/terrain/atmosphere/chaff; failure prevents/breaks lock.
+Link/geometry: Leg 1 transmit gain uses the actual `RfEmission.BeamDirection` and `RfEmission.Antenna` mainlobe/sidelobe selection; Leg 2 uses the seeker's own body-forward gimbal limit and its own receive pattern. Both legs evaluate 4/3-Earth radio horizon, `ITerrainService.RaycastLos`, ITU-R P.676 one-way atmospheric loss and the unified 3F-1 chaff chord extinction `ChaffObscuration.ComputeChaffPathAttenuationLin` (default max optical depth; the resolved chaff descriptor's own cloud handle is excluded from both legs so its return is not self-attenuated). Bistatic RCS uses `RfMath.QueryRcsM2` with both target-local endpoint directions and `RfMath.ComputeBistaticReceivedPowerW` with `totalLoss = emission.SystemLossLin * receiver.SystemLossLin * L_atm1 * L_atm2 * L_chaff1 * L_chaff2`. Bistatic path rate is `(v_t-v_tx).u1 + (v_t-v_msl).u2`, Doppler `-pathRate/lambda`; the tracking gate is `|pathRate - TrackedPathRateMps| <= DopplerGateHalfWidthMps` and `MinClosingSpeedMps` gates `-pathRate`. Coherent look-down applies the MLC notch on half the target ground-radial projection along both legs and a sidelobe-clutter floor; non-coherent look-down adds clutter with processing gain. Noise/CFAR/processing gain/Swerling Pd/CRLB/glint formulas mirror `FrontEndReceiver` using its defaults; detection consumes one uniform draw and detected returns consume three Gaussian draws from `random[0]`. Rear-reference (when required) is an independent one-way illuminator-to-missile direct path using its own aft-facing antenna pattern, the actual illuminator transmit pattern toward the missile, separate MDS threshold (`receiver.MinDetectableSignalW`), LOS/horizon/terrain/atmosphere/chaff; failure prevents/breaks lock.
 
 Lifecycle: a gated detection with `draw < Pd` sets `Locked` and updates the range-free alpha-beta LOS observer (`LosDirWorld`, `LosRateWorldRadps`) and closing speed. `ClosingSpeedMps` is estimated from bistatic Doppler and the own/illuminator velocity projections (`0.5*(v_msl.u2 - v_tx.u1 - pathRate)`), valid for a forward engagement; `RangeAssumedM = 500 m` is a nominal range used only for `t_go` scheduling. The synthetic `OrdnanceTrackEstimate` is `position = missilePos + R*u`, `velocity = missileVel - Vc*u + R*(omega x u)`, acceleration zero; `StepGuided` therefore derives the same closing speed, LOS rate and PN acceleration without needing true range. Misses while tracking set `Coasting` and keep a valid extrapolated estimate; at `CoastDurationS` the phase becomes `Lost` and `ordnanceTracks[w]` is set invalid so `StepGuided` zeros steering at its next guidance update (≤1/25 s midcourse or ≤1/80 s terminal); at `DropThresholdS` latch/filter clear to `Searching`. With `RequireContinuousIllumination=false` and a bound launcher, `SimWorld` may use the launcher track as midcourse datalink before terminal lock or while outside `HandoffRangeM`; a pure SARH seeker never does.
 
-**3F-2/3F-3 chaff integration note:** the branch carries a provisional `SarhChaffCloud` sphere / `SarhChaffExtinction.ComputeChaffPathAttenuationLin` shim in `SimCore/SarhSeeker.cs` for independent Leg-1/Leg-2 closed-loop tests. It is isolated for replacement by the 3F-1 unified `ChaffCloudDescriptor`/`ComputeChaffPathAttenuationLin` at merge; neither resolved chaff false returns nor in-cell chaff RCS partitioning is wired in this slice (world passes `inCellChaffRcsM2 = 0`), so no cloud is double-counted.
+**3F-2/3F-3 chaff integration:** `SimWorld` builds `rfChaffCloudScratch` once per sensor tick (`BuildChaffCloudDescriptors`) and passes `rfChaffCloudScratch.AsSpan(0, rfChaffCloudCount)` into `UpdateSarhOrdnance`, which forwards it to the kernel. The seeker's target pool is built through the unified `SimWorld.BuildRadarTargetDescriptors` at the missile position with the seeker's own antenna pattern/bandwidth as the cell, so non-chaff targets carry `RfTargetDescriptor.InCellChaffRcsM2` from `ChaffObscuration.PartitionInCellRcsM2` and resolved clouds outside every target cell are appended as independent competing scatterer descriptors. The kernel adds `target.InCellChaffRcsM2 + frontEndConfig.ChaffInCellRcsM2` to its SINR denominator as bistatic in-cell chaff interference at the target's range/gains with full coherent processing gain (a consistent approximation to a cloud return at the target's bistatic range); a cloud is either in that cell or a resolved descriptor, never both. Resolved-chaff descriptors are evaluated by the seeker only as competing physical targets (and excluded from self-attenuation via their own cloud handle); once locked on a target, association stays on that target handle while Doppler gating applies. Path extinction uses the same unified cloud span on both legs and the direct rear-reference path; no duplicate ray/chord physics exists in the SARH code.
 
 ## Phase 2H 3-DOF ballistic solver
 
@@ -701,6 +701,7 @@ public readonly struct RfTargetDescriptor
     public RcsProfile Rcs { get; init; }
     public double PhysicalLengthM { get; init; }
     public byte SwerlingCase { get; init; }
+    public double InCellChaffRcsM2 { get; init; } // Slice 3F-1: per-target same-cell chaff RCS, already band-weighted
 }
 ```
 
@@ -725,10 +726,11 @@ public static class RfCulling
         in RfReceiverSpec receiver,
         Vec3d receiverPosM,
         Vec3d receiverBoresight,
-        ITerrainService terrain,
-        Span<int> survivingIndices,
-        out RfCullStats stats,
-        double originAltitudeM = 0.0);
+    ITerrainService terrain,
+    Span<int> survivingIndices,
+    out RfCullStats stats,
+        double originAltitudeM = 0.0,
+        ReadOnlySpan<ChaffCloudDescriptor> chaffClouds = default);
 
     public static int FilterTargets(
         ReadOnlySpan<RfTargetDescriptor> targets,
@@ -739,7 +741,8 @@ public static class RfCulling
         ITerrainService terrain,
         Span<int> survivingIndices,
         out RfCullStats stats,
-        double originAltitudeM = 0.0);
+        double originAltitudeM = 0.0,
+        ReadOnlySpan<ChaffCloudDescriptor> chaffClouds = default);
 }
 ```
 
@@ -753,6 +756,7 @@ public static class RfCulling
 `RfCulling` validates all receiver, transmitter, emission, and target inputs unconditionally before culling (so malformed entries are rejected regardless of band/horizon order), requires `0 <= SidelobeGainLin <= MainlobeGainLin` (absolute linear gain), and runs the canonical 5-step cheapest-first culling funnel (`1. Band bitmask & [f - B/2, f + B/2] frequency overlap -> 2. Free-space range / 4/3-Earth horizon / atmospheric loss / MDS -> 3. Aperture + absolute SidelobeGainLin -> 4. Terrain LOS raycast -> 5. Stage 3 DSP`) with zero managed allocations. Step 2 first evaluates a conservative `L_atm = 1` free-space upper bound (system losses retained); because `L_atm >= 1`, pairs rejected by this bound can never pass the exact MDS check. `SimWorld` validates the shared `RfEmission` bus once per tick, uses an internal prevalidated path that carries computed per-survivor receive power and target RCS/path-loss values into `FrontEndReceiver`, and keeps the public `FilterEmissions`/`FilterTargets` validation and standalone `EvaluateRwrEsm`/`EvaluateRadarTargets` behavior unchanged:
 - `RfCulling.FilterEmissions` evaluates 1-way $R^{-2}$ RF bus emissions (`OneWayIntercept` RWR/ESM receives all matching waveforms; `TwoWayRadar` receives `NoiseJammer`, `DrfmRepeater`, and `PassiveReturn` chaff/decoy returns, culling active radar waveforms as `CulledByRole`) using `PeakPowerW * MainlobeGainLin / SystemLossLin` and `L_atm`, preserving off-boresight stand-off jammers and wide-angle RWR/ESM receivers via `SidelobeGainLin`.
 - `RfCulling.FilterTargets` evaluates 2-way $R^{-4}$ monostatic radar skin returns against `ReadOnlySpan<RfTargetDescriptor>` using `radarTx.PeakPowerW`, `radarTx.Antenna.MainlobeGainLin`, `radarRx.Antenna.MainlobeGainLin` (or `SidelobeGainLin` off-boresight), `L_atm^2`, and each target's aspect/band RCS via `RfMath.QueryRcsM2`.
+- **Slice 3F-1 chaff span (both culling funnels):** the trailing optional `chaffClouds` span carries the tick's active `ChaffCloudDescriptor` values. When it is empty the funnels execute exactly the legacy arithmetic (no extra factors). When non-empty, `FilterTargets` folds the two-way chaff loss `L_chaff^2` into every target `totalLoss`, where `L_chaff = ChaffObscuration.ComputeChaffPathAttenuationLin(radarPosM, targetPos, centerFrequencyHz, chaffClouds, excludeCloud: target.Target)` is `exp(min(tau_max, sum_i alpha_i * resonance_i(f) * chord_i)) >= 1.0`; a resolved chaff scatterer's own cloud is excluded so it cannot attenuate its own return. `FilterEmissions` folds the one-way loss `L_chaff` into the emission `totalLoss`. Attenuation-induced MDS culls remain in `CulledByRangeHorizonMds`; public and prevalidated funnels stay identical.
 
 ## Phase 3B aperture scheduler and waveform emitter
 
@@ -1065,6 +1069,7 @@ public enum SimEntityKind : byte { None = 0, Airframe = 1, Ordnance = 2, Ballist
   - Section `id == 4` (`flags = 1, version = 1`, 24 bytes): `RcsProfile` (`double NoseRcsM2, double BeamRcsM2, double TailRcsM2`, each finite and `> 0`).
   - Section `id == 5` (`flags = 1, version = 1`, `length >= 4` bytes): `SensorMountSpec[]` (`uint count`, then per mount: `byte kind`, `uint utf8ByteLen` + UTF-8 `assetPath`, `Vec3d offsetBodyM` (`3 * double`), unit `Quatd mountToBody` (`4 * double`)). Zero-length section 5 payloads are rejected.
   - Section `id == 6` on `Ballistic` (`flags = 1, version = 1`, 8 bytes): chaff bloom `double PeakRcsM2` (finite `> 0`, `BallisticKind.Chaff` only).
+  - Section `id == 7` on `Ballistic` (`flags = 0` optional, `version = 1`, exactly 64 bytes = 8 little-endian `double`): chaff obscuration `(InitialRadiusM, MaxCloudRadiusM, BloomTimeS, ExtinctionCrossSectionM2PerKg, BandExtinctionScale, ResonanceFrequencyHz, ResonanceHalfWidthHz, DopplerSpreadMps)`; `BallisticKind.Chaff` only, validated on load. Written only when the YAML `chaff_obscuration:` block is present, so existing packs and `ConfigSetHash` are unchanged.
 - `SimDefSet.VerifySensorMounts()` validates that every `SensorMountSpec` on loaded `Airframe`, `Ordnance`, and `Ballistic` definitions resolves to an existing `Radar`, `Rwr`, or `EwPod` entry in the same `SimDefSet` with matching role. `ConfigBaker.VerifyDirectory` runs `VerifySensorMounts()` automatically.
 
 ## Slice 3E-3 Causal RF Bus Orchestrator, `EwJammerState`, & Closed-Loop Combat
@@ -1078,5 +1083,70 @@ public enum SimEntityKind : byte { None = 0, Airframe = 1, Ordnance = 2, Ballist
   3. **RWR / EW Intercept & Jammer Advance:** Live platforms with `RwrDefinition` or `EwPodDefinition` filter `RfEmission` bus (excluding `e.Emitter == self`) via `RfCulling.FilterEmissions` -> `FrontEndReceiver.EvaluateRwrEsm`, and advance local `EwJammerState` strictly from those intercepts (`EwJammerKernel.Step`).
   4. **Radar Receive, ECCM & Tracker:** Emitting radars filter 1-way jamming (`RfCulling.FilterEmissions`, excluding self) and 2-way targets (`RfCulling.FilterTargets`) -> `FrontEndReceiver.EvaluateRadarTargets` -> `CounterCountermeasureGate.Evaluate` -> `TrackerAndFusion.Step` (fixed `16` `TrackSlot`s per radar slot).
   5. **Ordnance Track Update:** Live guided ordnance bound to a launcher track (`BindOrdnanceToLauncherTrack`) or active onboard seeker updates its `OrdnanceTrackEstimate` strictly via `TrackerAndFusion.QueryOrdnanceTrackEstimate(trackId, simTimeS)` (never ground-truth target state).
-- **Canonical Phase 2H Chaff Scattering Path (Separate-Scatterer, Zero Double-Counting):**
-  - Active `BallisticKind.Chaff` entities (`bs.Active && PeakRcsM2 > 0`) are injected into each radar's 2-way target list as separate `RfTargetDescriptor` scatterers with `PositionM = bs.PositionM`, `VelocityMps = bs.VelocityMps`, `BodyToWorld = identity`, isotropic `RcsProfile` = `PeakRcsM2 * bs.Intensity`, `PhysicalLengthM = balDef.CaliberM`, and `SwerlingCase = 1`. `FrontEndConfig.ChaffInCellRcsM2` remains `0.0` during world ticks so chaff is never double-counted.
+- **Canonical Chaff Path (Slice 3F-1 — Unified Extinction + Single-Owner Resolution-Cell Partitioning, Zero Double-Counting):**
+  - **Cloud snapshot:** at the start of each sensor tick `SimWorld` rebuilds a preallocated `ChaffCloudDescriptor[]` scratch from active `BallisticKind.Chaff` entities (`bs.Active && bs.Intensity > 0`): `PositionM`, `VelocityMps`, `RadiusM = def.EvaluateCloudRadiusM(FlightTimeS)`, `EffectiveRcsM2 = PeakRcsM2 * bs.Intensity` (or `0` without peak RCS), `ExtinctionCoeffPerM = def.EvaluateChaffExtinctionCoeffPerM(FlightTimeS, bs.Intensity)`, plus resonance/spread from `def.Obscuration`. Scratch only: rebuilt each tick, never hashed or copied; `#if SIM_INVARIANTS` validates finiteness, nonnegativity and bloom-radius bounds.
+  - **Resolution cell:** for each emitting radar dwell, non-chaff targets (airframes, RCS ordnance, non-chaff RCS ballistics) are built first. The cell is `RangeHalfWidthM = c / (4 * max(tx.BandwidthHz, rx.BandwidthHz))` (half of `c / (2B)`), `AngleHalfWidthRad = radarTx.Antenna.HalfBeamwidthRad`, and, for `CoherentPulseDoppler` receivers only, `DopplerHalfWidthHz = 1 / max(1e-6, dwell.DwellS)` widened by `2 * DopplerSpreadMps / lambda`; band scale is `RfMath.BandResonanceMultiplier(radarTx.Band)`.
+  - **Single-owner partition:** `ChaffObscuration.PartitionInCellRcsM2` attributes each positive-RCS cloud that falls inside one or more non-chaff target cells to the nearest in-cell target only (minimum normalized range/angle/Doppler distance, deterministic lowest-index tie-break) and adds `EffectiveRcsM2 * bandResonance` to that target's `RfTargetDescriptor.InCellChaffRcsM2`. A cloud in no target's cell is returned as a resolved index and emitted as an independent `RfTargetDescriptor` scatterer (`PositionM = cloud.PositionM`, `VelocityMps = cloud.VelocityMps`, `BodyToWorld = identity`, isotropic `RcsProfile` = `EffectiveRcsM2`, `PhysicalLengthM = CaliberM`, `SwerlingCase = 1`, `InCellChaffRcsM2 = 0`). A zero-RCS cloud (`EffectiveRcsM2 == 0`) is never in-cell interference and never a descriptor; it only contributes path extinction. A cloud is never both in-cell and resolved on the same dwell.
+  - **Receiver:** `FrontEndReceiver.EvaluateRadarTargetsCore` adds `t.InCellChaffRcsM2 + config.ChaffInCellRcsM2` as the same-cell chaff RCS (the legacy scalar is kept for direct kernel/Pk-style callers; `DefaultFrontEndConfig.ChaffInCellRcsM2` remains `0.0` in world ticks). In-cell chaff power uses the target's range, mainlobe/scan gains, `totalLoss` (which already carries `L_chaff^2`) and full coherent processing gain; it is additive interference in SINR/Pd/Cramér-Rao, never a detection by itself. Both fields are validated finite and nonnegative.
+  - **Dispenser & causal event:** `SimWorld.DispenseChaff(assets, ballisticKey, atmosphereKey, parent, out firstCloud, cloudCount = 1, releaseSpanS = 0.0, in ejectionVelocityBodyMps = default, applyDispersion = false)` returns `int` clouds spawned. Cloud `i` of `N` (`fraction = N == 1 ? 0 : i / (N - 1)`) is released at `parentPos - parentVel * (fraction * releaseSpanS)` with velocity `parentVel + Rotate(parentBodyToWorld, ejectionVelocityBodyMps)` and a fresh `BallisticState(FlightTimeS = 0, Active = EvaluateActive(0), Intensity = EvaluateIntensity(0))`, owned by `parent` with its faction. Each cloud appends one `CausalEvent { Tick = Tick, Code = EventCode.ChaffDeployed, Reason = ReasonCode.None, Subject = parent, Target = cloud }` to the world event ring. `cloudCount` must lie in `[1, 16]`; all keys, kind, parent liveness/kinematics, finite arguments, free entity capacity and free event-ring capacity are validated before the first spawn, so a failed call leaves entities, RNG streams, events and `ComputeStateHash` untouched. No persistent dispenser state is added (`MultiBodySchemaVersion` stays `12`; dispensed clouds are ordinary ballistic entities and events are already hashed). Repeated calls across ticks build a corridor.
+
+### Slice 3F-1 kernel contract (`SimCore/ChaffObscuration.cs`, namespace `SimCore`)
+
+```csharp
+public readonly record struct ChaffObscurationParameters(
+    double InitialRadiusM, double MaxCloudRadiusM, double BloomTimeS,
+    double ExtinctionCrossSectionM2PerKg, double BandExtinctionScale,
+    double ResonanceFrequencyHz, double ResonanceHalfWidthHz, double DopplerSpreadMps)
+{
+    public const int PayloadDoubleCount = 8;
+    public const int PayloadBytes = 64;
+    public void Validate();
+}
+
+public readonly struct ChaffCloudDescriptor
+{
+    public EntityHandle Cloud { get; init; }            // default for synthetic/harness clouds
+    public Vec3d PositionM { get; init; }
+    public Vec3d VelocityMps { get; init; }
+    public double RadiusM { get; init; }                 // r(t), 0 disables chord extinction
+    public double EffectiveRcsM2 { get; init; }          // unbanded PeakRcsM2 * Intensity; 0 = pure obscurant
+    public double ExtinctionCoeffPerM { get; init; }     // alpha at cloud centre, 1/m
+    public double DesignFrequencyHz { get; init; }       // 0 disables resonance roll-off
+    public double ResonanceHalfWidthHz { get; init; }
+    public double DopplerSpreadMps { get; init; }
+}
+
+public readonly struct ChaffCellSpec
+{
+    public Vec3d RadarPosM { get; init; }
+    public double WavelengthM { get; init; }
+    public double RangeHalfWidthM { get; init; }
+    public double AngleHalfWidthRad { get; init; }
+    public double DopplerHalfWidthHz { get; init; }
+    public bool HasDoppler { get; init; }
+    public RfBand Band { get; init; }
+}
+
+public static class ChaffObscuration
+{
+    public const double DefaultMaxOpticalDepth = 60.0;
+    public static double ResonanceLin(double frequencyHz, double designFrequencyHz, double halfWidthHz);
+    public static void ValidateCloud(in ChaffCloudDescriptor cloud);
+    public static double ComputeChaffPathAttenuationLin(
+        Vec3d startM, Vec3d endM, double frequencyHz,
+        ReadOnlySpan<ChaffCloudDescriptor> clouds,
+        double maxOpticalDepth = DefaultMaxOpticalDepth,
+        EntityHandle excludeCloud = default);
+    public static int PartitionInCellRcsM2(
+        ReadOnlySpan<RfTargetDescriptor> nonChaffTargets,
+        ReadOnlySpan<ChaffCloudDescriptor> clouds,
+        in ChaffCellSpec cell,
+        Span<double> inCellRcsPerTarget,
+        Span<int> resolvedCloudIndices);
+}
+```
+
+- `ResonanceLin`: Lorentzian dipole coupling `1 / (1 + ((f - f0) / halfWidth)^2)`; `f0 <= 0` (with any finite nonnegative half-width) returns `1.0`. All arguments are validated.
+- `ComputeChaffPathAttenuationLin`: returns the loss factor `L >= 1.0`, `L = exp(min(tau_max, sum_i alpha_i * resonance_i(f) * chord_i))`, with `chord_i = 2 * sqrt(max(0, r_i^2 - d_perp_i^2))` for the segment-sphere intersection of `startM -> endM`. The cloud whose `Cloud` handle equals `excludeCloud` (when nonzero) is skipped. With an empty span, zero/negative extinction, zero radius, a miss/tangent, or an excluded cloud only, the result is exactly `1.0`; no managed allocation occurs.
+- `PartitionInCellRcsM2`: zeroes `inCellRcsPerTarget[0..targets.Length)`; for each cloud with `EffectiveRcsM2 * BandResonanceMultiplier(Band) > 0`, tests range `|R_cloud - R_target| <= RangeHalfWidthM`, angle between radar LOS vectors `<= AngleHalfWidthRad` (skipped when `>= pi`), and when `HasDoppler` `2 * |v_cloud . u_cloud - v_target . u_target| / lambda <= DopplerHalfWidthHz + 2 * DopplerSpreadMps / lambda`. In-cell clouds are added to the single nearest target's slot using normalized squared range/angle/Doppler distance (lowest target index wins ties); clouds in no cell are appended as indices to `resolvedCloudIndices`. Returns the resolved count. Zero-RCS clouds are ignored. Buffers too small and nonfinite/out-of-range geometry throw.
+- `BallisticDefinition.Obscuration` (nullable) plus `EvaluateCloudRadiusM(flightTimeS)` and `EvaluateChaffExtinctionCoeffPerM(flightTimeS, intensity)` expose the per-entity evaluation; non-chaff or non-obscuring definitions return `0.0`. `ChaffObscurationTests` covers analytic attenuation, gating, single-owner/no-double-count, schema round-trip/rejection, Pk alignment and zero allocation; `ChaffWorldTests` covers dispenser events/atomicity, world masking vs resolved false track, two-way world extinction with self-exclusion, snapshot/hash parity and warmed-tick allocation.

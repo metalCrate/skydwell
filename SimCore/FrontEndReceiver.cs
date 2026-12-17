@@ -292,7 +292,8 @@ public static class FrontEndReceiver
             }
         }
 
-        // Chaff in cell acts as additive interference power (scaled at nominal 30 km or target range).
+        // Chaff in cell acts as additive interference power at the target's range: per-target partitioned RCS
+        // from the unified chaff cell kernel plus the legacy caller-supplied scalar (SimWorld keeps the scalar 0).
         int outCount = 0;
         bool jammerDetectedBySkin = false;
         for (int i = 0; i < targets.Length; i++)
@@ -405,13 +406,14 @@ public static class FrontEndReceiver
             }
 
             // Chaff in same range-Doppler cell receives full coherent processingGain
-            double chaffPowerW = config.ChaffInCellRcsM2 > 0.0
+            double inCellChaffRcsM2 = t.InCellChaffRcsM2 + config.ChaffInCellRcsM2;
+            double chaffPowerW = inCellChaffRcsM2 > 0.0
                 ? RfMath.ComputeTwoWayReceivedPowerW(
                     radarTx.PeakPowerW,
                     radarTx.Antenna.MainlobeGainLin * esaScanGainScale,
                     radarRx.Antenna.MainlobeGainLin * esaScanGainScale,
                     wavelengthM,
-                    config.ChaffInCellRcsM2,
+                    inCellChaffRcsM2,
                     rangeM,
                     totalLoss) * processingGain
                 : 0.0;
@@ -921,7 +923,8 @@ public static class FrontEndReceiver
             !double.IsFinite(t.Rcs.BeamRcsM2) || t.Rcs.BeamRcsM2 <= 0.0 ||
             !double.IsFinite(t.Rcs.TailRcsM2) || t.Rcs.TailRcsM2 <= 0.0 ||
             !double.IsFinite(t.PhysicalLengthM) || t.PhysicalLengthM < 0.0 ||
-            t.SwerlingCase > 4)
+            t.SwerlingCase > 4 ||
+            !double.IsFinite(t.InCellChaffRcsM2) || t.InCellChaffRcsM2 < 0.0)
         {
             throw new ArgumentOutOfRangeException(nameof(t));
         }

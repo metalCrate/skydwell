@@ -38,7 +38,8 @@ public static class RfCulling
         ITerrainService terrain,
         Span<int> survivingIndices,
         out RfCullStats stats,
-        double originAltitudeM = 0.0)
+        double originAltitudeM = 0.0,
+        ReadOnlySpan<ChaffCloudDescriptor> chaffClouds = default)
     {
         ValidateReceiver(in receiver, receiverPosM, receiverBoresight, terrain, originAltitudeM);
 
@@ -46,6 +47,11 @@ public static class RfCulling
         for (int i = 0; i < emissions.Length; i++)
         {
             ValidateEmission(in emissions[i], nameof(emissions));
+        }
+
+        for (int i = 0; i < chaffClouds.Length; i++)
+        {
+            ChaffObscuration.ValidateCloud(in chaffClouds[i]);
         }
 
         return FilterEmissionsCore(
@@ -57,7 +63,8 @@ public static class RfCulling
             survivingIndices,
             Span<double>.Empty,
             out stats,
-            originAltitudeM);
+            originAltitudeM,
+            chaffClouds);
     }
 
     internal static int FilterEmissionsPrevalidated(
@@ -69,7 +76,8 @@ public static class RfCulling
         Span<int> survivingIndices,
         Span<double> survivingRxPowerW,
         out RfCullStats stats,
-        double originAltitudeM = 0.0)
+        double originAltitudeM = 0.0,
+        ReadOnlySpan<ChaffCloudDescriptor> chaffClouds = default)
     {
         ValidateReceiver(in receiver, receiverPosM, receiverBoresight, terrain, originAltitudeM);
         return FilterEmissionsCore(
@@ -81,7 +89,8 @@ public static class RfCulling
             survivingIndices,
             survivingRxPowerW,
             out stats,
-            originAltitudeM);
+            originAltitudeM,
+            chaffClouds);
     }
 
     private static int FilterEmissionsCore(
@@ -93,7 +102,8 @@ public static class RfCulling
         Span<int> survivingIndices,
         Span<double> survivingRxPowerW,
         out RfCullStats stats,
-        double originAltitudeM)
+        double originAltitudeM,
+        ReadOnlySpan<ChaffCloudDescriptor> chaffClouds)
     {
         if (survivingRxPowerW.Length > 0 && survivingRxPowerW.Length < emissions.Length)
         {
@@ -152,6 +162,13 @@ public static class RfCulling
                 continue;
             }
 
+            // Optional chaff extinction on the 1-way link (unity when no clouds are supplied).
+            double chaffLossLin = 1.0;
+            if (!chaffClouds.IsEmpty)
+            {
+                chaffLossLin = ChaffObscuration.ComputeChaffPathAttenuationLin(receiverPosM, e.PositionM, e.CenterFrequencyHz, chaffClouds);
+            }
+
             double wavelengthM = RfMath.SpeedOfLightMps / e.CenterFrequencyHz;
             double freeSpaceRxPowerW = RfMath.ComputeOneWayReceivedPowerW(
                 e.ErpW,
@@ -168,7 +185,7 @@ public static class RfCulling
 
             double avgAltM = 0.5 * (rxAltMsl + txAltMsl);
             double atmLoss = RfMath.ComputeAtmosphericLossLin(slantRangeM, e.CenterFrequencyHz, avgAltM, twoWay: false);
-            double totalLoss = receiver.SystemLossLin * atmLoss;
+            double totalLoss = receiver.SystemLossLin * atmLoss * chaffLossLin;
 
             double maxRxPowerW = RfMath.ComputeOneWayReceivedPowerW(
                 e.ErpW,
@@ -260,7 +277,8 @@ public static class RfCulling
         ITerrainService terrain,
         Span<int> survivingIndices,
         out RfCullStats stats,
-        double originAltitudeM = 0.0)
+        double originAltitudeM = 0.0,
+        ReadOnlySpan<ChaffCloudDescriptor> chaffClouds = default)
     {
         ValidateReceiver(in radarRx, radarPosM, radarBoresight, terrain, originAltitudeM);
         if (radarRx.Role != RfReceiverRole.TwoWayRadar)
@@ -276,6 +294,11 @@ public static class RfCulling
             ValidateTarget(in targets[i]);
         }
 
+        for (int i = 0; i < chaffClouds.Length; i++)
+        {
+            ChaffObscuration.ValidateCloud(in chaffClouds[i]);
+        }
+
         return FilterTargetsCore(
             targets,
             in radarTx,
@@ -288,7 +311,8 @@ public static class RfCulling
             Span<double>.Empty,
             out stats,
             originAltitudeM,
-            fastCull: false);
+            fastCull: false,
+            chaffClouds);
     }
 
     internal static int FilterTargetsPrevalidated(
@@ -302,7 +326,8 @@ public static class RfCulling
         Span<double> survivingRcsM2,
         Span<double> survivingTotalLoss,
         out RfCullStats stats,
-        double originAltitudeM = 0.0)
+        double originAltitudeM = 0.0,
+        ReadOnlySpan<ChaffCloudDescriptor> chaffClouds = default)
     {
         ValidateReceiver(in radarRx, radarPosM, radarBoresight, terrain, originAltitudeM);
         if (radarRx.Role != RfReceiverRole.TwoWayRadar)
@@ -322,7 +347,8 @@ public static class RfCulling
             survivingTotalLoss,
             out stats,
             originAltitudeM,
-            fastCull: true);
+            fastCull: true,
+            chaffClouds);
     }
 
     private static int FilterTargetsCore(
@@ -337,7 +363,8 @@ public static class RfCulling
         Span<double> survivingTotalLoss,
         out RfCullStats stats,
         double originAltitudeM,
-        bool fastCull)
+        bool fastCull,
+        ReadOnlySpan<ChaffCloudDescriptor> chaffClouds)
     {
         if ((survivingRcsM2.Length > 0 || survivingTotalLoss.Length > 0) &&
             (survivingRcsM2.Length < targets.Length || survivingTotalLoss.Length != survivingRcsM2.Length))
@@ -392,6 +419,16 @@ public static class RfCulling
                 continue;
             }
 
+            // Optional chaff extinction on the 2-way radar->target->radar path: L_chaff^2 folded into totalLoss.
+            // A resolved chaff scatterer excludes its own cloud so it cannot attenuate its own return.
+            double chaffTwoWayLossLin = 1.0;
+            if (!chaffClouds.IsEmpty)
+            {
+                double chaffOneWayLossLin = ChaffObscuration.ComputeChaffPathAttenuationLin(
+                    radarPosM, t.PositionM, radarTx.CenterFrequencyHz, chaffClouds, excludeCloud: t.Target);
+                chaffTwoWayLossLin = chaffOneWayLossLin * chaffOneWayLossLin;
+            }
+
             Vec3d targetToRadarWorld = SimMath.SafeNormalize(new Vec3d(-dx, -dy, -dz));
             Vec3d dirLocal = RotateWorldToBody(t.BodyToWorld, targetToRadarWorld);
             RcsProfile rcs = t.Rcs;
@@ -427,7 +464,7 @@ public static class RfCulling
 
                     double avgAltM = 0.5 * (rxAltMsl + tgtAltMsl);
                     double atmLossTwoWay = RfMath.ComputeAtmosphericLossLin(slantRangeM, radarTx.CenterFrequencyHz, avgAltM, twoWay: true);
-                    totalLoss = combinedSysLoss * atmLossTwoWay;
+                    totalLoss = combinedSysLoss * atmLossTwoWay * chaffTwoWayLossLin;
                     double maxRxPowerW = RfMath.ComputeTwoWayReceivedPowerW(
                         radarTx.PeakPowerW,
                         radarTx.Antenna.MainlobeGainLin,
@@ -469,7 +506,7 @@ public static class RfCulling
                         wavelengthM,
                         rcsM2,
                         slantRangeM,
-                        combinedSysLoss * atmLossTwoWay);
+                        combinedSysLoss * atmLossTwoWay * chaffTwoWayLossLin);
                     if (maxRxPowerW < radarRx.MinDetectableSignalW)
                     {
                         culledRangeHorizon++;
@@ -517,7 +554,7 @@ public static class RfCulling
                             wavelengthM,
                             rcsM2,
                             slantRangeM,
-                            combinedSysLoss * attributionAtmLoss);
+                            combinedSysLoss * attributionAtmLoss * chaffTwoWayLossLin);
                         if (mainlobeExactW < radarRx.MinDetectableSignalW)
                         {
                             culledRangeHorizon++;
@@ -532,7 +569,7 @@ public static class RfCulling
 
                     double avgAltM = 0.5 * (rxAltMsl + tgtAltMsl);
                     double atmLossTwoWay = RfMath.ComputeAtmosphericLossLin(slantRangeM, radarTx.CenterFrequencyHz, avgAltM, twoWay: true);
-                    totalLoss = combinedSysLoss * atmLossTwoWay;
+                    totalLoss = combinedSysLoss * atmLossTwoWay * chaffTwoWayLossLin;
                     double sidelobeExactW = RfMath.ComputeTwoWayReceivedPowerW(
                         radarTx.PeakPowerW,
                         radarTx.Antenna.MainlobeGainLin,
@@ -584,7 +621,7 @@ public static class RfCulling
 
                 double avgAltM = 0.5 * (rxAltMsl + tgtAltMsl);
                 double atmLossTwoWay = RfMath.ComputeAtmosphericLossLin(slantRangeM, radarTx.CenterFrequencyHz, avgAltM, twoWay: true);
-                totalLoss = combinedSysLoss * atmLossTwoWay;
+                totalLoss = combinedSysLoss * atmLossTwoWay * chaffTwoWayLossLin;
 
                 double maxRxPowerW = RfMath.ComputeTwoWayReceivedPowerW(
                     radarTx.PeakPowerW,
@@ -769,7 +806,8 @@ public static class RfCulling
             !double.IsFinite(t.Rcs.BeamRcsM2) || t.Rcs.BeamRcsM2 <= 0.0 ||
             !double.IsFinite(t.Rcs.TailRcsM2) || t.Rcs.TailRcsM2 <= 0.0 ||
             !double.IsFinite(t.PhysicalLengthM) || t.PhysicalLengthM < 0.0 ||
-            t.SwerlingCase > 4)
+            t.SwerlingCase > 4 ||
+            !double.IsFinite(t.InCellChaffRcsM2) || t.InCellChaffRcsM2 < 0.0)
         {
             throw new ArgumentOutOfRangeException(nameof(t));
         }

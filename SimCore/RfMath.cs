@@ -394,7 +394,7 @@ public static class RfMath
         return ys[last];
     }
 
-    private static double BandResonanceMultiplier(RfBand band)
+    internal static double BandResonanceMultiplier(RfBand band)
     {
         if ((band & (RfBand.Vhf | RfBand.Uhf)) != 0)
         {

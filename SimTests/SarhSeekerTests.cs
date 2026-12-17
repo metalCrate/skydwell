@@ -284,6 +284,15 @@ public sealed class SarhSeekerTests
               burn_time_s: 10.0
               peak_intensity: 1.0
             peak_rcs_m2: 30.0
+            chaff_obscuration:
+              initial_radius_m: 5.0
+              max_cloud_radius_m: 20.0
+              bloom_time_s: 0.05
+              extinction_cross_section_m2_per_kg: 100000.0
+              band_extinction_scale: 1.0
+              resonance_frequency_hz: 10000000000.0
+              resonance_half_width_hz: 2000000000.0
+              doppler_spread_mps: 3.0
             """;
         var set = SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>>
         {
@@ -526,7 +535,7 @@ public sealed class SarhSeekerTests
         FrontEndConfig fe = SarhSeekerKernel.DefaultFrontEndConfig with { BypassCfarThreshold = true };
         bool detected = SarhSeekerKernel.EvaluateSarhSeeker(
             [emission], [RfRadarMode.Stt], [target], terrain, spec, default,
-            mslPos, mslVel, mslBody, 0.0, Dt, fe, ReadOnlySpan<SarhChaffCloud>.Empty, 0.0,
+            mslPos, mslVel, mslBody, 0.0, Dt, fe, ReadOnlySpan<ChaffCloudDescriptor>.Empty,
             default, ref rng, out SarhSeekerState next, out OrdnanceTrackEstimate estimate, out SarhSeekerDiagnostics diag);
         Assert.True(detected);
         Assert.True(diag.IlluminationValid);
@@ -595,7 +604,7 @@ public sealed class SarhSeekerTests
         Xoroshiro128Plus rng2 = SeededRng(1235);
         bool detected2 = SarhSeekerKernel.EvaluateSarhSeeker(
             [emission2], [RfRadarMode.Stt], [target2], terrain, spec, next,
-            mslPos2, mslVel, mslBody, Dt, Dt, fe, ReadOnlySpan<SarhChaffCloud>.Empty, 0.0,
+            mslPos2, mslVel, mslBody, Dt, Dt, fe, ReadOnlySpan<ChaffCloudDescriptor>.Empty,
             default, ref rng2, out SarhSeekerState next2, out OrdnanceTrackEstimate estimate2, out _);
         Assert.True(detected2);
         Assert.Equal(SarhSeekerPhase.Locked, next2.Phase);
@@ -636,7 +645,7 @@ public sealed class SarhSeekerTests
         RfEmission clear = MakeEmission(txPos, txVel, u1, emitter: emitter);
         Xoroshiro128Plus rng0 = SeededRng(1);
         bool ok = SarhSeekerKernel.EvaluateSarhSeeker([clear], [RfRadarMode.Stt], [target], terrain, spec, default,
-            mslPos, mslVel, mslBody, 0.0, Dt, byPass, ReadOnlySpan<SarhChaffCloud>.Empty, 0.0, default, ref rng0, out _, out _, out SarhSeekerDiagnostics diagOk);
+            mslPos, mslVel, mslBody, 0.0, Dt, byPass, ReadOnlySpan<ChaffCloudDescriptor>.Empty, default, ref rng0, out _, out _, out SarhSeekerDiagnostics diagOk);
         Assert.True(ok);
         Assert.False(diagOk.CulledPower);
 
@@ -644,7 +653,7 @@ public sealed class SarhSeekerTests
         RfEmission off = MakeEmission(txPos, txVel, u1, peakPowerW: 0.0, emitter: emitter);
         Xoroshiro128Plus rng1 = SeededRng(1);
         bool okOff = SarhSeekerKernel.EvaluateSarhSeeker([off], [RfRadarMode.Stt], [target], terrain, spec, default,
-            mslPos, mslVel, mslBody, 0.0, Dt, byPass, ReadOnlySpan<SarhChaffCloud>.Empty, 0.0, default, ref rng1, out _, out _, out SarhSeekerDiagnostics diagOff);
+            mslPos, mslVel, mslBody, 0.0, Dt, byPass, ReadOnlySpan<ChaffCloudDescriptor>.Empty, default, ref rng1, out _, out _, out SarhSeekerDiagnostics diagOff);
         Assert.False(okOff);
         Assert.False(diagOff.IlluminationValid);
 
@@ -654,7 +663,7 @@ public sealed class SarhSeekerTests
         RfEmission slewed = MakeEmission(txPos, txVel, sideDir, sidelobeGainLin: 0.01, emitter: emitter);
         Xoroshiro128Plus rng2 = SeededRng(1);
         bool okSlewed = SarhSeekerKernel.EvaluateSarhSeeker([slewed], [RfRadarMode.Stt], [target], terrain, spec, default,
-            mslPos, mslVel, mslBody, 0.0, Dt, byPass, ReadOnlySpan<SarhChaffCloud>.Empty, 0.0, default, ref rng2, out _, out _, out SarhSeekerDiagnostics diagSlewed);
+            mslPos, mslVel, mslBody, 0.0, Dt, byPass, ReadOnlySpan<ChaffCloudDescriptor>.Empty, default, ref rng2, out _, out _, out SarhSeekerDiagnostics diagSlewed);
         Assert.False(okSlewed);
         Assert.True(diagSlewed.CulledPower);
         Assert.Equal(0.01, diagSlewed.TxGainLin, 9);
@@ -666,7 +675,7 @@ public sealed class SarhSeekerTests
         RfEmission towardSide = MakeEmission(txPos, txVel, Unit(Sub(sideTargetPos, txPos)), emitter: emitter);
         Xoroshiro128Plus rng3 = SeededRng(1);
         bool okGimbal = SarhSeekerKernel.EvaluateSarhSeeker([towardSide], [RfRadarMode.Stt], [sideTarget], terrain, spec, default,
-            mslPos, new Vec3d(500, 0, 0), offBody, 0.0, Dt, byPass, ReadOnlySpan<SarhChaffCloud>.Empty, 0.0, default, ref rng3, out _, out _, out SarhSeekerDiagnostics diagGimbal);
+            mslPos, new Vec3d(500, 0, 0), offBody, 0.0, Dt, byPass, ReadOnlySpan<ChaffCloudDescriptor>.Empty, default, ref rng3, out _, out _, out SarhSeekerDiagnostics diagGimbal);
         Assert.False(okGimbal);
         Assert.True(diagGimbal.CulledGimbal);
 
@@ -678,7 +687,7 @@ public sealed class SarhSeekerTests
         RfEmission towardOffAxis = MakeEmission(txPos, txVel, Unit(Sub(offAxisTargetPos, txPos)), emitter: emitter);
         Xoroshiro128Plus rng4 = SeededRng(1);
         _ = SarhSeekerKernel.EvaluateSarhSeeker([towardOffAxis], [RfRadarMode.Stt], [offAxisTarget], terrain, wideGimbal, default,
-            mslPos, new Vec3d(500, 0, 0), offBody, 0.0, Dt, byPass, ReadOnlySpan<SarhChaffCloud>.Empty, 0.0, default, ref rng4, out _, out _, out SarhSeekerDiagnostics diagSide);
+            mslPos, new Vec3d(500, 0, 0), offBody, 0.0, Dt, byPass, ReadOnlySpan<ChaffCloudDescriptor>.Empty, default, ref rng4, out _, out _, out SarhSeekerDiagnostics diagSide);
         Assert.False(diagSide.CulledGimbal);
         Assert.Equal(0.3, diagSide.RxGainLin, 9);
 
@@ -688,7 +697,7 @@ public sealed class SarhSeekerTests
         RfEmission farEmission = MakeEmission(txPos, txVel, Unit(Sub(lowTargetPos, txPos)), emitter: emitter);
         Xoroshiro128Plus rng5 = SeededRng(1);
         bool okFar = SarhSeekerKernel.EvaluateSarhSeeker([farEmission], [RfRadarMode.Stt], [farTarget], terrain, spec, default,
-            mslPos, mslVel, mslBody, 0.0, Dt, byPass, ReadOnlySpan<SarhChaffCloud>.Empty, 0.0, default, ref rng5, out _, out _, out SarhSeekerDiagnostics diagFar);
+            mslPos, mslVel, mslBody, 0.0, Dt, byPass, ReadOnlySpan<ChaffCloudDescriptor>.Empty, default, ref rng5, out _, out _, out SarhSeekerDiagnostics diagFar);
         Assert.False(okFar);
         Assert.True(diagFar.CulledHorizon);
     }
@@ -713,7 +722,7 @@ public sealed class SarhSeekerTests
 
         Xoroshiro128Plus rng = SeededRng(77);
         bool first = SarhSeekerKernel.EvaluateSarhSeeker([emission], [RfRadarMode.Stt], [target], terrain, spec, default,
-            mslPos, mslVel, mslBody, 0.0, Dt, byPass, ReadOnlySpan<SarhChaffCloud>.Empty, 0.0, default, ref rng, out SarhSeekerState locked, out _, out _);
+            mslPos, mslVel, mslBody, 0.0, Dt, byPass, ReadOnlySpan<ChaffCloudDescriptor>.Empty, default, ref rng, out SarhSeekerState locked, out _, out _);
         Assert.True(first);
         Assert.True(locked.Locked);
 
@@ -722,7 +731,7 @@ public sealed class SarhSeekerTests
         RfTargetDescriptor receding = MakeTarget(targetPos, new Vec3d(160.0, 0.0, 0.0), QuatZ(Pi), handle: targetHandle);
         Xoroshiro128Plus rng2 = SeededRng(78);
         bool gated = SarhSeekerKernel.EvaluateSarhSeeker([emission], [RfRadarMode.Stt], [receding], terrain, spec, locked,
-            mslPos, mslVel, mslBody, Dt, Dt, byPass, ReadOnlySpan<SarhChaffCloud>.Empty, 0.0, default, ref rng2, out SarhSeekerState coast, out OrdnanceTrackEstimate coastEst, out SarhSeekerDiagnostics diagGate);
+            mslPos, mslVel, mslBody, Dt, Dt, byPass, ReadOnlySpan<ChaffCloudDescriptor>.Empty, default, ref rng2, out SarhSeekerState coast, out OrdnanceTrackEstimate coastEst, out SarhSeekerDiagnostics diagGate);
         Assert.False(gated);
         Assert.True(diagGate.CulledDopplerGate);
         Assert.Equal(SarhSeekerPhase.Coasting, coast.Phase);
@@ -734,7 +743,7 @@ public sealed class SarhSeekerTests
         RfTargetDescriptor recedingFast = MakeTarget(targetPos, new Vec3d(400.0, 0.0, 0.0), QuatZ(Pi));
         Xoroshiro128Plus rng3 = SeededRng(79);
         bool stationaryDetected = SarhSeekerKernel.EvaluateSarhSeeker([emission], [RfRadarMode.Stt], [recedingFast], terrain, closingSpec, default,
-            mslPos, mslVel, mslBody, 0.0, Dt, byPass, ReadOnlySpan<SarhChaffCloud>.Empty, 0.0, default, ref rng3, out _, out _, out SarhSeekerDiagnostics diagClosing);
+            mslPos, mslVel, mslBody, 0.0, Dt, byPass, ReadOnlySpan<ChaffCloudDescriptor>.Empty, default, ref rng3, out _, out _, out SarhSeekerDiagnostics diagClosing);
         Assert.False(stationaryDetected);
         Assert.True(diagClosing.CulledMinClosing);
 
@@ -756,7 +765,7 @@ public sealed class SarhSeekerTests
         SarhSeekerSpec mlcSpec = MakeSpec(minClosingSpeedMps: 0.0);
         Xoroshiro128Plus rng4 = SeededRng(80);
         bool mlcDetected = SarhSeekerKernel.EvaluateSarhSeeker([notchEmission], [RfRadarMode.Stt], [notchTarget], terrain, mlcSpec, default,
-            highMsl, new Vec3d(500, 0, 0), lookBody, 0.0, Dt, byPass, ReadOnlySpan<SarhChaffCloud>.Empty, 0.0, default, ref rng4, out _, out _, out SarhSeekerDiagnostics diagMlc);
+            highMsl, new Vec3d(500, 0, 0), lookBody, 0.0, Dt, byPass, ReadOnlySpan<ChaffCloudDescriptor>.Empty, default, ref rng4, out _, out _, out SarhSeekerDiagnostics diagMlc);
         Assert.False(mlcDetected);
         Assert.True(diagMlc.CulledMlc);
         _ = slowTgtVel;
@@ -784,7 +793,7 @@ public sealed class SarhSeekerTests
         SarhSeekerSpec withRear = MakeSpec(requireRearReference: true, rearAntenna: rear);
         Xoroshiro128Plus rng = SeededRng(90);
         bool detected = SarhSeekerKernel.EvaluateSarhSeeker([emission], [RfRadarMode.Stt], [target], terrain, withRear, default,
-            mslPos, mslVel, mslBody, 0.0, Dt, byPass, ReadOnlySpan<SarhChaffCloud>.Empty, 0.0, default, ref rng, out SarhSeekerState locked, out _, out SarhSeekerDiagnostics diag);
+            mslPos, mslVel, mslBody, 0.0, Dt, byPass, ReadOnlySpan<ChaffCloudDescriptor>.Empty, default, ref rng, out SarhSeekerState locked, out _, out SarhSeekerDiagnostics diag);
         Assert.True(detected);
         Assert.True(diag.RearReferenceRequired);
         Assert.True(diag.RearReferenceValid);
@@ -812,7 +821,7 @@ public sealed class SarhSeekerTests
         SarhSeekerSpec rearGate = MakeSpec(requireRearReference: true, rearAntenna: narrowRear);
         Xoroshiro128Plus rng2 = SeededRng(91);
         bool gated = SarhSeekerKernel.EvaluateSarhSeeker([emission], [RfRadarMode.Stt], [target], terrain, rearGate, default,
-            mslPos, mslVel, mslBody, 0.0, Dt, byPass, ReadOnlySpan<SarhChaffCloud>.Empty, 0.0, default, ref rng2, out SarhSeekerState blocked, out OrdnanceTrackEstimate blockedEst, out SarhSeekerDiagnostics diagBlocked);
+            mslPos, mslVel, mslBody, 0.0, Dt, byPass, ReadOnlySpan<ChaffCloudDescriptor>.Empty, default, ref rng2, out SarhSeekerState blocked, out OrdnanceTrackEstimate blockedEst, out SarhSeekerDiagnostics diagBlocked);
         Assert.False(gated);
         Assert.True(diagBlocked.IlluminationValid);
         Assert.False(diagBlocked.RearReferenceValid);
@@ -823,7 +832,7 @@ public sealed class SarhSeekerTests
         SarhSeekerSpec gatedSpec = MakeSpec(requireRearReference: true, rearAntenna: narrowRear);
         Xoroshiro128Plus rng3 = SeededRng(92);
         bool coasted = SarhSeekerKernel.EvaluateSarhSeeker([emission], [RfRadarMode.Stt], [target], terrain, gatedSpec, locked,
-            mslPos, mslVel, mslBody, Dt, Dt, byPass, ReadOnlySpan<SarhChaffCloud>.Empty, 0.0, default, ref rng3, out SarhSeekerState after, out OrdnanceTrackEstimate afterEst, out _);
+            mslPos, mslVel, mslBody, Dt, Dt, byPass, ReadOnlySpan<ChaffCloudDescriptor>.Empty, default, ref rng3, out SarhSeekerState after, out OrdnanceTrackEstimate afterEst, out _);
         Assert.False(coasted);
         Assert.True(after.Coasting);
         Assert.True(afterEst.Valid);
@@ -848,14 +857,14 @@ public sealed class SarhSeekerTests
 
         Xoroshiro128Plus rng = SeededRng(100);
         Assert.True(SarhSeekerKernel.EvaluateSarhSeeker([emission], [RfRadarMode.Stt], [target], terrain, spec, default,
-            mslPos, mslVel, mslBody, 0.0, Dt, byPass, ReadOnlySpan<SarhChaffCloud>.Empty, 0.0, default, ref rng, out SarhSeekerState locked, out OrdnanceTrackEstimate lockEst, out _));
+            mslPos, mslVel, mslBody, 0.0, Dt, byPass, ReadOnlySpan<ChaffCloudDescriptor>.Empty, default, ref rng, out SarhSeekerState locked, out OrdnanceTrackEstimate lockEst, out _));
         Assert.True(lockEst.Valid);
         Assert.True(locked.Locked);
 
         // No illumination next tick: coast, estimate still extrapolates.
         Xoroshiro128Plus rng2 = SeededRng(101);
         bool detected = SarhSeekerKernel.EvaluateSarhSeeker(ReadOnlySpan<RfEmission>.Empty, ReadOnlySpan<RfRadarMode>.Empty, ReadOnlySpan<RfTargetDescriptor>.Empty,
-            terrain, spec, locked, mslPos, mslVel, mslBody, 0.10, Dt, byPass, ReadOnlySpan<SarhChaffCloud>.Empty, 0.0, default, ref rng2,
+            terrain, spec, locked, mslPos, mslVel, mslBody, 0.10, Dt, byPass, ReadOnlySpan<ChaffCloudDescriptor>.Empty, default, ref rng2,
             out SarhSeekerState coasting, out OrdnanceTrackEstimate coastEst, out SarhSeekerDiagnostics diagCoast);
         Assert.False(detected);
         Assert.False(diagCoast.IlluminationValid);
@@ -868,7 +877,7 @@ public sealed class SarhSeekerTests
         // Coast expiry: Lost and guidance estimate invalid.
         Xoroshiro128Plus rng3 = SeededRng(102);
         _ = SarhSeekerKernel.EvaluateSarhSeeker(ReadOnlySpan<RfEmission>.Empty, ReadOnlySpan<RfRadarMode>.Empty, ReadOnlySpan<RfTargetDescriptor>.Empty,
-            terrain, spec, coasting, mslPos, mslVel, mslBody, 0.25, Dt, byPass, ReadOnlySpan<SarhChaffCloud>.Empty, 0.0, default, ref rng3,
+            terrain, spec, coasting, mslPos, mslVel, mslBody, 0.25, Dt, byPass, ReadOnlySpan<ChaffCloudDescriptor>.Empty, default, ref rng3,
             out SarhSeekerState lost, out OrdnanceTrackEstimate lostEst, out _);
         Assert.Equal(SarhSeekerPhase.Lost, lost.Phase);
         Assert.True(lost.Lost);
@@ -877,7 +886,7 @@ public sealed class SarhSeekerTests
         // Drop threshold clears the latch/filter and returns to Searching.
         Xoroshiro128Plus rng4 = SeededRng(103);
         _ = SarhSeekerKernel.EvaluateSarhSeeker(ReadOnlySpan<RfEmission>.Empty, ReadOnlySpan<RfRadarMode>.Empty, ReadOnlySpan<RfTargetDescriptor>.Empty,
-            terrain, spec, lost, mslPos, mslVel, mslBody, 1.0, Dt, byPass, ReadOnlySpan<SarhChaffCloud>.Empty, 0.0, default, ref rng4,
+            terrain, spec, lost, mslPos, mslVel, mslBody, 1.0, Dt, byPass, ReadOnlySpan<ChaffCloudDescriptor>.Empty, default, ref rng4,
             out SarhSeekerState dropped, out OrdnanceTrackEstimate droppedEst, out _);
         Assert.Equal(SarhSeekerPhase.Searching, dropped.Phase);
         Assert.Equal(default, dropped.Illuminator);
@@ -886,13 +895,106 @@ public sealed class SarhSeekerTests
         // A real non-bypassed detection uses Swerling Pd and finite CRLB noise.
         Xoroshiro128Plus rng5 = SeededRng(104);
         _ = SarhSeekerKernel.EvaluateSarhSeeker([emission], [RfRadarMode.Stt], [target], terrain, spec, default,
-            mslPos, mslVel, mslBody, 0.0, Dt, SarhSeekerKernel.DefaultFrontEndConfig, ReadOnlySpan<SarhChaffCloud>.Empty, 0.0, default, ref rng5,
+            mslPos, mslVel, mslBody, 0.0, Dt, SarhSeekerKernel.DefaultFrontEndConfig, ReadOnlySpan<ChaffCloudDescriptor>.Empty, default, ref rng5,
             out _, out _, out SarhSeekerDiagnostics diagReal);
         Assert.InRange(diagReal.Pd, 0.0, 1.0);
         Assert.True(diagReal.SnrLin > 0.0);
         Assert.True(diagReal.SinrLin > 0.0);
         Assert.True(diagReal.AngleSigmaRad >= FrontEndReceiver.MinAngleSigmaRad);
         Assert.True(diagReal.DopplerSigmaHz >= FrontEndReceiver.MinDopplerSigmaHz);
+    }
+
+    [Fact]
+    public void KernelUsesUnifiedChaffExtinctionExcludesOwnCloudAndConsumesInCellInterference()
+    {
+        SarhSeekerSpec spec = MakeSpec();
+        var terrain = new ClearTerrain();
+        var targetPos = new Vec3d(3000.0, 0.0, 5000.0);
+        var targetVel = new Vec3d(-160.0, 0.0, 0.0);
+        var txPos = new Vec3d(0.0, 0.0, 5000.0);
+        var txVel = new Vec3d(220.0, 0.0, 0.0);
+        var mslPos = new Vec3d(20.0, 500.0, 5000.0);
+        Vec3d u2 = Unit(Sub(targetPos, mslPos));
+        var mslVel = new Vec3d(u2.X * 520.0, u2.Y * 520.0, 0.0);
+        Quatd mslBody = QuatZ(Math.Atan2(u2.Y, u2.X));
+        RfEmission emission = MakeEmission(txPos, txVel, Unit(Sub(targetPos, txPos)));
+        EntityHandle targetHandle = EntityHandle.Create(2, 1);
+        RfTargetDescriptor target = MakeTarget(targetPos, targetVel, QuatZ(Pi), handle: targetHandle);
+        FrontEndConfig fe = SarhSeekerKernel.DefaultFrontEndConfig with { BypassCfarThreshold = true };
+        const double frequency = 10.0e9;
+
+        ChaffCloudDescriptor otherCloud = new()
+        {
+            Cloud = EntityHandle.Create(9, 1),
+            PositionM = new Vec3d(1500.0, 0.0, 5000.0),
+            VelocityMps = new Vec3d(-160.0, 0.0, 0.0),
+            RadiusM = 20.0,
+            EffectiveRcsM2 = 30.0,
+            ExtinctionCoeffPerM = 0.5,
+            DesignFrequencyHz = frequency,
+            ResonanceHalfWidthHz = 2.0e9,
+            DopplerSpreadMps = 3.0,
+        };
+        ChaffCloudDescriptor ownCloud = otherCloud with { Cloud = targetHandle };
+
+        // A cloud with the target's own handle is excluded from BOTH legs, so a
+        // resolved chaff target is not attenuated by its own cloud.
+        Xoroshiro128Plus rngOwn = SeededRng(201);
+        bool ownDetected = SarhSeekerKernel.EvaluateSarhSeeker(
+            [emission], [RfRadarMode.Stt], [target], terrain, spec, default,
+            mslPos, mslVel, mslBody, 0.0, Dt, fe, [ownCloud], default, ref rngOwn,
+            out _, out _, out SarhSeekerDiagnostics diagOwn);
+        Assert.True(ownDetected);
+        Assert.Equal(1.0, diagOwn.Leg1ChaffLossLin, 12);
+        Assert.Equal(1.0, diagOwn.Leg2ChaffLossLin, 12);
+
+        // Another cloud on Leg 1 attenuates Leg 1 by exactly the unified kernel's
+        // chord/resonance factor; it is off Leg 2 because the missile has +Y offset.
+        ChaffCloudDescriptor[] clouds = [otherCloud];
+        double expectedLeg1 = ChaffObscuration.ComputeChaffPathAttenuationLin(
+            txPos, targetPos, frequency, clouds, ChaffObscuration.DefaultMaxOpticalDepth, targetHandle);
+        double expectedLeg2 = ChaffObscuration.ComputeChaffPathAttenuationLin(
+            targetPos, mslPos, frequency, clouds, ChaffObscuration.DefaultMaxOpticalDepth, targetHandle);
+        Assert.True(expectedLeg1 > 1.0e3);
+        Assert.Equal(1.0, expectedLeg2, 12);
+        Xoroshiro128Plus rngCloud = SeededRng(202);
+        bool cloudDetected = SarhSeekerKernel.EvaluateSarhSeeker(
+            [emission], [RfRadarMode.Stt], [target], terrain, spec, default,
+            mslPos, mslVel, mslBody, 0.0, Dt, fe, clouds, default, ref rngCloud,
+            out _, out _, out SarhSeekerDiagnostics diagCloud);
+        Assert.False(cloudDetected);
+        Assert.Equal(expectedLeg1, diagCloud.Leg1ChaffLossLin, 9);
+        Assert.Equal(expectedLeg2, diagCloud.Leg2ChaffLossLin, 12);
+        Assert.True(diagCloud.CulledPower);
+
+        // Per-target InCellChaffRcsM2 from unified partitioning enters the SINR
+        // denominator as bistatic interference while thermal SNR is unchanged.
+        FrontEndConfig realFe = SarhSeekerKernel.DefaultFrontEndConfig;
+        RfTargetDescriptor cleanTarget = target with { InCellChaffRcsM2 = 0.0 };
+        RfTargetDescriptor maskedTarget = target with { InCellChaffRcsM2 = 1.0e6 };
+        Xoroshiro128Plus rngClean = SeededRng(203);
+        _ = SarhSeekerKernel.EvaluateSarhSeeker(
+            [emission], [RfRadarMode.Stt], [cleanTarget], terrain, spec, default,
+            mslPos, mslVel, mslBody, 0.0, Dt, realFe, ReadOnlySpan<ChaffCloudDescriptor>.Empty, default, ref rngClean,
+            out _, out _, out SarhSeekerDiagnostics diagClean);
+        Xoroshiro128Plus rngMasked = SeededRng(203);
+        _ = SarhSeekerKernel.EvaluateSarhSeeker(
+            [emission], [RfRadarMode.Stt], [maskedTarget], terrain, spec, default,
+            mslPos, mslVel, mslBody, 0.0, Dt, realFe, ReadOnlySpan<ChaffCloudDescriptor>.Empty, default, ref rngMasked,
+            out _, out _, out SarhSeekerDiagnostics diagMasked);
+        Assert.Equal(diagClean.SnrLin, diagMasked.SnrLin, 9);
+        Assert.True(diagMasked.SinrLin < diagClean.SinrLin * 1e-3,
+            $"Expected in-cell chaff to collapse SINR: clean={diagClean.SinrLin:E3}, masked={diagMasked.SinrLin:E3}.");
+        Assert.True(diagMasked.Pd <= diagClean.Pd);
+        Assert.True(diagClean.Pd > 0.5);
+
+        // Argument guards on invalid per-target chaff RCS.
+        RfTargetDescriptor invalidTarget = target with { InCellChaffRcsM2 = -1.0 };
+        Xoroshiro128Plus rngBad = SeededRng(204);
+        Assert.Throws<ArgumentOutOfRangeException>(() => SarhSeekerKernel.EvaluateSarhSeeker(
+            [emission], [RfRadarMode.Stt], [invalidTarget], terrain, spec, default,
+            mslPos, mslVel, mslBody, 0.0, Dt, fe, ReadOnlySpan<ChaffCloudDescriptor>.Empty, default, ref rngBad,
+            out _, out _, out _));
     }
 
     private static void SpawnChaffCloud(SimWorld world, SimDefSet assets, Vec3d positionM, EntityHandle target)

@@ -292,6 +292,12 @@ public readonly struct RfTargetDescriptor
     public RcsProfile Rcs { get; init; }
     public double PhysicalLengthM { get; init; }
     public byte SwerlingCase { get; init; }
+
+    /// <summary>
+    /// Same-cell chaff RCS (m^2) already band-weighted by the dwell's resolution-cell partitioning; added to
+    /// the <c>FrontEndConfig</c>-level legacy scalar interference. Zero for resolved chaff descriptors.
+    /// </summary>
+    public double InCellChaffRcsM2 { get; init; }
 }
 
 public enum RfRadarMode : byte
