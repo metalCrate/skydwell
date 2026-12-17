@@ -205,6 +205,30 @@ public sealed class PkMonteCarloSuiteTests
     }
 
     [Fact]
+    public void PkConfidenceIntervalsAreWilsonNonzeroAtBoundariesAndBracketPk()
+    {
+        var allWins = new PkScenarioResult { Trials = 200, Kills = 200 };
+        Assert.Equal(1.0, allWins.Pk);
+        Assert.Equal(1.0, allWins.PkCi95High);
+        Assert.InRange(allWins.PkCi95Low, 0.98, 0.99);
+        Assert.True(allWins.PkCi95HalfWidth > 0.009, $"200/200 Wilson half-width was {allWins.PkCi95HalfWidth:F6}");
+
+        var allLosses = new PkScenarioResult { Trials = 200, Kills = 0 };
+        Assert.Equal(0.0, allLosses.Pk);
+        Assert.Equal(0.0, allLosses.PkCi95Low);
+        Assert.InRange(allLosses.PkCi95High, 0.018, 0.020);
+        Assert.True(allLosses.PkCi95HalfWidth > 0.009, $"0/200 Wilson half-width was {allLosses.PkCi95HalfWidth:F6}");
+
+        var mixed = new PkScenarioResult { Trials = 200, Kills = 120 };
+        Assert.True(mixed.PkCi95Low < mixed.Pk && mixed.Pk < mixed.PkCi95High);
+        Assert.InRange(mixed.PkCi95HalfWidth, 0.06, 0.07);
+
+        var noTrials = new PkScenarioResult { Trials = 0, Kills = 0 };
+        Assert.Equal(0.0, noTrials.PkCi95Low);
+        Assert.Equal(1.0, noTrials.PkCi95High);
+    }
+
+    [Fact]
     public void PkReportPrintsTableDeterministicSummaryAndGateEvidence()
     {
         PkSuiteResult result = PkMonteCarlo.Run(new PkRunOptions { Trials = 24, WarmupTrials = 2, ControlSubsteps = 256 });
@@ -217,11 +241,14 @@ public sealed class PkMonteCarloSuiteTests
         Assert.Contains("allocation-gate: PASS", text, StringComparison.Ordinal);
         Assert.Contains("timing-gate: PASS", text, StringComparison.Ordinal);
         Assert.Contains("exit-gate contrasts", text, StringComparison.Ordinal);
+        Assert.Contains("model=update-period 100.0 ms with emitted STT dwell 5.0 ms", text, StringComparison.Ordinal);
+        Assert.Contains("95% CI (Wilson)", text, StringComparison.Ordinal);
         for (int i = 0; i < result.Scenarios.Length; i++)
         {
             PkScenarioResult row = result.Scenarios[i];
             Assert.Contains(row.Id, text, StringComparison.Ordinal);
             Assert.Contains(FormattableString.Invariant($"{row.Kills,5}  {row.Pk,6:F3}"), text, StringComparison.Ordinal);
+            Assert.Contains(FormattableString.Invariant($"[{row.PkCi95Low,5:F3}, {row.PkCi95High,5:F3}]"), text, StringComparison.Ordinal);
         }
 
         Assert.Contains("Pk(mprf-lookdown-headon)", text, StringComparison.Ordinal);

@@ -24,7 +24,8 @@ The harness lives in `SimCli` only; no `SimCore` contract or kernel was changed.
 
 ## What is measured: kill criterion
 
-For each independent, fixed-seed trial the radar runs a 2.0 s engagement of twenty 100 ms STT dwells against a
+For each independent, fixed-seed trial the radar runs a 2.0 s engagement of twenty STT updates at a 100 ms update
+cadence, each emitting a 5 ms STT dwell, against a
 constant-velocity aircraft (20.222 km initial slant range, radar stationary at 5 km altitude, aircraft at 8 km for
 "look-up" rows or 3 km for "look-down" rows, 250 m/s). At the end of the engagement the **designated fire-control
 track** is the aircraft track with the smallest `TrackId` that is still `Firm` or `Coasting`. A trial is a kill when
@@ -42,17 +43,17 @@ Track gating uses a deliberately wide `GateGamma = 1e9` so the legacy rows follo
 return) instead of hiding the walk-off behind the tracker's own validation gate; ECM rejection is performed by the
 Stage-4 gates. Both legacy and ECCM rows use the identical tracker configuration otherwise.
 
-## Engagement loop: kernels composed per dwell
+## Engagement loop: kernels composed per update (one emitted dwell)
 
 All buffers (targets, emissions, detections, outcomes, tracks, chaff clouds) are preallocated per scenario and reused
-for every trial and dwell. Per dwell (`t = 0.1, 0.2, ..., 2.0 s`) with a fixed-seed `Xoroshiro128Plus` stream:
+for every trial and update. Per update (`t = 0.1, 0.2, ..., 2.0 s`) with a fixed-seed `Xoroshiro128Plus` stream:
 
-1. **Chaff substep** (chaff rows only): advance every active `BallisticState` cloud by one dwell with
-   `BallisticDynamics.Step`, release a fresh cloud at the target's mid-dwell position/velocity, and fine-step it
-   through its bloom for half a dwell (`5 x 10 ms`). Aggregate the bloomed RCS (`peak_rcs_m2 * Intensity`) of clouds in
+1. **Chaff substep** (chaff rows only): advance every active `BallisticState` cloud by one update period (`0.1 s`) with
+   `BallisticDynamics.Step`, release a fresh cloud at the target's mid-update position/velocity, and fine-step it
+   through its bloom for half an update period (`5 x 10 ms`). Aggregate the bloomed RCS (`peak_rcs_m2 * Intensity`) of clouds in
    the aircraft's resolution cell to produce the `FrontEndConfig.ChaffInCellRcsM2` input. This is the only scalar the
    front-end accepts for same-cell chaff.
-2. **Radar dwell substep**:
+2. **Radar dwell substep** (one emitted dwell of `5 ms` per update):
    * `WaveformEmitter.Emit` produces the radar `RfEmission` from `ApertureConfig` + `WaveformConfig` + `ScheduledDwell`.
    * `RfCulling.FilterTargets` runs the 2-way culling funnel against the aircraft `RfTargetDescriptor` (aspect/band RCS
      via `RfMath.QueryRcsM2`, horizon/MDS/aperture/terrain) and `RfCulling.FilterEmissions` runs the 1-way funnel on
@@ -64,8 +65,8 @@ for every trial and dwell. Per dwell (`t = 0.1, 0.2, ..., 2.0 s`) with a fixed-s
    * `TrackerAndFusion.Step` runs GNN association, 2-model CV/CA IMM, 2-of-3 initiation, coast and drop.
 3. **EW substep** (DRFM rows only): `RfCulling.FilterEmissions` (RWR full-sphere `OneWayIntercept`) ->
    `FrontEndReceiver.EvaluateRwrEsm` -> `EwJammerKernel.Step` (driven only by those RWR intercepts) ->
-   `EwJammerKernel.TryBuildEmission`, whose DRFM emission is placed on the radar bus for the **next** dwell (one-dwell
-   causal latency, mirroring `SimWorld` barriers 2/3). The EW state machine is stepped at the 10 Hz dwell cadence with
+   `EwJammerKernel.TryBuildEmission`, whose DRFM emission is placed on the radar bus for the **next** update (one-update
+   causal latency, mirroring `SimWorld` barriers 2/3). The EW state machine is stepped at the 10 Hz update cadence with
    `dt = 0.1 s`.
 
 The radar/ECM/RWR waveform, receiver, gate, tracker and geometry parameters are the shared constants in
@@ -108,7 +109,7 @@ of the aircraft's Doppler (`2 * |v_chaff·los - v_aircraft·los| / lambda`); a *
 resolution and applies only the range-cell test. The sum of `30 m² * Intensity` over in-cell clouds is passed as
 `ChaffInCellRcsM2`; `FrontEndReceiver` then adds it with full coherent processing gain and CA-CFAR desensitisation.
 The chaff definition is the Phase 2H ballistic cloud (`0.2 kg`, `0.05 m` calibre, Cd 1.2, bloom 20 ms ×15 area, burn
-10 s, peak RCS 30 m²). A fresh cloud is released at the mid-dwell target position/velocity so it is never exactly
+10 s, peak RCS 30 m²). A fresh cloud is released at the mid-update target position/velocity so it is never exactly
 co-moving with the aircraft when observed. Observed maxima for one trial: non-coherent head-on `90 m²` in cell,
 MPRF head-on `0 m²` (chaff Doppler-slides out of the closing target's cell), MPRF beaming `600 m²` (whole corridor in
 the same cell).
@@ -116,8 +117,8 @@ the same cell).
 ### Burn-through model
 
 The stand-off jammer emission is built once per scenario through `WaveformEmitter.Emit` (X band, 10 GHz carrier,
-20 MHz bandwidth, 1 kW peak, 20 dB antenna, 1.2 system loss, 1000 W ERP-equivalent, positioned 80 km abeam at 90°
-from boresight). Each dwell the radar's `RfCulling.FilterEmissions(TwoWayRadar)` passes it through the sidelobe
+20 MHz bandwidth, 1 kW peak transmitter power, 20 dB antenna gain, 1.2 system loss, i.e. `1000 * 100 / 1.2 ≈ 83.3 kW`
+ERP-equivalent, positioned 80 km abeam at 90° from boresight). Each update the radar's `RfCulling.FilterEmissions(TwoWayRadar)` passes it through the sidelobe
 aperture check and `FrontEndReceiver` adds its power through `SidelobeGainLin = 2.0`, scaled by
 `min(1, B_rx/B_j) = 0.1` and one-way $R^{-2}$/atmosphere loss. The skin return is two-way $R^{-4}$ with processing gain
 300, so the signal-to-jammer ratio grows as the target closes; $P_d$ (Swerling 1 via
@@ -154,26 +155,26 @@ when the enabled gate is exceeded. The harness never adds offsets itself.
 ## Actual output (default 200 trials per row, Release, `--no-build`)
 
 ```
-scenario                        case          trials  kills      Pk    95%CI   tracked  posErr(m)  velErr(m/s)
-mprf-lookdown-headon            baseline         200    200   1.000  0.000      200       22.8         19.1
-mprf-lookdown-beaming           beaming          200      0   0.000  0.000        0        n/a          n/a
-noncoh-lookup-baseline          chaff            200    192   0.960  0.027      200       44.6         31.5
-chaff-noncoh-lookup             chaff            200      0   0.000  0.000        0        n/a          n/a
-mprf-lookup-headon-nochaff      chaff            200    200   1.000  0.000      200        3.7          5.0
-mprf-lookup-headon-chaff        chaff            200    200   1.000  0.000      200        3.7          5.1
-mprf-lookup-beaming-nochaff     chaff            200    200   1.000  0.000      200        3.0          4.8
-mprf-lookup-beaming-chaff       chaff            200      0   0.000  0.000        0        n/a          n/a
-rgpo-legacy                     rgpo             200      0   0.000  0.000      200      181.0         93.1
-rgpo-leading-edge               rgpo             200    200   1.000  0.000      200       31.3         17.5
-vgpo-legacy                     vgpo             200      0   0.000  0.000      200      338.3        471.4
-vgpo-rdc                        vgpo             200    194   0.970  0.024      200       48.6         27.7
-burnthrough-nojam-48km          burn-through     200    198   0.990  0.014      200       31.8         21.8
-burnthrough-soj-48km            burn-through     200      0   0.000  0.000        0        n/a          n/a
-burnthrough-soj-40km            burn-through     200      0   0.000  0.000        9      675.5         21.3
-burnthrough-soj-32km            burn-through     200      7   0.035  0.025      129      368.2         23.6
-burnthrough-soj-26km            burn-through     200     71   0.355  0.066      199      129.2         28.5
-burnthrough-soj-20km            burn-through     200    191   0.955  0.029      200       51.6         31.5
-burnthrough-soj-14km            burn-through     200    200   1.000  0.000      200       22.6         21.4
+scenario                        case          trials  kills      Pk  95% CI (Wilson)   tracked  posErr(m)  velErr(m/s)
+mprf-lookdown-headon            baseline         200    200   1.000  [0.981, 1.000]      200       22.8         19.1
+mprf-lookdown-beaming           beaming          200      0   0.000  [0.000, 0.019]        0        n/a          n/a
+noncoh-lookup-baseline          chaff            200    192   0.960  [0.923, 0.980]      200       44.6         31.5
+chaff-noncoh-lookup             chaff            200      0   0.000  [0.000, 0.019]        0        n/a          n/a
+mprf-lookup-headon-nochaff      chaff            200    200   1.000  [0.981, 1.000]      200        3.7          5.0
+mprf-lookup-headon-chaff        chaff            200    200   1.000  [0.981, 1.000]      200        3.7          5.1
+mprf-lookup-beaming-nochaff     chaff            200    200   1.000  [0.981, 1.000]      200        3.0          4.8
+mprf-lookup-beaming-chaff       chaff            200      0   0.000  [0.000, 0.019]        0        n/a          n/a
+rgpo-legacy                     rgpo             200      0   0.000  [0.000, 0.019]      200      181.0         93.1
+rgpo-leading-edge               rgpo             200    200   1.000  [0.981, 1.000]      200       31.3         17.5
+vgpo-legacy                     vgpo             200      0   0.000  [0.000, 0.019]      200      338.3        471.4
+vgpo-rdc                        vgpo             200    194   0.970  [0.936, 0.986]      200       48.6         27.7
+burnthrough-nojam-48km          burn-through     200    198   0.990  [0.964, 0.997]      200       31.8         21.8
+burnthrough-soj-48km            burn-through     200      0   0.000  [0.000, 0.019]        0        n/a          n/a
+burnthrough-soj-40km            burn-through     200      0   0.000  [0.000, 0.019]        9      675.5         21.3
+burnthrough-soj-32km            burn-through     200      7   0.035  [0.017, 0.070]      129      368.2         23.6
+burnthrough-soj-26km            burn-through     200     71   0.355  [0.292, 0.423]      199      129.2         28.5
+burnthrough-soj-20km            burn-through     200    191   0.955  [0.917, 0.976]      200       51.6         31.5
+burnthrough-soj-14km            burn-through     200    200   1.000  [0.981, 1.000]      200       22.6         21.4
 ```
 
 Computed exit-gate contrasts (same run):
@@ -196,11 +197,12 @@ scenarios=19 trials=3800 simulated-dwells=76000 outcome-digest=0x296e6cabdf19cde
 allocation: radar-dwell 0 B / 76000 substeps; ewr-ew 0 B / 16000 substeps; chaff 0 B / 12000 substeps;
             whole-measured-pass 0 B; allocating-control 360448 B / 4096 substeps
 allocation-gate: PASS
-timing: elapsed-ms=793.9 (run 1) / 773.3 (run 2), budget-ms=30000.0, timing-gate: PASS
+timing: elapsed-ms=762.8 (run 1) / 745.4 (run 2), budget-ms=30000.0, timing-gate: PASS
 ```
 
-The two runs were identical apart from the timing line. The EW/DRFM rows and chaff rows account for the substep
-totals: 19 radar rows, 4 DRFM rows and 3 chaff rows each with 20 dwells × 200 trials.
+The two runs were identical apart from the timing line. The 95% intervals are Wilson score intervals; they remain
+nonzero at Pk=0 and Pk=1 (e.g. `[0.981, 1.000]` for 200/200 and `[0.000, 0.019]` for 0/200). The EW/DRFM rows and
+chaff rows account for the substep totals: 19 radar rows, 4 DRFM rows and 3 chaff rows each with 20 updates × 200 trials.
 
 ## Tests
 
@@ -216,7 +218,10 @@ totals: 19 radar rows, 4 DRFM rows and 3 chaff rows each with 20 dwells × 200 t
   different `SeedBase` changes the digest and at least one row's kill count.
 * `ChaffInCellRcsIsDerivedFromBallisticCorridorAndDopplerResolution` — pins the chaff in-cell model: non-coherent
   head-on > 0, MPRF head-on == 0, MPRF beaming > 100 m².
-* `PkReportPrintsTableDeterministicSummaryAndGateEvidence` — report formatting and gate lines.
+* `PkConfidenceIntervalsAreWilsonNonzeroAtBoundariesAndBracketPk` — pins nonzero Wilson interval width at 200/200 and
+  0/200, bracketing for mixed results, and the vacuous interval for zero trials.
+* `PkReportPrintsTableDeterministicSummaryAndGateEvidence` — report formatting, update-period/emitted-dwell wording,
+  Wilson intervals and gate lines.
 
 Run with `dotnet test -c Release --no-build --filter "FullyQualifiedName~PkMonteCarloSuiteTests"`.
 
@@ -232,8 +237,8 @@ Covered by this suite (emerging from the real kernels, measured Pk):
   legacy Doppler/velocity tracker (velocity error > 200 m/s) and is rejected by `RangeDopplerConsistency`.
 * Burn-through: skin $R^{-4}$ + processing gain overtakes stand-off noise jamming entering through the sidelobe;
   Pk rises monotonically from 0 at 48 km to 1.0 at 14 km, with a no-jammer far-range control at 0.99.
-* Gate overheads: 19 rows × 200 trials × 20 dwells = 76,000 radar dwells + 16,000 EW substeps + 12,000 chaff
-  substeps in ~0.8 s (budget 30 s), with 0 B allocated in every measured substep bucket and across the measured pass;
+* Gate overheads: 19 rows × 200 trials × 20 updates × one emitted 5 ms dwell = 76,000 radar dwell substeps + 16,000 EW
+  substeps + 12,000 chaff substeps in ~0.8 s (budget 30 s), with 0 B allocated in every measured substep bucket and across the measured pass;
   4096-substep allocating control reports 360,448 B.
 
 Not covered / explicitly remaining gaps:
@@ -247,7 +252,7 @@ Not covered / explicitly remaining gaps:
   chaff-as-false-track capture is not part of this Pk matrix (separate scatterer tracking is covered by
   `MultiBodyRfCombatTests`). No corridor model was added to `SimWorld`, and `ChaffDeployed` events are still not
   emitted by the world.
-* **Chaff vs non-Doppler rows use a corridor** (one cloud per dwell) so that some cloud is always inside the range
+* **Chaff vs non-Doppler rows use a corridor** (one cloud per update) so that some cloud is always inside the range
   cell; a single burst would fly out of a non-Doppler radar's range cell as the aircraft maneuvers away.
 * **Burn-through rows use stand-off noise jamming** (fixed 1 kW / 20 dB emitter, 80 km abeam, sidelobe entry via a
   raw `WaveformEmitter` emission). Self-screening noise through the RWR/`EwJammerKernel` pod and HOJ fallback are not
@@ -259,5 +264,6 @@ Not covered / explicitly remaining gaps:
 * **Velocity tolerance is a modelling choice.** It is set to 60 m/s so clean baselines (whose short 2 s track history
   leaves cross-range velocity uncertain, especially for the non-coherent and low-SNR rows) pass, while legacy VGPO
   (~470 m/s error) fails. Position tolerance is 100 m; legacy RGPO lands at ~181 m and LeadingEdge at ~31 m.
-* **Reference configs** (Freya/Würzburg/conical-scan, Cold War SARH, Modern AESA/ARH/DRFM/RWR) are not consumed by
-  this suite; all radar/EW parameters are inline in `PkScenarios.cs`, in the same style as the existing kernel tests.
+* **Reference config packages** under `configs/reference/` (WWII conical-scan radars, Cold War MPRF fighter
+  radar/platform, modern AESA/ARH/DRFM/RWR; there is no SARH asset) are not consumed by this suite; all radar/EW
+  parameters are inline in `PkScenarios.cs`, in the same style as the existing kernel tests.

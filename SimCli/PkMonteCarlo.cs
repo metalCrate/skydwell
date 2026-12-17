@@ -43,19 +43,33 @@ public sealed class PkScenarioResult
     /// <summary>Probability of kill = kills / trials, measured from seeded kernel trials.</summary>
     public double Pk => Trials > 0 ? (double)Kills / Trials : 0.0;
 
-    /// <summary>Normal-approximation 95% confidence half-width for <see cref="Pk"/>.</summary>
-    public double PkCi95HalfWidth
-    {
-        get
-        {
-            if (Trials <= 0)
-            {
-                return 0.0;
-            }
+    /// <summary>Lower bound of the 95% Wilson score interval for <see cref="Pk"/>.</summary>
+    public double PkCi95Low => WilsonBound(lower: true);
 
-            double p = Pk;
-            return 1.96 * Math.Sqrt(p * (1.0 - p) / Trials);
+    /// <summary>Upper bound of the 95% Wilson score interval for <see cref="Pk"/>.</summary>
+    public double PkCi95High => WilsonBound(lower: false);
+
+    /// <summary>Half-width of the 95% Wilson score interval for <see cref="Pk"/> (nonzero at Pk=0 and Pk=1).</summary>
+    public double PkCi95HalfWidth => 0.5 * (PkCi95High - PkCi95Low);
+
+    private double WilsonBound(bool lower)
+    {
+        if (Trials <= 0)
+        {
+            return lower ? 0.0 : 1.0;
         }
+
+        // 95% Wilson score interval: unlike the Wald normal approximation it does
+        // not collapse to zero width when Pk is exactly 0 or 1.
+        const double z = 1.959963984540054;
+        double z2 = z * z;
+        double n = Trials;
+        double p = Pk;
+        double denominator = 1.0 + (z2 / n);
+        double center = (p + (z2 / (2.0 * n))) / denominator;
+        double margin = (z / denominator) *
+            Math.Sqrt((p * (1.0 - p) / n) + (z2 / (4.0 * n * n)));
+        return lower ? Math.Max(0.0, center - margin) : Math.Min(1.0, center + margin);
     }
 
     /// <summary>Mean terminal position error over tracked trials (NaN when no trial held a track).</summary>

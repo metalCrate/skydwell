@@ -35,7 +35,10 @@ public enum PkEcmKind
 /// <summary>Fixed model constants shared by the scenario matrix, engagement loop and report.</summary>
 public static class PkModel
 {
+    /// <summary>Update cadence between emitted STT dwells (seconds).</summary>
     public const double DwellPeriodS = 0.1;
+
+    /// <summary>Number of STT updates (each emitting one 5 ms dwell) in the 2 s engagement.</summary>
     public const int DwellCount = 20;
     public const double EngagementEndS = DwellCount * DwellPeriodS;
 
@@ -50,6 +53,8 @@ public static class PkModel
     public const double RadarMinDetectableSignalW = 1e-14;
     public const double RadarPulseWidthS = 2.0e-6;
     public const double RadarPrfHz = 15_000.0;
+
+    /// <summary>Emitted radar dwell duration per update (seconds), distinct from <see cref="DwellPeriodS"/>.</summary>
     public const double RadarDwellS = 0.005;
 
     public const double RadarAltitudeM = 5000.0;
@@ -411,7 +416,7 @@ public static class PkSoj
     }
 }
 
-/// <summary>Chaff corridor parameters: one real 3-DOF ballistic cloud per radar dwell, released mid-dwell.</summary>
+/// <summary>Chaff corridor parameters: one real 3-DOF ballistic cloud per radar update, released mid-update.</summary>
 public static class PkChaff
 {
     public const double MassKg = 0.2;

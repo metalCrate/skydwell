@@ -15,18 +15,18 @@ public static class PkReport
         sb.AppendLine(FormattableString.Invariant(
             $"kill-criterion=terminal Firm/Coasting track on the aircraft, |pos error| <= {result.LethalRadiusM:F1} m and |vel error| <= {result.MaxVelocityErrorMps:F1} m/s; untracked trial = miss"));
         sb.AppendLine(FormattableString.Invariant(
-            $"model=dwell {1000.0 * PkModel.DwellPeriodS:F1} ms ({PkModel.DwellCount} dwells, evaluate at {PkModel.EngagementEndS:F1} s), X-band {PkModel.RadarFrequencyHz / 1e9:F1} GHz {PkModel.RadarBandwidthHz / 1e6:F1} MHz, 2-of-3 IMM tracker (coast {PkModel.TrackerCoastThresholdS:F1} s, drop {PkModel.TrackerDropThresholdS:F1} s)"));
+            $"model=update-period {1000.0 * PkModel.DwellPeriodS:F1} ms with emitted STT dwell {1000.0 * PkModel.RadarDwellS:F1} ms ({PkModel.DwellCount} updates, evaluate at {PkModel.EngagementEndS:F1} s), X-band {PkModel.RadarFrequencyHz / 1e9:F1} GHz {PkModel.RadarBandwidthHz / 1e6:F1} MHz, 2-of-3 IMM tracker (coast {PkModel.TrackerCoastThresholdS:F1} s, drop {PkModel.TrackerDropThresholdS:F1} s)"));
         sb.AppendLine();
 
         sb.AppendLine("Pk table");
-        sb.AppendLine("scenario                        case          trials  kills      Pk    95%CI   tracked  posErr(m)  velErr(m/s)");
+        sb.AppendLine("scenario                        case          trials  kills      Pk  95% CI (Wilson)   tracked  posErr(m)  velErr(m/s)");
         for (int i = 0; i < result.Scenarios.Length; i++)
         {
             PkScenarioResult row = result.Scenarios[i];
             string pos = row.TrackedTrials > 0 ? row.MeanPosErrorM.ToString("F1", System.Globalization.CultureInfo.InvariantCulture) : "n/a";
             string vel = row.TrackedTrials > 0 ? row.MeanVelErrorMps.ToString("F1", System.Globalization.CultureInfo.InvariantCulture) : "n/a";
             sb.AppendLine(FormattableString.Invariant(
-                $"{row.Id,-30}  {row.Case,-12}  {row.Trials,6}  {row.Kills,5}  {row.Pk,6:F3}  {row.PkCi95HalfWidth,5:F3}  {row.TrackedTrials,7}  {pos,9}  {vel,11}"));
+                $"{row.Id,-30}  {row.Case,-12}  {row.Trials,6}  {row.Kills,5}  {row.Pk,6:F3}  [{row.PkCi95Low,5:F3}, {row.PkCi95High,5:F3}]  {row.TrackedTrials,7}  {pos,9}  {vel,11}"));
         }
 
         sb.AppendLine();

@@ -95,7 +95,7 @@ internal sealed class PkEngagement
     private readonly RfReceiverSpec rwrRx;
     private ScheduledDwell radarDwell;
 
-    // Chaff corridor (real BallisticDynamics clouds, one per dwell).
+    // Chaff corridor (real BallisticDynamics clouds, one released per update period).
     private readonly BallisticDefinition chaffDefinition;
     private readonly BallisticSetup chaffSetup;
     private readonly BallisticState[] chaffStates = new BallisticState[MaxChaffElements];
@@ -311,7 +311,7 @@ internal sealed class PkEngagement
             jamBusCount = 1;
         }
 
-        const double halfDwellS = 0.5 * PkModel.DwellPeriodS;
+        const double halfPeriodS = 0.5 * PkModel.DwellPeriodS;
         for (int k = 0; k < PkModel.DwellCount; k++)
         {
             double t = (k + 1) * PkModel.DwellPeriodS;
@@ -324,7 +324,7 @@ internal sealed class PkEngagement
             if (chaffEnabled)
             {
                 long c0 = GC.GetAllocatedBytesForCurrentThread();
-                UpdateChaff(t, halfDwellS);
+                UpdateChaff(t, halfPeriodS);
                 chaffInCellRcsM2 = ComputeInCellChaffRcs(targetPos);
                 if (chaffInCellRcsM2 > MaxChaffInCellRcsM2)
                 {
@@ -448,24 +448,24 @@ internal sealed class PkEngagement
         return EvaluateTerminal(trueEnd, tEnd, options.LethalRadiusM, options.MaxVelocityErrorMps);
     }
 
-    private void UpdateChaff(double t, double halfDwellS)
+    private void UpdateChaff(double t, double halfPeriodS)
     {
-        // Advance clouds released on earlier dwells by one full dwell.
+        // Advance clouds released on earlier updates by one full update period.
         for (int i = 0; i < chaffCount; i++)
         {
             chaffStates[i] = BallisticDynamics.Step(chaffSetup, in chaffStates[i], t, PkModel.DwellPeriodS);
         }
 
-        // Release a fresh cloud at the target's mid-dwell position/velocity and age it by half a dwell,
+        // Release a fresh cloud at the target's mid-update position/velocity and age it by half an update,
         // so the radar never observes chaff that is exactly co-moving with the aircraft.
-        double releaseTimeS = t - halfDwellS;
+        double releaseTimeS = t - halfPeriodS;
         var releasePos = new Vec3d(
             targetStartM.X + (targetVelMps.X * releaseTimeS),
             targetStartM.Y + (targetVelMps.Y * releaseTimeS),
             targetStartM.Z + (targetVelMps.Z * releaseTimeS));
         var initial = new BallisticState(releasePos, targetVelMps, 0.0, true, chaffDefinition.EvaluateIntensity(0.0));
         BallisticState fresh = BallisticDynamics.Prepare(chaffDefinition, in initial, applyDispersion: false, ref rng);
-        // Fine-stepped release: cloud area (and drag) blooms during this half dwell.
+        // Fine-stepped release: cloud area (and drag) blooms during this half update period.
         const double releaseStepS = PkChaff.ReleaseAgeS / PkChaff.ReleaseBloomSubsteps;
         for (int s = 0; s < PkChaff.ReleaseBloomSubsteps; s++)
         {
