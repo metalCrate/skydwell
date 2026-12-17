@@ -263,8 +263,16 @@ internal static class OrdnanceDynamics
         double desiredMomentY = iyy * guidance.RateKp * errQ - (normalMoment.Y + dragMoment.Y);
         double desiredMomentZ = iyy * guidance.RateKp * errR - (normalMoment.Z + dragMoment.Z);
 
-        double finAuth = qBar * definition.ReferenceAreaM2 * guidance.FinCnPerRad * guidance.FinArmM;
-        double tvcAuth = thrustN > 0 ? thrustN * guidance.TvcArmM : 0.0;
+        // Only actuators that are actually enabled may contribute to the shared
+        // authority denominator. A zero throw limit means that actuator is absent
+        // even if its geometric arm (or inert fin coefficients) remain nonzero.
+        // Only actuators that are actually enabled may contribute to the shared
+        // authority denominator. A zero throw limit means that actuator is absent
+        // even if its geometric arm (or inert fin coefficients) remain nonzero.
+        double finAuth = guidance.FinMaxRad > 0.0
+            ? qBar * definition.ReferenceAreaM2 * guidance.FinCnPerRad * guidance.FinArmM
+            : 0.0;
+        double tvcAuth = guidance.TvcMaxRad > 0.0 && thrustN > 0.0 ? thrustN * guidance.TvcArmM : 0.0;
         double totalAuth = finAuth + tvcAuth;
 
         double finPitchTarget = 0;

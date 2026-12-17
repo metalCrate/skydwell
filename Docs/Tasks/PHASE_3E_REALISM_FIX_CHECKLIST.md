@@ -30,9 +30,9 @@ An audit ID appears once in its owning bucket. Where a single finding spans buck
 
 ## Current state
 
-- **Main progress:** 0 / 35 main audit items verified. No code slice has started; code tree is clean at `44f76bc`.
+- **Main progress:** 0 / 35 main audit items verified. **R1-C1 implemented** (awaiting batch B1 review); R1-A1 next. Code tree before this commit was clean at `b318e76`.
 - **Deferred buckets:** R4 extras (audit #46 plus non-audit polish) and Future ROADMAP steps (10 audit items plus sub-items) are recorded but deliberately not being implemented now.
-- **Active batch (B1):** **R1-C1** (gate zero-limit fin/TVC authority, part of #40), then **R1-A1** (#41 USSA-76 extension). User selected this order on 2026-12-17. Both are self-contained, non-schema R1 correctness fixes; run one independent review on the batch before B2.
+- **Active batch (B1):** **R1-C1** (gate zero-limit fin/TVC authority, part of #40) is implemented; **R1-A1** (#41 USSA-76 extension) is next. User selected this order on 2026-12-17. Both are self-contained, non-schema R1 correctness fixes; run one independent review on the batch before B2.
 - **Next action after B1 review:** update the tracker with verdict/findings and pick the next coherent main batch (candidate: R1-E1 #37 then R1-D1 #32 part; needs D2 approval because R1-E1 changes an existing W-band test expectation).
 - **Why not the whole R1 wave:** preflight found that R1-A, R1-C, R1-D and R1-E each bundle ready fixes with items requiring a contract/schema decision or a physics-model decision. Starting them as four parallel epics would repeat the debt this small-batch cadence is meant to avoid.
 
@@ -199,7 +199,7 @@ Status is per audit finding. A finding with work in more than one task stays `Op
 | 37 | Medium | Tracker Doppler ignores `sensorCenterFreqHz`; 5–24% radial-velocity bias | R1-E | E | Open | R1-E1 ready; needs D2 approval to update `TrackerFusionTests` expectation |
 | 38 | Medium | FrequencyAgility/PriJitter dead; polarization unused; ESA sub-array beamwidth | R3-D/E | D/X | Open | Agility/jitter and ESA width in main scope; polarization sub-item moved to Future per D3 |
 | 39 | High | Warhead omits V_frag/blast; aspect-independent target sphere/subset assumptions | R1-C + R3-C | C | Open | R1-C3 V_frag (model note needed); R3-C blast/vulnerability profile; D2 approval |
-| 40 | High | Control allocation dilutes fins when TVC limit is zero; unguided lacks CnAlpha lift | R1-C | C | Open | R1-C1 gating active batch B1; R1-C2 needs schema/D6 |
+| 40 | High | Control allocation dilutes fins when TVC limit is zero; unguided lacks CnAlpha lift | R1-C | C | In progress | R1-C1 gating implemented in batch B1: `GuidedOrdnanceTests.FinOnlyAuthorityDoesNotDependOnUnusedTvcArmMoment` and `TvcOnlyAuthorityDoesNotDependOnUnusedFinAerodynamics` (both fail on old code, pass on fix); R1-C2 unguided lift remains open (D6) |
 | 41 | High | Atmosphere density/pressure/temperature freeze above 20 km | R1-A | A (+X docs) | Open | R1-A1 active batch B1; USSA-76 layers; contracts and `WorldServiceTests` |
 
 ## R4 extras — deferred polish (not current work)
@@ -249,7 +249,7 @@ Future sub-items without their own audit ID:
 | Slice | Audit | Status | Owner | Commit(s) | Tests / evidence | Independent review | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | S0 | — | Done (docs only) | Lead | this commit | `git status` clean; no code changed | n/a (tracker only) | Preflight checklist; roadmap errata logged in PF-01/PF-02 |
-| R1-C1 | #40 (part) | In progress | Lead | — | Add fin-only/TVC-only authority regressions; inspect `TerminalLethalityTests` fin-only fixture | Batch B1 independent review after R1-A1 | Gate zero-limit actuator terms on their own limits |
+| R1-C1 | #40 (part) | Implemented — awaiting batch B1 review | Lead | this commit | Added 2 regressions; both fail on old authority formula and pass on fix. Full standard suite 441/437/0/4; focused GuidedOrdnance 13/13, TerminalLethality 11/11; format pass; Release 0 warnings/errors | Batch B1 independent review after R1-A1 | Gate fin/TVC authority terms on their own nonzero limits; no existing expectations changed |
 | R1-A1 | #41 | Pending (batch B1) | Lead | — | Analytical USSA-76 tests at 25/40/60/top km; contract/test updates | Batch B1 independent review after R1-C1 | USSA-76 layers/pressure through model top; D4 proposed |
 
 ## Verification ledger
@@ -259,7 +259,7 @@ Record the exact output summary for each slice. "Inherited" is not a substitute 
 | Slice | Commit | Format | Release build | Standard tests (D/P/F/S) | Invariant tests (D/P/F/S) | verify-configs | monte-carlo-pk | Other gates | Report |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Baseline `d203060` (inherited) | `d203060` | pass | 0 warn / 0 err | 439 / 435 / 0 / 4 | 441 / 437 / 0 / 4 | pass (`airframes=3`, hash `0xf2e7be50c99d562e`) | 19 rows, 3800 trials, digest `0x296e6cabdf19cdee`, alloc/timing pass | analyzer fixtures previously pass; invariant binary rebuilt to normal after invariant run | `Docs/Reports/PHASE_3F_IMPLEMENTATION_REPORT.md` |
-| | | | | | | | | | |
+| R1-C1 | this commit | pass | 0 warn / 0 err | 441 / 437 / 0 / 4 | pending B1 gate | pending B1 gate | pending B1 gate | focused GuidedOrdnance 13/13, TerminalLethality 11/11; old-code sensitivity confirmed (2 new tests fail) | pending B1 review |
 
 ## Changed-expectations / baseline approvals (D2)
 

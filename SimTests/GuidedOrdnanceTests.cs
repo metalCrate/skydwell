@@ -120,6 +120,78 @@ public sealed class GuidedOrdnanceTests
             $"Expected TVC alone to turn nose toward target (initial {initialObs:F3} rad, after {afterObs:F3} rad).");
     }
 
+    [Fact]
+    public void FinOnlyAuthorityDoesNotDependOnUnusedTvcArmMoment()
+    {
+        // The fin-only missile still authors tvc_arm_m and has thrust, but tvc_max_rad = 0 disables TVC.
+        // Its fins must receive the same command as an otherwise identical missile with no TVC arm at all.
+        SimDefSet withUnusedTvcArm = LoadGuidedAssets(finMaxRad: 0.35, tvcMaxRad: 0.0, tvcArmM: 1.3, hasMotor: true);
+        SimDefSet withoutTvcArm = LoadGuidedAssets(finMaxRad: 0.35, tvcMaxRad: 0.0, tvcArmM: 0.0, hasMotor: true);
+        var initial = new OrdnanceState(
+            new Vec3d(0, 0, 5000),
+            new Vec3d(150, 0, 0),
+            new Quatd(0, 0, 0, 1),
+            default,
+            0.0);
+        var targetPos = new Vec3d(0, 500, 5200);
+
+        SimWorld withUnused = SimWorld.CreateOrdnance(Dt, 1, 4, 8, withUnusedTvcArm, "ord.simdef", "air.simdef", in initial);
+        SimWorld without = SimWorld.CreateOrdnance(Dt, 1, 4, 8, withoutTvcArm, "ord.simdef", "air.simdef", in initial);
+        withUnused.SetOrdnanceTrack(new OrdnanceTrackEstimate(true, targetPos, default, default));
+        without.SetOrdnanceTrack(new OrdnanceTrackEstimate(true, targetPos, default, default));
+
+        SimWorld.AdvanceSteps(ref withUnused, default, 12, Dt);
+        SimWorld.AdvanceSteps(ref without, default, 12, Dt);
+
+        OrdnanceGuidanceState a = withUnused.OrdnanceGuidanceState;
+        OrdnanceGuidanceState b = without.OrdnanceGuidanceState;
+        Assert.True(Math.Abs(a.FinYawRad) > 0.01 || Math.Abs(a.FinPitchRad) > 0.01,
+            "Expected the fin-only probe to command a nonzero fin deflection.");
+        Assert.Equal(0.0, a.TvcPitchRad, 12);
+        Assert.Equal(0.0, a.TvcYawRad, 12);
+        Assert.Equal(b.FinPitchRad, a.FinPitchRad, 12);
+        Assert.Equal(b.FinYawRad, a.FinYawRad, 12);
+        Assert.Equal(without.OrdnanceState.PositionM.X, withUnused.OrdnanceState.PositionM.X, 9);
+        Assert.Equal(without.OrdnanceState.PositionM.Y, withUnused.OrdnanceState.PositionM.Y, 9);
+        Assert.Equal(without.OrdnanceState.PositionM.Z, withUnused.OrdnanceState.PositionM.Z, 9);
+    }
+
+    [Fact]
+    public void TvcOnlyAuthorityDoesNotDependOnUnusedFinAerodynamics()
+    {
+        // A TVC-only missile has fin_max_rad = 0, but its fin geometry fields remain authored.
+        // Those disabled fins must not enter the authority denominator or dilute TVC commands.
+        SimDefSet withUnusedFinAero = LoadGuidedAssets(finMaxRad: 0.0, tvcMaxRad: 0.25, finCnPerRad: 6.0, hasMotor: true);
+        SimDefSet withoutFinAero = LoadGuidedAssets(finMaxRad: 0.0, tvcMaxRad: 0.25, finCnPerRad: 0.0, hasMotor: true);
+        var initial = new OrdnanceState(
+            new Vec3d(0, 0, 5000),
+            new Vec3d(600, 0, 0),
+            new Quatd(0, 0, 0, 1),
+            default,
+            0.0);
+        var targetPos = new Vec3d(1000, 500, 5000);
+
+        SimWorld withUnused = SimWorld.CreateOrdnance(Dt, 1, 4, 8, withUnusedFinAero, "ord.simdef", "air.simdef", in initial);
+        SimWorld without = SimWorld.CreateOrdnance(Dt, 1, 4, 8, withoutFinAero, "ord.simdef", "air.simdef", in initial);
+        withUnused.SetOrdnanceTrack(new OrdnanceTrackEstimate(true, targetPos, default, default));
+        without.SetOrdnanceTrack(new OrdnanceTrackEstimate(true, targetPos, default, default));
+
+        SimWorld.AdvanceSteps(ref withUnused, default, 12, Dt);
+        SimWorld.AdvanceSteps(ref without, default, 12, Dt);
+
+        OrdnanceGuidanceState a = withUnused.OrdnanceGuidanceState;
+        OrdnanceGuidanceState b = without.OrdnanceGuidanceState;
+        Assert.True(Math.Abs(a.TvcYawRad) > 0.01 || Math.Abs(a.TvcPitchRad) > 0.01,
+            "Expected the TVC-only probe to command a nonzero TVC deflection.");
+        Assert.Equal(0.0, a.FinPitchRad, 12);
+        Assert.Equal(0.0, a.FinYawRad, 12);
+        Assert.Equal(b.TvcPitchRad, a.TvcPitchRad, 12);
+        Assert.Equal(b.TvcYawRad, a.TvcYawRad, 12);
+        Assert.Equal(without.OrdnanceState.PositionM.X, withUnused.OrdnanceState.PositionM.X, 9);
+        Assert.Equal(without.OrdnanceState.PositionM.Y, withUnused.OrdnanceState.PositionM.Y, 9);
+        Assert.Equal(without.OrdnanceState.PositionM.Z, withUnused.OrdnanceState.PositionM.Z, 9);
+    }
+
     [Theory]
     [InlineData(4000.0, 0.0, 0.0, 0.05)]      // Stationary target
     [InlineData(4000.0, 200.0, 0.0, 0.17)]    // Crossing target (200 m/s)
@@ -355,7 +427,9 @@ public sealed class GuidedOrdnanceTests
         double propellantKg = 27.0,
         double areaM2 = 0.0127,
         double maxAccelMps2 = 400.0,
-        double maxAoaRad = 0.45)
+        double maxAoaRad = 0.45,
+        double finCnPerRad = 6.0,
+        double tvcArmM = 1.3)
     {
         string tempDir = Path.Combine(Path.GetTempPath(), $"skydwell-guided-assets-{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempDir);
@@ -371,7 +445,9 @@ public sealed class GuidedOrdnanceTests
                 propellantKg: propellantKg,
                 areaM2: areaM2,
                 maxAccelMps2: maxAccelMps2,
-                maxAoaRad: maxAoaRad));
+                maxAoaRad: maxAoaRad,
+                finCnPerRad: finCnPerRad,
+                tvcArmM: tvcArmM));
 
             File.WriteAllBytes(Path.Combine(tempDir, "air.simdef"), ConfigBaker.Bake(File.ReadAllText(airYaml)));
             File.WriteAllBytes(Path.Combine(tempDir, "ord.simdef"), ConfigBaker.Bake(File.ReadAllText(ordYaml)));
@@ -392,7 +468,9 @@ public sealed class GuidedOrdnanceTests
         double propellantKg = 27.0,
         double areaM2 = 0.0127,
         double maxAccelMps2 = 400.0,
-        double maxAoaRad = 0.45)
+        double maxAoaRad = 0.45,
+        double finCnPerRad = 6.0,
+        double tvcArmM = 1.3)
     {
         string motorBlock = hasMotor
             ? $"""
@@ -431,13 +509,13 @@ public sealed class GuidedOrdnanceTests
               cn_alpha_per_rad: 24.0
               cn_max: 10.0
               induced_drag_k: 0.03
-              fin_cn_per_rad: 6.0
+              fin_cn_per_rad: {finCnPerRad.ToString(CultureInfo.InvariantCulture)}
               fin_arm_m: 1.1
               fin_max_rad: {finMaxRad.ToString(CultureInfo.InvariantCulture)}
               fin_rate_radps: 8.0
               tvc_max_rad: {tvcMaxRad.ToString(CultureInfo.InvariantCulture)}
               tvc_rate_radps: 8.0
-              tvc_arm_m: 1.3
+              tvc_arm_m: {tvcArmM.ToString(CultureInfo.InvariantCulture)}
               max_accel_mps2: {maxAccelMps2.ToString(CultureInfo.InvariantCulture)}
               max_aoa_rad: {maxAoaRad.ToString(CultureInfo.InvariantCulture)}
               max_rate_radps: 6.0
