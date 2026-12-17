@@ -113,6 +113,7 @@ public static class SarhSeekerKernel
 
         SarhSeekerDiagnostics diag = default;
         Vec3d missileForward = Normalize(FrameRotation.Rotate(missileBodyToWorld, new Vec3d(1.0, 0.0, 0.0)));
+        Vec3d receiveBoresight = ComputeReceiveBoresight(missileForward, in prior, spec.GimbalLimitRad);
 
         int illumIndex = SelectIllumination(busEmissions, busModes, spec.Receiver, prior.Illuminator, preferredIlluminator);
         if (illumIndex < 0)
@@ -142,6 +143,7 @@ public static class SarhSeekerKernel
         {
             rearValid = EvaluateRearReference(
                 in emission,
+                busEmissions,
                 spec,
                 in missilePosM,
                 missileForward,
@@ -202,6 +204,7 @@ public static class SarhSeekerKernel
                 in missilePosM,
                 in missileVelMps,
                 missileForward,
+                receiveBoresight,
                 terrain,
                 frontEndConfig,
                 chaffClouds,
@@ -432,6 +435,7 @@ public static class SarhSeekerKernel
         in Vec3d missilePosM,
         in Vec3d missileVelMps,
         Vec3d missileForward,
+        Vec3d receiveBoresightWorld,
         ITerrainService terrain,
         in FrontEndConfig frontEndConfig,
         ReadOnlySpan<ChaffCloudDescriptor> chaffClouds,
@@ -487,9 +491,9 @@ public static class SarhSeekerKernel
             return diag with { CulledPower = true };
         }
 
-        // Leg 2 seeker gimbal and own receive pattern. Booresight is the
-        // missile body +X axis (gimballed seeker pointing is not modelled;
-        // GimbalLimitRad is the hard look-angle bound from body +X).
+        // Leg 2 hard gimbal bound is measured from missile body +X. The receive
+        // mainlobe follows the tracked gimbal steering direction (clamped to the
+        // gimbal cone, or body +X while searching), not the airframe nose.
         double forwardDot = Math.Clamp(Dot(missileForward, u2), -1.0, 1.0);
         double offBoresight = Math.Acos(forwardDot);
         if (offBoresight > spec.GimbalLimitRad + 1e-12)
@@ -500,7 +504,8 @@ public static class SarhSeekerKernel
         double rxHalfBeam = spec.Receiver.Antenna.HalfBeamwidthRad;
         double rxMain = spec.Receiver.Antenna.MainlobeGainLin;
         double rxSide = spec.Receiver.Antenna.SidelobeGainLin;
-        double rxGain = forwardDot >= Math.Cos(rxHalfBeam) ? rxMain : rxSide;
+        double receiveDot = Dot(receiveBoresightWorld, u2);
+        double rxGain = receiveDot >= Math.Cos(rxHalfBeam) ? rxMain : rxSide;
         diag = diag with { RxGainLin = rxGain };
         if (!double.IsFinite(rxGain) || rxGain <= 0.0)
         {
@@ -646,9 +651,10 @@ public static class SarhSeekerKernel
             }
         }
 
-        // In-band wideband noise jamming received on the seeker's own aperture.
+        // In-band wideband noise jamming received on the seeker's own gimballed
+        // aperture, with the same horizon, terrain, atmosphere and chaff path
+        // constraints as the target return.
         double totalJamNoiseW = 0.0;
-        double cosHalfRx = Math.Cos(rxHalfBeam);
         for (int j = 0; j < busEmissions.Length; j++)
         {
             ref readonly RfEmission jam = ref busEmissions[j];
@@ -656,35 +662,16 @@ public static class SarhSeekerKernel
             {
                 continue;
             }
-
-            Vec3d jr = Sub(jam.PositionM, missilePosM);
-            double jRange = Length(jr);
-            if (jRange <= 1e-6)
-            {
-                continue;
-            }
-
-            Vec3d jDir = Scale(jr, 1.0 / jRange);
-            double jGain = Dot(missileForward, jDir) >= cosHalfRx ? rxMain : rxSide;
-            if (jGain <= 0.0)
-            {
-                continue;
-            }
-
-            double jAtm = RfMath.ComputeAtmosphericLossLin(
-                jRange,
-                jam.CenterFrequencyHz,
-                0.5 * (missilePosM.Z + jam.PositionM.Z) + originAlt,
-                twoWay: false);
-            double bwRatio = Math.Min(1.0, spec.Receiver.BandwidthHz / Math.Max(1.0, jam.BandwidthHz));
-            double jamLambda = RfMath.SpeedOfLightMps / jam.CenterFrequencyHz;
-            totalJamNoiseW += RfMath.ComputeOneWayReceivedPowerW(
-                jam.ErpW,
-                1.0,
-                jGain,
-                jamLambda,
-                jRange,
-                spec.Receiver.SystemLossLin * jAtm) * bwRatio;
+            totalJamNoiseW += ComputeJammerNoiseW(
+                in jam,
+                in missilePosM,
+                receiveBoresightWorld,
+                spec.Receiver.Antenna,
+                terrain,
+                spec.Receiver,
+                in frontEndConfig,
+                chaffClouds,
+                originAlt);
         }
 
         // Bistatic equivalent of same-cell chaff interference. The unified partition
@@ -791,6 +778,7 @@ public static class SarhSeekerKernel
 
     private static bool EvaluateRearReference(
         in RfEmission emission,
+        ReadOnlySpan<RfEmission> busEmissions,
         in SarhSeekerSpec spec,
         in Vec3d missilePosM,
         Vec3d missileForward,
@@ -874,7 +862,123 @@ public static class SarhSeekerKernel
             wavelength,
             rangeM,
             loss);
-        return double.IsFinite(receivedPowerW) && receivedPowerW >= spec.Receiver.MinDetectableSignalW;
+
+        // The reference link must overcome both thermal noise and in-band noise
+        // jamming received by its own aft/sidelobe pattern; jammers follow the
+        // same horizon/terrain/atmosphere/chaff path constraints as the seeker.
+        double rearJamNoiseW = 0.0;
+        for (int j = 0; j < busEmissions.Length; j++)
+        {
+            ref readonly RfEmission jam = ref busEmissions[j];
+            if (jam.WaveformKind != RfWaveformKind.NoiseJammer || !HasFrequencyOverlap(in jam, spec.Receiver))
+            {
+                continue;
+            }
+
+            rearJamNoiseW += ComputeJammerNoiseW(
+                in jam,
+                in missilePosM,
+                rearBoresight,
+                rear,
+                terrain,
+                spec.Receiver,
+                in frontEndConfig,
+                chaffClouds,
+                originAlt);
+        }
+
+        double thermalNoiseW = RfMath.ComputeThermalNoisePowerW(spec.Receiver.NoiseFigureLin, spec.Receiver.BandwidthHz);
+        double rearSinrLin = receivedPowerW / Math.Max(1e-30, thermalNoiseW + rearJamNoiseW);
+        return double.IsFinite(receivedPowerW) && double.IsFinite(rearSinrLin) &&
+            receivedPowerW >= spec.Receiver.MinDetectableSignalW && rearSinrLin >= 1.0;
+    }
+
+    private static Vec3d ComputeReceiveBoresight(in Vec3d missileForward, in SarhSeekerState prior, double gimbalLimitRad)
+    {
+        if (prior.Phase == SarhSeekerPhase.Searching || LengthSq(prior.LosDirWorld) <= 0.5)
+        {
+            return missileForward;
+        }
+
+        Vec3d desired = Normalize(prior.LosDirWorld);
+        double cosAngle = Math.Clamp(Dot(missileForward, desired), -1.0, 1.0);
+        double angle = Math.Acos(cosAngle);
+        if (angle <= gimbalLimitRad)
+        {
+            return desired;
+        }
+
+        Vec3d perpendicular = Sub(desired, Scale(missileForward, cosAngle));
+        if (LengthSq(perpendicular) <= 1e-12)
+        {
+            return missileForward;
+        }
+
+        perpendicular = Normalize(perpendicular);
+        return Normalize(Add(
+            Scale(missileForward, Math.Cos(gimbalLimitRad)),
+            Scale(perpendicular, Math.Sin(gimbalLimitRad))));
+    }
+
+    private static double ComputeJammerNoiseW(
+        in RfEmission jam,
+        in Vec3d missilePosM,
+        Vec3d receiveBoresightWorld,
+        in RfAntennaPattern receivePattern,
+        ITerrainService terrain,
+        RfReceiverSpec receiver,
+        in FrontEndConfig frontEndConfig,
+        ReadOnlySpan<ChaffCloudDescriptor> chaffClouds,
+        double originAlt)
+    {
+        Vec3d jr = Sub(jam.PositionM, missilePosM);
+        double jRange = Length(jr);
+        if (jRange <= 1e-6 || !double.IsFinite(jRange))
+        {
+            return 0.0;
+        }
+
+        Vec3d jDir = Scale(jr, 1.0 / jRange);
+        double jGain = Dot(receiveBoresightWorld, jDir) >= Math.Cos(receivePattern.HalfBeamwidthRad)
+            ? receivePattern.MainlobeGainLin
+            : receivePattern.SidelobeGainLin;
+        if (!double.IsFinite(jGain) || jGain <= 0.0)
+        {
+            return 0.0;
+        }
+
+        double jAlt = jam.PositionM.Z + originAlt;
+        double mslAlt = missilePosM.Z + originAlt;
+        if (jRange > RfMath.ComputeRadioHorizonM(jAlt, mslAlt))
+        {
+            return 0.0;
+        }
+
+        if (terrain.RaycastLos(jam.PositionM, missilePosM).Occluded)
+        {
+            return 0.0;
+        }
+
+        double jAtm = RfMath.ComputeAtmosphericLossLin(
+            jRange,
+            jam.CenterFrequencyHz,
+            0.5 * (mslAlt + jAlt),
+            twoWay: false);
+        double jChaff = ChaffObscuration.ComputeChaffPathAttenuationLin(
+            jam.PositionM,
+            missilePosM,
+            jam.CenterFrequencyHz,
+            chaffClouds,
+            ChaffObscuration.DefaultMaxOpticalDepth);
+        double bwRatio = Math.Min(1.0, receiver.BandwidthHz / Math.Max(1.0, jam.BandwidthHz));
+        double jamLambda = RfMath.SpeedOfLightMps / jam.CenterFrequencyHz;
+        return RfMath.ComputeOneWayReceivedPowerW(
+            jam.ErpW,
+            1.0,
+            jGain,
+            jamLambda,
+            jRange,
+            receiver.SystemLossLin * jAtm * jChaff) * bwRatio;
     }
 
     private static double ComputeCoherentProcessingGain(in RfEmission tx)

@@ -341,6 +341,7 @@ public sealed class SarhSeekerTests
         (a.Z * b.X) - (a.X * b.Z),
         (a.X * b.Y) - (a.Y * b.X));
     private static Vec3d Sub(Vec3d a, Vec3d b) => new(a.X - b.X, a.Y - b.Y, a.Z - b.Z);
+    private static Vec3d Add(Vec3d a, Vec3d b) => new(a.X + b.X, a.Y + b.Y, a.Z + b.Z);
     private static double Length(Vec3d v) => Math.Sqrt(Dot(v, v));
 
     private static SarhSeekerSpec MakeSpec(
@@ -1058,6 +1059,163 @@ public sealed class SarhSeekerTests
         Assert.Equal(cloudHandle, diag.EvaluatedTarget);
         Assert.Equal(2, diag.CandidatesEvaluated);
         Assert.True(estimate.Valid);
+    }
+
+    [Fact]
+    public void KernelGimbalSteersReceiveMainlobeTowardTrackedLos()
+    {
+        SarhSeekerSpec spec = MakeSpec(gimbalLimitRad: 1.4, minClosingSpeedMps: 0.0);
+        var terrain = new ClearTerrain();
+        var mslPos = new Vec3d(20.0, 500.0, 5000.0);
+        var txPos = new Vec3d(0.0, 0.0, 5000.0);
+        var txVel = new Vec3d(220.0, 0.0, 0.0);
+        EntityHandle emitter = EntityHandle.Create(1, 1);
+
+        // Target 0.5 rad off the missile nose: outside the 0.25 rad mainlobe but inside the 1.4 rad gimbal.
+        Vec3d targetPos = new(mslPos.X + (1000.0 * Math.Cos(0.5)), mslPos.Y + (1000.0 * Math.Sin(0.5)), mslPos.Z);
+        RfTargetDescriptor target = MakeTarget(targetPos, new Vec3d(-100, -50, 0), QuatZ(Pi),
+            noseM2: 100.0, beamM2: 100.0, tailM2: 100.0);
+        RfEmission emission = MakeEmission(txPos, txVel, Unit(Sub(targetPos, txPos)), emitter: emitter);
+        FrontEndConfig byPass = SarhSeekerKernel.DefaultFrontEndConfig with { BypassCfarThreshold = true };
+        var identity = new Quatd(0, 0, 0, 1);
+
+        // Search fallback points the receiver at body +X, so the off-axis target is seen in the sidelobe.
+        Xoroshiro128Plus rng = SeededRng(120);
+        bool acquired = SarhSeekerKernel.EvaluateSarhSeeker([emission], [RfRadarMode.Stt], [target], terrain, spec, default,
+            mslPos, new Vec3d(500, 0, 0), identity, 0.0, Dt, byPass,
+            ReadOnlySpan<ChaffCloudDescriptor>.Empty, default, ref rng, out SarhSeekerState locked,
+            out _, out SarhSeekerDiagnostics searchDiag);
+        Assert.True(acquired);
+        Assert.True(locked.Locked);
+        Assert.Equal(0.3, searchDiag.RxGainLin, 9);
+
+        // Once tracking, the gimbal steers the receive mainlobe along the prior LOS instead of the nose.
+        Xoroshiro128Plus rng2 = SeededRng(121);
+        bool tracked = SarhSeekerKernel.EvaluateSarhSeeker([emission], [RfRadarMode.Stt], [target], terrain, spec, locked,
+            mslPos, new Vec3d(500, 0, 0), identity, Dt, Dt, byPass,
+            ReadOnlySpan<ChaffCloudDescriptor>.Empty, default, ref rng2, out SarhSeekerState nextLocked,
+            out _, out SarhSeekerDiagnostics trackDiag);
+        Assert.True(tracked);
+        Assert.True(nextLocked.Locked);
+        Assert.False(trackDiag.CulledGimbal);
+        Assert.Equal(80.0, trackDiag.RxGainLin, 9);
+        Assert.True(trackDiag.ProcessedSignalW > searchDiag.ProcessedSignalW * 100.0,
+            $"Steered mainlobe should dominate nose sidelobe reception (search {searchDiag.ProcessedSignalW:E3} W, track {trackDiag.ProcessedSignalW:E3} W).");
+    }
+
+    [Fact]
+    public void KernelJammerNoiseRespectsTerrainAndChaffPaths()
+    {
+        SarhSeekerSpec spec = MakeSpec(minClosingSpeedMps: 0.0);
+        var targetPos = new Vec3d(3000.0, 0.0, 5000.0);
+        var targetVel = new Vec3d(-160.0, 0.0, 0.0);
+        var txPos = new Vec3d(0.0, 0.0, 5000.0);
+        var txVel = new Vec3d(220.0, 0.0, 0.0);
+        var mslPos = new Vec3d(20.0, 500.0, 5000.0);
+        Vec3d u2 = Unit(Sub(targetPos, mslPos));
+        var mslVel = new Vec3d(u2.X * 520.0, u2.Y * 520.0, 0.0);
+        Quatd mslBody = QuatZ(Math.Atan2(u2.Y, u2.X));
+        RfEmission emission = MakeEmission(txPos, txVel, Unit(Sub(targetPos, txPos)));
+        RfTargetDescriptor target = MakeTarget(targetPos, targetVel, QuatZ(Pi));
+        FrontEndConfig byPass = SarhSeekerKernel.DefaultFrontEndConfig with { BypassCfarThreshold = true };
+
+        // Jammer 0.1 rad off the target line from the missile: inside the steered/nose mainlobe,
+        // and far enough off the target paths that a terrain blocker at its position touches only its ray.
+        double cosA = Math.Cos(0.1);
+        double sinA = Math.Sin(0.1);
+        Vec3d jDir = new((u2.X * cosA) - (u2.Y * sinA), (u2.X * sinA) + (u2.Y * cosA), 0.0);
+        Vec3d jammerPos = Add(mslPos, Scale(jDir, 400.0));
+        RfEmission jammer = MakeEmission(jammerPos, default, Unit(Sub(mslPos, jammerPos)),
+            peakPowerW: 20000.0, mainlobeGainLin: 20.0, halfBeamwidthRad: 0.3,
+            waveformKind: RfWaveformKind.NoiseJammer, emitter: EntityHandle.Create(30, 1));
+        RfRadarMode[] modes = [RfRadarMode.Stt, RfRadarMode.Stt];
+
+        Xoroshiro128Plus rngClear = SeededRng(130);
+        _ = SarhSeekerKernel.EvaluateSarhSeeker([emission], [RfRadarMode.Stt], [target], new ClearTerrain(), spec, default,
+            mslPos, mslVel, mslBody, 0.0, Dt, byPass, ReadOnlySpan<ChaffCloudDescriptor>.Empty, default, ref rngClear,
+            out _, out _, out SarhSeekerDiagnostics diagClear);
+
+        Xoroshiro128Plus rngJammed = SeededRng(131);
+        bool detectedJammed = SarhSeekerKernel.EvaluateSarhSeeker([emission, jammer], modes, [target], new ClearTerrain(), spec, default,
+            mslPos, mslVel, mslBody, 0.0, Dt, byPass, ReadOnlySpan<ChaffCloudDescriptor>.Empty, default, ref rngJammed,
+            out _, out _, out SarhSeekerDiagnostics diagJammed);
+        Assert.True(detectedJammed);
+        Assert.True(diagJammed.SinrLin < diagClear.SinrLin * 0.1,
+            $"In-band noise jammer should degrade SINR (clear {diagClear.SinrLin:E3}, jammed {diagJammed.SinrLin:E3}).");
+
+        // Terrain blocks the jammer->missile ray only; jamming contribution vanishes.
+        var terrain = new LegSelectiveTerrain(jammerPos, 25.0);
+        Xoroshiro128Plus rngTerrain = SeededRng(132);
+        _ = SarhSeekerKernel.EvaluateSarhSeeker([emission, jammer], modes, [target], terrain, spec, default,
+            mslPos, mslVel, mslBody, 0.0, Dt, byPass, ReadOnlySpan<ChaffCloudDescriptor>.Empty, default, ref rngTerrain,
+            out _, out _, out SarhSeekerDiagnostics diagTerrain);
+        Assert.Equal(diagClear.SinrLin, diagTerrain.SinrLin, 9);
+
+        // Thick chaff on the jammer->missile ray only: jammer is extinguished while target paths stay clear.
+        ChaffCloudDescriptor screen = new()
+        {
+            Cloud = EntityHandle.Create(77, 1),
+            PositionM = Add(jammerPos, Scale(jDir, -100.0)),
+            RadiusM = 15.0,
+            EffectiveRcsM2 = 0.0,
+            ExtinctionCoeffPerM = 2.0,
+        };
+        Xoroshiro128Plus rngChaff = SeededRng(133);
+        _ = SarhSeekerKernel.EvaluateSarhSeeker([emission, jammer], modes, [target], new ClearTerrain(), spec, default,
+            mslPos, mslVel, mslBody, 0.0, Dt, byPass, [screen], default, ref rngChaff,
+            out _, out _, out SarhSeekerDiagnostics diagChaff);
+        Assert.Equal(diagClear.SinrLin, diagChaff.SinrLin, 9);
+    }
+
+    [Fact]
+    public void KernelRearReferenceRequiresSinrAgainstInBandJamming()
+    {
+        SarhSeekerSpec spec = MakeSpec(minClosingSpeedMps: 0.0, requireRearReference: true,
+            rearAntenna: new RfAntennaPattern { MainlobeGainLin = 10.0, SidelobeGainLin = 0.5, HalfBeamwidthRad = 1.2 });
+        var targetPos = new Vec3d(3000.0, 0.0, 5000.0);
+        var targetVel = new Vec3d(-160.0, 0.0, 0.0);
+        var txPos = new Vec3d(0.0, 0.0, 5000.0);
+        var txVel = new Vec3d(220.0, 0.0, 0.0);
+        var mslPos = new Vec3d(20.0, 500.0, 5000.0);
+        Vec3d u2 = Unit(Sub(targetPos, mslPos));
+        var mslVel = new Vec3d(u2.X * 520.0, u2.Y * 520.0, 0.0);
+        Quatd mslBody = QuatZ(Math.Atan2(u2.Y, u2.X));
+        RfEmission emission = MakeEmission(txPos, txVel, Unit(Sub(targetPos, txPos)));
+        RfTargetDescriptor target = MakeTarget(targetPos, targetVel, QuatZ(Pi));
+        FrontEndConfig byPass = SarhSeekerKernel.DefaultFrontEndConfig with { BypassCfarThreshold = true };
+
+        // Baseline: clear rear direct path is valid and the target is detected.
+        Xoroshiro128Plus rngClear = SeededRng(140);
+        bool detectedClear = SarhSeekerKernel.EvaluateSarhSeeker([emission], [RfRadarMode.Stt], [target], new ClearTerrain(), spec, default,
+            mslPos, mslVel, mslBody, 0.0, Dt, byPass, ReadOnlySpan<ChaffCloudDescriptor>.Empty, default, ref rngClear,
+            out _, out _, out SarhSeekerDiagnostics diagClear);
+        Assert.True(detectedClear);
+        Assert.True(diagClear.RearReferenceValid);
+
+        // Strong in-band noise jammer behind the missile, in the rear-reference antenna's mainlobe.
+        Vec3d jammerPos = Add(mslPos, Scale(u2, -300.0));
+        RfEmission rearJammer = MakeEmission(jammerPos, default, Unit(Sub(mslPos, jammerPos)),
+            peakPowerW: 20_000.0, mainlobeGainLin: 20.0, halfBeamwidthRad: 0.3,
+            waveformKind: RfWaveformKind.NoiseJammer, emitter: EntityHandle.Create(31, 1));
+        RfRadarMode[] modes = [RfRadarMode.Stt, RfRadarMode.Stt];
+        Xoroshiro128Plus rngJam = SeededRng(141);
+        bool detectedJam = SarhSeekerKernel.EvaluateSarhSeeker([emission, rearJammer], modes, [target], new ClearTerrain(), spec, default,
+            mslPos, mslVel, mslBody, 0.0, Dt, byPass, ReadOnlySpan<ChaffCloudDescriptor>.Empty, default, ref rngJam,
+            out SarhSeekerState jamState, out _, out SarhSeekerDiagnostics diagJam);
+        Assert.True(diagJam.IlluminationValid);
+        Assert.False(diagJam.RearReferenceValid);
+        Assert.False(detectedJam);
+        Assert.NotEqual(SarhSeekerPhase.Locked, jamState.Phase);
+
+        // Terrain masking the jammer->missile ray restores the rear reference despite the jammer.
+        Xoroshiro128Plus rngMasked = SeededRng(142);
+        bool detectedMasked = SarhSeekerKernel.EvaluateSarhSeeker([emission, rearJammer], modes, [target],
+            new LegSelectiveTerrain(jammerPos, 25.0), spec, default,
+            mslPos, mslVel, mslBody, 0.0, Dt, byPass, ReadOnlySpan<ChaffCloudDescriptor>.Empty, default, ref rngMasked,
+            out _, out _, out SarhSeekerDiagnostics diagMasked);
+        Assert.True(detectedMasked);
+        Assert.True(diagMasked.RearReferenceValid);
+        Assert.Equal(diagClear.RearReferencePowerW, diagMasked.RearReferencePowerW, 15);
     }
 
     [Fact]
