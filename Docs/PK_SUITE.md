@@ -1,7 +1,7 @@
 # Monte Carlo Pk suite (Phase 3 exit gate)
 
 Date: 2026-12-17
-Status: implemented in `SimCli/Pk*.cs` + `SimTests/PkMonteCarloSuiteTests.cs`; not yet independently reviewed.
+Status: implemented in `SimCli/Pk*.cs` + `SimTests/PkMonteCarloSuiteTests.cs`; reviewed in Moldarium `#515` (changes requested) and recheck `#518` (approved, reviewed commit `51fe595141f5fc97547d33e147e060a3cdc2e574`; report `Docs/Handoffs/review-518-c6c1d15380de42b789c1303e714c19af.md`, report commit `7f7cf41df01d97829a70c8ec7f807ad327baf08a`).
 
 This suite advances the Phase 3 exit gate "Monte Carlo $P_k$ suite runs in `< 30 s`, with zero allocations per measured
 simulation substep" and demonstrates beaming / chaff / RGPO / VGPO / burn-through emerging from the real SimCore RF/EW

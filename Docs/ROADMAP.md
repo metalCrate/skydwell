@@ -1,7 +1,7 @@
 ---
 title: "MilSim Implementation Roadmap"
 status: design-note
-last_verified: "2026-12-14"
+last_verified: "2026-12-17"
 sources:
   - "INDEX.md"
   - "CONTRACTS.md"
@@ -84,13 +84,19 @@ Implement the signal bus and five-stage RF stack covering WWII dishes through mo
 2. `WaveformEmitter` (Non-coherent pulse, CW, L/M/HPRF Pulse-Doppler, LPI agile, Noise jammer, DRFM repeater).
 3. `FrontEndReceiver` (`3a` accumulation, `3b` MTI/Range-Doppler folding, `3c` Envelope / Conical-Scan AM / Monopulse $\Sigma\Delta$ / CFAR).
 4. `CounterCountermeasureGate` (SLB, Leading-Edge, Range-Doppler Consistency, Phase Anomaly stub).
-5. `TrackerAndFusion` (`RawBlip`, `AlphaBeta`, 6-state `Kalman_TWS` consuming `DetectionMeasurement` with `MeasurementMask`, `ThreatLibraryMatcher` consuming `PulseDescriptorWord`).
+5. `TrackerAndFusion` (fixed-slot `TrackSlot`; 2-model CV/CA IMM filter with Joseph-form updates, deterministic GNN association, M-of-N initiation, and `QueryOrdnanceTrackEstimate`; the planned `RawBlip`, `AlphaBeta`, `Kalman_TWS` and `ThreatLibraryMatcher` classes are not separate v1 implementations, and `RfArrivalCluster`/`DetectionMeasurement`/`PulseDescriptorWord` are declared-but-unwired placeholders).
 
 
 * **Reference configs:** 1940 Freya / 1943 Würzburg-Riese (`conical_scan_am`), Cold War MPRF fighter + SARH missile, Modern AESA fighter + ARH missile + DRFM pod + RWR/ESM.
 
 
 * **Exit Gates:** `Monopulse_SumDiff` produces `Q_anom == 0.0` for all single-arrival returns; inverse-gain AM jamming defeats conical scan but fails against monopulse; chaff defeats non-Doppler radars and requires beaming against MPRF; RGPO/VGPO walks off legacy trackers and is caught by `LeadingEdge` / `RangeDopplerConsistency`; Monte Carlo $P_k$ suite runs in `< 30 s`, with zero allocations per measured simulation substep.
+
+**Implementation status (2026-12-17).** The v1 bus, five-stage pipeline, RWR/ESM, noise/DRFM jamming, chaff-as-scatterer and bloom decoy, fixed-slot `TrackSlot` IMM/GNN tracker, and guided-ordnance track handoff are implemented and covered by kernel and world tests. Naming drift: `RawBlip`, `AlphaBeta`, `Kalman_TWS`, `ThreatLibraryMatcher`, `Monopulse_SumDiff` and `Q_anom` do not exist as named v1 types/tests; the live contracts are `RfEmission`, `RfDetection`, `TrackSlot`, `TrackerAndFusion.QueryOrdnanceTrackEstimate`, `RfAngleTrackerKind.Monopulse`, and phase-anomaly rejection via `CrossEyePhaseAnomalyTolRad`/deception. `RfArrivalCluster`, `DetectionMeasurement` and `PulseDescriptorWord` are declared in `RfContracts.cs` but unused by v1. The literal `Monopulse_SumDiff`/`Q_anom == 0.0` gate wording therefore has no one-to-one implementation and needs reconciliation against the accepted 3D contract.
+
+**Reference configs status.** Illustrative packages under `configs/reference/` cover WWII Freya/Würzburg-Riese-style MSA non-coherent LPRF radars with conical-scan angle tracking, a Cold War MPRF fighter radar/platform, and a modern AESA/LPI fighter with wideband RWR/ESM, DRFM pod and an active-radar-homing missile. All values are synthetic/illustrative, not calibrated history. The Cold War SARH missile is intentionally absent: a real SARH missile carries a passive onboard radar receiver/seeker homing on launcher-illuminated reflected energy, whereas `BindOrdnanceToLauncherTrack` only hands the launcher track estimate to guidance and `SetOrdnanceActiveSeeker` requires a transmitting onboard radar. A passive SARH seeker/illumination model remains a future slice. Verified by `verify-configs configs/` (`config-set-hash=0xed8afce1c998f5e1`) and `ReferenceConfigTests`.
+
+**Exit-gate status (2026-12-17).** Demonstrated: inverse-gain AM cone-scan bias versus monopulse immunity; RGPO/VGPO walk-off versus `LeadingEdge`/`RangeDopplerConsistency`; beaming/MLC, chaff versus non-Doppler and MPRF, and burn-through emerging from the math in `monte-carlo-pk` (19 rows, 3,800 default trials, ~1 s, zero measured allocation; see `PK_SUITE.md`). Open: full `SimWorld.AdvanceSteps` Pk integration and warhead lethality; `SimWorld` chaff obscuration is still hardcoded `ChaffInCellRcsM2 = 0.0` with no corridor model or `ChaffDeployed` emission; RWR elevation coverage stays full-sphere (schema limitation); the Cold War SARH passive seeker; literal `Q_anom` naming. Do not mark the Phase 3 exit gate fully closed until these are resolved or explicitly scoped out.
 
 ### Phase 4: EO/IR Seekers, CPU IIR & Multi-Sensor Fusion
 

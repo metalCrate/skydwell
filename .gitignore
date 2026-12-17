@@ -16,6 +16,17 @@ coverage/
 /.agent-sync/runtime/
 /.codex/config.toml
 
+# Machine-local agent hook/MCP configuration (absolute paths, local provider setup)
+/.agents/
+/.pi/
+
+# Private calibration reference material, kept outside version control per PHASE_1S
+/calibration/reference/
+
+# Stray root copies of the tracked radar specification reports
+/RADAR_SPECIF_01.md
+/RADAR_SPECIF_02.md
+
 # Local OS files
 .DS_Store
 Thumbs.db
