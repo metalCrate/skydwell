@@ -640,7 +640,7 @@ public sealed class RfCullingTests
             // 3: off-boresight, range passes but sidelobe power is below MDS; public attributes aperture.
             MakeRadarTarget(new Vec3d(0, 30_000, 5_000), faceOrigin180Z),
             // 4: in-aperture, free-space bound passes but atmospheric two-way MDS check fails.
-            MakeRadarTarget(new Vec3d(60_000, 0, 10), faceOrigin180Z),
+            MakeRadarTarget(new Vec3d(42_000, 0, 10), faceOrigin180Z),
             // 5: second off-boresight survivor via sidelobe.
             MakeRadarTarget(new Vec3d(2_000, 500, 100), faceOrigin180Z),
             // 6: another off-boresight aperture cull.
@@ -658,6 +658,35 @@ public sealed class RfCullingTests
         int[] singleIdx = new int[1];
         double[] singleRcs = new double[1];
         double[] singleLoss = new double[1];
+        RfTargetDescriptor atmosphericOnly = targets[4];
+        double atmRangeM = Math.Sqrt(
+            ((atmosphericOnly.PositionM.X - lowPos.X) * (atmosphericOnly.PositionM.X - lowPos.X)) +
+            ((atmosphericOnly.PositionM.Y - lowPos.Y) * (atmosphericOnly.PositionM.Y - lowPos.Y)) +
+            ((atmosphericOnly.PositionM.Z - lowPos.Z) * (atmosphericOnly.PositionM.Z - lowPos.Z)));
+        Vec3d atmosphericTargetToRadar = SimMath.SafeNormalize(new Vec3d(
+            lowPos.X - atmosphericOnly.PositionM.X,
+            lowPos.Y - atmosphericOnly.PositionM.Y,
+            lowPos.Z - atmosphericOnly.PositionM.Z));
+        Vec3d atmosphericDirLocal = FrameRotation.Rotate(FrameRotation.Inverse(atmosphericOnly.BodyToWorld), atmosphericTargetToRadar);
+        RcsProfile atmosphericRcs = atmosphericOnly.Rcs;
+        double atmosphericRcsM2 = RfMath.QueryRcsM2(in atmosphericRcs, atmosphericDirLocal, atmosphericDirLocal, radarTx.Band);
+        double atmosphericWavelengthM = RfMath.SpeedOfLightMps / radarTx.CenterFrequencyHz;
+        double atmosphericFreeSpaceW = RfMath.ComputeTwoWayReceivedPowerW(
+            radarTx.PeakPowerW, radarTx.Antenna.MainlobeGainLin, radarRx.Antenna.MainlobeGainLin,
+            atmosphericWavelengthM, atmosphericRcsM2, atmRangeM, radarTx.SystemLossLin * radarRx.SystemLossLin);
+        double atmosphericLossTwoWay = RfMath.ComputeAtmosphericLossLin(
+            atmRangeM, radarTx.CenterFrequencyHz, 0.5 * (lowPos.Z + atmosphericOnly.PositionM.Z), twoWay: true);
+        double atmosphericExactW = RfMath.ComputeTwoWayReceivedPowerW(
+            radarTx.PeakPowerW, radarTx.Antenna.MainlobeGainLin, radarRx.Antenna.MainlobeGainLin,
+            atmosphericWavelengthM, atmosphericRcsM2, atmRangeM, radarTx.SystemLossLin * radarRx.SystemLossLin * atmosphericLossTwoWay);
+        Assert.True(atmosphericFreeSpaceW >= radarRx.MinDetectableSignalW);
+        Assert.True(atmosphericExactW < radarRx.MinDetectableSignalW);
+        Assert.Equal(0, RfCulling.FilterTargets([atmosphericOnly], in radarTx, in radarRx, lowPos, boresight, terrain, singleIdx, out RfCullStats atmosphericOnlyPublic));
+        int atmosphericOnlyFast = RfCulling.FilterTargetsPrevalidated([atmosphericOnly], in radarTx, in radarRx, lowPos, boresight, terrain, singleIdx, singleRcs, singleLoss, out RfCullStats atmosphericOnlyFastStats);
+        Assert.Equal(0, atmosphericOnlyFast);
+        Assert.Equal(1, atmosphericOnlyPublic.CulledByRangeHorizonMds);
+        Assert.Equal(0, atmosphericOnlyPublic.CulledByAperture);
+        Assert.Equal(atmosphericOnlyPublic, atmosphericOnlyFastStats);
         foreach (RfTargetDescriptor one in targets)
         {
             int onePublic = RfCulling.FilterTargets([one], in radarTx, in radarRx, lowPos, boresight, terrain, singleIdx, out RfCullStats singlePublicStats);
