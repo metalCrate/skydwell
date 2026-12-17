@@ -119,6 +119,26 @@ public sealed class ChaffObscurationTests
     }
 
     [Fact]
+    public void InteriorEndpointChordsCountOnlyThePortionInsideCloud()
+    {
+        ChaffCloudDescriptor cloud = Cloud(new Vec3d(100, 0, 0), default, radius: 10.0, extinctionPerM: 0.05, designHz: 10.0e9, halfWidthHz: 2.0e9);
+        ChaffCloudDescriptor[] one = [cloud];
+        const double frequencyHz = 10.0e9;
+
+        // Start inside at x=95 and exit at x=110: only 15 m of the 20 m sphere diameter lies on the segment.
+        Assert.Equal(Math.Exp(0.75), ChaffObscuration.ComputeChaffPathAttenuationLin(new Vec3d(95, 0, 0), new Vec3d(200, 0, 0), frequencyHz, one), 12);
+        // Enter at x=90 and end inside at x=105: likewise 15 m.
+        Assert.Equal(Math.Exp(0.75), ChaffObscuration.ComputeChaffPathAttenuationLin(new Vec3d(0, 0, 0), new Vec3d(105, 0, 0), frequencyHz, one), 12);
+        // Both endpoints inside from x=95 to x=105: the full 10 m segment is inside, not the 20 m diameter.
+        Assert.Equal(Math.Exp(0.5), ChaffObscuration.ComputeChaffPathAttenuationLin(new Vec3d(95, 0, 0), new Vec3d(105, 0, 0), frequencyHz, one), 12);
+        // A zero-length query traverses no chaff even at the cloud centre.
+        Assert.Equal(1.0, ChaffObscuration.ComputeChaffPathAttenuationLin(new Vec3d(100, 0, 0), new Vec3d(100, 0, 0), frequencyHz, one));
+
+        // Outside-to-outside centre chord of 20 m remains exp(1.0); see CenterRayChordAttenuationMatchesAnalyticExponentialAndSurfaceCases.
+        Assert.Equal(Math.Exp(1.0), ChaffObscuration.ComputeChaffPathAttenuationLin(new Vec3d(0, 0, 0), new Vec3d(200, 0, 0), frequencyHz, one), 12);
+    }
+
+    [Fact]
     public void PartitionAttributesEachCloudToAtMostOneTargetAndSplitsResolvedClouds()
     {
         Vec3d radar = new(0, 0, 0);
@@ -183,9 +203,11 @@ public sealed class ChaffObscurationTests
         Assert.Equal(0, ChaffObscuration.PartitionInCellRcsM2(targets, coLocated, Coherent(50.0, 0.05, 500.0), inCell, resolved));
         Assert.Equal(30.0, inCell[0]);
 
-        // Band resonance scale: X-band is 1.0; VHF/UHF is 1.35 like resolved RCS.
-        Assert.Equal(0, ChaffObscuration.PartitionInCellRcsM2(targets, coLocated, Coherent(50.0, 0.05, 500.0, RfBand.Vhf), inCell, resolved));
-        Assert.Equal(30.0 * 1.35, inCell[0], 12);
+        // A legacy cloud with no authored dipole resonance (DesignFrequencyHz == 0) has unity coupling even at VHF.
+        // The aircraft-body band multiplier no longer scales in-cell chaff.
+        ChaffCellSpec vhfLegacyCell = Coherent(50.0, 0.05, 500.0, RfBand.Vhf) with { WavelengthM = C / 125.0e6 };
+        Assert.Equal(0, ChaffObscuration.PartitionInCellRcsM2(targets, coLocated, vhfLegacyCell, inCell, resolved));
+        Assert.Equal(30.0, inCell[0], 12);
 
         // Range: 51 m off in range is outside a 50 m half-width cell.
         ChaffCloudDescriptor[] rangeOff = [Cloud(new Vec3d(20051, 0, 0), new Vec3d(-250, 0, 0), rcs: 30.0)];
@@ -223,6 +245,48 @@ public sealed class ChaffObscurationTests
         Assert.Throws<ArgumentException>(() => ChaffObscuration.PartitionInCellRcsM2(targets, coLocated, Coherent(50.0, 0.05, 500.0), inCell, Span<int>.Empty));
         Assert.Throws<ArgumentOutOfRangeException>(() => ChaffObscuration.PartitionInCellRcsM2(targets, coLocated, Coherent(50.0, 0.05, 500.0) with { WavelengthM = 0.0 }, inCell, resolved));
         Assert.Throws<ArgumentOutOfRangeException>(() => ChaffObscuration.PartitionInCellRcsM2(targets, coLocated, Coherent(50.0, 0.05, 500.0) with { AngleHalfWidthRad = 4.0 }, inCell, resolved));
+    }
+
+    [Fact]
+    public void PartitionAppliesDipoleResonanceAtCellCarrierFrequency()
+    {
+        Vec3d radar = new(0, 0, 0);
+        RfTargetDescriptor[] targets = [Target(new Vec3d(20000, 0, 0), new Vec3d(-250, 0, 0))];
+        double[] inCell = new double[1];
+        int[] resolved = new int[1];
+        ChaffCloudDescriptor[] resonant = [Cloud(new Vec3d(20000, 0, 0), new Vec3d(-250, 0, 0), rcs: 30.0, designHz: 10.0e9, halfWidthHz: 2.0e9)];
+
+        ChaffCellSpec AtFrequency(double frequencyHz, RfBand band) => new()
+        {
+            RadarPosM = radar,
+            WavelengthM = C / frequencyHz,
+            RangeHalfWidthM = 50.0,
+            AngleHalfWidthRad = 0.05,
+            DopplerHalfWidthHz = 500.0,
+            HasDoppler = true,
+            Band = band,
+        };
+
+        // X-band at the 10 GHz design frequency: resonance 1.0 -> full 30 m^2 in-cell.
+        Assert.Equal(0, ChaffObscuration.PartitionInCellRcsM2(targets, resonant, AtFrequency(10.0e9, RfBand.X), inCell, resolved));
+        Assert.Equal(30.0, inCell[0], 12);
+
+        // At the 12 GHz half-width the Lorentzian is 0.5 -> 15 m^2.
+        Assert.Equal(0, ChaffObscuration.PartitionInCellRcsM2(targets, resonant, AtFrequency(12.0e9, RfBand.X), inCell, resolved));
+        Assert.Equal(15.0, inCell[0], 12);
+
+        // VHF 125 MHz: detuning (0.125 - 10) / 2 = -4.9375 -> 1 / (1 + 4.9375^2) = 1 / 25.37890625.
+        Assert.Equal(0, ChaffObscuration.PartitionInCellRcsM2(targets, resonant, AtFrequency(125.0e6, RfBand.Vhf), inCell, resolved));
+        Assert.Equal(30.0 / 25.37890625, inCell[0], 12);
+
+        // Ka 35 GHz: detuning (35 - 10) / 2 = 12.5 -> 1 / (1 + 12.5^2) = 1 / 157.25.
+        Assert.Equal(0, ChaffObscuration.PartitionInCellRcsM2(targets, resonant, AtFrequency(35.0e9, RfBand.Ka), inCell, resolved));
+        Assert.Equal(30.0 / 157.25, inCell[0], 12);
+
+        // A legacy cloud without a design frequency remains non-resonant at VHF: unity coupling -> 30 m^2.
+        ChaffCloudDescriptor[] legacy = [Cloud(new Vec3d(20000, 0, 0), new Vec3d(-250, 0, 0), rcs: 30.0)];
+        Assert.Equal(0, ChaffObscuration.PartitionInCellRcsM2(targets, legacy, AtFrequency(125.0e6, RfBand.Vhf), inCell, resolved));
+        Assert.Equal(30.0, inCell[0], 12);
     }
 
     [Fact]

@@ -102,6 +102,8 @@ public readonly struct ChaffCloudDescriptor
 /// <summary>
 /// Receiver resolution-cell description for monostatic chaff partitioning. The cell is evaluated around
 /// each non-chaff target: range gate, angular beamwidth and (for coherent pulse-Doppler waveforms) Doppler gate.
+/// The carrier frequency used for dipole resonance is <c>SpeedOfLightMps / WavelengthM</c>; <see cref="Band"/>
+/// is retained as cell metadata for callers and is not used to scale in-cell RCS.
 /// </summary>
 public readonly struct ChaffCellSpec
 {
@@ -116,7 +118,7 @@ public readonly struct ChaffCellSpec
 
 /// <summary>
 /// Pure, stateless, zero-allocation chaff physics kernels shared by <see cref="SimWorld"/> and the Pk harness:
-/// dipole band resonance, ray-cloud chord extinction and resolution-cell partitioning.
+/// dipole resonance, ray-cloud segment-chord extinction and resolution-cell partitioning.
 /// </summary>
 public static class ChaffObscuration
 {
@@ -182,9 +184,11 @@ public static class ChaffObscuration
     /// <summary>
     /// Computes the chaff path loss factor L &gt;= 1.0 along the segment <paramref name="startM"/> -&gt; <paramref name="endM"/>
     /// at <paramref name="frequencyHz"/>: <c>L = exp(min(maxOpticalDepth, sum_i alpha_i * resonance_i(f) * chord_i))</c>.
-    /// A cloud contributes only when the segment intersects its sphere (chord = 2*sqrt(r^2 - d_perp^2)); the owning
-    /// cloud identified by <paramref name="excludeCloud"/> is skipped so a resolved chaff scatterer does not attenuate
-    /// its own return. With no clouds, zero extinction, or no intersection the result is exactly 1.0.
+    /// A cloud contributes only for the portion of the segment inside its sphere: the ray-sphere entry/exit
+    /// parameters are clipped to [0, 1], so interior endpoints shorten the chord instead of counting the full
+    /// sphere diameter. A zero-length segment contributes no chord. The owning cloud identified by
+    /// <paramref name="excludeCloud"/> is skipped so a resolved chaff scatterer does not attenuate its own return.
+    /// With no clouds, zero extinction, or no intersection the result is exactly 1.0.
     /// </summary>
     public static double ComputeChaffPathAttenuationLin(
         Vec3d startM,
@@ -239,22 +243,18 @@ public static class ChaffObscuration
                 continue;
             }
 
+            if (!(lengthSq > 0.0))
+            {
+                continue;
+            }
+
             double ox = cloud.PositionM.X - startM.X;
             double oy = cloud.PositionM.Y - startM.Y;
             double oz = cloud.PositionM.Z - startM.Z;
-            double t = lengthSq > 0.0 ? ((ox * dx) + (oy * dy) + (oz * dz)) / lengthSq : 0.0;
-            if (t < 0.0)
-            {
-                t = 0.0;
-            }
-            else if (t > 1.0)
-            {
-                t = 1.0;
-            }
-
-            double px = ox - (dx * t);
-            double py = oy - (dy * t);
-            double pz = oz - (dz * t);
+            double tCenter = ((ox * dx) + (oy * dy) + (oz * dz)) / lengthSq;
+            double px = ox - (dx * tCenter);
+            double py = oy - (dy * tCenter);
+            double pz = oz - (dz * tCenter);
             double distSq = (px * px) + (py * py) + (pz * pz);
             double radiusSq = cloud.RadiusM * cloud.RadiusM;
             if (distSq >= radiusSq)
@@ -262,7 +262,15 @@ public static class ChaffObscuration
                 continue;
             }
 
-            double chordM = 2.0 * Math.Sqrt(radiusSq - distSq);
+            double halfParam = Math.Sqrt((radiusSq - distSq) / lengthSq);
+            double entry = Math.Max(0.0, tCenter - halfParam);
+            double exit = Math.Min(1.0, tCenter + halfParam);
+            if (!(exit > entry))
+            {
+                continue;
+            }
+
+            double chordM = (exit - entry) * Math.Sqrt(lengthSq);
             double resonance = ResonanceLin(frequencyHz, cloud.DesignFrequencyHz, cloud.ResonanceHalfWidthHz);
             tau += cloud.ExtinctionCoeffPerM * resonance * chordM;
             if (tau >= maxOpticalDepth)
@@ -282,7 +290,8 @@ public static class ChaffObscuration
     /// <summary>
     /// Partitions chaff clouds against the non-chaff radar targets of one dwell.
     /// A cloud with positive effective RCS is attributed to the nearest in-cell target (single owner) and adds
-    /// <c>EffectiveRcsM2 * bandResonance(Band)</c> to that target's in-cell interference RCS. A cloud that is in no
+    /// <c>EffectiveRcsM2 * ResonanceLin(c / WavelengthM, DesignFrequencyHz, ResonanceHalfWidthHz)</c> to that
+    /// target's in-cell interference RCS. A cloud that is in no
     /// target's range/angle/Doppler cell has its index appended to <paramref name="resolvedCloudIndices"/> so it can be
     /// exposed as an independent competing scatterer. A cloud is never both in-cell and resolved on the same dwell.
     /// Zero-RCS clouds are ignored here (they only contribute path extinction). Returns the resolved-cloud count.
@@ -336,7 +345,7 @@ public static class ChaffObscuration
             return 0;
         }
 
-        double bandScale = RfMath.BandResonanceMultiplier(cell.Band);
+        double carrierFrequencyHz = RfMath.SpeedOfLightMps / cell.WavelengthM;
         bool fullAngle = cell.AngleHalfWidthRad >= Math.PI - 1e-12;
         double cosHalfAngle = fullAngle ? -1.0 : Math.Cos(cell.AngleHalfWidthRad);
         double rangeHalfWidthM = cell.RangeHalfWidthM;
@@ -349,7 +358,8 @@ public static class ChaffObscuration
         {
             ref readonly ChaffCloudDescriptor cloud = ref clouds[i];
             ValidateCloud(in cloud);
-            double contribution = cloud.EffectiveRcsM2 * bandScale;
+            double resonance = ResonanceLin(carrierFrequencyHz, cloud.DesignFrequencyHz, cloud.ResonanceHalfWidthHz);
+            double contribution = cloud.EffectiveRcsM2 * resonance;
             if (!(contribution > 0.0))
             {
                 continue;

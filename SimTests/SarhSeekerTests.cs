@@ -1600,7 +1600,9 @@ public sealed class SarhSeekerTests
 
         for (int step = 0; step < 800; step++)
         {
-            if (dispensedAt < 0 && step >= 48 && world.TryGetOrdnanceSeekerState(missile, out SarhSeekerState pre) && pre.Locked)
+            // Release after lock, early enough that a correctly clipped (rather than full-diameter
+            // overcounted) target-dispensed cloud screen still breaks guidance before impact.
+            if (dispensedAt < 0 && step >= 30 && world.TryGetOrdnanceSeekerState(missile, out SarhSeekerState pre) && pre.Locked)
             {
                 _ = world.Events.Drain(drained);
                 int spawned = world.DispenseChaff(
