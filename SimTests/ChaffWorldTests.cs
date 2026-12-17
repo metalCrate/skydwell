@@ -175,6 +175,18 @@ public sealed class ChaffWorldTests
         Assert.Throws<ArgumentOutOfRangeException>(() => world.DispenseChaff(assets, "chaff.simdef", "air.simdef", target, out _, ejectionVelocityBodyMps: new Vec3d(0.0, double.NaN, 0.0)));
         Assert.Throws<ArgumentOutOfRangeException>(() => world.DispenseChaff(assets, "chaff.simdef", "air.simdef", target, out _, ejectionVelocityBodyMps: new Vec3d(0.0, 0.0, double.PositiveInfinity)));
 
+        // Extreme but finite release span: cloud 1's derived trail position overflows.
+        // Must reject before spawning cloud 0 or consuming dispersion RNG.
+        int eventsBeforeOverflow = world.Events.Count;
+        Assert.Throws<ArgumentOutOfRangeException>(() => world.DispenseChaff(
+            assets, "dispersed.simdef", "air.simdef", target, out _, cloudCount: 2,
+            releaseSpanS: double.MaxValue, applyDispersion: true));
+        SimWorld.ComputeStateHash(in world, hashAfter);
+        Assert.Equal(hashBefore.ToArray(), hashAfter.ToArray());
+        Assert.Equal(rngBefore, world.GetRng1HashForTest());
+        Assert.Equal(occupiedBefore, CountOccupied(world));
+        Assert.Equal(eventsBeforeOverflow, world.Events.Count);
+
         // Dead parent: despawn after capturing a fresh baseline, then dispense from the stale handle.
         Assert.Equal(rngBefore, world.GetRng1HashForTest());
         Assert.True(world.Despawn(target));

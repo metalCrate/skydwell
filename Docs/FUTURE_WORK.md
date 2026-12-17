@@ -1,7 +1,7 @@
 ---
 title: "Future work and known gaps"
 status: design-note
-last_verified: "2026-12-16"
+last_verified: "2026-12-17"
 sources:
   - "ROADMAP.md"
   - "CONTRACTS.md"
@@ -11,16 +11,11 @@ sources:
 
 Unscheduled items found during development. Each entry says what is true now, why it matters and where to look. Move an entry into [ROADMAP.md](ROADMAP.md) or a ticket when it is scheduled, and delete it when closed. Entries are observations, not accepted decisions.
 
-## Chaff is a decoy target, not an obscurant
+## Chaff Doppler spread is static rather than coupled to cloud deceleration
 
-**Now.** A chaff cloud is a 3-DOF ballistic body. `BallisticDynamics.Step` applies gravity, wind and quadratic drag. The drag area blooms to `bloom_area_multiplier` over `bloom_time_s`. Intensity ramps from 0.2 to 1.0 times `peak_intensity` over the bloom and is 0 after `burn_time_s`. `BuildRadarTargetDescriptors` in `SimCore/SimWorld.Rf.cs` turns an active cloud into a Swerling 1 target with `peak_rcs_m2 × intensity` at every aspect. The radar tracks it as its own, separate track.
+**Now.** Phase 3F closed the earlier "decoy target, not an obscurant" gap: a chaff cloud is still a 3-DOF ballistic body (gravity, wind, quadratic drag, blooming drag area/intensity), but its active `BallisticDefinition.Obscuration` now drives bloomed sphere volume, resonant chord extinction on radar/SARH/RWR paths, and unified single-owner range/angle/Doppler cell partitioning between per-target `InCellChaffRcsM2` masking and resolved competing scatterers. `SimWorld.DispenseChaff` releases deterministic bursts/corridors and emits `ChaffDeployed`; `PkEngagement` uses the same cell-partition helper (its matrix remains masking-only and its `PkChaff` asset is non-obscuring). See `Docs/CONTRACTS.md` and `Docs/ORDNANCE_SCHEMA.md`.
 
-**Gap.** `FrontEndReceiver` already adds chaff power to the interference term through `ChaffInCellRcsM2`, with processing gain. `SimWorld` sets that field to `0.0` (`SimWorld.Rf.cs`, line 22), so a cloud never masks an aircraft that shares its range-Doppler cell. Chaff produces false targets only.
-
-**Missing.**
-- Feed `ChaffInCellRcsM2` from clouds that share the target's range and Doppler cell.
-- A dispenser model. Today one `SpawnBallistic` makes one body, with no bursts or corridors. `ChaffDeployed` exists as an event code. Check whether anything emits it.
-- Doppler spread that follows the cloud's deceleration relative to its parent.
+**Remaining gap.** A cloud's internal dipole velocity dispersion is the configured constant `doppler_spread_mps`; it does not evolve with the cloud's deceleration relative to its parent or with age/bloom. The world Doppler cell also uses a fixed `1 / dwell.DwellS` width plus that static spread. A time-varying, deceleration-coupled spectrum would need a separate model. Runtime performance and absolute extinction/opacity numbers are illustrative rather than calibrated.
 
 ## Radar spikes at 130 scanning platforms
 

@@ -214,6 +214,13 @@ public static class ChaffObscuration
             return 1.0;
         }
 
+        // Validate every descriptor up front: the early optical-depth cap below
+        // must not hide malformed trailing clouds from the kernel contract.
+        for (int i = 0; i < clouds.Length; i++)
+        {
+            ValidateCloud(in clouds[i]);
+        }
+
         double dx = endM.X - startM.X;
         double dy = endM.Y - startM.Y;
         double dz = endM.Z - startM.Z;
@@ -222,7 +229,6 @@ public static class ChaffObscuration
         for (int i = 0; i < clouds.Length; i++)
         {
             ref readonly ChaffCloudDescriptor cloud = ref clouds[i];
-            ValidateCloud(in cloud);
             if (excludeCloud != default && cloud.Cloud == excludeCloud)
             {
                 continue;

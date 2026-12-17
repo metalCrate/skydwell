@@ -384,21 +384,45 @@ public sealed partial class SimWorld
         }
 
         Vec3d ejectionWorldMps = FrameRotation.Rotate(parentBodyToWorld, ejectionVelocityBodyMps);
-        byte faction = slotFaction![parent.Index];
-        EntityHandle first = default;
+        if (!double.IsFinite(ejectionWorldMps.X) || !double.IsFinite(ejectionWorldMps.Y) || !double.IsFinite(ejectionWorldMps.Z))
+        {
+            throw new ArgumentOutOfRangeException(nameof(ejectionVelocityBodyMps), "Rotated chaff ejection velocity must be finite.");
+        }
+
+        // Precompute and validate every derived release state before the first
+        // mutation so an extreme finite span/velocity cannot leave a partial burst.
+        Span<Vec3d> releasePositions = stackalloc Vec3d[MaxDispenseClouds];
+        Span<Vec3d> releaseVelocities = stackalloc Vec3d[MaxDispenseClouds];
         for (int i = 0; i < cloudCount; i++)
         {
             double fraction = cloudCount == 1 ? 0.0 : (double)i / (cloudCount - 1);
             double trailS = fraction * releaseSpanS;
-            var releasePosM = new Vec3d(
+            var pos = new Vec3d(
                 parentPosM.X - (parentVelMps.X * trailS),
                 parentPosM.Y - (parentVelMps.Y * trailS),
                 parentPosM.Z - (parentVelMps.Z * trailS));
-            var releaseVelMps = new Vec3d(
+            var vel = new Vec3d(
                 parentVelMps.X + ejectionWorldMps.X,
                 parentVelMps.Y + ejectionWorldMps.Y,
                 parentVelMps.Z + ejectionWorldMps.Z);
-            var initial = new BallisticState(releasePosM, releaseVelMps, 0.0, true, balDef.EvaluateIntensity(0.0));
+            double speedSq = (vel.X * vel.X) + (vel.Y * vel.Y) + (vel.Z * vel.Z);
+            if (!double.IsFinite(pos.X) || !double.IsFinite(pos.Y) || !double.IsFinite(pos.Z) ||
+                !double.IsFinite(vel.X) || !double.IsFinite(vel.Y) || !double.IsFinite(vel.Z) ||
+                !double.IsFinite(speedSq))
+            {
+                throw new ArgumentOutOfRangeException(nameof(releaseSpanS),
+                    "Chaff release span and ejection velocity must produce finite per-cloud positions and speeds.");
+            }
+
+            releasePositions[i] = pos;
+            releaseVelocities[i] = vel;
+        }
+
+        byte faction = slotFaction![parent.Index];
+        EntityHandle first = default;
+        for (int i = 0; i < cloudCount; i++)
+        {
+            var initial = new BallisticState(releasePositions[i], releaseVelocities[i], 0.0, true, balDef.EvaluateIntensity(0.0));
             EntityHandle cloud = SpawnBallistic(
                 assets,
                 ballisticKey,

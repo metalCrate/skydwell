@@ -175,14 +175,14 @@ public sealed class OrdnanceDefinition
     {
         get
         {
-            if (SarhSeeker is not null)
-            {
-                return OrdnanceSeekerKind.SemiActiveRadar;
-            }
-
             if (Guidance is null)
             {
                 return OrdnanceSeekerKind.None;
+            }
+
+            if (SarhSeeker is not null)
+            {
+                return OrdnanceSeekerKind.SemiActiveRadar;
             }
 
             for (int i = 0; i < SensorMounts.Count; i++)
@@ -200,6 +200,11 @@ public sealed class OrdnanceDefinition
     internal OrdnanceDefinition WithSarhSeeker(SarhSeekerSpec seeker)
     {
         ArgumentNullException.ThrowIfNull(seeker);
+        if (Guidance is null)
+        {
+            throw new ArgumentException("A passive SARH seeker requires guidance.", nameof(seeker));
+        }
+
         var copy = (OrdnanceDefinition)MemberwiseClone();
         copy.SarhSeeker = seeker;
         return copy;

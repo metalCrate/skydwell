@@ -596,7 +596,7 @@ public static class SimDef
             throw new InvalidDataException("Unsupported ordnance SARH seeker kind.");
         }
 
-        if ((flags & ~0x03) != 0)
+        if ((flags & ~0x07) != 0)
         {
             throw new InvalidDataException("Unknown ordnance SARH seeker flag bits.");
         }
@@ -634,6 +634,7 @@ public static class SimDef
                 dropThresholdS,
                 (flags & 0x01) != 0,
                 (flags & 0x02) != 0,
+                (flags & 0x04) != 0,
                 handoffRangeM,
                 rearAntenna);
         }

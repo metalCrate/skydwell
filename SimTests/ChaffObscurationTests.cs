@@ -75,6 +75,15 @@ public sealed class ChaffObscurationTests
         // Optical-depth cap.
         ChaffCloudDescriptor[] dense = [Cloud(new Vec3d(100, 0, 0), default, radius: 10.0, extinctionPerM: 100.0)];
         Assert.Equal(Math.Exp(3.0), ChaffObscuration.ComputeChaffPathAttenuationLin(new Vec3d(0, 0, 0), new Vec3d(200, 0, 0), 10.0e9, dense, maxOpticalDepth: 3.0));
+
+        // Reaching the optical-depth cap must not skip validation of trailing clouds.
+        ChaffCloudDescriptor[] denseThenInvalid =
+        [
+            dense[0],
+            Cloud(new Vec3d(150, 0, 0), default, radius: 10.0, extinctionPerM: -0.1),
+        ];
+        Assert.Throws<ArgumentOutOfRangeException>(() => ChaffObscuration.ComputeChaffPathAttenuationLin(
+            new Vec3d(0, 0, 0), new Vec3d(200, 0, 0), 10.0e9, denseThenInvalid, maxOpticalDepth: 3.0));
     }
 
     [Fact]

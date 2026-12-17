@@ -11,10 +11,12 @@ public sealed partial class SimWorld
     /// unified 3F-1 per-target in-cell chaff interference), terrain, atmosphere
     /// and the unified active-chaff cloud span. The launcher's TrackSlot is
     /// never read for a pure SARH seeker (RequireContinuousIllumination=true).
-    /// A non-continuous seeker with a separately bound launcher may use the
-    /// launcher track as a midcourse datalink before terminal SARH lock (or
-    /// while outside HandoffRangeM); once terminal lock is established the
-    /// missile flies on its own seeker estimate.
+    /// Only a non-continuous seeker explicitly configured with
+    /// MidcourseDatalinkEnabled=true and bound to a nonzero launcher track may
+    /// use that launcher track as a midcourse datalink before terminal SARH lock
+    /// (or while outside HandoffRangeM); once inside the handoff range the
+    /// missile flies on its own seeker estimate. A non-continuous missile
+    /// without datalink never reads launcher tracker state.
     /// </summary>
     private void UpdateSarhOrdnance(int w, SarhSeekerSpec spec, double simTimeS, ReadOnlySpan<ChaffCloudDescriptor> chaffClouds)
     {
@@ -90,9 +92,11 @@ public sealed partial class SimWorld
         sarhDiagnosticsScratch![w] = diagnostics;
         OrdnanceTrackEstimate guidanceEstimate = seekerEstimate;
 
-        // Optional midcourse datalink for a non-continuous seeker only. Pure
-        // SARH worlds never touch launcher track state here.
-        if (!spec.RequireContinuousIllumination && preferred != default && !IsRadarDisabled((int)preferred.Index))
+        // Optional midcourse datalink only when this missile explicitly has the
+        // datalink capability and is non-continuous. Pure SARH and datalink-less
+        // missiles never touch launcher track state here.
+        if (spec.MidcourseDatalinkEnabled && !spec.RequireContinuousIllumination &&
+            preferred != default && !IsRadarDisabled((int)preferred.Index))
         {
             uint trackId = ordnanceTrackIds![w];
             RadarDefinition? sourceRadar = slotRadars![preferred.Index];

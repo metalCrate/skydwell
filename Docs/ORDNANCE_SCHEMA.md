@@ -127,6 +127,7 @@ seeker:
   drop_threshold_s: 1.0               # >= coast; latch/filter reset after this gap
   require_continuous_illumination: true
   require_rear_reference: false
+  midcourse_datalink: false           # optional, default false; opt-in add-on only
   handoff_range_m: 1500.0             # optional, default 0 = no midcourse handoff
   # Required iff require_rear_reference: true (own rear-facing pattern):
   # rear_reference:
@@ -142,11 +143,23 @@ Strict validation: `receiver` must be a valid `RfReceiverSpec` with
 `coast_duration_s > 0`; `drop_threshold_s >= coast_duration_s`;
 `handoff_range_m >= 0`; `require_rear_reference` requires a valid dedicated
 `rear_reference.antenna`; unknown keys or missing fields fail `ConfigBaker.Bake`;
-baked packs are round-tripped through `SimDef.Load`.
+baked packs are round-tripped through `SimDef.Load`. A `seeker:` block is valid
+only on guided ordnance: omitting `guidance:` is rejected at bake time, and raw
+packs carrying a seeker section on an unguided schema are rejected on load.
+`midcourse_datalink` is optional and defaults to `false`; it is an explicit
+opt-in add-on valid only with `require_continuous_illumination: false` (setting
+it true with continuous illumination is rejected). The baseline SARH seeker is
+a plain passive receiver and assumes no midcourse datalink, no rear-reference
+receiver, and no INS/GNSS add-on; `handoff_range_m` only has an effect when
+midcourse datalink is enabled and a nonzero launcher track id is bound.
+`receiver.angle_tracker` and `receiver.eccm_flags` are parsed and stored, but the
+current SARH kernel uses monopulse-style CRLB/glint angle accuracy for every
+tracker and does not implement a seeker-side conical-scan AM or DRFM CCM gate;
+author SARH receivers as `monopulse` until a dedicated seeker-CCM slice lands.
 
 **Binary layout, section 7** (little-endian, no padding): `seeker_kind` (`u8`,
 must be `3`), `flags` (`u8`, bit 0 `RequireContinuousIllumination`, bit 1
-`RequireRearReference`, other bits rejected), `RfReceiverSpec` in the existing
+`RequireRearReference`, bit 2 `MidcourseDatalinkEnabled`, other bits rejected), `RfReceiverSpec` in the existing
 `WriteReceiverSpec` order (`role` u8, `passband` u32, `coherence` u8,
 `angle_tracker` u8, `steering` u8, `polarization` u8, `eccm_flags` u32, then
 `center_frequency_hz`, `bandwidth_hz`, `noise_figure_lin`, `min_detectable_signal_w`,

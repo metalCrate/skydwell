@@ -156,6 +156,7 @@ public sealed class SarhSeekerTests
 
     private static string BuildSarhOrdnanceYaml(
         bool includeSeeker = true,
+        bool includeGuidance = true,
         double gimbalLimitRad = 1.0,
         double dopplerGateHalfWidthMps = 90.0,
         double minClosingSpeedMps = 50.0,
@@ -163,6 +164,7 @@ public sealed class SarhSeekerTests
         double dropThresholdS = 1.0,
         bool requireContinuousIllumination = true,
         bool requireRearReference = false,
+        bool midcourseDatalink = false,
         double handoffRangeM = 1500.0,
         double rxMainlobeGain = 80.0,
         double rxHalfBeamwidthRad = 0.25,
@@ -210,10 +212,37 @@ public sealed class SarhSeekerTests
                   drop_threshold_s: {dropThresholdS.ToString(inv)}
                   require_continuous_illumination: {(requireContinuousIllumination ? "true" : "false")}
                   require_rear_reference: {(requireRearReference ? "true" : "false")}
+                  midcourse_datalink: {(midcourseDatalink ? "true" : "false")}
                   handoff_range_m: {handoffRangeM.ToString(inv)}
                 {rearBlock}
                 """;
         }
+
+        string guidanceBlock = includeGuidance
+            ? """
+            guidance:
+              midcourse_hz: 25.0
+              terminal_hz: 80.0
+              pn_gain: 5.0
+              apn_gain: 2.0
+              cn_alpha_per_rad: 24.0
+              cn_max: 10.0
+              induced_drag_k: 0.03
+              fin_cn_per_rad: 6.0
+              fin_arm_m: 1.1
+              fin_max_rad: 0.35
+              fin_rate_radps: 8.0
+              tvc_max_rad: 0.20
+              tvc_rate_radps: 8.0
+              tvc_arm_m: 1.3
+              max_accel_mps2: 400.0
+              max_aoa_rad: 0.45
+              max_rate_radps: 6.0
+              handoff_cone_rad: 1.0471975511965976
+              rate_kp: 12.0
+              aoa_kp: 5.0
+            """
+            : string.Empty;
 
         return $"""
             role: ordnance
@@ -238,32 +267,15 @@ public sealed class SarhSeekerTests
                   propellant_mass_kg: 27.0
                   sea_level_thrust_n: 12000.0
                   vacuum_thrust_n: 13500.0
-            guidance:
-              midcourse_hz: 25.0
-              terminal_hz: 80.0
-              pn_gain: 5.0
-              apn_gain: 2.0
-              cn_alpha_per_rad: 24.0
-              cn_max: 10.0
-              induced_drag_k: 0.03
-              fin_cn_per_rad: 6.0
-              fin_arm_m: 1.1
-              fin_max_rad: 0.35
-              fin_rate_radps: 8.0
-              tvc_max_rad: 0.20
-              tvc_rate_radps: 8.0
-              tvc_arm_m: 1.3
-              max_accel_mps2: 400.0
-              max_aoa_rad: 0.45
-              max_rate_radps: 6.0
-              handoff_cone_rad: 1.0471975511965976
-              rate_kp: 12.0
-              aoa_kp: 5.0
+            {guidanceBlock}
             {seekerBlock}
             """;
     }
 
-    private static SimDefSet LoadSarhCombatAssets()
+    private static SimDefSet LoadSarhCombatAssets(
+        bool requireContinuousIllumination = true,
+        double handoffRangeM = 1500.0,
+        bool midcourseDatalink = false)
     {
         string airYaml = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "FlightFixtures", "air.yaml"));
         string basePlane = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "FlightFixtures", "synthetic-airframe.yaml"));
@@ -300,7 +312,10 @@ public sealed class SarhSeekerTests
             ["sensors/radar.simdef"] = ConfigBaker.Bake(BuildSarhRadarYaml()),
             ["shooter.simdef"] = ConfigBaker.Bake(shooterYaml),
             ["target.simdef"] = ConfigBaker.Bake(targetYaml),
-            ["sarh-ord.simdef"] = ConfigBaker.Bake(BuildSarhOrdnanceYaml()),
+            ["sarh-ord.simdef"] = ConfigBaker.Bake(BuildSarhOrdnanceYaml(
+                requireContinuousIllumination: requireContinuousIllumination,
+                midcourseDatalink: midcourseDatalink,
+                handoffRangeM: handoffRangeM)),
             ["chaff.simdef"] = ConfigBaker.Bake(chaffYaml),
         });
         set.VerifySensorMounts();
@@ -336,6 +351,7 @@ public sealed class SarhSeekerTests
         double dropThresholdS = 1.0,
         bool requireContinuousIllumination = true,
         bool requireRearReference = false,
+        bool midcourseDatalinkEnabled = false,
         double handoffRangeM = 1500.0,
         RfAntennaPattern? rearAntenna = null)
     {
@@ -364,6 +380,7 @@ public sealed class SarhSeekerTests
             dropThresholdS,
             requireContinuousIllumination,
             requireRearReference,
+            midcourseDatalinkEnabled,
             handoffRangeM,
             rearAntenna ?? default);
     }
@@ -469,6 +486,17 @@ public sealed class SarhSeekerTests
         Assert.Equal(RfReceiverRole.OneWayIntercept, spec.Receiver.Role);
         Assert.Equal(80.0, spec.Receiver.Antenna.MainlobeGainLin, 9);
 
+        // Positive rear-reference block round-trips its antenna values and flag bit.
+        byte[] rearPack = ConfigBaker.Bake(BuildSarhOrdnanceYaml(
+            requireRearReference: true, rearMainlobeGain: 10.0, rearSidelobeGain: 0.5, rearHalfBeamwidthRad: 1.2));
+        SimDefSet rearSet = SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>> { ["rear.simdef"] = rearPack });
+        SarhSeekerSpec rearSpec = rearSet.Ordnances["rear.simdef"].SarhSeeker!;
+        Assert.True(rearSpec.RequireRearReference);
+        Assert.Equal(10.0, rearSpec.RearReferenceAntenna.MainlobeGainLin, 9);
+        Assert.Equal(0.5, rearSpec.RearReferenceAntenna.SidelobeGainLin, 9);
+        Assert.Equal(1.2, rearSpec.RearReferenceAntenna.HalfBeamwidthRad, 9);
+        Assert.Equal((byte)3, rearSpec.FlagsByte);
+
         // Legacy guided ordnance (no seeker section) keeps launcher-track behavior
         // and does not acquire a SARH spec; pack layout for it is unchanged.
         byte[] legacyPack = ConfigBaker.Bake(BuildSarhOrdnanceYaml(includeSeeker: false));
@@ -482,6 +510,9 @@ public sealed class SarhSeekerTests
         SimDefSet unguidedSet = SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>> { ["unguided.simdef"] = ConfigBaker.Bake(unguidedYaml) });
         Assert.Equal(OrdnanceSeekerKind.None, unguidedSet.Ordnances["unguided.simdef"].SeekerKind);
 
+        // A seeker block on unguided ordnance (no guidance:) is rejected at bake time.
+        Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(BuildSarhOrdnanceYaml(includeGuidance: false)));
+
         // Wrong gimbal, wrong timer ordering, missing rear antenna and unknown key all fail closed.
         Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(BuildSarhOrdnanceYaml(gimbalLimitRad: 0.0)));
         Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(BuildSarhOrdnanceYaml(coastDurationS: 0.5, dropThresholdS: 0.4)));
@@ -489,7 +520,21 @@ public sealed class SarhSeekerTests
         Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(validYaml.Replace("handoff_range_m: 1500", "handoff_range_m: 1500\n  unknown_key: 1")));
         Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(validYaml.Replace("role: one_way_intercept", "role: two_way_radar")));
         Assert.Throws<ArgumentOutOfRangeException>(() => new SarhSeekerSpec(
-            MakeSpec().Receiver, 0.0, 90.0, 50.0, 0.25, 1.0, true, false, 1500.0, default));
+            MakeSpec().Receiver, 0.0, 90.0, 50.0, 0.25, 1.0, true, false, false, 1500.0, default));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new SarhSeekerSpec(
+            MakeSpec().Receiver, 1.0, 90.0, 50.0, 0.25, 1.0, true, false, true, 1500.0, default));
+
+        // Explicit midcourse datalink capability is opt-in (flag bit 2) and only
+        // legal for a non-continuous seeker; absent key defaults to false.
+        Assert.False(spec.MidcourseDatalinkEnabled);
+        byte[] midcoursePack = ConfigBaker.Bake(BuildSarhOrdnanceYaml(
+            requireContinuousIllumination: false, midcourseDatalink: true, handoffRangeM: 900.0));
+        SimDefSet midcourseSet = SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>> { ["midcourse.simdef"] = midcoursePack });
+        SarhSeekerSpec midcourseSpec = midcourseSet.Ordnances["midcourse.simdef"].SarhSeeker!;
+        Assert.False(midcourseSpec.RequireContinuousIllumination);
+        Assert.True(midcourseSpec.MidcourseDatalinkEnabled);
+        Assert.Equal(900.0, midcourseSpec.HandoffRangeM, 9);
+        Assert.Equal((byte)4, midcourseSpec.FlagsByte);
 
         // Raw binary validation: corrupt seeker section kind and flags.
         int defLen = (int)BinaryPrimitives.ReadUInt32LittleEndian(first.AsSpan(SimDef.HeaderSize + 8));
@@ -509,6 +554,23 @@ public sealed class SarhSeekerTests
 
         byte[] badLength = first[..^1];
         Assert.Throws<InvalidDataException>(() => SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>> { ["bad.simdef"] = badLength }));
+
+        // Raw tamper: append the valid SARH section to an unguided schema-1 pack.
+        // The loader must reject a seeker on an ordnance without guidance.
+        byte[] unguidedPack = ConfigBaker.Bake(unguidedYaml);
+        int seekerLen = (int)BinaryPrimitives.ReadUInt32LittleEndian(first.AsSpan(seekerSectionStart + 8));
+        byte[] tampered = new byte[unguidedPack.Length + SimDef.SectionHeaderSize + seekerLen];
+        unguidedPack.CopyTo(tampered, 0);
+        int append = unguidedPack.Length;
+        BinaryPrimitives.WriteUInt16LittleEndian(tampered.AsSpan(append), 7);
+        BinaryPrimitives.WriteUInt16LittleEndian(tampered.AsSpan(append + 2), 1);
+        BinaryPrimitives.WriteUInt16LittleEndian(tampered.AsSpan(append + 4), 1);
+        BinaryPrimitives.WriteUInt32LittleEndian(tampered.AsSpan(append + 8), (uint)seekerLen);
+        first.AsSpan(payloadStart, seekerLen).CopyTo(tampered.AsSpan(append + SimDef.SectionHeaderSize));
+        ushort oldCount = BinaryPrimitives.ReadUInt16LittleEndian(tampered.AsSpan(14));
+        BinaryPrimitives.WriteUInt16LittleEndian(tampered.AsSpan(14), (ushort)(oldCount + 1));
+        BinaryPrimitives.WriteUInt32LittleEndian(tampered.AsSpan(16), (uint)(tampered.Length - SimDef.HeaderSize));
+        Assert.Throws<InvalidDataException>(() => SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>> { ["tampered.simdef"] = tampered }));
     }
 
     [Fact]
@@ -839,6 +901,110 @@ public sealed class SarhSeekerTests
     }
 
     [Fact]
+    public void KernelLatchedIlluminatorFallsBackWhenUnavailableAndClearsSearchingDeadlock()
+    {
+        SarhSeekerSpec spec = MakeSpec();
+        var terrain = new ClearTerrain();
+        var targetPos = new Vec3d(3000.0, 0.0, 5000.0);
+        var targetVel = new Vec3d(-160.0, 0.0, 0.0);
+        var txPos = new Vec3d(0.0, 0.0, 5000.0);
+        var txVel = new Vec3d(220.0, 0.0, 0.0);
+        var mslPos = new Vec3d(20.0, 500.0, 5000.0);
+        Vec3d u2 = Unit(Sub(targetPos, mslPos));
+        var mslVel = new Vec3d(u2.X * 520.0, u2.Y * 520.0, 0.0);
+        Quatd mslBody = QuatZ(Math.Atan2(u2.Y, u2.X));
+        Vec3d beam = Unit(Sub(targetPos, txPos));
+        EntityHandle emitterA = EntityHandle.Create(11, 1);
+        EntityHandle emitterB = EntityHandle.Create(12, 1);
+        RfEmission emissionA = MakeEmission(txPos, txVel, beam, emitter: emitterA);
+        RfEmission emissionB = MakeEmission(txPos, txVel, beam, emitter: emitterB);
+        RfTargetDescriptor target = MakeTarget(targetPos, targetVel, QuatZ(Pi));
+        FrontEndConfig byPass = SarhSeekerKernel.DefaultFrontEndConfig with { BypassCfarThreshold = true };
+
+        // First valid illumination dwell without any target latches emitter A while Searching.
+        Xoroshiro128Plus rng = SeededRng(111);
+        _ = SarhSeekerKernel.EvaluateSarhSeeker([emissionA], [RfRadarMode.Stt], ReadOnlySpan<RfTargetDescriptor>.Empty,
+            terrain, spec, default, mslPos, mslVel, mslBody, 0.0, Dt, byPass,
+            ReadOnlySpan<ChaffCloudDescriptor>.Empty, default, ref rng,
+            out SarhSeekerState searching, out _, out _);
+        Assert.Equal(SarhSeekerPhase.Searching, searching.Phase);
+        Assert.Equal(emitterA, searching.Illuminator);
+
+        // Emitter A shuts down; only emitter B is on the bus. The old early return
+        // kept latch A forever and never evaluated emitter B or the target.
+        Xoroshiro128Plus rng2 = SeededRng(112);
+        bool detected = SarhSeekerKernel.EvaluateSarhSeeker([emissionB], [RfRadarMode.Stt], [target],
+            terrain, spec, searching, mslPos, mslVel, mslBody, Dt, Dt, byPass,
+            ReadOnlySpan<ChaffCloudDescriptor>.Empty, default, ref rng2,
+            out SarhSeekerState locked, out OrdnanceTrackEstimate estimate, out SarhSeekerDiagnostics diag);
+        Assert.True(detected);
+        Assert.True(diag.IlluminationValid);
+        Assert.Equal(emitterB, diag.Illuminator);
+        Assert.Equal(SarhSeekerPhase.Locked, locked.Phase);
+        Assert.Equal(emitterB, locked.Illuminator);
+        Assert.True(estimate.Valid);
+    }
+
+    [Fact]
+    public void KernelResolvedChaffCompetesThenDopplerGateRejectsItsDeceleratingReturn()
+    {
+        SarhSeekerSpec spec = MakeSpec(dopplerGateHalfWidthMps: 90.0);
+        var terrain = new ClearTerrain();
+        var chaffPos = new Vec3d(2500.0, 0.0, 5000.0);
+        var chaffVel = new Vec3d(-160.0, 0.0, 0.0);
+        var txPos = new Vec3d(0.0, 0.0, 5000.0);
+        var txVel = new Vec3d(220.0, 0.0, 0.0);
+        var mslPos = new Vec3d(20.0, 500.0, 5000.0);
+        Vec3d u2 = Unit(Sub(chaffPos, mslPos));
+        var mslVel = new Vec3d(u2.X * 520.0, u2.Y * 520.0, 0.0);
+        Quatd mslBody = QuatZ(Math.Atan2(u2.Y, u2.X));
+        Vec3d beam = Unit(Sub(chaffPos, txPos));
+        RfEmission emission = MakeEmission(txPos, txVel, beam);
+        EntityHandle cloudHandle = EntityHandle.Create(9, 1);
+        RfTargetDescriptor chaffTarget = MakeTarget(chaffPos, chaffVel, new Quatd(0, 0, 0, 1),
+            noseM2: 30.0, beamM2: 30.0, tailM2: 30.0, lengthM: 0.05, handle: cloudHandle);
+        ChaffCloudDescriptor noObscuration = new()
+        {
+            Cloud = cloudHandle,
+            PositionM = chaffPos,
+            VelocityMps = chaffVel,
+            RadiusM = 15.0,
+            EffectiveRcsM2 = 30.0,
+            ExtinctionCoeffPerM = 0.0,
+        };
+        FrontEndConfig byPass = SarhSeekerKernel.DefaultFrontEndConfig with { BypassCfarThreshold = true };
+
+        // Search acquisition may compete on a resolved chaff return: with only the
+        // chaff scatterer in the target pool the seeker locks onto its handle.
+        Xoroshiro128Plus rng = SeededRng(113);
+        bool detected = SarhSeekerKernel.EvaluateSarhSeeker([emission], [RfRadarMode.Stt], [chaffTarget],
+            terrain, spec, default, mslPos, mslVel, mslBody, 0.0, Dt, byPass,
+            [noObscuration], default, ref rng, out SarhSeekerState locked,
+            out OrdnanceTrackEstimate estimate, out SarhSeekerDiagnostics diag);
+        Assert.True(detected);
+        Assert.True(locked.Locked);
+        Assert.Equal(cloudHandle, locked.Target);
+        Assert.Equal(cloudHandle, diag.EvaluatedTarget);
+        Assert.Equal(1.0, diag.Leg1ChaffLossLin, 12);
+        Assert.Equal(1.0, diag.Leg2ChaffLossLin, 12);
+        Assert.True(estimate.Valid);
+
+        // The line-of-sight geometry is unchanged, but the cloud's velocity shifts
+        // the bistatic path rate by 200 m/s, far outside the 90 m/s gate.
+        Vec3d u1 = Unit(Sub(chaffPos, txPos));
+        var shiftedVel = new Vec3d(chaffVel.X + (200.0 * u1.X), chaffVel.Y + (200.0 * u1.Y), chaffVel.Z + (200.0 * u1.Z));
+        RfTargetDescriptor chaffShifted = chaffTarget with { VelocityMps = shiftedVel };
+        Xoroshiro128Plus rng2 = SeededRng(114);
+        bool detectedAfterShift = SarhSeekerKernel.EvaluateSarhSeeker([emission], [RfRadarMode.Stt], [chaffShifted],
+            terrain, spec, locked, mslPos, mslVel, mslBody, Dt, Dt, byPass,
+            [noObscuration], default, ref rng2, out SarhSeekerState coasting,
+            out _, out SarhSeekerDiagnostics diagShift);
+        Assert.False(detectedAfterShift);
+        Assert.True(diagShift.CulledDopplerGate);
+        Assert.True(coasting.Coasting);
+    }
+
+    [Fact]
     public void KernelLockCoastsThenDropsAndClearsGuidanceEstimate()
     {
         SarhSeekerSpec spec = MakeSpec(coastDurationS: 0.25, dropThresholdS: 1.0);
@@ -1079,6 +1245,14 @@ public sealed class SarhSeekerTests
                         mState.PositionM.Z + (frac * (tState.PositionM.Z - mState.PositionM.Z)));
                     SpawnChaffCloud(world, assets, cloudPos, target);
                 }
+                else if (chaffLeg == "offaxis" && step % 12 == 0)
+                {
+                    // Non-obscuring resolved chaff: 800 m abeam of the target,
+                    // clear of both the illuminator->target (y~0) and
+                    // missile->target (y in [0,500]) legs.
+                    var cloudPos = new Vec3d(tState.PositionM.X, tState.PositionM.Y - 800.0, tState.PositionM.Z);
+                    SpawnChaffCloud(world, assets, cloudPos, target);
+                }
             }
 
             SimWorld.AdvanceSteps(ref world, default, 1, Dt);
@@ -1188,9 +1362,15 @@ public sealed class SarhSeekerTests
         return run;
     }
 
-    private static (SimWorld World, SimDefSet Assets, EntityHandle Shooter, EntityHandle Target, EntityHandle Missile, uint TrackId) CreateSarhWorld(ulong seed, bool launch = true)
+    private static (SimWorld World, SimDefSet Assets, EntityHandle Shooter, EntityHandle Target, EntityHandle Missile, uint TrackId) CreateSarhWorld(
+        ulong seed,
+        bool launch = true,
+        bool requireContinuousIllumination = true,
+        double handoffRangeM = 1500.0,
+        bool bindFirmTrackId = false,
+        bool midcourseDatalink = false)
     {
-        SimDefSet assets = LoadSarhCombatAssets();
+        SimDefSet assets = LoadSarhCombatAssets(requireContinuousIllumination, handoffRangeM, midcourseDatalink);
         SimWorld world = SimWorld.CreateMultiBody(Dt, seed, 512, 8192, assets.ConfigSetHash);
         var shooterInit = new FlightState(new Vec3d(0, 0, 5000), new Vec3d(220, 0, 0), new Quatd(0, 0, 0, 1), default);
         var targetInit = new FlightState(new Vec3d(3000, 0, 5000), new Vec3d(-160, 0, 0), new Quatd(0, 0, 1, 0), default);
@@ -1243,9 +1423,9 @@ public sealed class SarhSeekerTests
                 0.0);
             var wh = new WarheadParameters(0.2, 22.0, 0.7, 5.0, 100.0, 2.0);
             missile = world.SpawnOrdnance(assets, "sarh-ord.simdef", "air.simdef", in mslInit, owner: shooter, warhead: in wh, hasWarhead: true, faction: 1);
-            // Passive SARH binding is an illuminator hint; track id 0 is allowed
-            // and no launcher TrackSlot is consulted by the pure seeker.
-            world.BindOrdnanceToLauncherTrack(missile, shooter, 0);
+            // Pure SARH binding is an illuminator hint only (track id 0 allowed).
+            // Non-continuous SARH may bind the launcher's firm track for midcourse.
+            world.BindOrdnanceToLauncherTrack(missile, shooter, bindFirmTrackId ? firmTrackId : 0u);
         }
 
         return (world, assets, shooter, target, missile, firmTrackId);
@@ -1291,6 +1471,212 @@ public sealed class SarhSeekerTests
     }
 
     [Fact]
+    public void ClosedLoopSarhOffAxisResolvedChaffDoesNotBreakLockOrPreventIntercept()
+    {
+        (SimWorld world, SimDefSet assets, EntityHandle shooter, EntityHandle target, EntityHandle missile, _) = CreateSarhWorld(303UL);
+        SarhWorldRun run = RunSarhScenario(world, assets, shooter, target, missile, 1600, chaffLeg: "offaxis");
+        Assert.True(run.SeekerEverLocked, "Expected SARH seeker to acquire before off-axis chaff.");
+        Assert.False(run.SeekerEverLost,
+            $"Off-axis chaff clear of both legs must not break lock; steps={run.Steps}, lost={run.FirstLostStep}, diag={run.FirstLostDiagnostics}.");
+        Assert.True(run.TargetDestroyed,
+            $"Expected intercept to succeed with non-obscuring off-axis chaff; steps={run.Steps}, minMiss={run.MinMissDistanceM:F1} m, state={run.FinalSeekerState}.");
+    }
+
+    [Fact]
+    public void MidcourseDatalinkIsOptInAndOnlyActiveWhenExplicitlyConfigured()
+    {
+        // Capability absent: handoff_range_m is inert and a datalink-less missile
+        // never reads the bound launcher track, even while still far away.
+        (SimWorld noDl, SimDefSet noDlAssets, EntityHandle noDlShooter, _, EntityHandle noDlMissile, uint noDlTrack) = CreateSarhWorld(
+            909UL, requireContinuousIllumination: false, handoffRangeM: 1500.0,
+            bindFirmTrackId: true, midcourseDatalink: false);
+        _ = noDlShooter;
+        _ = noDlTrack;
+        SarhSeekerState noDlSeeker = default;
+        for (int i = 0; i < 20 && !noDlSeeker.Locked; i++)
+        {
+            SimWorld.AdvanceSteps(ref noDl, default, 1, Dt);
+            _ = noDl.TryGetOrdnanceSeekerState(noDlMissile, out noDlSeeker);
+        }
+
+        Assert.True(noDlSeeker.Locked);
+        Assert.False(noDlAssets.Ordnances["sarh-ord.simdef"].SarhSeeker!.MidcourseDatalinkEnabled);
+        // Tick increments in FlushLifecycleAndLog after the sensor barrier, so
+        // the estimate written during the last tick is stamped at (Tick - 1) * Dt.
+        double noDlTime = (noDl.Tick - 1) * Dt;
+        Assert.True(noDl.TryGetOrdnanceState(noDlMissile, out OrdnanceState noDlMsl, out _));
+        OrdnanceTrackEstimate noDlGuidance = noDl.GetOrdnanceTrackForTest(noDlMissile);
+        Vec3d noDlPos = noDlMsl.PositionM;
+        Vec3d noDlVel = noDlMsl.VelocityMps;
+        OrdnanceTrackEstimate noDlExpected = SarhSeekerKernel.BuildEstimate(
+            in noDlSeeker, in noDlPos, in noDlVel, noDlTime);
+        Assert.True(noDlGuidance.Valid);
+        Assert.Equal(noDlExpected.PositionM.X, noDlGuidance.PositionM.X, 9);
+        Assert.Equal(noDlExpected.PositionM.Y, noDlGuidance.PositionM.Y, 9);
+        Assert.Equal(noDlExpected.VelocityMps.X, noDlGuidance.VelocityMps.X, 9);
+        Assert.Equal(noDlExpected.VelocityMps.Y, noDlGuidance.VelocityMps.Y, 9);
+
+        // Capability present and a nonzero firm track bound: while outside
+        // HandoffRangeM the guidance estimate is the launcher track estimate.
+        (SimWorld dl, SimDefSet dlAssets, EntityHandle dlShooter, _, EntityHandle dlMissile, uint dlTrack) = CreateSarhWorld(
+            910UL, requireContinuousIllumination: false, handoffRangeM: 1500.0,
+            bindFirmTrackId: true, midcourseDatalink: true);
+        SarhSeekerState dlSeeker = default;
+        for (int i = 0; i < 20; i++)
+        {
+            SimWorld.AdvanceSteps(ref dl, default, 1, Dt);
+            _ = dl.TryGetOrdnanceSeekerState(dlMissile, out dlSeeker);
+            if (dlSeeker.Locked)
+            {
+                break;
+            }
+        }
+
+        Assert.True(dlSeeker.Locked);
+        Assert.True(dlAssets.Ordnances["sarh-ord.simdef"].SarhSeeker!.MidcourseDatalinkEnabled);
+        double dlTime = (dl.Tick - 1) * Dt;
+        Assert.True(dl.TryGetOrdnanceState(dlMissile, out OrdnanceState dlMsl, out _));
+        Assert.True(dl.TryGetRadarTrackEstimate(dlShooter, dlTrack, dlTime, out OrdnanceTrackEstimate launcherBefore));
+        double rangeBefore = Length(Sub(launcherBefore.PositionM, dlMsl.PositionM));
+        Assert.True(rangeBefore > 1500.0, $"Expected launch range beyond handoff, got {rangeBefore:F1} m.");
+        OrdnanceTrackEstimate dlGuidanceBefore = dl.GetOrdnanceTrackForTest(dlMissile);
+        Assert.True(dlGuidanceBefore.Valid);
+        Assert.Equal(launcherBefore.PositionM.X, dlGuidanceBefore.PositionM.X, 9);
+        Assert.Equal(launcherBefore.PositionM.Y, dlGuidanceBefore.PositionM.Y, 9);
+        Assert.Equal(launcherBefore.VelocityMps.X, dlGuidanceBefore.VelocityMps.X, 9);
+        Assert.Equal(launcherBefore.VelocityMps.Y, dlGuidanceBefore.VelocityMps.Y, 9);
+
+        // Once inside handoff range the powered seeker estimate takes over.
+        bool sawOwnEstimate = false;
+        for (int i = 0; i < 400; i++)
+        {
+            SimWorld.AdvanceSteps(ref dl, default, 1, Dt);
+            if (!dl.TryGetOrdnanceSeekerState(dlMissile, out dlSeeker) || !dlSeeker.Locked ||
+                !dl.TryGetOrdnanceState(dlMissile, out dlMsl, out _))
+            {
+                continue;
+            }
+
+            double time = (dl.Tick - 1) * Dt;
+            if (!dl.TryGetRadarTrackEstimate(dlShooter, dlTrack, time, out OrdnanceTrackEstimate launcherNow))
+            {
+                continue;
+            }
+
+            if (Length(Sub(launcherNow.PositionM, dlMsl.PositionM)) <= 1500.0)
+            {
+                Vec3d ownPos = dlMsl.PositionM;
+                Vec3d ownVel = dlMsl.VelocityMps;
+                OrdnanceTrackEstimate ownExpected = SarhSeekerKernel.BuildEstimate(
+                    in dlSeeker, in ownPos, in ownVel, time);
+                OrdnanceTrackEstimate guidance = dl.GetOrdnanceTrackForTest(dlMissile);
+                Assert.True(guidance.Valid);
+                Assert.Equal(ownExpected.PositionM.X, guidance.PositionM.X, 9);
+                Assert.Equal(ownExpected.PositionM.Y, guidance.PositionM.Y, 9);
+                Assert.Equal(ownExpected.VelocityMps.X, guidance.VelocityMps.X, 9);
+                Assert.Equal(ownExpected.VelocityMps.Y, guidance.VelocityMps.Y, 9);
+                sawOwnEstimate = true;
+                break;
+            }
+        }
+
+        Assert.True(sawOwnEstimate, "Expected the non-continuous datalink missile to hand over to its own seeker estimate inside handoff range.");
+    }
+
+    [Fact]
+    public void ClosedLoopSarhTargetDispensesChaffThroughWorldApiAndBreaksLock()
+    {
+        (SimWorld world, SimDefSet assets, EntityHandle shooter, EntityHandle target, EntityHandle missile, _) = CreateSarhWorld(808UL);
+        _ = shooter;
+        CausalEvent[] drained = new CausalEvent[8192];
+        EntityHandle firstCloud = default;
+        EntityHandle secondCloud = default;
+        int dispensedAt = -1;
+        int firstLostAt = -1;
+        bool cloudMoved = false;
+        bool targetDestroyed = false;
+        double minMissM = double.PositiveInfinity;
+        SarhSeekerDiagnostics firstLostDiagnostics = default;
+
+        for (int step = 0; step < 800; step++)
+        {
+            if (dispensedAt < 0 && step >= 48 && world.TryGetOrdnanceSeekerState(missile, out SarhSeekerState pre) && pre.Locked)
+            {
+                _ = world.Events.Drain(drained);
+                int spawned = world.DispenseChaff(
+                    assets, "chaff.simdef", "air.simdef", target, out firstCloud,
+                    cloudCount: 2, releaseSpanS: 0.04, ejectionVelocityBodyMps: new Vec3d(0.0, 30.0, 0.0));
+                Assert.Equal(2, spawned);
+                dispensedAt = step;
+                int eventCount = world.Events.Drain(drained);
+                Assert.Equal(2, eventCount);
+                int chaffEvents = 0;
+                for (int e = 0; e < eventCount; e++)
+                {
+                    if (drained[e].Code == EventCode.ChaffDeployed)
+                    {
+                        chaffEvents++;
+                        Assert.Equal(target, drained[e].Subject);
+                        if (drained[e].Target != firstCloud)
+                        {
+                            secondCloud = drained[e].Target;
+                        }
+                    }
+                }
+
+                Assert.Equal(2, chaffEvents);
+                Assert.True(world.Entities.IsAlive(firstCloud));
+                Assert.True(secondCloud != default && world.Entities.IsAlive(secondCloud));
+            }
+
+            SimWorld.AdvanceSteps(ref world, default, 1, Dt);
+            if (dispensedAt >= 0 && world.TryGetBallisticState(firstCloud, out BallisticState cloud) && cloud.FlightTimeS > 0.0)
+            {
+                cloudMoved = true;
+            }
+
+            if (world.Entities.IsAlive(missile) && world.Entities.IsAlive(target) &&
+                world.TryGetOrdnanceState(missile, out OrdnanceState mState, out _) &&
+                world.TryGetAirframeState(target, out FlightState tState, out _))
+            {
+                double miss = Length(Sub(mState.PositionM, tState.PositionM));
+                if (miss < minMissM)
+                {
+                    minMissM = miss;
+                }
+            }
+
+            if (dispensedAt >= 0 && firstLostAt < 0 && world.TryGetOrdnanceSeekerState(missile, out SarhSeekerState state) && state.Lost)
+            {
+                firstLostAt = step + 1;
+                firstLostDiagnostics = world.GetSarhSeekerDiagnosticsForTest(missile);
+            }
+
+            if (world.Entities.IsAlive(target))
+            {
+                world.TryGetAirframeState(target, out _, out SubsystemKills kills);
+                if ((kills & SubsystemKills.AirframeDestroyed) != 0)
+                {
+                    targetDestroyed = true;
+                    break;
+                }
+            }
+            else
+            {
+                targetDestroyed = true;
+                break;
+            }
+        }
+
+        Assert.True(dispensedAt >= 0, "Seeker never acquired before the target dispensed chaff.");
+        Assert.True(cloudMoved, "Dispensed chaff cloud should advance in the world after the release tick.");
+        Assert.False(targetDestroyed, $"Target-dispensed chaff released after lock should break SARH guidance; minMiss={minMissM:F1} m, dispensedAt={dispensedAt}, firstLostAt={firstLostAt}, lostDiag={firstLostDiagnostics}.");
+        Assert.True(firstLostAt > dispensedAt, $"Expected seeker Lost after dispensed chaff; dispensedAt={dispensedAt}, lostAt={firstLostAt}.");
+        Assert.True(Math.Max(firstLostDiagnostics.Leg1ChaffLossLin, firstLostDiagnostics.Leg2ChaffLossLin) > 1.0,
+            $"Expected dispensed obscuring chaff on the passive leg budget; diag={firstLostDiagnostics}.");
+    }
+
+    [Fact]
     public void SarhWorldSnapshotScratchHashInvariantsAndZeroAllocation()
     {
         (SimWorld world, SimDefSet assets, EntityHandle shooter, EntityHandle target, EntityHandle missile, _) = CreateSarhWorld(606UL);
@@ -1323,11 +1709,16 @@ public sealed class SarhSeekerTests
         SimWorld.ComputeStateHash(in world, hashWorld);
         SimWorld.ComputeStateHash(in scratch, hashScratch);
         Assert.Equal(hashWorld.ToArray(), hashScratch.ToArray());
+        byte[] expectedResumedHash = hashWorld.ToArray();
 
-        // Restore snapshot and compare a resumed continuation bit-exactly.
+        // Restore snapshot, advance the restored world the same 25 ticks, and
+        // compare the resumed continuation state hash bit-exactly.
         Assert.True(SimWorld.TryRestoreSnapshot(in snapshot, ref scratch));
         Assert.True(scratch.TryGetOrdnanceSeekerState(missile, out SarhSeekerState restored));
         Assert.Equal(liveState, restored);
+        SimWorld.AdvanceSteps(ref scratch, default, 25, Dt);
+        SimWorld.ComputeStateHash(in scratch, hashScratch);
+        Assert.Equal(expectedResumedHash, hashScratch.ToArray());
 
         // Warm then measure zero allocations per tick across live SARH seeker updates.
         (SimWorld allocWorld, _, _, _, EntityHandle allocMissile, _) = CreateSarhWorld(707UL);

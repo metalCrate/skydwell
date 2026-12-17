@@ -81,4 +81,5 @@ seeker:
   drop_threshold_s: 1.0
   require_continuous_illumination: true
   require_rear_reference: false
+  midcourse_datalink: false
   handoff_range_m: 1500.0

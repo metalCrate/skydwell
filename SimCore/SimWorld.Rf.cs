@@ -1030,7 +1030,7 @@ public sealed partial class SimWorld
                 ref readonly ChaffCloudDescriptor cloud = ref clouds[resolvedIndices[r]];
                 if (count >= dest.Length)
                 {
-                    break;
+                    throw new InvalidOperationException("Radar target descriptor capacity exceeded by resolved chaff.");
                 }
 
                 double rcs = cloud.EffectiveRcsM2;

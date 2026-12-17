@@ -364,11 +364,9 @@ public static class SarhSeekerKernel
                     return i;
                 }
             }
-
-            return -1;
         }
 
-        if (preferred != default)
+        if (preferred != default && preferred != latched)
         {
             for (int i = 0; i < bus.Length; i++)
             {

@@ -43,6 +43,7 @@ public sealed class SarhSeekerSpec
         double dropThresholdS,
         bool requireContinuousIllumination,
         bool requireRearReference,
+        bool midcourseDatalinkEnabled,
         double handoffRangeM,
         RfAntennaPattern rearReferenceAntenna)
     {
@@ -82,6 +83,11 @@ public sealed class SarhSeekerSpec
             throw new ArgumentOutOfRangeException(nameof(handoffRangeM), "Handoff range must be finite and nonnegative (zero disables midcourse handoff).");
         }
 
+        if (midcourseDatalinkEnabled && requireContinuousIllumination)
+        {
+            throw new ArgumentOutOfRangeException(nameof(midcourseDatalinkEnabled), "Midcourse datalink is only valid for a non-continuous (RequireContinuousIllumination=false) seeker.");
+        }
+
         bool hasRearAntenna = rearReferenceAntenna.MainlobeGainLin != 0.0 ||
                               rearReferenceAntenna.SidelobeGainLin != 0.0 ||
                               rearReferenceAntenna.HalfBeamwidthRad != 0.0;
@@ -103,6 +109,7 @@ public sealed class SarhSeekerSpec
         DropThresholdS = dropThresholdS;
         RequireContinuousIllumination = requireContinuousIllumination;
         RequireRearReference = requireRearReference;
+        MidcourseDatalinkEnabled = midcourseDatalinkEnabled;
         HandoffRangeM = handoffRangeM;
         RearReferenceAntenna = rearReferenceAntenna;
     }
@@ -115,12 +122,14 @@ public sealed class SarhSeekerSpec
     public double DropThresholdS { get; }
     public bool RequireContinuousIllumination { get; }
     public bool RequireRearReference { get; }
+    /// <summary>True only when this missile is explicitly configured with an optional launcher midcourse datalink.</summary>
+    public bool MidcourseDatalinkEnabled { get; }
     public double HandoffRangeM { get; }
     public RfAntennaPattern RearReferenceAntenna { get; }
 
     /// <summary>Stable flags byte used by the binary seeker section.</summary>
     public byte FlagsByte =>
-        (byte)((RequireContinuousIllumination ? 1 : 0) | (RequireRearReference ? 2 : 0));
+        (byte)((RequireContinuousIllumination ? 1 : 0) | (RequireRearReference ? 2 : 0) | (MidcourseDatalinkEnabled ? 4 : 0));
 }
 
 /// <summary>

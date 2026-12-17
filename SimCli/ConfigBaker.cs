@@ -571,6 +571,7 @@ public static class ConfigBaker
             double dropThresholdS = seekerFields.Number("drop_threshold_s");
             bool requireContinuousIllumination = seekerFields.Boolean("require_continuous_illumination");
             bool requireRearReference = seekerFields.Boolean("require_rear_reference");
+            bool midcourseDatalinkEnabled = seekerFields.OptionalBoolean("midcourse_datalink") ?? false;
             double handoffRangeM = seekerFields.OptionalNumber("handoff_range_m") ?? 0.0;
             RfAntennaPattern rearAntenna = default;
             Fields? rearFields = seekerFields.OptionalMapping("rear_reference");
@@ -592,12 +593,18 @@ public static class ConfigBaker
                     dropThresholdS,
                     requireContinuousIllumination,
                     requireRearReference,
+                    midcourseDatalinkEnabled,
                     handoffRangeM,
                     rearAntenna);
             }
             catch (ArgumentException error)
             {
                 throw new InvalidDataException(error.Message, error);
+            }
+
+            if (guidance is null)
+            {
+                throw new InvalidDataException("An ordnance 'seeker' block requires a 'guidance' block.");
             }
         }
 
@@ -1760,6 +1767,8 @@ public static class ConfigBaker
 
             return Number(name);
         }
+
+        public bool? OptionalBoolean(string name) => values.ContainsKey(name) ? Boolean(name) : null;
 
         public double LengthM(string name) => Quantity(name, "m", "nm", 1852);
 
