@@ -24,15 +24,24 @@ Unscheduled items found during development. Each entry says what is true now, wh
 
 ## Radar spikes at 130 scanning platforms
 
-**Now.** `SimTests/WorldBenchmark.cs` (run with `SKYDWELL_BENCH=1`) measures 130 airframes with radars on in RWS: mean 1.7 to 2.0 ms per tick, p50 0.14 ms, p99 about 34 ms, max about 51 to 54 ms, against an 8.33 ms budget. With radars off the same world costs 0.14 ms. At 60 platforms the maximum is about 2 ms.
+**Now.** `SimTests/WorldBenchmark.cs` (run with `SKYDWELL_BENCH=1`) measures 130 airframes with radars on in RWS. The original run had all 130 radars emitting on the same tick every 8 ticks (mean 1.98 ms/tick, p50 0.15 ms, p99 35.6 ms, max 51.7 ms) and a two-tick tracker-predict tail. The cause was `StepEsa` keying search cadence off `SttAccumS`, which starts at 0 for every radar; offsetting `SearchAccumS` before that fix had no effect because `StepEsa` ignored it.
 
-**Ruled out.**
-- *All radars dwelling on the same tick.* A deterministic per-slot offset of `SearchAccumS` at spawn (golden-ratio fraction of the search period) left p99 unchanged, so the stagger was reverted.
-- *Cold first tick of each episode.* The first tick averages 0.7 ms. The spikes land on later ticks.
+After the search-phase stagger (slot golden-ratio phase in `SearchAccumS`, MSA seconds / ESA unitless) and RF prefilter/reuse changes, emissions spread to 15-18 radars per tick and steady-state ticks cost about 1 ms (warmed p50 ~1.1 ms, warmed max under the 8.33 ms budget from episode 4 onward). The cold-run `WorldBenchmark` p99 is still about 9.5 ms because the first 2-3 episodes pay tiered-JIT warm-up (episode 0 median ~9.8 ms, episode 1 ~8.0 ms, episode 2 ~7.2 ms); this is a benchmark warm-up artifact, not a periodic tick spike. A warmed benchmark run would be needed to measure steady-state p99 cleanly.
 
-**Open.** The cost likely grows with detection and tracking work once radars see targets in beam, but this is not shown. Profile one spike tick by stage (`RfCulling`, `FrontEndReceiver`, `TrackerAndFusion`, GNN association). The earlier O(N³) guess is unverified.
+**Ruled out.** *All radars dwelling on the same tick* was the original cause and is now spread deterministically. *Cold first tick of each episode* is not the steady-state spike: cold first ticks average ~2 ms, while the remaining cold p99 comes from tier-0 code across early episodes.
 
-**Benchmark caveats.** The synthetic airframe has no trim and diverges after about 30 ticks, so the harness runs 24 fresh 25-tick episodes. A trimmed or controlled fixture would measure a warmed steady state. The harness has no missiles, chaff, jammers or DRFM. Its allocation counter reports tens of kilobytes where the existing gates report zero. The likely cause is JIT and episode startup, not shown.
+**Remaining caveat.** The benchmark still creates 24 fresh 25-tick episodes per case, so its cold p99 mixes JIT warm-up with steady-state timing, and the synthetic airframe has no trim and diverges after about 30 ticks. The harness has no missiles, chaff, jammers or DRFM. Its allocation counter reports tens of kilobytes where the existing gates report zero, likely JIT and episode startup.
+
+## Deferred RF and benchmark optimizations (Slice 3E-3 follow-up)
+
+The search-phase stagger, role-filtered bus copy, prevalidated culling, propagation caching, and loss=1 bound are taken as-is. Further optimization is deliberately deferred:
+
+- **RWR elevation coverage model:** `RfReceiverSpec.Antenna` still has one circular `HalfBeamwidthRad`, and the benchmark uses full-sphere RWRs. Add 360° azimuth by elevation coverage (Cold War ~±30°, 4th-gen ~±40–45°, 5th-gen ~±80–90° with zenith/nadir cones) as a separate reviewed schema/sensor slice before using the benchmark for realistic RWR workload estimates.
+- **RWR O(N²) scaling:** the RWR barrier still evaluates every receiver against every bus emission; stagger spreads the load over the search period but does not reduce total pairs. A deterministic transient spatial/frequency index or role/band buckets can be added later if platform counts grow and realistic culling does not already shrink survivors.
+- **Unchecked propagation kernels:** prevalidated paths still call validated `RfMath.ComputeOneWay/TwoWayReceivedPowerW` and `ComputeAtmosphericLossLin` helpers. Internal unchecked variants could remove repeated argument checks while preserving public validation behavior.
+- **Public `FilterEmissions` loss=1 cost:** standalone public callers pay the extra free-space upper-bound power evaluation without the `SimWorld` front-end cache reuse. Keep or narrow this if public culling throughput becomes important.
+- **Tracker predict cost:** `PredictImm` is the dominant remaining warmed-tick cost when tracks are live. It was intentionally left unchanged in this slice; revisit only for a behavior-preserving prediction optimization with replay-hash review.
+- **Warm benchmark mode:** `WorldBenchmark` mixes tiered-JIT warm-up into its cold p99. Add an explicit warm-up episode option or a warmed steady-state mode so p99 measurements separate JIT from simulation cost.
 
 ## Platform decoupled from Airframe
 

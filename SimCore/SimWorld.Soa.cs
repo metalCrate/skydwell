@@ -166,6 +166,7 @@ public sealed partial class SimWorld
         slotPrevPosM![idx] = prepared.PositionM;
         slotRadars![idx] = radar;
         slotRadarMounts![idx] = radarMount;
+        InitializeRadarAperture(idx, radar);
         slotRwrs![idx] = rwr;
         slotRwrMounts![idx] = rwrMount;
         slotEwPods![idx] = ewPod;
@@ -230,6 +231,7 @@ public sealed partial class SimWorld
         slotPrevPosM![idx] = prepared.PositionM;
         slotRadars![idx] = radar;
         slotRadarMounts![idx] = radarMount;
+        InitializeRadarAperture(idx, radar);
         slotRwrs![idx] = rwr;
         slotRwrMounts![idx] = rwrMount;
         slotEwPods![idx] = ewPod;
@@ -280,6 +282,7 @@ public sealed partial class SimWorld
         slotPrevPosM![idx] = prepared.PositionM;
         slotRadars![idx] = radar;
         slotRadarMounts![idx] = radarMount;
+        InitializeRadarAperture(idx, radar);
         slotRwrs![idx] = rwr;
         slotRwrMounts![idx] = rwrMount;
         slotEwPods![idx] = ewPod;

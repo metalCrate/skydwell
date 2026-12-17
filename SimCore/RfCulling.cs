@@ -48,6 +48,58 @@ public static class RfCulling
             ValidateEmission(in emissions[i], nameof(emissions));
         }
 
+        return FilterEmissionsCore(
+            emissions,
+            in receiver,
+            receiverPosM,
+            receiverBoresight,
+            terrain,
+            survivingIndices,
+            Span<double>.Empty,
+            out stats,
+            originAltitudeM);
+    }
+
+    internal static int FilterEmissionsPrevalidated(
+        ReadOnlySpan<RfEmission> emissions,
+        in RfReceiverSpec receiver,
+        Vec3d receiverPosM,
+        Vec3d receiverBoresight,
+        ITerrainService terrain,
+        Span<int> survivingIndices,
+        Span<double> survivingRxPowerW,
+        out RfCullStats stats,
+        double originAltitudeM = 0.0)
+    {
+        ValidateReceiver(in receiver, receiverPosM, receiverBoresight, terrain, originAltitudeM);
+        return FilterEmissionsCore(
+            emissions,
+            in receiver,
+            receiverPosM,
+            receiverBoresight,
+            terrain,
+            survivingIndices,
+            survivingRxPowerW,
+            out stats,
+            originAltitudeM);
+    }
+
+    private static int FilterEmissionsCore(
+        ReadOnlySpan<RfEmission> emissions,
+        in RfReceiverSpec receiver,
+        Vec3d receiverPosM,
+        Vec3d receiverBoresight,
+        ITerrainService terrain,
+        Span<int> survivingIndices,
+        Span<double> survivingRxPowerW,
+        out RfCullStats stats,
+        double originAltitudeM)
+    {
+        if (survivingRxPowerW.Length > 0 && survivingRxPowerW.Length < emissions.Length)
+        {
+            throw new ArgumentException("Surviving power buffer is too small.", nameof(survivingRxPowerW));
+        }
+
         Vec3d boresight = SimMath.SafeNormalize(receiverBoresight);
         double cosHalfBeam = Math.Cos(receiver.Antenna.HalfBeamwidthRad);
         bool fullSphere = receiver.Antenna.HalfBeamwidthRad >= Math.PI - 1e-12;
@@ -101,6 +153,19 @@ public static class RfCulling
             }
 
             double wavelengthM = RfMath.SpeedOfLightMps / e.CenterFrequencyHz;
+            double freeSpaceRxPowerW = RfMath.ComputeOneWayReceivedPowerW(
+                e.ErpW,
+                1.0,
+                receiver.Antenna.MainlobeGainLin,
+                wavelengthM,
+                slantRangeM,
+                receiver.SystemLossLin);
+            if (freeSpaceRxPowerW < receiver.MinDetectableSignalW)
+            {
+                culledRangeHorizon++;
+                continue;
+            }
+
             double avgAltM = 0.5 * (rxAltMsl + txAltMsl);
             double atmLoss = RfMath.ComputeAtmosphericLossLin(slantRangeM, e.CenterFrequencyHz, avgAltM, twoWay: false);
             double totalLoss = receiver.SystemLossLin * atmLoss;
@@ -161,6 +226,11 @@ public static class RfCulling
                 throw new ArgumentException("Surviving indices buffer is too small.", nameof(survivingIndices));
             }
 
+            if (survivingRxPowerW.Length > 0)
+            {
+                survivingRxPowerW[count] = maxRxPowerW;
+            }
+
             survivingIndices[count++] = i;
         }
 
@@ -204,6 +274,75 @@ public static class RfCulling
         for (int i = 0; i < targets.Length; i++)
         {
             ValidateTarget(in targets[i]);
+        }
+
+        return FilterTargetsCore(
+            targets,
+            in radarTx,
+            in radarRx,
+            radarPosM,
+            radarBoresight,
+            terrain,
+            survivingIndices,
+            Span<double>.Empty,
+            Span<double>.Empty,
+            out stats,
+            originAltitudeM,
+            fastCull: false);
+    }
+
+    internal static int FilterTargetsPrevalidated(
+        ReadOnlySpan<RfTargetDescriptor> targets,
+        in RfEmission radarTx,
+        in RfReceiverSpec radarRx,
+        Vec3d radarPosM,
+        Vec3d radarBoresight,
+        ITerrainService terrain,
+        Span<int> survivingIndices,
+        Span<double> survivingRcsM2,
+        Span<double> survivingTotalLoss,
+        out RfCullStats stats,
+        double originAltitudeM = 0.0)
+    {
+        ValidateReceiver(in radarRx, radarPosM, radarBoresight, terrain, originAltitudeM);
+        if (radarRx.Role != RfReceiverRole.TwoWayRadar)
+        {
+            throw new ArgumentOutOfRangeException(nameof(radarRx), "Target skin culling requires TwoWayRadar receiver role.");
+        }
+
+        return FilterTargetsCore(
+            targets,
+            in radarTx,
+            in radarRx,
+            radarPosM,
+            radarBoresight,
+            terrain,
+            survivingIndices,
+            survivingRcsM2,
+            survivingTotalLoss,
+            out stats,
+            originAltitudeM,
+            fastCull: true);
+    }
+
+    private static int FilterTargetsCore(
+        ReadOnlySpan<RfTargetDescriptor> targets,
+        in RfEmission radarTx,
+        in RfReceiverSpec radarRx,
+        Vec3d radarPosM,
+        Vec3d radarBoresight,
+        ITerrainService terrain,
+        Span<int> survivingIndices,
+        Span<double> survivingRcsM2,
+        Span<double> survivingTotalLoss,
+        out RfCullStats stats,
+        double originAltitudeM,
+        bool fastCull)
+    {
+        if ((survivingRcsM2.Length > 0 || survivingTotalLoss.Length > 0) &&
+            (survivingRcsM2.Length < targets.Length || survivingTotalLoss.Length != survivingRcsM2.Length))
+        {
+            throw new ArgumentException("Surviving target caches are inconsistent.", nameof(survivingRcsM2));
         }
 
         double rxHalfBw = radarRx.BandwidthHz * 0.5;
@@ -258,50 +397,134 @@ public static class RfCulling
             RcsProfile rcs = t.Rcs;
             double rcsM2 = RfMath.QueryRcsM2(in rcs, dirLocal, dirLocal, radarTx.Band);
 
-            double avgAltM = 0.5 * (rxAltMsl + tgtAltMsl);
-            double atmLossTwoWay = RfMath.ComputeAtmosphericLossLin(slantRangeM, radarTx.CenterFrequencyHz, avgAltM, twoWay: true);
-            double totalLoss = combinedSysLoss * atmLossTwoWay;
-
-            double maxRxPowerW = RfMath.ComputeTwoWayReceivedPowerW(
-                radarTx.PeakPowerW,
-                radarTx.Antenna.MainlobeGainLin,
-                radarRx.Antenna.MainlobeGainLin,
-                wavelengthM,
-                rcsM2,
-                slantRangeM,
-                totalLoss);
-
-            if (maxRxPowerW < radarRx.MinDetectableSignalW)
+            double totalLoss;
+            if (fastCull)
             {
-                culledRangeHorizon++;
-                continue;
-            }
-
-            // Step 3: Aperture / FOV dot product + absolute sidelobe gain check.
-            if (!fullSphere)
-            {
-                Vec3d radarToTarget = new Vec3d(-targetToRadarWorld.X, -targetToRadarWorld.Y, -targetToRadarWorld.Z);
-                double dot = (radarToTarget.X * boresight.X) + (radarToTarget.Y * boresight.Y) + (radarToTarget.Z * boresight.Z);
-                if (dot < cosHalfBeam)
+                bool inAperture = fullSphere;
+                if (!fullSphere)
                 {
-                    if (!hasSidelobeGain)
+                    Vec3d radarToTarget = new Vec3d(-targetToRadarWorld.X, -targetToRadarWorld.Y, -targetToRadarWorld.Z);
+                    double dot = (radarToTarget.X * boresight.X) + (radarToTarget.Y * boresight.Y) + (radarToTarget.Z * boresight.Z);
+                    inAperture = dot >= cosHalfBeam;
+                }
+
+                if (!inAperture && !hasSidelobeGain)
+                {
+                    culledAperture++;
+                    continue;
+                }
+
+                double effectiveRxGain = inAperture
+                    ? radarRx.Antenna.MainlobeGainLin
+                    : radarRx.Antenna.SidelobeGainLin;
+                double freeSpaceRxPowerW = RfMath.ComputeTwoWayReceivedPowerW(
+                    radarTx.PeakPowerW,
+                    radarTx.Antenna.MainlobeGainLin,
+                    effectiveRxGain,
+                    wavelengthM,
+                    rcsM2,
+                    slantRangeM,
+                    combinedSysLoss);
+                if (freeSpaceRxPowerW < radarRx.MinDetectableSignalW)
+                {
+                    if (inAperture)
+                    {
+                        culledRangeHorizon++;
+                    }
+                    else
                     {
                         culledAperture++;
-                        continue;
                     }
 
-                    double sidelobeRxPowerW = RfMath.ComputeTwoWayReceivedPowerW(
-                        radarTx.PeakPowerW,
-                        radarTx.Antenna.MainlobeGainLin,
-                        radarRx.Antenna.SidelobeGainLin,
-                        wavelengthM,
-                        rcsM2,
-                        slantRangeM,
-                        totalLoss);
-                    if (sidelobeRxPowerW < radarRx.MinDetectableSignalW)
+                    continue;
+                }
+
+                double avgAltM = 0.5 * (rxAltMsl + tgtAltMsl);
+                double atmLossTwoWay = RfMath.ComputeAtmosphericLossLin(slantRangeM, radarTx.CenterFrequencyHz, avgAltM, twoWay: true);
+                totalLoss = combinedSysLoss * atmLossTwoWay;
+                double maxRxPowerW = RfMath.ComputeTwoWayReceivedPowerW(
+                    radarTx.PeakPowerW,
+                    radarTx.Antenna.MainlobeGainLin,
+                    effectiveRxGain,
+                    wavelengthM,
+                    rcsM2,
+                    slantRangeM,
+                    totalLoss);
+                if (maxRxPowerW < radarRx.MinDetectableSignalW)
+                {
+                    if (inAperture)
+                    {
+                        culledRangeHorizon++;
+                    }
+                    else
                     {
                         culledAperture++;
-                        continue;
+                    }
+
+                    continue;
+                }
+            }
+            else
+            {
+                double freeSpaceRxPowerW = RfMath.ComputeTwoWayReceivedPowerW(
+                    radarTx.PeakPowerW,
+                    radarTx.Antenna.MainlobeGainLin,
+                    radarRx.Antenna.MainlobeGainLin,
+                    wavelengthM,
+                    rcsM2,
+                    slantRangeM,
+                    combinedSysLoss);
+                if (freeSpaceRxPowerW < radarRx.MinDetectableSignalW)
+                {
+                    culledRangeHorizon++;
+                    continue;
+                }
+
+                double avgAltM = 0.5 * (rxAltMsl + tgtAltMsl);
+                double atmLossTwoWay = RfMath.ComputeAtmosphericLossLin(slantRangeM, radarTx.CenterFrequencyHz, avgAltM, twoWay: true);
+                totalLoss = combinedSysLoss * atmLossTwoWay;
+
+                double maxRxPowerW = RfMath.ComputeTwoWayReceivedPowerW(
+                    radarTx.PeakPowerW,
+                    radarTx.Antenna.MainlobeGainLin,
+                    radarRx.Antenna.MainlobeGainLin,
+                    wavelengthM,
+                    rcsM2,
+                    slantRangeM,
+                    totalLoss);
+
+                if (maxRxPowerW < radarRx.MinDetectableSignalW)
+                {
+                    culledRangeHorizon++;
+                    continue;
+                }
+
+                // Step 3: Aperture / FOV dot product + absolute sidelobe gain check.
+                if (!fullSphere)
+                {
+                    Vec3d radarToTarget = new Vec3d(-targetToRadarWorld.X, -targetToRadarWorld.Y, -targetToRadarWorld.Z);
+                    double dot = (radarToTarget.X * boresight.X) + (radarToTarget.Y * boresight.Y) + (radarToTarget.Z * boresight.Z);
+                    if (dot < cosHalfBeam)
+                    {
+                        if (!hasSidelobeGain)
+                        {
+                            culledAperture++;
+                            continue;
+                        }
+
+                        double sidelobeRxPowerW = RfMath.ComputeTwoWayReceivedPowerW(
+                            radarTx.PeakPowerW,
+                            radarTx.Antenna.MainlobeGainLin,
+                            radarRx.Antenna.SidelobeGainLin,
+                            wavelengthM,
+                            rcsM2,
+                            slantRangeM,
+                            totalLoss);
+                        if (sidelobeRxPowerW < radarRx.MinDetectableSignalW)
+                        {
+                            culledAperture++;
+                            continue;
+                        }
                     }
                 }
             }
@@ -318,6 +541,12 @@ public static class RfCulling
             if (count >= survivingIndices.Length)
             {
                 throw new ArgumentException("Surviving indices buffer is too small.", nameof(survivingIndices));
+            }
+
+            if (survivingRcsM2.Length > 0)
+            {
+                survivingRcsM2[count] = rcsM2;
+                survivingTotalLoss[count] = totalLoss;
             }
 
             survivingIndices[count++] = i;
@@ -339,6 +568,22 @@ public static class RfCulling
     {
         double halfBw = bandwidthHz * 0.5;
         return (centerHz + halfBw) >= rxLowHz && (centerHz - halfBw) <= rxHighHz;
+    }
+
+    internal static void ValidateEmissionList(ReadOnlySpan<RfEmission> emissions)
+    {
+        for (int i = 0; i < emissions.Length; i++)
+        {
+            ValidateEmission(in emissions[i], nameof(emissions));
+        }
+    }
+
+    internal static void ValidateTargetList(ReadOnlySpan<RfTargetDescriptor> targets)
+    {
+        for (int i = 0; i < targets.Length; i++)
+        {
+            ValidateTarget(in targets[i]);
+        }
     }
 
     private static void ValidateReceiver(

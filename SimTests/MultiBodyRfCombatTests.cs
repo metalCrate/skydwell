@@ -872,8 +872,10 @@ public sealed class MultiBodyRfCombatTests
         }
 
         int maxSingleTickRwrEvents = 0;
+        int totalRwrEvents = 0;
+        int emittingTicksWithEvents = 0;
         Span<CausalEvent> events = stackalloc CausalEvent[512];
-        for (int step = 0; step < 30; step++)
+        for (int step = 0; step < 8; step++)
         {
             SimWorld.AdvanceSteps(ref world, default, 1, Dt);
             int nEv = world.Events.Drain(events);
@@ -886,13 +888,23 @@ public sealed class MultiBodyRfCombatTests
                 }
             }
 
+            totalRwrEvents += rwrEvents;
+            if (rwrEvents > 0)
+            {
+                emittingTicksWithEvents++;
+            }
+
             if (rwrEvents > maxSingleTickRwrEvents)
             {
                 maxSingleTickRwrEvents = rwrEvents;
             }
         }
 
-        Assert.Equal(count * (count - 1), maxSingleTickRwrEvents);
+        // One search period (8 ticks at 120 Hz / 15 Hz) emits every radar once;
+        // stagger spreads the count*(count-1) intercepts over several ticks.
+        Assert.Equal(count * (count - 1), totalRwrEvents);
+        Assert.True(emittingTicksWithEvents > 1, "Expected staggered radar search emissions across multiple ticks.");
+        Assert.True(maxSingleTickRwrEvents < count * (count - 1), "Expected no synchronized full RWR burst.");
         Assert.Equal(0UL, world.Events.DroppedEventCount);
     }
 
@@ -929,6 +941,14 @@ public sealed class MultiBodyRfCombatTests
                 new FlightState(new Vec3d(x, y, 5000.0), new Vec3d(200.0 * Math.Cos(yaw), 200.0 * Math.Sin(yaw), 0.0), q, default),
                 faction: (byte)((i % 2) + 1));
             world.SetRadarCommand(h, new RadarCommand { PowerOn = true, Mode = RfRadarMode.Rws, AzimuthHalfWidthRad = Math.PI * 0.5 });
+        }
+
+        // Force all radars into the same search phase to exercise pending-event overflow FIFO ordering.
+        var apertureField = typeof(SimWorld).GetField("slotApertureStates", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        var apertureStates = (ApertureState[])apertureField.GetValue(world)!;
+        for (int i = 0; i < apertureStates.Length; i++)
+        {
+            apertureStates[i] = apertureStates[i] with { SearchAccumS = 0.0 };
         }
 
         CausalEvent[] events = new CausalEvent[30000];

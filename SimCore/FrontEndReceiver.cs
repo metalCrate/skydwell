@@ -140,6 +140,88 @@ public static class FrontEndReceiver
             ValidateEmissionBasic(in busEmissions[i], nameof(busEmissions));
         }
 
+        return EvaluateRadarTargetsCore(
+            targets,
+            busEmissions,
+            in radarTx,
+            in radarRx,
+            in config,
+            radarPosM,
+            radarVelMps,
+            radarBoresightWorld,
+            offBoresightScanAngleRad,
+            mode,
+            ReadOnlySpan<double>.Empty,
+            ReadOnlySpan<double>.Empty,
+            ref rng,
+            detections);
+    }
+
+    internal static int EvaluateRadarTargetsPrevalidated(
+        ReadOnlySpan<RfTargetDescriptor> targets,
+        ReadOnlySpan<RfEmission> busEmissions,
+        in RfEmission radarTx,
+        in RfReceiverSpec radarRx,
+        in FrontEndConfig config,
+        Vec3d radarPosM,
+        Vec3d radarVelMps,
+        Vec3d radarBoresightWorld,
+        double offBoresightScanAngleRad,
+        RfRadarMode mode,
+        ReadOnlySpan<double> cachedRcsM2,
+        ReadOnlySpan<double> cachedTotalLoss,
+        ref Xoroshiro128Plus rng,
+        Span<RfDetection> detections)
+    {
+        ValidateCommon(in radarRx, in config, radarPosM, radarVelMps, radarBoresightWorld, offBoresightScanAngleRad);
+        if (radarRx.Role != RfReceiverRole.TwoWayRadar)
+        {
+            throw new ArgumentOutOfRangeException(nameof(radarRx));
+        }
+
+        if (!Enum.IsDefined(mode))
+        {
+            throw new ArgumentOutOfRangeException(nameof(mode));
+        }
+
+        if (cachedRcsM2.Length != targets.Length || cachedTotalLoss.Length != targets.Length)
+        {
+            throw new ArgumentException("Cached target propagation spans must match targets.", nameof(cachedRcsM2));
+        }
+
+        return EvaluateRadarTargetsCore(
+            targets,
+            busEmissions,
+            in radarTx,
+            in radarRx,
+            in config,
+            radarPosM,
+            radarVelMps,
+            radarBoresightWorld,
+            offBoresightScanAngleRad,
+            mode,
+            cachedRcsM2,
+            cachedTotalLoss,
+            ref rng,
+            detections);
+    }
+
+    private static int EvaluateRadarTargetsCore(
+        ReadOnlySpan<RfTargetDescriptor> targets,
+        ReadOnlySpan<RfEmission> busEmissions,
+        in RfEmission radarTx,
+        in RfReceiverSpec radarRx,
+        in FrontEndConfig config,
+        Vec3d radarPosM,
+        Vec3d radarVelMps,
+        Vec3d radarBoresightWorld,
+        double offBoresightScanAngleRad,
+        RfRadarMode mode,
+        ReadOnlySpan<double> cachedRcsM2,
+        ReadOnlySpan<double> cachedTotalLoss,
+        ref Xoroshiro128Plus rng,
+        Span<RfDetection> detections)
+    {
         if (!HasFrequencyOverlap(in radarTx, in radarRx))
         {
             return 0;
@@ -229,12 +311,21 @@ public static class FrontEndReceiver
 
             // 1. Target aspect/band RCS & 2-way skin power
             Vec3d tgtToRadarLocal = RotateWorldToBody(t.BodyToWorld, new Vec3d(-losUnit.X, -losUnit.Y, -losUnit.Z));
-            RcsProfile rcs = t.Rcs;
-            double rcsM2 = RfMath.QueryRcsM2(in rcs, tgtToRadarLocal, tgtToRadarLocal, radarTx.Band);
-
-            double avgAlt = 0.5 * (radarPosM.Z + t.PositionM.Z) + config.OriginAltitudeM;
-            double atmTwoWay = RfMath.ComputeAtmosphericLossLin(rangeM, radarTx.CenterFrequencyHz, avgAlt, twoWay: true);
-            double totalLoss = radarTx.SystemLossLin * radarRx.SystemLossLin * atmTwoWay;
+            double rcsM2;
+            double totalLoss;
+            if (cachedRcsM2.Length > 0)
+            {
+                rcsM2 = cachedRcsM2[i];
+                totalLoss = cachedTotalLoss[i];
+            }
+            else
+            {
+                RcsProfile rcs = t.Rcs;
+                rcsM2 = RfMath.QueryRcsM2(in rcs, tgtToRadarLocal, tgtToRadarLocal, radarTx.Band);
+                double avgAlt = 0.5 * (radarPosM.Z + t.PositionM.Z) + config.OriginAltitudeM;
+                double atmTwoWay = RfMath.ComputeAtmosphericLossLin(rangeM, radarTx.CenterFrequencyHz, avgAlt, twoWay: true);
+                totalLoss = radarTx.SystemLossLin * radarRx.SystemLossLin * atmTwoWay;
+            }
 
             double skinPowerW = RfMath.ComputeTwoWayReceivedPowerW(
                 radarTx.PeakPowerW,
@@ -522,6 +613,55 @@ public static class FrontEndReceiver
             ValidateEmissionBasic(in busEmissions[i], nameof(busEmissions));
         }
 
+        return EvaluateRwrEsmCore(
+            busEmissions,
+            in rwrRx,
+            in config,
+            rwrPosM,
+            ReadOnlySpan<double>.Empty,
+            ref rng,
+            detections);
+    }
+
+    internal static int EvaluateRwrEsmPrevalidated(
+        ReadOnlySpan<RfEmission> busEmissions,
+        in RfReceiverSpec rwrRx,
+        in FrontEndConfig config,
+        Vec3d rwrPosM,
+        ReadOnlySpan<double> precomputedRxPowerW,
+        ref Xoroshiro128Plus rng,
+        Span<RfDetection> detections)
+    {
+        ValidateCommon(in rwrRx, in config, rwrPosM, default, new Vec3d(1, 0, 0), 0.0);
+        if (rwrRx.Role != RfReceiverRole.OneWayIntercept)
+        {
+            throw new ArgumentOutOfRangeException(nameof(rwrRx));
+        }
+
+        if (precomputedRxPowerW.Length != 0 && precomputedRxPowerW.Length != busEmissions.Length)
+        {
+            throw new ArgumentException("Precomputed power span must match emissions.", nameof(precomputedRxPowerW));
+        }
+
+        return EvaluateRwrEsmCore(
+            busEmissions,
+            in rwrRx,
+            in config,
+            rwrPosM,
+            precomputedRxPowerW,
+            ref rng,
+            detections);
+    }
+
+    private static int EvaluateRwrEsmCore(
+        ReadOnlySpan<RfEmission> busEmissions,
+        in RfReceiverSpec rwrRx,
+        in FrontEndConfig config,
+        Vec3d rwrPosM,
+        ReadOnlySpan<double> precomputedRxPowerW,
+        ref Xoroshiro128Plus rng,
+        Span<RfDetection> detections)
+    {
         double thermalNoiseW = RfMath.ComputeThermalNoisePowerW(rwrRx.NoiseFigureLin, Math.Max(1.0, rwrRx.BandwidthHz));
         int count = 0;
 
@@ -536,18 +676,26 @@ public static class FrontEndReceiver
             double dx = e.PositionM.X - rwrPosM.X;
             double dy = e.PositionM.Y - rwrPosM.Y;
             double dz = e.PositionM.Z - rwrPosM.Z;
-            double rangeM = Math.Max(MinRangeM, Math.Sqrt((dx * dx) + (dy * dy) + (dz * dz)));
-            double wavelengthM = RfMath.SpeedOfLightMps / e.CenterFrequencyHz;
-            double avgAlt = 0.5 * (e.PositionM.Z + rwrPosM.Z) + config.OriginAltitudeM;
-            double atmLoss = RfMath.ComputeAtmosphericLossLin(rangeM, e.CenterFrequencyHz, avgAlt, twoWay: false);
+            double rxPowerW;
+            if (precomputedRxPowerW.Length > 0)
+            {
+                rxPowerW = precomputedRxPowerW[i];
+            }
+            else
+            {
+                double rangeM = Math.Max(MinRangeM, Math.Sqrt((dx * dx) + (dy * dy) + (dz * dz)));
+                double wavelengthM = RfMath.SpeedOfLightMps / e.CenterFrequencyHz;
+                double avgAlt = 0.5 * (e.PositionM.Z + rwrPosM.Z) + config.OriginAltitudeM;
+                double atmLoss = RfMath.ComputeAtmosphericLossLin(rangeM, e.CenterFrequencyHz, avgAlt, twoWay: false);
 
-            double rxPowerW = RfMath.ComputeOneWayReceivedPowerW(
-                e.ErpW,
-                1.0,
-                rwrRx.Antenna.MainlobeGainLin,
-                wavelengthM,
-                rangeM,
-                rwrRx.SystemLossLin * atmLoss);
+                rxPowerW = RfMath.ComputeOneWayReceivedPowerW(
+                    e.ErpW,
+                    1.0,
+                    rwrRx.Antenna.MainlobeGainLin,
+                    wavelengthM,
+                    rangeM,
+                    rwrRx.SystemLossLin * atmLoss);
+            }
 
             // LPI processing-gain penalty: wideband/hopped LPI waveforms dilute intercepted energy in a non-matched RWR.
             if (e.WaveformKind == RfWaveformKind.LpiAgile || (e.EccmFlags & RfEccmCapabilities.LpiWaveform) != 0)

@@ -40,6 +40,26 @@ public static class ApertureScheduler
     {
         ValidateConfig(in config);
         ValidateQuaternion(platformBodyToWorld, nameof(platformBodyToWorld));
+        if (!double.IsFinite(state.SearchAccumS) || state.SearchAccumS < -1e-12)
+        {
+            throw new ArgumentOutOfRangeException(nameof(state));
+        }
+
+        if (config.Steering == RfSteeringKind.Esa)
+        {
+            if (state.SearchAccumS < 0.0 || state.SearchAccumS >= 1.0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(state), "ESA search phase must be in [0, 1).");
+            }
+        }
+        else
+        {
+            double maxSearchAccum = 1.0 / Math.Max(0.1, config.SearchRateHz);
+            if (state.SearchAccumS > maxSearchAccum + 1e-12)
+            {
+                throw new ArgumentOutOfRangeException(nameof(state), "MSA search accumulator exceeds one search period.");
+            }
+        }
         if (!double.IsFinite(platformPosM.X) || !double.IsFinite(platformPosM.Y) || !double.IsFinite(platformPosM.Z))
         {
             throw new ArgumentOutOfRangeException(nameof(platformPosM));
@@ -348,7 +368,7 @@ public static class ApertureScheduler
 
         // Emit background ESA search beam on search cadence if no explicit search request was scheduled and budget allows.
         double searchHz = Math.Max(0.1, config.SearchRateHz);
-        if (Math.Floor(tPrev * searchHz + 1e-12) < Math.Floor(tNext * searchHz + 1e-12) &&
+        if (Math.Floor((tPrev * searchHz) + state.SearchAccumS + 1e-12) < Math.Floor((tNext * searchHz) + state.SearchAccumS + 1e-12) &&
             count == 0 &&
             TryConsumeBudget(ref state, config.DwellBudgetSPerSec, config.NominalDwellS))
         {

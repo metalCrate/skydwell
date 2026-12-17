@@ -436,4 +436,245 @@ public sealed class RfCullingTests
         Assert.Throws<ArgumentOutOfRangeException>(() =>
             RfCulling.FilterTargets(badRcsTarget, in validTx, in validRx, new Vec3d(0, 0, 100), new Vec3d(1, 0, 0), terrain, surviving, out _));
     }
+
+    [Fact]
+    public void FreeSpaceMdsBoundIsConservativeForAtmosphericCulling()
+    {
+        double[] freqs = [0.1e9, 1.0e9, 10.0e9, 22.2e9, 60.0e9, 94.0e9, 100.0e9];
+        double[] ranges = [100.0, 2_000.0, 10_000.0, 25_000.0];
+        double[] alts = [0.0, 2_000.0, 10_000.0];
+        double[] sysLosses = [1.0, 1.5, 2.0];
+        const double mds = 1e-11;
+        const double gain = 100.0;
+        foreach (double freq in freqs)
+        {
+            foreach (double range in ranges)
+            {
+                foreach (double alt in alts)
+                {
+                    foreach (double sysLoss in sysLosses)
+                    {
+                        double wavelength = RfMath.SpeedOfLightMps / freq;
+                        double erp = 1_000.0 * gain;
+                        double freeSpace = RfMath.ComputeOneWayReceivedPowerW(erp, 1.0, gain, wavelength, range, sysLoss);
+                        double atm = RfMath.ComputeAtmosphericLossLin(range, freq, alt, twoWay: false);
+                        double actual = RfMath.ComputeOneWayReceivedPowerW(erp, 1.0, gain, wavelength, range, sysLoss * atm);
+                        Assert.True(atm >= 1.0);
+                        Assert.True(actual <= freeSpace * (1.0 + 1e-12));
+                        if (freeSpace < mds)
+                        {
+                            Assert.True(actual < mds);
+                        }
+
+                        double wavelengthTwo = RfMath.SpeedOfLightMps / freq;
+                        double freeTwo = RfMath.ComputeTwoWayReceivedPowerW(1_000.0, gain, gain, wavelengthTwo, 5.0, range, sysLoss);
+                        double atmTwo = RfMath.ComputeAtmosphericLossLin(range, freq, alt, twoWay: true);
+                        double actualTwo = RfMath.ComputeTwoWayReceivedPowerW(1_000.0, gain, gain, wavelengthTwo, 5.0, range, sysLoss * atmTwo);
+                        Assert.True(atmTwo >= 1.0);
+                        Assert.True(actualTwo <= freeTwo * (1.0 + 1e-12));
+                        if (freeTwo < mds)
+                        {
+                            Assert.True(actualTwo < mds);
+                        }
+                    }
+                }
+            }
+        }
+
+        var terrain = new CountingTerrainService();
+        var rx = new RfReceiverSpec
+        {
+            Role = RfReceiverRole.OneWayIntercept,
+            Passband = RfBand.K | RfBand.W,
+            Coherence = RfCoherenceMode.NonCoherent,
+            AngleTracker = RfAngleTrackerKind.Monopulse,
+            Steering = RfSteeringKind.Esa,
+            CenterFrequencyHz = 60.0e9,
+            BandwidthHz = 100e6,
+            NoiseFigureLin = 3.0,
+            MinDetectableSignalW = mds,
+            SystemLossLin = 1.2,
+            Antenna = new RfAntennaPattern { MainlobeGainLin = gain, HalfBeamwidthRad = Math.PI, SidelobeGainLin = gain },
+        };
+        RfEmission[] em = [MakeEmission(RfBand.W, RfWaveformKind.ContinuousWave, new Vec3d(15_000, 0, 0), 60.0e9, 1e6, 1_000.0)];
+        double wl = RfMath.SpeedOfLightMps / 60.0e9;
+        double freeW = RfMath.ComputeOneWayReceivedPowerW(em[0].ErpW, 1.0, gain, wl, 15_000.0, rx.SystemLossLin);
+        double atmW = RfMath.ComputeAtmosphericLossLin(15_000.0, 60.0e9, 0.0, twoWay: false);
+        double actualW = RfMath.ComputeOneWayReceivedPowerW(em[0].ErpW, 1.0, gain, wl, 15_000.0, rx.SystemLossLin * atmW);
+        Assert.True(freeW >= mds);
+        Assert.True(actualW < mds);
+        Span<int> surviving = stackalloc int[1];
+        Assert.Equal(0, RfCulling.FilterEmissions(em, in rx, new Vec3d(0, 0, 0), new Vec3d(1, 0, 0), terrain, surviving, out RfCullStats stats));
+        Assert.Equal(1, stats.CulledByRangeHorizonMds);
+    }
+
+    [Fact]
+    public void PrevalidatedRwrPipelineMatchesPublicPipelineAndReusesPropagation()
+    {
+        var terrain = new CountingTerrainService();
+        var rwrRx = new RfReceiverSpec
+        {
+            Role = RfReceiverRole.OneWayIntercept,
+            Passband = RfBand.X,
+            Coherence = RfCoherenceMode.NonCoherent,
+            AngleTracker = RfAngleTrackerKind.Monopulse,
+            Steering = RfSteeringKind.Esa,
+            CenterFrequencyHz = 10.0e9,
+            BandwidthHz = 1.0e9,
+            NoiseFigureLin = 3.0,
+            MinDetectableSignalW = 1e-11,
+            SystemLossLin = 1.2,
+            Antenna = new RfAntennaPattern { MainlobeGainLin = 4.0, HalfBeamwidthRad = Math.PI, SidelobeGainLin = 1.0 },
+        };
+        RfEmission[] bus =
+        [
+            MakeEmission(RfBand.X, RfWaveformKind.PulseDopplerMprf, new Vec3d(10_000, 0, 5_000), 10.0e9, 2e6, 25_000.0),
+            MakeEmission(RfBand.X, RfWaveformKind.PulseDopplerLprf, new Vec3d(0, 15_000, 5_000), 10.0e9, 2e6, 5_000.0),
+            MakeEmission(RfBand.Uhf, RfWaveformKind.PulseDopplerLprf, new Vec3d(0, 5_000, 5_000), 500e6, 2e6, 5_000.0),
+        ];
+        int[] survivePublic = new int[bus.Length];
+        int[] surviveFast = new int[bus.Length];
+        double[] powerCache = new double[bus.Length];
+        Vec3d pos = new(0, 0, 5_000);
+        Vec3d bore = new(1, 0, 0);
+        int nPublic = RfCulling.FilterEmissions(bus, in rwrRx, pos, bore, terrain, survivePublic, out _);
+        int nFast = RfCulling.FilterEmissionsPrevalidated(bus, in rwrRx, pos, bore, terrain, surviveFast, powerCache, out _);
+        Assert.Equal(nPublic, nFast);
+        for (int i = 0; i < nPublic; i++)
+        {
+            Assert.Equal(survivePublic[i], surviveFast[i]);
+            RfEmission e = bus[surviveFast[i]];
+            double wl = RfMath.SpeedOfLightMps / e.CenterFrequencyHz;
+            double range = Math.Sqrt((e.PositionM.X * e.PositionM.X) + ((e.PositionM.Y - pos.Y) * (e.PositionM.Y - pos.Y)));
+            double avgAlt = 0.5 * (e.PositionM.Z + pos.Z);
+            double atm = RfMath.ComputeAtmosphericLossLin(range, e.CenterFrequencyHz, avgAlt, twoWay: false);
+            double expected = RfMath.ComputeOneWayReceivedPowerW(e.ErpW, 1.0, rwrRx.Antenna.MainlobeGainLin, wl, range, rwrRx.SystemLossLin * atm);
+            Assert.Equal(expected, powerCache[i]);
+        }
+
+        RfEmission[] filtered = new RfEmission[nFast];
+        for (int i = 0; i < nFast; i++) filtered[i] = bus[surviveFast[i]];
+        var fe = new FrontEndConfig
+        {
+            FalseAlarmProbabilityPfa = 1e-6,
+            CfarReferenceCellsHalfN = 8,
+            NonCoherentIntegrationsN = 1,
+            MlcNotchHalfWidthMps = 25.0,
+            BlindSpeedHalfWidthMps = 5.0,
+            MonopulseSlopeKm = 1.6,
+            GlintFactor = 0.25,
+            LookDownClutterSigma0Lin = 1e-3,
+            ChaffInCellRcsM2 = 0.0,
+            OriginAltitudeM = 0.0,
+        };
+        var rngA = Xoroshiro128Plus.FromSeed(424242UL);
+        var rngB = Xoroshiro128Plus.FromSeed(424242UL);
+        RfDetection[] detA = new RfDetection[bus.Length];
+        RfDetection[] detB = new RfDetection[bus.Length];
+        int nDetA = FrontEndReceiver.EvaluateRwrEsm(filtered, in rwrRx, in fe, pos, ref rngA, detA);
+        int nDetB = FrontEndReceiver.EvaluateRwrEsmPrevalidated(filtered, in rwrRx, in fe, pos, powerCache.AsSpan(0, nFast), ref rngB, detB);
+        Assert.Equal(nDetA, nDetB);
+        Assert.True(detA.AsSpan(0, nDetA).SequenceEqual(detB.AsSpan(0, nDetB)));
+    }
+
+    [Fact]
+    public void PrevalidatedRadarPipelineMatchesPublicPipeline()
+    {
+        var radarRx = new RfReceiverSpec
+        {
+            Role = RfReceiverRole.TwoWayRadar,
+            Passband = RfBand.X,
+            Coherence = RfCoherenceMode.CoherentPulseDoppler,
+            AngleTracker = RfAngleTrackerKind.Monopulse,
+            Steering = RfSteeringKind.Esa,
+            CenterFrequencyHz = 10.0e9,
+            BandwidthHz = 100e6,
+            NoiseFigureLin = 2.5,
+            MinDetectableSignalW = 1e-13,
+            SystemLossLin = 2.0,
+            Antenna = new RfAntennaPattern { MainlobeGainLin = 2000.0, HalfBeamwidthRad = 0.06, SidelobeGainLin = 2.0 },
+        };
+        var radarTx = new RfEmission
+        {
+            Band = RfBand.X,
+            WaveformKind = RfWaveformKind.PulseDopplerMprf,
+            CenterFrequencyHz = 10.0e9,
+            BandwidthHz = 2e6,
+            PeakPowerW = 200_000.0,
+            SystemLossLin = 1.5,
+            Antenna = radarRx.Antenna,
+        };
+        var faceOrigin180Z = new Quatd(0, 0, 1, 0);
+        RfTargetDescriptor[] targets =
+        [
+            new RfTargetDescriptor
+            {
+                PositionM = new Vec3d(40_000, 0, 1_000),
+                BodyToWorld = faceOrigin180Z,
+                Rcs = new RcsProfile { NoseRcsM2 = 3.0, BeamRcsM2 = 15.0, TailRcsM2 = 5.0 },
+                PhysicalLengthM = 12.0,
+                SwerlingCase = 1,
+            },
+            new RfTargetDescriptor
+            {
+                PositionM = new Vec3d(60_000, 0, 10),
+                BodyToWorld = faceOrigin180Z,
+                Rcs = new RcsProfile { NoseRcsM2 = 10.0, BeamRcsM2 = 20.0, TailRcsM2 = 10.0 },
+                PhysicalLengthM = 12.0,
+                SwerlingCase = 1,
+            },
+            new RfTargetDescriptor
+            {
+                PositionM = new Vec3d(0, 30_000, 5_000),
+                BodyToWorld = faceOrigin180Z,
+                Rcs = new RcsProfile { NoseRcsM2 = 1.0, BeamRcsM2 = 2.0, TailRcsM2 = 1.0 },
+                PhysicalLengthM = 12.0,
+                SwerlingCase = 1,
+            },
+        ];
+        var terrain = new CountingTerrainService();
+        Vec3d lowPos = new(0, 0, 10);
+        Vec3d boresight = new(1, 0, 0);
+        int[] survivePublic = new int[targets.Length];
+        int[] surviveFast = new int[targets.Length];
+        double[] rcsCache = new double[targets.Length];
+        double[] lossCache = new double[targets.Length];
+        int nPublic = RfCulling.FilterTargets(targets, in radarTx, in radarRx, lowPos, boresight, terrain, survivePublic, out _);
+        int nFast = RfCulling.FilterTargetsPrevalidated(targets, in radarTx, in radarRx, lowPos, boresight, terrain, surviveFast, rcsCache, lossCache, out _);
+        Assert.Equal(nPublic, nFast);
+        Assert.True(nPublic >= 1);
+        for (int i = 0; i < nPublic; i++)
+        {
+            Assert.Equal(survivePublic[i], surviveFast[i]);
+            Assert.True(rcsCache[i] > 0.0);
+            Assert.True(lossCache[i] >= 1.5 * 2.0);
+        }
+
+        RfTargetDescriptor[] filtered = new RfTargetDescriptor[nFast];
+        for (int i = 0; i < nFast; i++) filtered[i] = targets[surviveFast[i]];
+        var fe = new FrontEndConfig
+        {
+            FalseAlarmProbabilityPfa = 1e-6,
+            CfarReferenceCellsHalfN = 8,
+            NonCoherentIntegrationsN = 1,
+            MlcNotchHalfWidthMps = 25.0,
+            BlindSpeedHalfWidthMps = 5.0,
+            MonopulseSlopeKm = 1.6,
+            GlintFactor = 0.25,
+            LookDownClutterSigma0Lin = 1e-3,
+            ChaffInCellRcsM2 = 0.0,
+            OriginAltitudeM = 0.0,
+            BypassCfarThreshold = true,
+        };
+        var rngA = Xoroshiro128Plus.FromSeed(777UL);
+        var rngB = Xoroshiro128Plus.FromSeed(777UL);
+        RfDetection[] detA = new RfDetection[4];
+        RfDetection[] detB = new RfDetection[4];
+        Vec3d vel = new(100, 0, 0);
+        int nDetA = FrontEndReceiver.EvaluateRadarTargets(filtered, [], in radarTx, in radarRx, in fe, lowPos, vel, boresight, 0.0, RfRadarMode.Tws, ref rngA, detA);
+        int nDetB = FrontEndReceiver.EvaluateRadarTargetsPrevalidated(filtered, [], in radarTx, in radarRx, in fe, lowPos, vel, boresight, 0.0, RfRadarMode.Tws, rcsCache.AsSpan(0, nFast), lossCache.AsSpan(0, nFast), ref rngB, detB);
+        Assert.Equal(nDetA, nDetB);
+        Assert.True(nDetA >= 1);
+        Assert.True(detA.AsSpan(0, nDetA).SequenceEqual(detB.AsSpan(0, nDetB)));
+    }
 }

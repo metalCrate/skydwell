@@ -377,4 +377,68 @@ public sealed class ApertureWaveformTests
         var msaOneSlotSt = default(ApertureState);
         Assert.Equal(1, ApertureScheduler.Step(in msaZeroWidth, ref msaOneSlotSt, twoReqs, default, new Quatd(0, 0, 0, 1), 0.1, outArr));
     }
+
+    [Fact]
+    public void EsaSearchPhaseStaggersSearchOnlyAndValidatesBounds()
+    {
+        ApertureConfig esa = MakeEsaConfig() with { SearchRateHz = 15.0, DwellBudgetSPerSec = 1.0 };
+        var identity = new Quatd(0, 0, 0, 1);
+        var dwells = new ScheduledDwell[1];
+        var zeroState = new ApertureState();
+        var halfState = new ApertureState { SearchAccumS = 0.5 };
+        int firstZero = -1;
+        int firstHalf = -1;
+        int zeroCount = 0;
+        int halfCount = 0;
+        for (int i = 0; i < 8; i++)
+        {
+            int nZero = ApertureScheduler.Step(in esa, ref zeroState, [], default, identity, 1.0 / 120.0, dwells);
+            int nHalf = ApertureScheduler.Step(in esa, ref halfState, [], default, identity, 1.0 / 120.0, dwells);
+            if (nZero > 0)
+            {
+                zeroCount += nZero;
+                if (firstZero < 0) firstZero = i;
+            }
+
+            if (nHalf > 0)
+            {
+                halfCount += nHalf;
+                if (firstHalf < 0) firstHalf = i;
+            }
+        }
+
+        Assert.Equal(1, zeroCount);
+        Assert.Equal(1, halfCount);
+        Assert.Equal(7, firstZero);
+        Assert.Equal(3, firstHalf);
+        Assert.Equal(zeroState.SttAccumS, halfState.SttAccumS);
+        Assert.Equal(0.0, halfState.TrackAccumS);
+
+        var badEsaPhase = new ApertureState { SearchAccumS = 1.0 };
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            ApertureScheduler.Step(in esa, ref badEsaPhase, [], default, identity, 1.0 / 120.0, dwells));
+        var badEsaNegative = new ApertureState { SearchAccumS = -1e-9 };
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            ApertureScheduler.Step(in esa, ref badEsaNegative, [], default, identity, 1.0 / 120.0, dwells));
+
+        ApertureConfig msa = MakeEsaConfig() with
+        {
+            Steering = RfSteeringKind.Msa,
+            MechanicalSlewRateRadps = 1.5,
+            SearchRateHz = 10.0,
+            DwellBudgetSPerSec = 1.0,
+        };
+        var msaState = new ApertureState { SearchAccumS = 0.5 / 10.0 };
+        int msaFirst = -1;
+        for (int i = 0; i < 4; i++)
+        {
+            int n = ApertureScheduler.Step(in msa, ref msaState, [], default, identity, 1.0 / 60.0, dwells);
+            if (n > 0 && msaFirst < 0) msaFirst = i;
+        }
+
+        Assert.Equal(2, msaFirst);
+        var badMsaAccum = new ApertureState { SearchAccumS = (1.0 / 10.0) + 1e-6 };
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            ApertureScheduler.Step(in msa, ref badMsaAccum, [], default, identity, 1.0 / 60.0, dwells));
+    }
 }
