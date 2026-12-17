@@ -3,9 +3,9 @@
 # ILLUSTRATIVE / SYNTHETIC VALUES ONLY. No historical calibration, primary-source
 # provenance or real-system performance is claimed. This is the MPRF radar /
 # fighter half of the Roadmap's "Cold War MPRF fighter + SARH missile" entry.
-# No SARH missile is provided: the engine has no passive radar seeker or
-# launcher-illumination receiver model, and BindOrdnanceToLauncherTrack is only
-# a track handoff, not SARH homing. See configs/reference/README.md.
+# The matching passive SARH missile is reference/cold-war/sarh-missile.simdef;
+# launch it from a radar in STT/RAM mode to illuminate the target for the seeker.
+# See configs/reference/README.md.
 role: radar
 aperture:
   steering: msa

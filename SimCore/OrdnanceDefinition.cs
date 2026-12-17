@@ -162,6 +162,48 @@ public sealed class OrdnanceDefinition
 
     public RcsProfile? Rcs { get; private set; }
     public System.Collections.Generic.IReadOnlyList<SensorMountSpec> SensorMounts { get; private set; } = Array.Empty<SensorMountSpec>();
+    public SarhSeekerSpec? SarhSeeker { get; private set; }
+
+    /// <summary>
+    /// Seeker/homing mode implied by the definition. An inline passive
+    /// <c>seeker:</c> block selects SemiActiveRadar; a guided ordnance with an
+    /// onboard radar mount exposes the ActiveRadar path (selected at runtime by
+    /// <c>SetOrdnanceActiveSeeker</c>); other guided ordnance uses the legacy
+    /// launcher-track/datalink path; unguided ordnance is None.
+    /// </summary>
+    public OrdnanceSeekerKind SeekerKind
+    {
+        get
+        {
+            if (SarhSeeker is not null)
+            {
+                return OrdnanceSeekerKind.SemiActiveRadar;
+            }
+
+            if (Guidance is null)
+            {
+                return OrdnanceSeekerKind.None;
+            }
+
+            for (int i = 0; i < SensorMounts.Count; i++)
+            {
+                if (SensorMounts[i].Kind == SensorMountKind.Radar)
+                {
+                    return OrdnanceSeekerKind.ActiveRadar;
+                }
+            }
+
+            return OrdnanceSeekerKind.LauncherTrackDatalink;
+        }
+    }
+
+    internal OrdnanceDefinition WithSarhSeeker(SarhSeekerSpec seeker)
+    {
+        ArgumentNullException.ThrowIfNull(seeker);
+        var copy = (OrdnanceDefinition)MemberwiseClone();
+        copy.SarhSeeker = seeker;
+        return copy;
+    }
 
     internal OrdnanceDefinition WithRcs(in RcsProfile rcs)
     {

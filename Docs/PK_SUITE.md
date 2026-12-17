@@ -265,5 +265,5 @@ Not covered / explicitly remaining gaps:
   leaves cross-range velocity uncertain, especially for the non-coherent and low-SNR rows) pass, while legacy VGPO
   (~470 m/s error) fails. Position tolerance is 100 m; legacy RGPO lands at ~181 m and LeadingEdge at ~31 m.
 * **Reference config packages** under `configs/reference/` (WWII conical-scan radars, Cold War MPRF fighter
-  radar/platform, modern AESA/ARH/DRFM/RWR; there is no SARH asset) are not consumed by this suite; all radar/EW
+  radar/platform and passive SARH missile, modern AESA/ARH/DRFM/RWR) are not consumed by this suite; all radar/EW
   parameters are inline in `PkScenarios.cs`, in the same style as the existing kernel tests.

@@ -102,6 +102,7 @@ public static class ConfigBaker
         Fields? rcsFields = null;
         YamlSequenceNode? mountSeq = null;
         double? peakRcsM2 = null;
+        SarhSeekerSpec? seekerSpec = null;
         switch (role)
         {
             case "atmosphere":
@@ -121,7 +122,7 @@ public static class ConfigBaker
             case "ordnance":
                 rcsFields = fields.OptionalMapping("rcs");
                 mountSeq = fields.OptionalSequence("sensor_mounts");
-                schema = WriteOrdnance(encoding, fields);
+                schema = WriteOrdnance(encoding, fields, out seekerSpec);
                 break;
             case "ballistic":
                 rcsFields = fields.OptionalMapping("rcs");
@@ -242,6 +243,29 @@ public static class ConfigBaker
             encoding.Write((ushort)0);
             encoding.Write((uint)sizeof(double));
             encoding.Write(peakRcs);
+            sectionCount++;
+            pack.Position = 14;
+            encoding.Write(sectionCount);
+            encoding.Write(checked((uint)pack.Length) - SimDef.HeaderSize);
+        }
+
+        if (seekerSpec is not null)
+        {
+            // Role-local ordnance section 7: flags=1 (required), version 1.
+            // Appended after any optional RCS/mounts sections; base payload
+            // schema 1/2 and all packs without a seeker stay byte-identical.
+            pack.Position = pack.Length;
+            long sectionStart = pack.Position;
+            encoding.Write((ushort)7);
+            encoding.Write((ushort)1);
+            encoding.Write((ushort)1);
+            encoding.Write((ushort)0);
+            encoding.Write(0u);
+            long payloadStart = pack.Position;
+            WriteSarhSeeker(encoding, seekerSpec);
+            uint seekerPayloadLen = checked((uint)(pack.Position - payloadStart));
+            pack.Position = sectionStart + 8;
+            encoding.Write(seekerPayloadLen);
             sectionCount++;
             pack.Position = 14;
             encoding.Write(sectionCount);
@@ -402,8 +426,9 @@ public static class ConfigBaker
         }
     }
 
-    private static ushort WriteOrdnance(BinaryWriter writer, Fields fields)
+    private static ushort WriteOrdnance(BinaryWriter writer, Fields fields, out SarhSeekerSpec? seekerSpec)
     {
+        seekerSpec = null;
         double launchMass = fields.Number("launch_mass_kg");
         double[] inertia = fields.Numbers("inertia_kgm2");
         if (inertia.Length != 2)
@@ -504,6 +529,47 @@ public static class ConfigBaker
                     midcourseHz, terminalHz, pnGain, apnGain, cnAlpha, cnMax, inducedDragK,
                     finCnPerRad, finArmM, finMaxRad, finRateRadps, tvcMaxRad, tvcRateRadps, tvcArmM,
                     maxAccelMps2, maxAoaRad, maxRateRadps, handoffConeRad, rateKp, aoaKp);
+            }
+            catch (ArgumentException error)
+            {
+                throw new InvalidDataException(error.Message, error);
+            }
+        }
+
+        Fields? seekerFields = fields.OptionalMapping("seeker");
+        if (seekerFields is not null)
+        {
+            RfReceiverSpec receiver = ReadReceiverSpecFields(seekerFields.Mapping("receiver"));
+            double gimbalLimitRad = seekerFields.Number("gimbal_limit_rad");
+            double dopplerGateHalfWidthMps = seekerFields.Number("doppler_gate_half_width_mps");
+            double minClosingSpeedMps = seekerFields.Number("min_closing_speed_mps");
+            double coastDurationS = seekerFields.Number("coast_duration_s");
+            double dropThresholdS = seekerFields.Number("drop_threshold_s");
+            bool requireContinuousIllumination = seekerFields.Boolean("require_continuous_illumination");
+            bool requireRearReference = seekerFields.Boolean("require_rear_reference");
+            double handoffRangeM = seekerFields.OptionalNumber("handoff_range_m") ?? 0.0;
+            RfAntennaPattern rearAntenna = default;
+            Fields? rearFields = seekerFields.OptionalMapping("rear_reference");
+            if (rearFields is not null)
+            {
+                rearAntenna = ReadAntennaPatternFields(rearFields.Mapping("antenna"));
+                rearFields.Finish();
+            }
+
+            seekerFields.Finish();
+            try
+            {
+                seekerSpec = new SarhSeekerSpec(
+                    receiver,
+                    gimbalLimitRad,
+                    dopplerGateHalfWidthMps,
+                    minClosingSpeedMps,
+                    coastDurationS,
+                    dropThresholdS,
+                    requireContinuousIllumination,
+                    requireRearReference,
+                    handoffRangeM,
+                    rearAntenna);
             }
             catch (ArgumentException error)
             {
@@ -1299,6 +1365,76 @@ public static class ConfigBaker
         rx.Finish();
     }
 
+    private static void WriteReceiverSpec(BinaryWriter writer, in RfReceiverSpec rx)
+    {
+        writer.Write((byte)rx.Role);
+        writer.Write((uint)rx.Passband);
+        writer.Write((byte)rx.Coherence);
+        writer.Write((byte)rx.AngleTracker);
+        writer.Write((byte)rx.Steering);
+        writer.Write((byte)rx.Polarization);
+        writer.Write((uint)rx.EccmFlags);
+        writer.Write(rx.CenterFrequencyHz);
+        writer.Write(rx.BandwidthHz);
+        writer.Write(rx.NoiseFigureLin);
+        writer.Write(rx.MinDetectableSignalW);
+        writer.Write(rx.SystemLossLin);
+        writer.Write(rx.Antenna.MainlobeGainLin);
+        writer.Write(rx.Antenna.SidelobeGainLin);
+        writer.Write(rx.Antenna.HalfBeamwidthRad);
+    }
+
+    private static RfAntennaPattern ReadAntennaPatternFields(Fields antenna)
+    {
+        var pattern = new RfAntennaPattern
+        {
+            MainlobeGainLin = antenna.Number("mainlobe_gain_lin"),
+            SidelobeGainLin = antenna.Number("sidelobe_gain_lin"),
+            HalfBeamwidthRad = antenna.Number("half_beamwidth_rad"),
+        };
+        antenna.Finish();
+        return pattern;
+    }
+
+    private static RfReceiverSpec ReadReceiverSpecFields(Fields rx)
+    {
+        var spec = new RfReceiverSpec
+        {
+            Role = ParseReceiverRole(rx.Text("role")),
+            Passband = ParseRfBandField(rx, "passband"),
+            Coherence = ParseCoherence(rx.Text("coherence")),
+            AngleTracker = ParseAngleTracker(rx.Text("angle_tracker")),
+            Steering = ParseSteering(rx.Text("steering")),
+            Polarization = ParsePolarization(rx.Text("polarization")),
+            EccmFlags = ParseEccmFlags(rx.OptionalSequence("eccm_flags")),
+            CenterFrequencyHz = rx.Number("center_frequency_hz"),
+            BandwidthHz = rx.Number("bandwidth_hz"),
+            NoiseFigureLin = rx.Number("noise_figure_lin"),
+            MinDetectableSignalW = rx.Number("min_detectable_signal_w"),
+            SystemLossLin = rx.Number("system_loss_lin"),
+            Antenna = ReadAntennaPatternFields(rx.Mapping("antenna")),
+        };
+        rx.Finish();
+        return spec;
+    }
+
+    private static void WriteSarhSeeker(BinaryWriter writer, SarhSeekerSpec spec)
+    {
+        writer.Write((byte)OrdnanceSeekerKind.SemiActiveRadar);
+        writer.Write(spec.FlagsByte);
+        RfReceiverSpec rx = spec.Receiver;
+        WriteReceiverSpec(writer, in rx);
+        writer.Write(spec.GimbalLimitRad);
+        writer.Write(spec.DopplerGateHalfWidthMps);
+        writer.Write(spec.MinClosingSpeedMps);
+        writer.Write(spec.CoastDurationS);
+        writer.Write(spec.DropThresholdS);
+        writer.Write(spec.HandoffRangeM);
+        writer.Write(spec.RearReferenceAntenna.MainlobeGainLin);
+        writer.Write(spec.RearReferenceAntenna.SidelobeGainLin);
+        writer.Write(spec.RearReferenceAntenna.HalfBeamwidthRad);
+    }
+
     private static void WriteApertureConfig(BinaryWriter writer, Fields ap)
     {
         writer.Write((byte)ParseSteering(ap.Text("steering")));
@@ -1558,6 +1694,13 @@ public static class ConfigBaker
         public string? OptionalText(string name) => values.ContainsKey(name) ? Text(name) : null;
 
         public double Number(string name) => ParseNumber(Text(name), name);
+
+        public bool Boolean(string name) => Text(name) switch
+        {
+            "true" => true,
+            "false" => false,
+            _ => throw new InvalidDataException($"Expected boolean 'true' or 'false' for '{name}'."),
+        };
 
         public double? OptionalNumber(string name)
         {

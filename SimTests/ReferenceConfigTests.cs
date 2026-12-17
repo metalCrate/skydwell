@@ -11,13 +11,13 @@ namespace SimTests;
 /// <summary>
 /// Acceptance tests for the illustrative Roadmap Phase 3 reference configuration
 /// packages under configs/reference: WWII conical-scan radars, the Cold War MPRF
-/// fighter radar (without a SARH missile; see configs/reference/README.md), and
+/// fighter radar plus passive SARH missile (see configs/reference/README.md), and
 /// the modern AESA fighter + ARH missile + DRFM pod + RWR/ESM package.
 /// </summary>
 public sealed class ReferenceConfigTests
 {
     private const double Dt = 1.0 / 120.0;
-    private const ulong ExpectedConfigSetHash = 0xed8afce1c998f5e1UL;
+    private const ulong ExpectedConfigSetHash = 0xf2e7be50c99d562eUL;
     private const string AirKey = "standard-atmosphere.simdef";
     private const string TerrainKey = "flat-grass.simdef";
 
@@ -31,6 +31,7 @@ public sealed class ReferenceConfigTests
     private const string DrfmPodKey = "reference/modern/drfm-pod.simdef";
     private const string ArhSeekerKey = "reference/modern/arh-seeker.simdef";
     private const string ArhMissileKey = "reference/modern/arh-missile.simdef";
+    private const string SarhMissileKey = "reference/cold-war/sarh-missile.simdef";
 
     private const string FreyaTestPlatformKey = "test/reference-radar-platform-freya.simdef";
     private const string WurzburgTestPlatformKey = "test/reference-radar-platform-wurzburg.simdef";
@@ -53,7 +54,7 @@ public sealed class ReferenceConfigTests
         Assert.Single(first.Atmospheres);
         Assert.Single(first.Terrains);
         Assert.Equal(3, first.Airframes.Count);
-        Assert.Single(first.Ordnances);
+        Assert.Equal(2, first.Ordnances.Count);
         Assert.Empty(first.Ballistics);
         Assert.Empty(first.DlzTables);
         Assert.Equal(5, first.Radars.Count);
@@ -70,14 +71,14 @@ public sealed class ReferenceConfigTests
         Assert.True(first.Rwrs.ContainsKey(RwrEsmKey));
         Assert.True(first.EwPods.ContainsKey(DrfmPodKey));
         Assert.True(first.Ordnances.ContainsKey(ArhMissileKey));
+        Assert.True(first.Ordnances.ContainsKey(SarhMissileKey));
 
-        // Only the engine-supported active radar homing missile is shipped. No
-        // asset claims SARH, and the Cold War package deliberately has no ordnance
-        // while the passive-seeker / illumination model is unresolved.
-        Assert.DoesNotContain(first.Ordnances.Keys, key => key.Contains("sarh", StringComparison.OrdinalIgnoreCase));
+        // Both supported homing forms are shipped: modern active radar homing and
+        // the Cold War passive SARH missile. Standalone seeker radar assets remain
+        // active-radar-only; SARH is an inline `seeker:` block on the ordnance.
         Assert.DoesNotContain(first.Radars.Keys, key => key.Contains("sarh", StringComparison.OrdinalIgnoreCase));
         Assert.DoesNotContain(first.Airframes.Keys, key => key.Contains("sarh", StringComparison.OrdinalIgnoreCase));
-        Assert.DoesNotContain(first.Ordnances.Keys, key => key.StartsWith("reference/cold-war/", StringComparison.Ordinal));
+        Assert.Contains(first.Ordnances.Keys, key => key.StartsWith("reference/cold-war/", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -112,7 +113,7 @@ public sealed class ReferenceConfigTests
     }
 
     [Fact]
-    public void ColdWarPackageCarriesMprfMechanicallyScannedRadarWithoutClaimingSarh()
+    public void ColdWarPackageCarriesMprfRadarAndPassiveSarhMissile()
     {
         SimDefSet assets = LoadReferenceAssets(withTestPlatforms: false);
 
@@ -148,6 +149,28 @@ public sealed class ReferenceConfigTests
         Assert.False(radar.Receiver.EccmFlags.HasFlag(RfEccmCapabilities.LpiWaveform));
         Assert.False(radar.Receiver.EccmFlags.HasFlag(RfEccmCapabilities.FrequencyAgility));
         Assert.False(radar.Receiver.EccmFlags.HasFlag(RfEccmCapabilities.HomeOnJam));
+
+        Assert.True(assets.Ordnances.TryGetValue(SarhMissileKey, out OrdnanceDefinition? sarhMissile));
+        Assert.NotNull(sarhMissile.SarhSeeker);
+        Assert.Equal(OrdnanceSeekerKind.SemiActiveRadar, sarhMissile.SeekerKind);
+        Assert.NotNull(sarhMissile.Guidance);
+        SarhSeekerSpec seeker = sarhMissile.SarhSeeker!;
+        // Seeker tuning matches the Cold War illuminator's X-band centre frequency
+        // and is an independent passive receiver, not the radar's receiver.
+        Assert.Equal(RfReceiverRole.OneWayIntercept, seeker.Receiver.Role);
+        Assert.Equal(RfBand.X, seeker.Receiver.Passband);
+        Assert.Equal(9_500_000_000.0, seeker.Receiver.CenterFrequencyHz);
+        Assert.Equal(RfAngleTrackerKind.Monopulse, seeker.Receiver.AngleTracker);
+        Assert.Equal(RfSteeringKind.Msa, seeker.Receiver.Steering);
+        Assert.Equal(80.0, seeker.Receiver.Antenna.MainlobeGainLin);
+        Assert.Equal(1.0, seeker.GimbalLimitRad);
+        Assert.Equal(90.0, seeker.DopplerGateHalfWidthMps);
+        Assert.Equal(50.0, seeker.MinClosingSpeedMps);
+        Assert.Equal(0.25, seeker.CoastDurationS);
+        Assert.Equal(1.0, seeker.DropThresholdS);
+        Assert.True(seeker.RequireContinuousIllumination);
+        Assert.False(seeker.RequireRearReference);
+        Assert.Equal(1500.0, seeker.HandoffRangeM);
     }
 
     [Fact]
@@ -230,6 +253,8 @@ public sealed class ReferenceConfigTests
         OrdnanceDefinition arh = assets.Ordnances[ArhMissileKey];
         Assert.NotNull(arh.Guidance);
         Assert.NotNull(arh.Rcs);
+        Assert.Null(arh.SarhSeeker);
+        Assert.Equal(OrdnanceSeekerKind.ActiveRadar, arh.SeekerKind);
         Assert.Equal(150.0, arh.LaunchMassKg);
         Assert.Equal(1, arh.MotorStages.Length);
         SensorMountSpec seekerMount = Assert.Single(arh.SensorMounts);

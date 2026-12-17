@@ -1,0 +1,957 @@
+using System;
+using SimCore.Contracts;
+
+namespace SimCore;
+
+/// <summary>
+/// Pure, stateless, zero-allocation passive SARH seeker kernel. It consumes only
+/// the tick's RF bus emissions, physical target descriptors, terrain service,
+/// atmosphere model and chaff cloud descriptors. It never reads an illuminator's
+/// tracker state or a launcher's TrackSlot.
+///
+/// Receiver-side modelling conventions shared with <see cref="FrontEndReceiver"/>:
+/// binary mainlobe/sidelobe selection (no intra-mainlobe taper), thermal noise
+/// k*T0*F*B, coherent processing gain, closed-form Swerling Pd, a single uniform
+/// draw for detection, and Cramer-Rao/glint sigmas. The illuminator is eligible
+/// when it emits a compatible-band dwell while in STT/RAM mode or a CW/HPRF
+/// waveform; the dwell mode is provided alongside the emission because
+/// <see cref="RfEmission"/> does not carry <see cref="RfRadarMode"/>.
+/// </summary>
+public static class SarhSeekerKernel
+{
+    public const double DefaultAssumedRangeM = 500.0;
+    private const double MinRangeM = 1.0;
+    private const double MinSnrForCramerRao = 1e-3;
+    private const double MinSnrLin = 1e-30;
+    private const double LosAlpha = 0.65;
+    private const double LosRateBeta = 0.35;
+    private const double ClosingSmoothing = 0.6;
+
+    public static readonly FrontEndConfig DefaultFrontEndConfig = new()
+    {
+        FalseAlarmProbabilityPfa = 1e-6,
+        CfarReferenceCellsHalfN = 8,
+        NonCoherentIntegrationsN = 1,
+        MlcNotchHalfWidthMps = 25.0,
+        BlindSpeedHalfWidthMps = 5.0,
+        MonopulseSlopeKm = 1.6,
+        GlintFactor = 0.25,
+        LookDownClutterSigma0Lin = 1e-3,
+        ChaffInCellRcsM2 = 0.0,
+        OriginAltitudeM = 0.0,
+    };
+
+    /// <summary>True for waveform/mode combinations that can illuminate a SARH target.</summary>
+    public static bool IsIlluminatorEligible(in RfEmission emission, RfRadarMode mode, in RfReceiverSpec seekerReceiver)
+    {
+        if (!Enum.IsDefined(mode) ||
+            !Enum.IsDefined(emission.WaveformKind) ||
+            !Enum.IsDefined(emission.PrfRegime) ||
+            emission.WaveformKind is RfWaveformKind.NoiseJammer or RfWaveformKind.DrfmRepeater or
+                RfWaveformKind.PassiveReturn or RfWaveformKind.ReservedSar or RfWaveformKind.ReservedGmti)
+        {
+            return false;
+        }
+
+        bool modeEligible = mode is RfRadarMode.Stt or RfRadarMode.Ram;
+        bool waveformEligible = emission.PrfRegime is RfPrfRegime.Cw or RfPrfRegime.Hprf;
+        if (!modeEligible && !waveformEligible)
+        {
+            return false;
+        }
+
+        if (!double.IsFinite(emission.PeakPowerW) || emission.PeakPowerW <= 0.0 ||
+            !double.IsFinite(emission.CenterFrequencyHz) || emission.CenterFrequencyHz <= 0.0 ||
+            !double.IsFinite(emission.BandwidthHz) || emission.BandwidthHz < 0.0)
+        {
+            return false;
+        }
+
+        return HasFrequencyOverlap(in emission, in seekerReceiver);
+    }
+
+    /// <summary>
+    /// Advances one ordnance seeker by one world tick. Returns true when the seeker
+    /// detected a gated target return on this tick. Pure: no heap allocation.
+    /// </summary>
+    public static bool EvaluateSarhSeeker(
+        ReadOnlySpan<RfEmission> busEmissions,
+        ReadOnlySpan<RfRadarMode> busModes,
+        ReadOnlySpan<RfTargetDescriptor> targets,
+        ITerrainService terrain,
+        in SarhSeekerSpec spec,
+        in SarhSeekerState prior,
+        in Vec3d missilePosM,
+        in Vec3d missileVelMps,
+        in Quatd missileBodyToWorld,
+        double simTimeS,
+        double dt,
+        in FrontEndConfig frontEndConfig,
+        ReadOnlySpan<SarhChaffCloud> chaffClouds,
+        double inCellChaffRcsM2,
+        EntityHandle preferredIlluminator,
+        ref Xoroshiro128Plus rng,
+        out SarhSeekerState next,
+        out OrdnanceTrackEstimate estimate,
+        out SarhSeekerDiagnostics diagnostics)
+    {
+        ArgumentNullException.ThrowIfNull(spec);
+        ArgumentNullException.ThrowIfNull(terrain);
+        if (busModes.Length != busEmissions.Length)
+        {
+            throw new ArgumentException("Emission mode span must match the emission bus span.", nameof(busModes));
+        }
+
+        if (!double.IsFinite(simTimeS) || !double.IsFinite(dt) || dt <= 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(dt));
+        }
+
+        if (!double.IsFinite(inCellChaffRcsM2) || inCellChaffRcsM2 < 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(inCellChaffRcsM2));
+        }
+
+        if (!IsFinite(missilePosM) || !IsFinite(missileVelMps))
+        {
+            throw new ArgumentOutOfRangeException(nameof(missilePosM));
+        }
+
+        SarhSeekerDiagnostics diag = default;
+        Vec3d missileForward = Normalize(FrameRotation.Rotate(missileBodyToWorld, new Vec3d(1.0, 0.0, 0.0)));
+
+        int illumIndex = FindIllumination(busEmissions, busModes, spec.Receiver, prior.Illuminator, preferredIlluminator);
+        if (illumIndex < 0)
+        {
+            diag = diag with { IlluminationValid = false };
+            next = AdvanceMiss(in prior, spec, simTimeS, dt, clearLatch: false);
+            estimate = BuildEstimate(in next, in missilePosM, in missileVelMps, simTimeS);
+            diagnostics = diag;
+            return false;
+        }
+
+        ref readonly RfEmission emission = ref busEmissions[illumIndex];
+        RfRadarMode mode = busModes[illumIndex];
+        diag = diag with { IlluminationValid = true, Illuminator = emission.Emitter };
+        SarhSeekerState latched = prior with
+        {
+            Illuminator = emission.Emitter,
+            CenterFrequencyHz = emission.CenterFrequencyHz,
+        };
+
+        // Independent rear/direct reference receiver path. It uses its own
+        // pattern and the actual illuminator emission pointing, never the main
+        // seeker look direction or the target LOS as a transmitter beam.
+        bool rearValid = true;
+        double rearPowerW = 0.0;
+        if (spec.RequireRearReference)
+        {
+            rearValid = EvaluateRearReference(
+                in emission,
+                spec,
+                in missilePosM,
+                missileForward,
+                terrain,
+                frontEndConfig,
+                chaffClouds,
+                out rearPowerW,
+                out bool rearBand,
+                out bool rearHorizon,
+                out bool rearTerrain);
+            diag = diag with
+            {
+                RearReferenceRequired = true,
+                RearReferenceValid = rearValid,
+                RearReferencePowerW = rearPowerW,
+                CulledBand = diag.CulledBand || rearBand,
+                CulledHorizon = diag.CulledHorizon || rearHorizon,
+                CulledTerrain = diag.CulledTerrain || rearTerrain,
+            };
+            latched = latched with { RearReferenceValid = rearValid };
+            if (!rearValid)
+            {
+                next = AdvanceMiss(in latched, spec, simTimeS, dt, clearLatch: false);
+                estimate = BuildEstimate(in next, in missilePosM, in missileVelMps, simTimeS);
+                diagnostics = diag with { Detected = false };
+                return false;
+            }
+        }
+        else
+        {
+            latched = latched with { RearReferenceValid = false };
+        }
+
+        bool trackingAssociation = prior.Target != default &&
+            (prior.Phase is SarhSeekerPhase.Locked or SarhSeekerPhase.Coasting ||
+             (prior.Phase == SarhSeekerPhase.Lost && LengthSq(prior.LosDirWorld) > 0.5));
+        EntityHandle trackedTarget = prior.Target;
+        bool gateDoppler = trackingAssociation;
+        double trackedPathRate = prior.TrackedPathRateMps;
+
+        SarhTargetReturn bestReturn = default;
+        SarhSeekerDiagnostics bestDiag = diag;
+        bool anyDetected = false;
+        int evaluated = 0;
+        double bestProcessed = double.NegativeInfinity;
+        for (int i = 0; i < targets.Length; i++)
+        {
+            ref readonly RfTargetDescriptor target = ref targets[i];
+            if (target.Target == emission.Emitter || target.Target == default)
+            {
+                continue;
+            }
+
+            if (trackingAssociation && target.Target != trackedTarget)
+            {
+                continue;
+            }
+
+            evaluated++;
+            SarhSeekerDiagnostics candDiag = EvaluateTarget(
+                in emission,
+                in target,
+                spec,
+                in missilePosM,
+                in missileVelMps,
+                missileForward,
+                terrain,
+                frontEndConfig,
+                chaffClouds,
+                busEmissions,
+                inCellChaffRcsM2,
+                gateDoppler,
+                trackedPathRate,
+                ref rng,
+                diag,
+                out SarhTargetReturn candReturn);
+            if (candReturn.Detected)
+            {
+                if (!anyDetected || candReturn.ProcessedSignalW > bestProcessed)
+                {
+                    anyDetected = true;
+                    bestProcessed = candReturn.ProcessedSignalW;
+                    bestReturn = candReturn;
+                    bestDiag = candDiag;
+                }
+            }
+            else if (!anyDetected && evaluated == 1)
+            {
+                bestDiag = candDiag;
+            }
+        }
+
+        diag = bestDiag with { CandidatesEvaluated = evaluated, Detected = anyDetected };
+        if (!anyDetected)
+        {
+            next = AdvanceMiss(in latched, spec, simTimeS, dt, clearLatch: false);
+            estimate = BuildEstimate(in next, in missilePosM, in missileVelMps, simTimeS);
+            diagnostics = diag;
+            return false;
+        }
+
+        diag = diag with { EvaluatedTarget = bestReturn.Target };
+        double wavelength = RfMath.SpeedOfLightMps / emission.CenterFrequencyHz;
+        double measuredPathRate = -wavelength * bestReturn.DopplerMeasuredHz;
+
+        bool sameTargetPrior = prior.Target == bestReturn.Target && prior.Target != default &&
+            LengthSq(prior.LosDirWorld) > 0.5;
+        Vec3d losDir;
+        Vec3d losRate;
+        double dtDetect = simTimeS - prior.LastDetectTimeS;
+        if (sameTargetPrior && dtDetect > 1e-6)
+        {
+            Vec3d predicted = RotateLos(prior.LosDirWorld, prior.LosRateWorldRadps, dtDetect);
+            losDir = Normalize(Add(predicted, Scale(Sub(bestReturn.LosUnitMeasuredWorld, predicted), LosAlpha)));
+            Vec3d measuredRate = Scale(Cross(prior.LosDirWorld, bestReturn.LosUnitMeasuredWorld), 1.0 / dtDetect);
+            Vec3d blended = Add(Scale(prior.LosRateWorldRadps, 1.0 - LosRateBeta), Scale(measuredRate, LosRateBeta));
+            losRate = Sub(blended, Scale(losDir, Dot(blended, losDir)));
+        }
+        else
+        {
+            losDir = bestReturn.LosUnitMeasuredWorld;
+            losRate = sameTargetPrior ? prior.LosRateWorldRadps : default;
+            losRate = Sub(losRate, Scale(losDir, Dot(losRate, losDir)));
+        }
+
+        // Range-free closing-velocity estimate for PN. The measured bistatic
+        // path rate is (v_t-v_tx).u1 + (v_t-v_msl).u2. With u1 ~= u2 for a
+        // forward engagement, the radar and missile radial components resolve
+        // the target's Leg-2 closing speed without needing range:
+        //   Vc2 ~= 0.5 * (v_msl.u2 - v_tx.u1 - pathRate).
+        double vcEstimate = 0.5 * (Dot(missileVelMps, bestReturn.LosUnitWorld) -
+            Dot(emission.VelocityMps, bestReturn.TxToTargetUnitWorld) - measuredPathRate);
+        if (!double.IsFinite(vcEstimate))
+        {
+            vcEstimate = 0.0;
+        }
+
+        double closingSpeed = sameTargetPrior ? (ClosingSmoothing * vcEstimate) + ((1.0 - ClosingSmoothing) * prior.ClosingSpeedMps) : vcEstimate;
+        if (!double.IsFinite(closingSpeed))
+        {
+            closingSpeed = 0.0;
+        }
+
+        next = new SarhSeekerState(
+            SarhSeekerPhase.Locked,
+            emission.Emitter,
+            bestReturn.Target,
+            emission.CenterFrequencyHz,
+            simTimeS,
+            measuredPathRate,
+            bestReturn.DopplerMeasuredHz,
+            losDir,
+            losRate,
+            closingSpeed,
+            DefaultAssumedRangeM,
+            bestReturn.SnrLin,
+            bestReturn.SinrLin,
+            spec.RequireRearReference ? true : false);
+        estimate = BuildEstimate(in next, in missilePosM, in missileVelMps, simTimeS);
+        diagnostics = diag;
+        return true;
+    }
+
+    /// <summary>
+    /// Builds the synthetic PN/APN guidance estimate from the seeker's filtered
+    /// LOS and closing-speed estimate. Range is unobservable for CW/HPRF; a
+    /// nominal <see cref="DefaultAssumedRangeM"/> is used only for t_go
+    /// scheduling. The position/velocity pair reproduces the measured LOS
+    /// angular velocity and Leg-2 closing speed in <c>OrdnanceDynamics.StepGuided</c>.
+    /// </summary>
+    public static OrdnanceTrackEstimate BuildEstimate(
+        in SarhSeekerState state,
+        in Vec3d missilePosM,
+        in Vec3d missileVelMps,
+        double simTimeS)
+    {
+        if (state.Phase is not (SarhSeekerPhase.Locked or SarhSeekerPhase.Coasting))
+        {
+            return default;
+        }
+
+        double elapsed = Math.Max(0.0, simTimeS - state.LastDetectTimeS);
+        Vec3d u = RotateLos(state.LosDirWorld, state.LosRateWorldRadps, elapsed);
+        double range = state.RangeAssumedM > 1.0 ? state.RangeAssumedM : DefaultAssumedRangeM;
+        Vec3d position = Add(missilePosM, Scale(u, range));
+        Vec3d velocity = Add(
+            Sub(missileVelMps, Scale(u, state.ClosingSpeedMps)),
+            Scale(Cross(state.LosRateWorldRadps, u), range));
+        if (!IsFinite(position) || !IsFinite(velocity))
+        {
+            return default;
+        }
+
+        return new OrdnanceTrackEstimate(true, position, velocity, default);
+    }
+
+    private static int FindIllumination(
+        ReadOnlySpan<RfEmission> bus,
+        ReadOnlySpan<RfRadarMode> modes,
+        RfReceiverSpec receiver,
+        EntityHandle latched,
+        EntityHandle preferred)
+    {
+        if (latched != default)
+        {
+            for (int i = 0; i < bus.Length; i++)
+            {
+                if (bus[i].Emitter == latched && IsIlluminatorEligible(in bus[i], modes[i], in receiver))
+                {
+                    return i;
+                }
+            }
+
+            return -1;
+        }
+
+        if (preferred != default)
+        {
+            for (int i = 0; i < bus.Length; i++)
+            {
+                if (bus[i].Emitter == preferred && IsIlluminatorEligible(in bus[i], modes[i], in receiver))
+                {
+                    return i;
+                }
+            }
+        }
+
+        for (int i = 0; i < bus.Length; i++)
+        {
+            if (IsIlluminatorEligible(in bus[i], modes[i], in receiver))
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    private static SarhSeekerState AdvanceMiss(in SarhSeekerState prior, in SarhSeekerSpec spec, double simTimeS, double dt, bool clearLatch)
+    {
+        if (clearLatch)
+        {
+            return default;
+        }
+
+        if (prior.Phase is SarhSeekerPhase.Locked or SarhSeekerPhase.Coasting or SarhSeekerPhase.Lost)
+        {
+            double elapsed = simTimeS - prior.LastDetectTimeS;
+            if (elapsed >= spec.DropThresholdS)
+            {
+                return default;
+            }
+
+            if (elapsed >= spec.CoastDurationS)
+            {
+                return prior with { Phase = SarhSeekerPhase.Lost };
+            }
+
+            return prior with { Phase = SarhSeekerPhase.Coasting };
+        }
+
+        return prior with { Phase = SarhSeekerPhase.Searching };
+    }
+
+    private struct SarhTargetReturn
+    {
+        public bool Detected;
+        public EntityHandle Target;
+        public double ProcessedSignalW;
+        public double SnrLin;
+        public double SinrLin;
+        public double DopplerMeasuredHz;
+        public Vec3d LosUnitWorld;
+        public Vec3d LosUnitMeasuredWorld;
+        public Vec3d TxToTargetUnitWorld;
+    }
+
+    private static SarhSeekerDiagnostics EvaluateTarget(
+        in RfEmission emission,
+        in RfTargetDescriptor target,
+        in SarhSeekerSpec spec,
+        in Vec3d missilePosM,
+        in Vec3d missileVelMps,
+        Vec3d missileForward,
+        ITerrainService terrain,
+        in FrontEndConfig frontEndConfig,
+        ReadOnlySpan<SarhChaffCloud> chaffClouds,
+        ReadOnlySpan<RfEmission> busEmissions,
+        double inCellChaffRcsM2,
+        bool gateDoppler,
+        double trackedPathRate,
+        ref Xoroshiro128Plus rng,
+        in SarhSeekerDiagnostics baseDiag,
+        out SarhTargetReturn ret)
+    {
+        ret = default;
+        SarhSeekerDiagnostics diag = baseDiag with
+        {
+            EvaluatedTarget = target.Target,
+            CulledBand = false,
+            CulledGimbal = false,
+            CulledHorizon = false,
+            CulledTerrain = false,
+            CulledPower = false,
+            CulledDopplerGate = false,
+            CulledMinClosing = false,
+            CulledMlc = false,
+        };
+
+        Vec3d txPos = emission.PositionM;
+        Vec3d txVel = emission.VelocityMps;
+        Vec3d tPos = target.PositionM;
+        Vec3d tVel = target.VelocityMps;
+        Vec3d rel1 = Sub(tPos, txPos);
+        Vec3d rel2 = Sub(tPos, missilePosM);
+        double r1 = Length(rel1);
+        double r2 = Length(rel2);
+        if (r1 <= 1e-6 || r2 <= 1e-6 || !IsFinite(rel1) || !IsFinite(rel2))
+        {
+            return diag with { CulledPower = true };
+        }
+
+        Vec3d u1 = Scale(rel1, 1.0 / r1);
+        Vec3d u2 = Scale(rel2, 1.0 / r2);
+        Vec3d beamDir = Normalize(emission.BeamDirection);
+        if (LengthSq(beamDir) <= 0.5)
+        {
+            return diag with { CulledPower = true };
+        }
+
+        // Leg 1 transmit gain from the ACTUAL emitted boresight (C.1/C.2).
+        double cosHalfTx = Math.Cos(emission.Antenna.HalfBeamwidthRad);
+        double txDot = Dot(beamDir, u1);
+        double txGain = txDot >= cosHalfTx ? emission.Antenna.MainlobeGainLin : emission.Antenna.SidelobeGainLin;
+        diag = diag with { TxGainLin = txGain };
+        if (!double.IsFinite(txGain) || txGain <= 0.0)
+        {
+            return diag with { CulledPower = true };
+        }
+
+        // Leg 2 seeker gimbal and own receive pattern. Booresight is the
+        // missile body +X axis (gimballed seeker pointing is not modelled;
+        // GimbalLimitRad is the hard look-angle bound from body +X).
+        double forwardDot = Math.Clamp(Dot(missileForward, u2), -1.0, 1.0);
+        double offBoresight = Math.Acos(forwardDot);
+        if (offBoresight > spec.GimbalLimitRad + 1e-12)
+        {
+            return diag with { CulledGimbal = true };
+        }
+
+        double rxHalfBeam = spec.Receiver.Antenna.HalfBeamwidthRad;
+        double rxMain = spec.Receiver.Antenna.MainlobeGainLin;
+        double rxSide = spec.Receiver.Antenna.SidelobeGainLin;
+        double rxGain = forwardDot >= Math.Cos(rxHalfBeam) ? rxMain : rxSide;
+        diag = diag with { RxGainLin = rxGain };
+        if (!double.IsFinite(rxGain) || rxGain <= 0.0)
+        {
+            return diag with { CulledPower = true };
+        }
+
+        double originAlt = frontEndConfig.OriginAltitudeM;
+        double txAlt = txPos.Z + originAlt;
+        double tgtAlt = tPos.Z + originAlt;
+        double mslAlt = missilePosM.Z + originAlt;
+        if (r1 > RfMath.ComputeRadioHorizonM(txAlt, tgtAlt) ||
+            r2 > RfMath.ComputeRadioHorizonM(tgtAlt, mslAlt))
+        {
+            return diag with { CulledHorizon = true };
+        }
+
+        if (terrain.RaycastLos(txPos, tPos).Occluded ||
+            terrain.RaycastLos(tPos, missilePosM).Occluded)
+        {
+            return diag with { CulledTerrain = true };
+        }
+
+        double f = emission.CenterFrequencyHz;
+        double l1Atm = RfMath.ComputeAtmosphericLossLin(r1, f, 0.5 * (txAlt + tgtAlt), twoWay: false);
+        double l2Atm = RfMath.ComputeAtmosphericLossLin(r2, f, 0.5 * (tgtAlt + mslAlt), twoWay: false);
+        double l1Chaff = SarhChaffExtinction.ComputeChaffPathAttenuationLin(txPos, tPos, f, chaffClouds);
+        double l2Chaff = SarhChaffExtinction.ComputeChaffPathAttenuationLin(tPos, missilePosM, f, chaffClouds);
+        diag = diag with
+        {
+            Leg1AtmLossLin = l1Atm,
+            Leg2AtmLossLin = l2Atm,
+            Leg1ChaffLossLin = l1Chaff,
+            Leg2ChaffLossLin = l2Chaff,
+        };
+
+        // Bistatic RCS from the target aspect toward both endpoints.
+        Quatd bodyInverse = FrameRotation.Inverse(target.BodyToWorld);
+        Vec3d txDirLocal = Normalize(FrameRotation.Rotate(bodyInverse, Scale(u1, -1.0)));
+        Vec3d rxDirLocal = Normalize(FrameRotation.Rotate(bodyInverse, Scale(u2, -1.0)));
+        if (LengthSq(txDirLocal) <= 0.5 || LengthSq(rxDirLocal) <= 0.5)
+        {
+            return diag with { CulledPower = true };
+        }
+
+        RcsProfile rcsProfile = target.Rcs;
+        double sigmaB;
+        try
+        {
+            sigmaB = RfMath.QueryRcsM2(in rcsProfile, txDirLocal, rxDirLocal, emission.Band);
+        }
+        catch (ArgumentException)
+        {
+            return diag with { CulledPower = true };
+        }
+
+        double totalLoss = emission.SystemLossLin * spec.Receiver.SystemLossLin * l1Atm * l2Atm * l1Chaff * l2Chaff;
+        double wavelength = RfMath.SpeedOfLightMps / f;
+        double receivedW = RfMath.ComputeBistaticReceivedPowerW(
+            emission.PeakPowerW,
+            txGain,
+            rxGain,
+            wavelength,
+            sigmaB,
+            txPos,
+            tPos,
+            missilePosM,
+            totalLoss);
+        diag = diag with
+        {
+            ReceivedPowerW = receivedW,
+            BistaticRcsM2 = sigmaB,
+            TotalLossLin = totalLoss,
+        };
+        if (!double.IsFinite(receivedW) || receivedW < spec.Receiver.MinDetectableSignalW)
+        {
+            return diag with { CulledPower = true };
+        }
+
+        // Bistatic path-rate and Doppler: f_d = -[(v_t-v_tx).u1 + (v_t-v_msl).u2]/lambda.
+        Vec3d relVTx = Sub(tVel, txVel);
+        Vec3d relVMsl = Sub(tVel, missileVelMps);
+        double leg1Rate = Dot(relVTx, u1);
+        double leg2Rate = Dot(relVMsl, u2);
+        double pathRate = leg1Rate + leg2Rate;
+        double trueDopplerHz = -pathRate / wavelength;
+        diag = diag with { PathRateMps = pathRate, DopplerHz = trueDopplerHz };
+
+        if (gateDoppler && Math.Abs(pathRate - trackedPathRate) > spec.DopplerGateHalfWidthMps)
+        {
+            return diag with { CulledDopplerGate = true };
+        }
+
+        double closingSpeed = -pathRate;
+        if (spec.MinClosingSpeedMps > 0.0 && closingSpeed < spec.MinClosingSpeedMps)
+        {
+            return diag with { CulledMinClosing = true };
+        }
+
+        double processingGain = ComputeCoherentProcessingGain(in emission);
+        double pulseCompGain = emission.Coherence == RfCoherenceMode.NonCoherent
+            ? 1.0
+            : Math.Max(1.0, emission.BandwidthHz * emission.PulseWidthS);
+        double cpiTimeS = Math.Max(1e-6, emission.DwellS > 0.0 ? emission.DwellS : 1e-3);
+        double effBwHz = Math.Max(spec.Receiver.BandwidthHz, emission.BandwidthHz);
+
+        // Look-down ground clutter and MLC notch along Leg 2, consistent with
+        // FrontEndReceiver's monostatic formula but evaluated on the bistatic link.
+        double clutterPowerW = 0.0;
+        if (u2.Z < -1e-4 && !frontEndConfig.BypassCoherentFilter && frontEndConfig.LookDownClutterSigma0Lin > 0.0)
+        {
+            double groundRadialBistatic = 0.5 * Dot(tVel, Add(u1, u2));
+            double rangeCellM = 0.5 * RfMath.SpeedOfLightMps / effBwHz;
+            double patchRcs = frontEndConfig.LookDownClutterSigma0Lin *
+                (2.0 * r2 * rxHalfBeam) * rangeCellM;
+            double rawClutterW = RfMath.ComputeBistaticReceivedPowerW(
+                emission.PeakPowerW,
+                txGain,
+                rxGain,
+                wavelength,
+                patchRcs,
+                txPos,
+                tPos,
+                missilePosM,
+                totalLoss);
+            if (spec.Receiver.Coherence == RfCoherenceMode.NonCoherent)
+            {
+                clutterPowerW += rawClutterW * processingGain;
+            }
+            else
+            {
+                if (Math.Abs(groundRadialBistatic) <= frontEndConfig.MlcNotchHalfWidthMps)
+                {
+                    return diag with { CulledMlc = true };
+                }
+
+                clutterPowerW += rawClutterW * (rxSide / rxMain) * pulseCompGain;
+            }
+        }
+
+        // In-band wideband noise jamming received on the seeker's own aperture.
+        double totalJamNoiseW = 0.0;
+        double cosHalfRx = Math.Cos(rxHalfBeam);
+        for (int j = 0; j < busEmissions.Length; j++)
+        {
+            ref readonly RfEmission jam = ref busEmissions[j];
+            if (jam.WaveformKind != RfWaveformKind.NoiseJammer || !HasFrequencyOverlap(in jam, spec.Receiver))
+            {
+                continue;
+            }
+
+            Vec3d jr = Sub(jam.PositionM, missilePosM);
+            double jRange = Length(jr);
+            if (jRange <= 1e-6)
+            {
+                continue;
+            }
+
+            Vec3d jDir = Scale(jr, 1.0 / jRange);
+            double jGain = Dot(missileForward, jDir) >= cosHalfRx ? rxMain : rxSide;
+            if (jGain <= 0.0)
+            {
+                continue;
+            }
+
+            double jAtm = RfMath.ComputeAtmosphericLossLin(
+                jRange,
+                jam.CenterFrequencyHz,
+                0.5 * (missilePosM.Z + jam.PositionM.Z) + originAlt,
+                twoWay: false);
+            double bwRatio = Math.Min(1.0, spec.Receiver.BandwidthHz / Math.Max(1.0, jam.BandwidthHz));
+            double jamLambda = RfMath.SpeedOfLightMps / jam.CenterFrequencyHz;
+            totalJamNoiseW += RfMath.ComputeOneWayReceivedPowerW(
+                jam.ErpW,
+                1.0,
+                jGain,
+                jamLambda,
+                jRange,
+                spec.Receiver.SystemLossLin * jAtm) * bwRatio;
+        }
+
+        // Bistatic equivalent of same-cell chaff interference; the 3F-1
+        // partitioning kernel owns which clouds are in-cell.
+        double chaffCellPowerW = inCellChaffRcsM2 > 0.0
+            ? RfMath.ComputeBistaticReceivedPowerW(
+                emission.PeakPowerW,
+                txGain,
+                rxGain,
+                wavelength,
+                inCellChaffRcsM2,
+                txPos,
+                tPos,
+                missilePosM,
+                totalLoss) * processingGain
+            : 0.0;
+
+        double thermalNoiseW = RfMath.ComputeThermalNoisePowerW(spec.Receiver.NoiseFigureLin, spec.Receiver.BandwidthHz);
+        double cfarLossLin = ComputeCfarLossLin(
+            frontEndConfig.CfarReferenceCellsHalfN,
+            frontEndConfig.FalseAlarmProbabilityPfa,
+            frontEndConfig.BypassCfarThreshold);
+        double signalProcessedW = receivedW * processingGain;
+        double snrLin = signalProcessedW / thermalNoiseW;
+        double interferenceW = thermalNoiseW + totalJamNoiseW + clutterPowerW + chaffCellPowerW;
+        double sinrLin = signalProcessedW / (cfarLossLin * Math.Max(MinSnrLin, interferenceW));
+        double pd = frontEndConfig.BypassCfarThreshold
+            ? 1.0
+            : FrontEndReceiver.ComputeDetectionProbabilityPd(
+                sinrLin,
+                frontEndConfig.FalseAlarmProbabilityPfa,
+                target.SwerlingCase,
+                frontEndConfig.NonCoherentIntegrationsN);
+        double draw = NextUnitDouble(ref rng);
+        bool detected = draw < pd;
+        diag = diag with
+        {
+            ProcessedSignalW = signalProcessedW,
+            SnrLin = snrLin,
+            SinrLin = sinrLin,
+            Pd = pd,
+            Draw = draw,
+            Detected = detected,
+        };
+
+        double crSnr = Math.Max(MinSnrForCramerRao, sinrLin);
+        double km = Math.Max(0.5, frontEndConfig.MonopulseSlopeKm);
+        double sigmaThetaThermal = (2.0 * rxHalfBeam) / (km * Math.Sqrt(2.0 * crSnr));
+        double sigmaGlint = (frontEndConfig.GlintFactor * target.PhysicalLengthM) / r2;
+        double sigmaTheta = Math.Max(
+            FrontEndReceiver.MinAngleSigmaRad,
+            Math.Sqrt((sigmaThetaThermal * sigmaThetaThermal) + (sigmaGlint * sigmaGlint)));
+        double sigmaVr = wavelength / (2.0 * cpiTimeS * Math.Sqrt(2.0 * crSnr));
+        double sigmaDoppler = Math.Max(FrontEndReceiver.MinDopplerSigmaHz, (2.0 * sigmaVr) / wavelength);
+        diag = diag with { AngleSigmaRad = sigmaTheta, DopplerSigmaHz = sigmaDoppler };
+        if (!detected)
+        {
+            return diag;
+        }
+
+        double trueAz = Math.Atan2(u2.Y, u2.X);
+        double trueEl = Math.Atan2(u2.Z, Math.Sqrt((u2.X * u2.X) + (u2.Y * u2.Y)));
+        double azMeasured = trueAz + (NextGaussian(ref rng) * sigmaTheta);
+        double elMeasured = trueEl + (NextGaussian(ref rng) * sigmaTheta);
+        double dopplerMeasured = trueDopplerHz + (NextGaussian(ref rng) * sigmaDoppler);
+        double cosEl = Math.Cos(elMeasured);
+        Vec3d measuredLos = new(cosEl * Math.Cos(azMeasured), cosEl * Math.Sin(azMeasured), Math.Sin(elMeasured));
+        if (!IsFinite(measuredLos) || LengthSq(measuredLos) <= 0.5)
+        {
+            measuredLos = u2;
+        }
+        else
+        {
+            measuredLos = Normalize(measuredLos);
+        }
+
+        bool rangeValid = emission.PrfRegime is RfPrfRegime.Lprf or RfPrfRegime.Mprf;
+        diag = diag with { RangeValid = rangeValid, BistaticRangeM = r1 + r2 };
+        ret = new SarhTargetReturn
+        {
+            Detected = true,
+            Target = target.Target,
+            ProcessedSignalW = signalProcessedW,
+            SnrLin = snrLin,
+            SinrLin = sinrLin,
+            DopplerMeasuredHz = dopplerMeasured,
+            LosUnitWorld = u2,
+            LosUnitMeasuredWorld = measuredLos,
+            TxToTargetUnitWorld = u1,
+        };
+        return diag;
+    }
+
+    private static bool EvaluateRearReference(
+        in RfEmission emission,
+        in SarhSeekerSpec spec,
+        in Vec3d missilePosM,
+        Vec3d missileForward,
+        ITerrainService terrain,
+        in FrontEndConfig frontEndConfig,
+        ReadOnlySpan<SarhChaffCloud> chaffClouds,
+        out double receivedPowerW,
+        out bool culledBand,
+        out bool culledHorizon,
+        out bool culledTerrain)
+    {
+        receivedPowerW = 0.0;
+        culledBand = false;
+        culledHorizon = false;
+        culledTerrain = false;
+        if (!HasFrequencyOverlap(in emission, spec.Receiver))
+        {
+            culledBand = true;
+            return false;
+        }
+
+        Vec3d toIlluminator = Sub(emission.PositionM, missilePosM);
+        double rangeM = Length(toIlluminator);
+        if (rangeM <= 1e-6 || !IsFinite(toIlluminator))
+        {
+            return false;
+        }
+
+        Vec3d uToIlluminator = Scale(toIlluminator, 1.0 / rangeM);
+        Vec3d rearBoresight = Scale(missileForward, -1.0);
+        RfAntennaPattern rear = spec.RearReferenceAntenna;
+        double cosHalfRear = Math.Cos(rear.HalfBeamwidthRad);
+        double rearGain = Dot(rearBoresight, uToIlluminator) >= cosHalfRear ? rear.MainlobeGainLin : rear.SidelobeGainLin;
+        if (!double.IsFinite(rearGain) || rearGain <= 0.0)
+        {
+            return false;
+        }
+
+        double originAlt = frontEndConfig.OriginAltitudeM;
+        double txAlt = emission.PositionM.Z + originAlt;
+        double mslAlt = missilePosM.Z + originAlt;
+        if (rangeM > RfMath.ComputeRadioHorizonM(txAlt, mslAlt))
+        {
+            culledHorizon = true;
+            return false;
+        }
+
+        if (terrain.RaycastLos(emission.PositionM, missilePosM).Occluded)
+        {
+            culledTerrain = true;
+            return false;
+        }
+
+        // Actual illuminator transmit pattern toward the missile, using the
+        // emitted boresight rather than assuming the beam points at the missile.
+        Vec3d txToMissile = Scale(uToIlluminator, -1.0);
+        Vec3d beamDir = Normalize(emission.BeamDirection);
+        if (LengthSq(beamDir) <= 0.5)
+        {
+            return false;
+        }
+
+        double txGain = Dot(beamDir, txToMissile) >= Math.Cos(emission.Antenna.HalfBeamwidthRad)
+            ? emission.Antenna.MainlobeGainLin
+            : emission.Antenna.SidelobeGainLin;
+        if (!double.IsFinite(txGain) || txGain <= 0.0)
+        {
+            return false;
+        }
+
+        double f = emission.CenterFrequencyHz;
+        double wavelength = RfMath.SpeedOfLightMps / f;
+        double atm = RfMath.ComputeAtmosphericLossLin(rangeM, f, 0.5 * (txAlt + mslAlt), twoWay: false);
+        double chaff = SarhChaffExtinction.ComputeChaffPathAttenuationLin(emission.PositionM, missilePosM, f, chaffClouds);
+        double loss = emission.SystemLossLin * spec.Receiver.SystemLossLin * atm * chaff;
+        receivedPowerW = RfMath.ComputeOneWayReceivedPowerW(
+            emission.PeakPowerW,
+            txGain,
+            rearGain,
+            wavelength,
+            rangeM,
+            loss);
+        return double.IsFinite(receivedPowerW) && receivedPowerW >= spec.Receiver.MinDetectableSignalW;
+    }
+
+    private static double ComputeCoherentProcessingGain(in RfEmission tx)
+    {
+        if (tx.Coherence == RfCoherenceMode.NonCoherent)
+        {
+            return 1.0;
+        }
+
+        double dwellS = tx.DwellS > 0.0 ? tx.DwellS : 1e-3;
+        if (tx.WaveformKind == RfWaveformKind.LpiAgile)
+        {
+            return Math.Max(1.0, tx.BandwidthHz * dwellS);
+        }
+
+        double pulseComp = Math.Max(1.0, tx.BandwidthHz * tx.PulseWidthS);
+        double pulses = tx.PrfRegime == RfPrfRegime.Cw ? 1.0 : Math.Max(1.0, tx.PrfHz * dwellS);
+        return pulseComp * pulses;
+    }
+
+    private static double ComputeCfarLossLin(int halfN, double pfa, bool bypass)
+    {
+        if (bypass || halfN <= 0)
+        {
+            return 1.0;
+        }
+
+        int twoN = 2 * halfN;
+        double alpha = twoN * (Math.Pow(pfa, -1.0 / twoN) - 1.0);
+        return Math.Max(1.0, alpha / (-Math.Log(pfa)));
+    }
+
+    private static bool HasFrequencyOverlap(in RfEmission e, in RfReceiverSpec rx)
+    {
+        if ((e.Band & rx.Passband) == 0)
+        {
+            return false;
+        }
+
+        double eMin = e.CenterFrequencyHz - (0.5 * e.BandwidthHz);
+        double eMax = e.CenterFrequencyHz + (0.5 * e.BandwidthHz);
+        double rxMin = rx.CenterFrequencyHz - (0.5 * rx.BandwidthHz);
+        double rxMax = rx.CenterFrequencyHz + (0.5 * rx.BandwidthHz);
+        return eMax >= rxMin && rxMax >= eMin;
+    }
+
+    private static double NextUnitDouble(ref Xoroshiro128Plus rng) =>
+        (rng.NextUInt64() >> 11) * (1.0 / (1UL << 53));
+
+    private static double NextGaussian(ref Xoroshiro128Plus rng)
+    {
+        double u1 = Math.Max(1e-12, NextUnitDouble(ref rng));
+        double u2 = NextUnitDouble(ref rng);
+        return Math.Sqrt(-2.0 * Math.Log(u1)) * Math.Cos(2.0 * Math.PI * u2);
+    }
+
+    /// <summary>Rotates a unit vector about an angular-velocity vector by dt (Rodrigues).</summary>
+    private static Vec3d RotateLos(Vec3d u, Vec3d omega, double dt)
+    {
+        if (dt <= 0.0 || LengthSq(omega) <= 1e-18)
+        {
+            return u;
+        }
+
+        double omegaMag = Length(omega);
+        double angle = omegaMag * dt;
+        Vec3d axis = Scale(omega, 1.0 / omegaMag);
+        Vec3d perpendicular = Cross(axis, u);
+        double cos = Math.Cos(angle);
+        double sin = Math.Sin(angle);
+        Vec3d rotated = Add(Add(Scale(u, cos), Scale(perpendicular, sin)), Scale(axis, Dot(axis, u) * (1.0 - cos)));
+        return Normalize(rotated);
+    }
+
+    private static bool IsFinite(Vec3d v) => double.IsFinite(v.X) && double.IsFinite(v.Y) && double.IsFinite(v.Z);
+    private static double LengthSq(Vec3d v) => (v.X * v.X) + (v.Y * v.Y) + (v.Z * v.Z);
+    private static double Length(Vec3d v) => Math.Sqrt(LengthSq(v));
+    private static double Dot(Vec3d a, Vec3d b) => (a.X * b.X) + (a.Y * b.Y) + (a.Z * b.Z);
+    private static Vec3d Add(Vec3d a, Vec3d b) => new(a.X + b.X, a.Y + b.Y, a.Z + b.Z);
+    private static Vec3d Sub(Vec3d a, Vec3d b) => new(a.X - b.X, a.Y - b.Y, a.Z - b.Z);
+    private static Vec3d Scale(Vec3d v, double s) => new(v.X * s, v.Y * s, v.Z * s);
+    private static Vec3d Cross(Vec3d a, Vec3d b) => new(
+        (a.Y * b.Z) - (a.Z * b.Y),
+        (a.Z * b.X) - (a.X * b.Z),
+        (a.X * b.Y) - (a.Y * b.X));
+
+    private static Vec3d Normalize(Vec3d v)
+    {
+        double lenSq = LengthSq(v);
+        if (!double.IsFinite(lenSq) || lenSq <= 1e-30)
+        {
+            return default;
+        }
+
+        return Scale(v, 1.0 / Math.Sqrt(lenSq));
+    }
+}

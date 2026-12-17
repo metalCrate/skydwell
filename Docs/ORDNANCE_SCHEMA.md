@@ -91,6 +91,73 @@ guidance:
 - `apn_gain`, `induced_drag_k`, `fin_cn_per_rad`, `fin_arm_m`, `fin_max_rad`, `tvc_max_rad`, `tvc_arm_m`: nonnegative finite values.
 - `handoff_cone_rad`: finite angle in `(0, pi]`.
 
+## Optional passive SARH seeker block (ordnance section 7)
+
+Adding a `seeker:` mapping to a guided `role: ordnance` asset selects
+`OrdnanceSeekerKind.SemiActiveRadar` and appends optional role-local **section 7**
+(`flags = 1` required, `version = 1`) after the definition/RCS/mount sections. The
+base payload schema stays `1` (unguided) or `2` (guided); a legacy pack without
+section 7 is byte-identical and keeps its existing launcher-track
+(`OrdnanceSeekerKind.LauncherTrackDatalink`) or `None` behavior. The ordnance
+constructor signature is unchanged.
+
+```yaml
+seeker:
+  receiver:                 # same receiver fields as radar/rwr/ew_pod assets
+    role: one_way_intercept
+    passband: x
+    coherence: coherent_pulse_doppler
+    angle_tracker: monopulse      # monopulse | conical_scan
+    steering: msa
+    polarization: horizontal
+    eccm_flags: [slb]
+    center_frequency_hz: 9500000000.0
+    bandwidth_hz: 2000000.0
+    noise_figure_lin: 3.0
+    min_detectable_signal_w: 1.0e-16
+    system_loss_lin: 2.0
+    antenna:
+      mainlobe_gain_lin: 80.0
+      sidelobe_gain_lin: 0.3
+      half_beamwidth_rad: 0.25
+  gimbal_limit_rad: 1.0               # (0, pi/2], off-boresight from missile +X
+  doppler_gate_half_width_mps: 90.0   # > 0, bistatic path-rate gate half-width
+  min_closing_speed_mps: 50.0         # >= 0, minimum -path_rate
+  coast_duration_s: 0.25              # > 0; lock lost after this gap
+  drop_threshold_s: 1.0               # >= coast; latch/filter reset after this gap
+  require_continuous_illumination: true
+  require_rear_reference: false
+  handoff_range_m: 1500.0             # optional, default 0 = no midcourse handoff
+  # Required iff require_rear_reference: true (own rear-facing pattern):
+  # rear_reference:
+  #   antenna:
+  #     mainlobe_gain_lin: 10.0
+  #     sidelobe_gain_lin: 0.5
+  #     half_beamwidth_rad: 1.2
+```
+
+Strict validation: `receiver` must be a valid `RfReceiverSpec` with
+`role: one_way_intercept`; `gimbal_limit_rad` in `(0, pi/2]`;
+`doppler_gate_half_width_mps > 0`; `min_closing_speed_mps >= 0`;
+`coast_duration_s > 0`; `drop_threshold_s >= coast_duration_s`;
+`handoff_range_m >= 0`; `require_rear_reference` requires a valid dedicated
+`rear_reference.antenna`; unknown keys or missing fields fail `ConfigBaker.Bake`;
+baked packs are round-tripped through `SimDef.Load`.
+
+**Binary layout, section 7** (little-endian, no padding): `seeker_kind` (`u8`,
+must be `3`), `flags` (`u8`, bit 0 `RequireContinuousIllumination`, bit 1
+`RequireRearReference`, other bits rejected), `RfReceiverSpec` in the existing
+`WriteReceiverSpec` order (`role` u8, `passband` u32, `coherence` u8,
+`angle_tracker` u8, `steering` u8, `polarization` u8, `eccm_flags` u32, then
+`center_frequency_hz`, `bandwidth_hz`, `noise_figure_lin`, `min_detectable_signal_w`,
+`system_loss_lin`, and antenna `mainlobe_gain_lin`, `sidelobe_gain_lin`,
+`half_beamwidth_rad` as `f64`), six `f64` (`gimbal_limit_rad`,
+`doppler_gate_half_width_mps`, `min_closing_speed_mps`, `coast_duration_s`,
+`drop_threshold_s`, `handoff_range_m`), and three `f64` rear-reference antenna
+values (`mainlobe_gain_lin`, `sidelobe_gain_lin`, `half_beamwidth_rad`; zeros when
+not required). Total payload is 151 bytes; wrong length, kind, flags, enum values
+or invalid scalar ranges are rejected by `SimDef.Load`.
+
 # Ballistic YAML Schema (`role: ballistic`)
 
 A ballistic YAML asset (`role: ballistic`) defines a 3-DOF point-mass gun projectile, chaff cloud, or flare baked to production role ID `5`, section `1`, payload schema `1`.

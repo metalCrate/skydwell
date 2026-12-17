@@ -18,9 +18,9 @@ dotnet run --project SimCli -c Release -- verify-configs configs/
 ```
 
 At the time of writing that prints
-`atmospheres=1 terrains=1 config-set-hash=0xed8afce1c998f5e1 airframes=3`
+`atmospheres=1 terrains=1 config-set-hash=0xf2e7be50c99d562e airframes=3`
 (the current CLI summary only prints those fields; `SimTests/ReferenceConfigTests.cs`
-asserts the complete inventory: 5 radars, 1 RWR/ESM, 1 EW pod and 1 ordnance pack).
+asserts the complete inventory: 5 radars, 1 RWR/ESM, 1 EW pod and 2 ordnance packs).
 The sensor mount `asset:` paths are pack keys relative to `configs/`, so bake with
 `configs/` as the source root rather than this subdirectory.
 
@@ -32,6 +32,7 @@ The sensor mount `asset:` paths are pack keys relative to `configs/`, so bake wi
 | WWII | `wwii/wuerzburg-riese-1943.yaml` | `reference/wwii/wuerzburg-riese-1943.simdef` | `radar`: MSA mechanical acquisition/track, non-coherent LPRF pulse, UHF band, `conical_scan` angle tracking, AM-jammable |
 | Cold War | `cold-war/mprf-fighter.yaml` | `reference/cold-war/mprf-fighter.simdef` | `airframe`: synthetic fighter platform carrying the MPRF radar (RCS + radar mount) |
 | Cold War | `cold-war/mprf-fighter-radar.yaml` | `reference/cold-war/mprf-fighter-radar.simdef` | `radar`: MSA mechanically scanned, coherent MPRF pulse-Doppler, X band, monopulse, limited ECCM (`slb`, `leading_edge`) |
+| Cold War | `cold-war/sarh-missile.yaml` | `reference/cold-war/sarh-missile.simdef` | `ordnance`: guided 6-DOF passive SARH missile with inline `seeker:` receiver/spec (X-band, gimbal, Doppler gate, coast/drop lifecycle, continuous illumination) |
 | Modern | `modern/aesa-fighter.yaml` | `reference/modern/aesa-fighter.simdef` | `airframe`: synthetic low-observable fighter platform mounting AESA radar, RWR/ESM and DRFM pod |
 | Modern | `modern/aesa-radar.yaml` | `reference/modern/aesa-radar.simdef` | `radar`: ESA/AESA, monopulse, wideband frequency-agile LPI (`lpi_agile`, hop set 32), full modern ECCM flag set, 1200 T/R modules |
 | Modern | `modern/rwr-esm.yaml` | `reference/modern/rwr-esm.simdef` | `rwr`: wideband one-way intercept, multi-band passband, full-sphere (engine limit), no ECCM assertion |
@@ -63,7 +64,7 @@ Simplifications are deliberate and illustrative:
   is shipped; world tests mount them on a clearly synthetic test carrier platform
   defined inline in `SimTests/ReferenceConfigTests.cs`.
 
-### Cold War: MPRF fighter radar is present; SARH missile is intentionally absent
+### Cold War: MPRF fighter radar + passive SARH missile
 
 `cold-war/mprf-fighter.yaml` and `cold-war/mprf-fighter-radar.yaml` provide the
 "Cold War MPRF fighter" half of the Roadmap entry: a synthetic fighter platform
@@ -72,22 +73,24 @@ tracking and limited ECCM (`slb`, `leading_edge`). The radar is tracked in world
 tests and is distinguishable from the modern AESA/LPI set and the WWII
 non-coherent sets.
 
-**This package does not contain a SARH missile, and nothing here should be read as
-SARH support.** A semi-active radar homing missile carries a passive radar
-receiver/seeker that homes on reflected energy from the launcher's illumination.
-The engine currently has:
+`cold-war/sarh-missile.yaml` provides the matching passive semi-active radar
+homing missile. It is a guided `role: ordnance` body with an inline `seeker:`
+block selecting `OrdnanceSeekerKind.SemiActiveRadar` (serialized as optional
+ordnance pack section 7). The seeker is an independent passive receiver
+(`role: one_way_intercept`) tuned to the illuminator's ~9.5 GHz X-band carrier.
+It never reads the launcher's `TrackSlot`; each tick it evaluates the actual
+emitted illuminator boresight/antenna toward the target (Leg 1) and its own
+receive aperture toward the target-scattered return (Leg 2) through terrain,
+4/3-Earth horizon, atmosphere and (when the unified chaff kernel is present)
+chaff extinction. A separate rear-reference antenna pattern can gate lock
+(`require_rear_reference`) and `require_continuous_illumination` selects pure
+SARH versus an optional launcher-track midcourse datalink with `handoff_range_m`.
 
-- guided ordnance with an onboard **active** radar seeker (`sensor_mounts` +
-  `SetOrdnanceActiveSeeker`), which is what the modern ARH missile uses; and
-- `BindOrdnanceToLauncherTrack`, which only hands the launcher radar's track
-  estimate to guidance as a midcourse datalink-like input. It is not an onboard
-  passive seeker and does not model illumination, reflected-energy reception, or
-  semi-active homing.
-
-Labelling the launcher-track path as "SARH" would therefore misrepresent the
-physics. The Cold War SARH missile remains blocked on an explicit passive-seeker /
-launcher-illumination model and schema decision (new seeker definition and
-runtime state, not just a YAML label). No Cold War RWR asset is included either.
+As with the ARH asset, all seeker numbers are illustrative. The reference SARH
+asset is not tested against historical engagement envelopes; `SimTests/SarhSeekerTests.cs`
+exercises analytical link parity, lock/coast/drop lifecycle, gimbal/rear-reference
+gating and closed-loop world engagements using synthetic fixtures. No Cold War RWR
+asset is included.
 
 ### Modern: AESA fighter + ARH missile + DRFM pod + RWR/ESM
 

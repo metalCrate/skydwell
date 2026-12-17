@@ -59,6 +59,7 @@ public sealed partial class SimWorld
 
     // Pre-allocated scratch / bus buffers (zero heap allocation per tick).
     private RfEmission[]? rfBusEmissions;
+    private RfRadarMode[]? rfBusModes;
     private int rfBusCount;
     private int[]? rfEmittingSlots;
     private ScheduledDwell[]? rfEmittingDwells;
@@ -77,6 +78,9 @@ public sealed partial class SimWorld
     private DwellRequest[]? rfDwellRequestScratch;
     private RfDetection[]? rfDetectionScratch;
     private CcmOutcome[]? rfCcmOutcomeScratch;
+    private SarhChaffCloud[]? sarhChaffScratch;
+    private RfTargetDescriptor[]? sarhTargetScratch;
+    private SarhSeekerDiagnostics[]? sarhDiagnosticsScratch;
 
     private void AllocateRfPools(int entityCapacity)
     {
@@ -109,6 +113,7 @@ public sealed partial class SimWorld
 
         int busCap = Math.Max(16, entityCapacity * 4);
         rfBusEmissions = new RfEmission[busCap];
+        rfBusModes = new RfRadarMode[busCap];
         rfEmittingSlots = new int[busCap];
         rfEmittingDwells = new ScheduledDwell[busCap];
         rfEmittingBusIndices = new int[busCap];
@@ -125,6 +130,9 @@ public sealed partial class SimWorld
         rfDwellRequestScratch = new DwellRequest[1];
         rfDetectionScratch = new RfDetection[Math.Max(busCap, entityCapacity)];
         rfCcmOutcomeScratch = new CcmOutcome[Math.Max(busCap, entityCapacity)];
+        sarhChaffScratch = new SarhChaffCloud[entityCapacity];
+        sarhTargetScratch = new RfTargetDescriptor[entityCapacity];
+        sarhDiagnosticsScratch = new SarhSeekerDiagnostics[entityCapacity];
     }
 
     private void InitializeRadarAperture(uint idx, RadarDefinition? radar)
@@ -213,7 +221,10 @@ public sealed partial class SimWorld
             throw new ArgumentException("Launcher handle does not reference a live entity with a radar.", nameof(launcherHandle));
         }
 
-        if (trackId == 0)
+        // Legacy launcher-track guidance requires a track id. A passive SARH
+        // seeker only uses the launcher handle as a preferred-illuminator hint
+        // (trackid is ignored), so zero is allowed there.
+        if (trackId == 0 && ordnanceSetups![ordnanceHandle.Index]!.Definition.SarhSeeker is null)
         {
             throw new ArgumentOutOfRangeException(nameof(trackId), "Track ID must be non-zero.");
         }
@@ -234,6 +245,11 @@ public sealed partial class SimWorld
         if (active && slotRadars![ordnanceHandle.Index] is null)
         {
             throw new ArgumentException("Ordnance does not have an onboard radar mounted.", nameof(ordnanceHandle));
+        }
+
+        if (active && ordnanceSetups![ordnanceHandle.Index]!.Definition.SarhSeeker is not null)
+        {
+            throw new InvalidOperationException("A passive SARH ordnance cannot use the active onboard seeker path.");
         }
 
         ordnanceUseActiveSeeker![ordnanceHandle.Index] = active;
@@ -429,6 +445,10 @@ public sealed partial class SimWorld
     internal OrdnanceTrackEstimate GetOrdnanceTrackForTest(EntityHandle ordnanceHandle) =>
         ordnanceTracks![ordnanceHandle.Index];
 
+    /// <summary>Diagnostics of the most recent SARH seeker tick (tests only; not hashed state).</summary>
+    internal SarhSeekerDiagnostics GetSarhSeekerDiagnosticsForTest(EntityHandle ordnanceHandle) =>
+        sarhDiagnosticsScratch![ordnanceHandle.Index];
+
     private bool IsRadarDisabled(int slot) =>
         slotKind![slot] == SimEntityKind.Airframe &&
         (airframeKills![slot] & (SubsystemKills.RadarOffline | SubsystemKills.AirframeDestroyed)) != 0;
@@ -549,6 +569,7 @@ public sealed partial class SimWorld
                     radarPosM,
                     velMps,
                     out rfBusEmissions[rfBusCount]);
+                rfBusModes![rfBusCount] = rfDwellScratch![d].Mode;
 
                 rfEmittingSlots![rfEmittingRadarCount] = i;
                 rfEmittingDwells![rfEmittingRadarCount] = rfDwellScratch[d];
@@ -576,6 +597,7 @@ public sealed partial class SimWorld
             if (rfBusCount < rfBusEmissions!.Length &&
                 EwJammerKernel.TryBuildEmission(in ewPod, in slotJammerStates![i], selfHandle, ewPosM, velMps, Dt, out RfEmission jamEmission))
             {
+                rfBusModes![rfBusCount] = RfRadarMode.Rws;
                 rfBusEmissions[rfBusCount++] = jamEmission;
             }
         }
@@ -809,11 +831,23 @@ public sealed partial class SimWorld
         }
 
         // Barrier 5: Update guided ordnance tracks strictly via TrackerAndFusion.QueryOrdnanceTrackEstimate.
+        int sarhChaffCount = -1;
         for (int w = 0; w < capacity; w++)
         {
             if (!Entities.Occupied[w] || pendingDespawn![w] || slotKind![w] != SimEntityKind.Ordnance ||
                 ordnanceSetups![w]?.Definition.Guidance is null)
             {
+                continue;
+            }
+
+            if (ordnanceSetups[w]!.Definition.SarhSeeker is { } sarhSpec)
+            {
+                if (sarhChaffCount < 0)
+                {
+                    sarhChaffCount = BuildSarhChaffScratch();
+                }
+
+                UpdateSarhOrdnance(w, sarhSpec, simTimeS, sarhChaffCount);
                 continue;
             }
 

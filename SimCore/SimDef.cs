@@ -201,7 +201,8 @@ public static class SimDef
         {
             ReadOnlySpan<byte> payload = DefinitionPayload(pack.Value.Span, out SimDefRole role, out ushort schema,
                 out ReadOnlySpan<byte> groundEffect, out ReadOnlySpan<byte> gear,
-                out ReadOnlySpan<byte> rcsSection, out ReadOnlySpan<byte> mountsSection, out ReadOnlySpan<byte> peakRcsSection);
+                out ReadOnlySpan<byte> rcsSection, out ReadOnlySpan<byte> mountsSection, out ReadOnlySpan<byte> peakRcsSection,
+                out ReadOnlySpan<byte> seekerSection);
             try
             {
                 switch (role)
@@ -249,6 +250,11 @@ public static class SimDef
                         if (!mountsSection.IsEmpty)
                         {
                             ordnance = ordnance.WithSensorMounts(ReadSensorMounts(mountsSection));
+                        }
+
+                        if (!seekerSection.IsEmpty)
+                        {
+                            ordnance = ordnance.WithSarhSeeker(ReadSarhSeeker(seekerSection));
                         }
 
                         ordnances.Add(pack.Key, ordnance);
@@ -341,13 +347,15 @@ public static class SimDef
 
     private static ReadOnlySpan<byte> DefinitionPayload(ReadOnlySpan<byte> pack, out SimDefRole role, out ushort schema,
         out ReadOnlySpan<byte> groundEffect, out ReadOnlySpan<byte> gear,
-        out ReadOnlySpan<byte> rcsSection, out ReadOnlySpan<byte> mountsSection, out ReadOnlySpan<byte> peakRcsSection)
+        out ReadOnlySpan<byte> rcsSection, out ReadOnlySpan<byte> mountsSection, out ReadOnlySpan<byte> peakRcsSection,
+        out ReadOnlySpan<byte> seekerSection)
     {
         gear = default;
         groundEffect = default;
         rcsSection = default;
         mountsSection = default;
         peakRcsSection = default;
+        seekerSection = default;
         if (pack.Length < HeaderSize || pack.Length > MaxPackBytes || !pack[..8].SequenceEqual(Magic) ||
             BinaryPrimitives.ReadUInt16LittleEndian(pack[8..]) != 1 ||
             BinaryPrimitives.ReadUInt32LittleEndian(pack[16..]) != pack.Length - HeaderSize)
@@ -441,6 +449,19 @@ public static class SimDef
                 }
 
                 peakRcsSection = payload;
+            }
+            else if (id == 7 && role == SimDefRole.Ordnance)
+            {
+                // Role-local optional ordnance passive SARH seeker section. It is
+                // written as a required section (flags=1) so a loader that does not
+                // understand SARH rejects the pack instead of silently falling back
+                // to launcher-track guidance. Packs without it remain byte-identical.
+                if (flags != 1 || version != 1)
+                {
+                    throw new InvalidDataException("Incompatible ordnance SARH seeker section.");
+                }
+
+                seekerSection = payload;
             }
             else if (flags == 1)
             {
@@ -539,6 +560,72 @@ public static class SimDef
 
         return new OrdnanceDefinition(launchMass, axialInertia, transverseInertia, area, length,
             cxK, distFromCmToStab, wdK, dragCurve, stages, guidance);
+    }
+
+    private static SarhSeekerSpec ReadSarhSeeker(ReadOnlySpan<byte> payload)
+    {
+        // Payload: kind byte, flags byte, RfReceiverSpec (77 bytes), six doubles,
+        // rear-reference antenna (three doubles). Reject wrong lengths and all
+        // unknown enum/flag values before constructing the immutable spec.
+        const int ReceiverBytes = 1 + 4 + 1 + 1 + 1 + 1 + 4 + (5 * sizeof(double)) + (3 * sizeof(double));
+        const int ExpectedBytes = 2 + ReceiverBytes + (6 * sizeof(double)) + (3 * sizeof(double));
+        if (payload.Length != ExpectedBytes)
+        {
+            throw new InvalidDataException("Invalid ordnance SARH seeker payload length.");
+        }
+
+        var kind = (OrdnanceSeekerKind)ReadByte(ref payload);
+        byte flags = ReadByte(ref payload);
+        if (kind != OrdnanceSeekerKind.SemiActiveRadar)
+        {
+            throw new InvalidDataException("Unsupported ordnance SARH seeker kind.");
+        }
+
+        if ((flags & ~0x03) != 0)
+        {
+            throw new InvalidDataException("Unknown ordnance SARH seeker flag bits.");
+        }
+
+        Contracts.RfReceiverSpec receiver;
+        try
+        {
+            receiver = ReadReceiverSpec(ref payload);
+        }
+        catch (ArgumentOutOfRangeException error)
+        {
+            throw new InvalidDataException("Invalid ordnance SARH seeker receiver payload.", error);
+        }
+
+        double gimbalLimitRad = ReadDouble(ref payload);
+        double dopplerGateHalfWidthMps = ReadDouble(ref payload);
+        double minClosingSpeedMps = ReadDouble(ref payload);
+        double coastDurationS = ReadDouble(ref payload);
+        double dropThresholdS = ReadDouble(ref payload);
+        double handoffRangeM = ReadDouble(ref payload);
+        var rearAntenna = new Contracts.RfAntennaPattern
+        {
+            MainlobeGainLin = ReadDouble(ref payload),
+            SidelobeGainLin = ReadDouble(ref payload),
+            HalfBeamwidthRad = ReadDouble(ref payload),
+        };
+        try
+        {
+            return new SarhSeekerSpec(
+                receiver,
+                gimbalLimitRad,
+                dopplerGateHalfWidthMps,
+                minClosingSpeedMps,
+                coastDurationS,
+                dropThresholdS,
+                (flags & 0x01) != 0,
+                (flags & 0x02) != 0,
+                handoffRangeM,
+                rearAntenna);
+        }
+        catch (ArgumentException error)
+        {
+            throw new InvalidDataException("Invalid ordnance SARH seeker definition.", error);
+        }
     }
 
     private static BallisticDefinition ReadBallistic(ReadOnlySpan<byte> payload)

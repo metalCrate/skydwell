@@ -6,7 +6,7 @@ namespace SimCore;
 
 public sealed partial class SimWorld
 {
-    private const uint MultiBodySchemaVersion = 12;
+    private const uint MultiBodySchemaVersion = 13;
 
     private readonly bool isMultiBody;
     private readonly SimEntityKind[]? slotKind;
@@ -24,6 +24,7 @@ public sealed partial class SimWorld
     private readonly OrdnanceState[]? ordnanceStates;
     private readonly OrdnanceGuidanceState[]? ordnanceGuidanceStates;
     private readonly OrdnanceTrackEstimate[]? ordnanceTracks;
+    private readonly SarhSeekerState[]? ordnanceSarhStates;
     private readonly WarheadParameters[]? ordnanceWarheads;
     private readonly bool[]? ordnanceHasWarhead;
     private readonly EntityHandle[]? ordnanceOwners;
@@ -74,6 +75,7 @@ public sealed partial class SimWorld
             ordnanceStates = new OrdnanceState[entityCapacity];
             ordnanceGuidanceStates = new OrdnanceGuidanceState[entityCapacity];
             ordnanceTracks = new OrdnanceTrackEstimate[entityCapacity];
+            ordnanceSarhStates = new SarhSeekerState[entityCapacity];
             ordnanceWarheads = new WarheadParameters[entityCapacity];
             ordnanceHasWarhead = new bool[entityCapacity];
             ordnanceOwners = new EntityHandle[entityCapacity];
@@ -228,6 +230,7 @@ public sealed partial class SimWorld
         ordnanceWarheads![idx] = warhead;
         ordnanceHasWarhead![idx] = hasWarhead;
         ordnanceOwners![idx] = owner;
+        ordnanceSarhStates![idx] = default;
         slotPrevPosM![idx] = prepared.PositionM;
         slotRadars![idx] = radar;
         slotRadarMounts![idx] = radarMount;
@@ -322,6 +325,11 @@ public sealed partial class SimWorld
             throw new ArgumentException("Handle does not reference a live guided ordnance.", nameof(handle));
         }
 
+        if (ordnanceSetups[handle.Index]!.Definition.SarhSeeker is not null)
+        {
+            throw new InvalidOperationException("A passive SARH ordnance derives its track from its seeker and does not accept injected tracks.");
+        }
+
         if (track.Valid && (
             !double.IsFinite(track.PositionM.X) || !double.IsFinite(track.PositionM.Y) || !double.IsFinite(track.PositionM.Z) ||
             !double.IsFinite(track.VelocityMps.X) || !double.IsFinite(track.VelocityMps.Y) || !double.IsFinite(track.VelocityMps.Z) ||
@@ -358,6 +366,20 @@ public sealed partial class SimWorld
 
         stateOut = default;
         guidanceOut = default;
+        return false;
+    }
+
+    /// <summary>Returns the passive SARH seeker state of a live SARH ordnance (or default for non-SARH).</summary>
+    public bool TryGetOrdnanceSeekerState(EntityHandle handle, out SarhSeekerState seekerState)
+    {
+        if (isMultiBody && Entities.IsAlive(handle) && slotKind![handle.Index] == SimEntityKind.Ordnance &&
+            ordnanceSetups![handle.Index]?.Definition.SarhSeeker is not null)
+        {
+            seekerState = ordnanceSarhStates![handle.Index];
+            return true;
+        }
+
+        seekerState = default;
         return false;
     }
 
@@ -687,6 +709,24 @@ public sealed partial class SimWorld
                         }
                     }
 
+                    if (ordnanceSetups[i]!.Definition.SarhSeeker is not null)
+                    {
+                        SarhSeekerState ss = ordnanceSarhStates![i];
+                        RequireFiniteVec3(ss.LosDirWorld, "Nonfinite SoA ordnance SARH LOS.");
+                        RequireFiniteVec3(ss.LosRateWorldRadps, "Nonfinite SoA ordnance SARH LOS rate.");
+                        if (!Enum.IsDefined(ss.Phase) ||
+                            !double.IsFinite(ss.CenterFrequencyHz) || ss.CenterFrequencyHz < 0.0 ||
+                            !double.IsFinite(ss.LastDetectTimeS) || ss.LastDetectTimeS < 0.0 ||
+                            !double.IsFinite(ss.TrackedPathRateMps) || !double.IsFinite(ss.DopplerHz) ||
+                            !double.IsFinite(ss.ClosingSpeedMps) || !double.IsFinite(ss.RangeAssumedM) || ss.RangeAssumedM < 0.0 ||
+                            !double.IsFinite(ss.LastSnrLin) || !double.IsFinite(ss.LastSinrLin) ||
+                            (ss.Phase is SarhSeekerPhase.Locked or SarhSeekerPhase.Coasting &&
+                             Math.Abs((ss.LosDirWorld.X * ss.LosDirWorld.X) + (ss.LosDirWorld.Y * ss.LosDirWorld.Y) + (ss.LosDirWorld.Z * ss.LosDirWorld.Z) - 1.0) > 1e-6))
+                        {
+                            throw new InvalidOperationException("Invalid SoA ordnance SARH seeker state.");
+                        }
+                    }
+
                     break;
                 }
 
@@ -731,6 +771,7 @@ public sealed partial class SimWorld
         ordnanceStates!.CopyTo(destination.ordnanceStates!, 0);
         ordnanceGuidanceStates!.CopyTo(destination.ordnanceGuidanceStates!, 0);
         ordnanceTracks!.CopyTo(destination.ordnanceTracks!, 0);
+        ordnanceSarhStates!.CopyTo(destination.ordnanceSarhStates!, 0);
         ordnanceWarheads!.CopyTo(destination.ordnanceWarheads!, 0);
         ordnanceHasWarhead!.CopyTo(destination.ordnanceHasWarhead!, 0);
         ordnanceOwners!.CopyTo(destination.ordnanceOwners!, 0);
@@ -875,6 +916,25 @@ public sealed partial class SimWorld
                             WriteVector(writer, trk.AccelerationMps2);
                         }
 
+                        if (setup.Definition.SarhSeeker is not null)
+                        {
+                            SarhSeekerState ss = world.ordnanceSarhStates![i];
+                            writer.Write((byte)ss.Phase);
+                            writer.Write(ss.Illuminator.Raw);
+                            writer.Write(ss.Target.Raw);
+                            writer.Write(ss.CenterFrequencyHz);
+                            writer.Write(ss.LastDetectTimeS);
+                            writer.Write(ss.TrackedPathRateMps);
+                            writer.Write(ss.DopplerHz);
+                            WriteVector(writer, ss.LosDirWorld);
+                            WriteVector(writer, ss.LosRateWorldRadps);
+                            writer.Write(ss.ClosingSpeedMps);
+                            writer.Write(ss.RangeAssumedM);
+                            writer.Write(ss.LastSnrLin);
+                            writer.Write(ss.LastSinrLin);
+                            writer.Write(ss.RearReferenceValid);
+                        }
+
                         break;
                     }
 
@@ -915,6 +975,7 @@ public sealed partial class SimWorld
         ordnanceStates![idx] = default;
         ordnanceGuidanceStates![idx] = default;
         ordnanceTracks![idx] = default;
+        ordnanceSarhStates![idx] = default;
         ordnanceWarheads![idx] = default;
         ordnanceHasWarhead![idx] = false;
         ordnanceOwners![idx] = default;
