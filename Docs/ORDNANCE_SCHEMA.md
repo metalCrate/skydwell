@@ -132,6 +132,46 @@ decoy:
 - `cd_curve`: at least two `[mach, cd]` pairs with strictly increasing nonnegative `mach` and nonnegative `cd`.
 - `decoy`: required for `chaff` and `flare` (forbidden for `projectile`): positive finite `bloom_time_s`, `burn_time_s`, `peak_intensity`, and finite `bloom_area_multiplier >= 1.0`.
 
+## Optional Chaff Obscuration (`chaff_obscuration:`)
+
+`role: ballistic` with `kind: chaff` (and only that kind) may add an optional `chaff_obscuration:` block that gives the cloud a physical bloomed volume, volumetric extinction and a resonant dipole band response. Without it chaff stays a pure resolved scatterer: radius and extinction are `0`, path loss is exactly `1.0`, and the baked pack bytes are unchanged (no section 7).
+
+```yaml
+role: ballistic
+kind: chaff
+mass_kg: 0.20
+caliber_m: 0.050
+dispersion_rad: 0.0
+cd_curve:
+  - [0.0, 1.2]
+  - [2.0, 1.2]
+decoy:
+  bloom_time_s: 0.1
+  bloom_area_multiplier: 15.0
+  burn_time_s: 10.0
+  peak_intensity: 1.0
+peak_rcs_m2: 30.0
+chaff_obscuration:
+  initial_radius_m: 2.0
+  max_cloud_radius_m: 20.0
+  bloom_time_s: 0.5
+  extinction_cross_section_m2_per_kg: 2500.0
+  band_extinction_scale: 1.0          # optional, default 1.0
+  resonance_frequency_hz: 10000000000.0
+  resonance_half_width_hz: 2000000000.0
+  doppler_spread_mps: 3.0
+```
+
+- `initial_radius_m`: positive finite cloud radius at release (m).
+- `max_cloud_radius_m`: finite radius at full bloom, `>= initial_radius_m`. Radius blooms linearly `r(t) = initial + (max - initial) * clamp(t / bloom_time_s, 0, 1)`.
+- `bloom_time_s`: positive finite radius-bloom time (s); independent of `decoy.bloom_time_s` (which drives drag area / intensity).
+- `extinction_cross_section_m2_per_kg`: finite mass extinction coefficient `sigma_m >= 0` (m^2/kg). At the cloud centre the volumetric extinction is `alpha(t) = sigma_m * mass_kg * intensity * band_extinction_scale / ((4/3) * pi * r(t)^3)` [1/m].
+- `band_extinction_scale`: optional finite `>= 0`, default `1.0`; folds into `alpha`.
+- `resonance_frequency_hz`: positive finite half-wave dipole design frequency `f0` (Hz).
+- `resonance_half_width_hz`: positive finite half-width at half maximum `df` (Hz). The band coupling is the Lorentzian `1 / (1 + ((f - f0) / df)^2)` (unity in band, `0.5` at detuning `+-df`, falling out of band).
+- `doppler_spread_mps`: finite `>= 0` internal dipole radial-velocity spread (m/s); widens the same-cell Doppler gate by `2 * doppler_spread_mps / lambda`.
+- Unknown keys, non-chaff kinds, missing keys and out-of-range/nonfinite values are rejected at bake time and again by `SimDef.Load`. The block bakes to optional binary section `id == 7` (`flags = 0`, `version = 1`, exactly 8 little-endian `f64` = 64 bytes in the key order above, `band_extinction_scale` always materialised). Older readers skip the optional section; existing packs without it load unchanged.
+
 # DLZ Grid YAML Schema (`SimCli bake-dlz`)
 
 A DLZ grid YAML configures offline Dynamic Launch Zone baking from an ordnance `.simdef` and atmosphere `.simdef` into a `role: dlz` pack (production role ID `6`, section `1`, payload schema `1`):
@@ -166,4 +206,4 @@ warhead:
 
 ## Optional RF & Sensor Mount Sections
 
-Both `role: ordnance` and `role: ballistic` accept optional `rcs` (`nose_m2`, `beam_m2`, `tail_m2`) and `sensor_mounts` (`kind`, `asset`, `offset_body_m`, optional `mount_to_body`). Additionally, `role: ballistic` with `kind: chaff` accepts an optional positive `peak_rcs_m2` bloom parameter.
+Both `role: ordnance` and `role: ballistic` accept optional `rcs` (`nose_m2`, `beam_m2`, `tail_m2`) and `sensor_mounts` (`kind`, `asset`, `offset_body_m`, optional `mount_to_body`). Additionally, `role: ballistic` with `kind: chaff` accepts an optional positive `peak_rcs_m2` bloom parameter and an optional `chaff_obscuration:` block (above).

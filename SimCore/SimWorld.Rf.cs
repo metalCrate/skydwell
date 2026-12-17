@@ -77,6 +77,10 @@ public sealed partial class SimWorld
     private DwellRequest[]? rfDwellRequestScratch;
     private RfDetection[]? rfDetectionScratch;
     private CcmOutcome[]? rfCcmOutcomeScratch;
+    private ChaffCloudDescriptor[]? rfChaffCloudScratch;
+    private int rfChaffCloudCount;
+    private double[]? rfInCellChaffScratch;
+    private int[]? rfResolvedChaffScratch;
 
     private void AllocateRfPools(int entityCapacity)
     {
@@ -125,6 +129,9 @@ public sealed partial class SimWorld
         rfDwellRequestScratch = new DwellRequest[1];
         rfDetectionScratch = new RfDetection[Math.Max(busCap, entityCapacity)];
         rfCcmOutcomeScratch = new CcmOutcome[Math.Max(busCap, entityCapacity)];
+        rfChaffCloudScratch = new ChaffCloudDescriptor[entityCapacity];
+        rfInCellChaffScratch = new double[entityCapacity];
+        rfResolvedChaffScratch = new int[entityCapacity];
     }
 
     private void InitializeRadarAperture(uint idx, RadarDefinition? radar)
@@ -591,6 +598,13 @@ public sealed partial class SimWorld
             RfCulling.ValidateEmissionList(busSpan);
         }
 
+        // Chaff clouds are pure geometry snapshots of the active ballistic SoA state for this sensor tick.
+        BuildChaffCloudDescriptors();
+        ReadOnlySpan<ChaffCloudDescriptor> chaffClouds = rfChaffCloudScratch.AsSpan(0, rfChaffCloudCount);
+#if SIM_INVARIANTS
+        CheckChaffInvariants();
+#endif
+
         // Barrier 3: RWR / EW Pod receivers intercept bus (excluding self) and advance EwJammerState.
         for (int i = 0; i < capacity; i++)
         {
@@ -627,7 +641,8 @@ public sealed partial class SimWorld
                     rfTerrain!,
                     rfSurvivingIndices!,
                     rfSurvivingRxPower!,
-                    out _);
+                    out _,
+                    chaffClouds: chaffClouds);
                 GatherSurvivingEmissions(rfFilteredEmissions!, rfSurvivingIndices.AsSpan(0, survCount), rfSurvivingEmissions!);
                 int detCount = FrontEndReceiver.EvaluateRwrEsmPrevalidated(
                     rfSurvivingEmissions.AsSpan(0, survCount),
@@ -654,7 +669,8 @@ public sealed partial class SimWorld
                     rfTerrain!,
                     rfSurvivingIndices!,
                     rfSurvivingRxPower!,
-                    out _);
+                    out _,
+                    chaffClouds: chaffClouds);
                 GatherSurvivingEmissions(rfFilteredEmissions!, rfSurvivingIndices.AsSpan(0, survCount), rfSurvivingEmissions!);
                 int detCount = FrontEndReceiver.EvaluateRwrEsmPrevalidated(
                     rfSurvivingEmissions.AsSpan(0, survCount),
@@ -715,7 +731,7 @@ public sealed partial class SimWorld
                     ref readonly ScheduledDwell dwell = ref rfEmittingDwells![r];
                     ref readonly RfEmission radarTx = ref rfBusEmissions![rfEmittingBusIndices![r]];
 
-                    int targetCount = BuildRadarTargetDescriptors(i, selfHandle, rfTargetPool!);
+                    int targetCount = BuildRadarTargetDescriptors(i, selfHandle, rfTargetPool!, radarPosM, in radarTx, in radarRx, in dwell);
                     if (targetCount > 0)
                     {
                         RfCulling.ValidateTargetList(rfTargetPool!.AsSpan(0, targetCount));
@@ -731,7 +747,8 @@ public sealed partial class SimWorld
                         rfSurvivingIndices!,
                         rfFilteredTargetRcs!,
                         rfFilteredTargetLoss!,
-                        out _);
+                        out _,
+                        chaffClouds: chaffClouds);
                     for (int k = 0; k < survTargetCount; k++)
                     {
                         rfFilteredTargets![k] = rfTargetPool![rfSurvivingIndices![k]];
@@ -746,7 +763,8 @@ public sealed partial class SimWorld
                         rfTerrain!,
                         rfSurvivingIndices!,
                         Span<double>.Empty,
-                        out _);
+                        out _,
+                        chaffClouds: chaffClouds);
                     GatherSurvivingEmissions(rfFilteredEmissions!, rfSurvivingIndices.AsSpan(0, survEmissionCount), rfSurvivingEmissions!);
 
                     Vec3d bodyForward = FrameRotation.Rotate(radarToWorld, new Vec3d(1.0, 0.0, 0.0));
@@ -867,7 +885,20 @@ public sealed partial class SimWorld
         }
     }
 
-    private int BuildRadarTargetDescriptors(int radarSlot, EntityHandle selfHandle, RfTargetDescriptor[] dest)
+    /// <summary>
+    /// Builds one radar dwell's two-way target list: non-chaff airframes/ordnance/ballistics first, then the
+    /// per-target in-cell chaff interference stamped onto those descriptors, then chaff clouds resolved outside
+    /// every non-chaff target's range/angle/Doppler cell as independent competing scatterers. A single cloud is
+    /// never both same-cell interference and a resolved descriptor on the same dwell.
+    /// </summary>
+    private int BuildRadarTargetDescriptors(
+        int radarSlot,
+        EntityHandle selfHandle,
+        RfTargetDescriptor[] dest,
+        Vec3d radarPosM,
+        in RfEmission radarTx,
+        in RfReceiverSpec radarRx,
+        in ScheduledDwell dwell)
     {
         int capacity = Entities.Generations.Length;
         int count = 0;
@@ -922,21 +953,7 @@ public sealed partial class SimWorld
                 case SimEntityKind.Ballistic:
                     BallisticDefinition balDef = ballisticSetups![t]!.Definition;
                     BallisticState bs = ballisticStates![t];
-                    if (balDef.Kind == BallisticKind.Chaff && bs.Active && balDef.PeakRcsM2 is { } peakRcs && bs.Intensity > 0.0)
-                    {
-                        double rcs = peakRcs * bs.Intensity;
-                        dest[count++] = new RfTargetDescriptor
-                        {
-                            Target = tHandle,
-                            PositionM = bs.PositionM,
-                            VelocityMps = bs.VelocityMps,
-                            BodyToWorld = new Quatd(0.0, 0.0, 0.0, 1.0),
-                            Rcs = new RcsProfile { NoseRcsM2 = rcs, BeamRcsM2 = rcs, TailRcsM2 = rcs },
-                            PhysicalLengthM = balDef.CaliberM,
-                            SwerlingCase = 1,
-                        };
-                    }
-                    else if (balDef.Kind != BallisticKind.Chaff && balDef.Rcs is { } balRcs)
+                    if (balDef.Kind != BallisticKind.Chaff && balDef.Rcs is { } balRcs)
                     {
                         dest[count++] = new RfTargetDescriptor
                         {
@@ -954,7 +971,104 @@ public sealed partial class SimWorld
             }
         }
 
+        // Partition the tick's chaff clouds against every non-chaff target of this dwell. A cloud in-cell with
+        // any non-chaff target is absorbed as that target's same-cell interference (single owner, nearest cell);
+        // only clouds outside every target cell are emitted as independent resolved scatterers. Never both.
+        ReadOnlySpan<ChaffCloudDescriptor> clouds = rfChaffCloudScratch.AsSpan(0, rfChaffCloudCount);
+        if (clouds.Length > 0)
+        {
+            double wavelengthM = RfMath.SpeedOfLightMps / radarTx.CenterFrequencyHz;
+            double effectiveBandwidthHz = Math.Max(radarRx.BandwidthHz, radarTx.BandwidthHz);
+            double cpiTimeS = Math.Max(1e-6, dwell.DwellS > 0.0 ? dwell.DwellS : 1e-3);
+            var cell = new ChaffCellSpec
+            {
+                RadarPosM = radarPosM,
+                WavelengthM = wavelengthM,
+                RangeHalfWidthM = 0.25 * RfMath.SpeedOfLightMps / Math.Max(1.0, effectiveBandwidthHz),
+                AngleHalfWidthRad = radarTx.Antenna.HalfBeamwidthRad,
+                DopplerHalfWidthHz = 1.0 / cpiTimeS,
+                HasDoppler = radarRx.Coherence == RfCoherenceMode.CoherentPulseDoppler,
+                Band = radarTx.Band,
+            };
+            Span<double> inCellRcs = rfInCellChaffScratch.AsSpan(0, count);
+            Span<int> resolvedIndices = rfResolvedChaffScratch.AsSpan(0, clouds.Length);
+            int resolvedCount = ChaffObscuration.PartitionInCellRcsM2(
+                dest.AsSpan(0, count), clouds, in cell, inCellRcs, resolvedIndices);
+            for (int j = 0; j < count; j++)
+            {
+                dest[j] = dest[j] with { InCellChaffRcsM2 = inCellRcs[j] };
+            }
+
+            for (int r = 0; r < resolvedCount; r++)
+            {
+                ref readonly ChaffCloudDescriptor cloud = ref clouds[resolvedIndices[r]];
+                if (count >= dest.Length)
+                {
+                    break;
+                }
+
+                double rcs = cloud.EffectiveRcsM2;
+                dest[count++] = new RfTargetDescriptor
+                {
+                    Target = cloud.Cloud,
+                    PositionM = cloud.PositionM,
+                    VelocityMps = cloud.VelocityMps,
+                    BodyToWorld = new Quatd(0.0, 0.0, 0.0, 1.0),
+                    Rcs = new RcsProfile { NoseRcsM2 = rcs, BeamRcsM2 = rcs, TailRcsM2 = rcs },
+                    PhysicalLengthM = ballisticSetups![(int)cloud.Cloud.Index]!.Definition.CaliberM,
+                    SwerlingCase = 1,
+                };
+            }
+        }
+
         return count;
+    }
+
+    /// <summary>
+    /// Snapshots every active chaff cloud of the current ballistic SoA state once per sensor tick for the
+    /// attenuation and resolution-cell kernels. Scratch only: rebuilt each tick, not hashed or copied.
+    /// </summary>
+    private void BuildChaffCloudDescriptors()
+    {
+        int capacity = Entities.Generations.Length;
+        int count = 0;
+        for (int t = 0; t < capacity; t++)
+        {
+            if (!Entities.Occupied[t] || pendingDespawn![t] || slotKind![t] != SimEntityKind.Ballistic)
+            {
+                continue;
+            }
+
+            BallisticDefinition def = ballisticSetups![t]!.Definition;
+            if (def.Kind != BallisticKind.Chaff)
+            {
+                continue;
+            }
+
+            BallisticState bs = ballisticStates![t];
+            if (!bs.Active || !(bs.Intensity > 0.0))
+            {
+                continue;
+            }
+
+            double radiusM = def.EvaluateCloudRadiusM(bs.FlightTimeS);
+            double extinctionPerM = def.EvaluateChaffExtinctionCoeffPerM(bs.FlightTimeS, bs.Intensity);
+            ChaffObscurationParameters? obscuration = def.Obscuration;
+            rfChaffCloudScratch![count++] = new ChaffCloudDescriptor
+            {
+                Cloud = EntityHandle.Create((uint)t, Entities.Generations[t]),
+                PositionM = bs.PositionM,
+                VelocityMps = bs.VelocityMps,
+                RadiusM = radiusM,
+                EffectiveRcsM2 = def.PeakRcsM2 is { } peakRcs ? peakRcs * bs.Intensity : 0.0,
+                ExtinctionCoeffPerM = extinctionPerM,
+                DesignFrequencyHz = obscuration?.ResonanceFrequencyHz ?? 0.0,
+                ResonanceHalfWidthHz = obscuration?.ResonanceHalfWidthHz ?? 0.0,
+                DopplerSpreadMps = obscuration?.DopplerSpreadMps ?? 0.0,
+            };
+        }
+
+        rfChaffCloudCount = count;
     }
 
     private static int CopyOtherEmissions(ReadOnlySpan<RfEmission> bus, EntityHandle selfHandle, RfReceiverRole receiverRole, RfEmission[] dest)
@@ -1164,6 +1278,41 @@ public sealed partial class SimWorld
     }
 
 #if SIM_INVARIANTS
+    private void CheckChaffInvariants()
+    {
+        if (rfChaffCloudCount < 0 || rfChaffCloudCount > rfChaffCloudScratch!.Length)
+        {
+            throw new InvalidOperationException("Chaff cloud scratch count out of bounds.");
+        }
+
+        for (int i = 0; i < rfChaffCloudCount; i++)
+        {
+            ref readonly ChaffCloudDescriptor cloud = ref rfChaffCloudScratch[i];
+            if (!double.IsFinite(cloud.PositionM.X) || !double.IsFinite(cloud.PositionM.Y) || !double.IsFinite(cloud.PositionM.Z) ||
+                !double.IsFinite(cloud.VelocityMps.X) || !double.IsFinite(cloud.VelocityMps.Y) || !double.IsFinite(cloud.VelocityMps.Z) ||
+                !double.IsFinite(cloud.RadiusM) || cloud.RadiusM < 0.0 ||
+                !double.IsFinite(cloud.EffectiveRcsM2) || cloud.EffectiveRcsM2 < 0.0 ||
+                !double.IsFinite(cloud.ExtinctionCoeffPerM) || cloud.ExtinctionCoeffPerM < 0.0 ||
+                !double.IsFinite(cloud.DesignFrequencyHz) || cloud.DesignFrequencyHz < 0.0 ||
+                !double.IsFinite(cloud.ResonanceHalfWidthHz) || cloud.ResonanceHalfWidthHz < 0.0 ||
+                !double.IsFinite(cloud.DopplerSpreadMps) || cloud.DopplerSpreadMps < 0.0)
+            {
+                throw new InvalidOperationException("Invalid SoA chaff cloud descriptor.");
+            }
+
+            if (cloud.DesignFrequencyHz > 0.0)
+            {
+                BallisticDefinition def = ballisticSetups![(int)cloud.Cloud.Index]!.Definition;
+                ChaffObscurationParameters obscuration = def.Obscuration
+                    ?? throw new InvalidOperationException("Chaff cloud has resonance without obscuration parameters.");
+                if (cloud.RadiusM < obscuration.InitialRadiusM - 1e-9 || cloud.RadiusM > obscuration.MaxCloudRadiusM + 1e-9)
+                {
+                    throw new InvalidOperationException("Chaff cloud radius outside its bloom bounds.");
+                }
+            }
+        }
+    }
+
     private void CheckRfInvariants(int slot)
     {
         if (slotRadars![slot] is not null)

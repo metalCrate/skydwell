@@ -102,6 +102,7 @@ public static class ConfigBaker
         Fields? rcsFields = null;
         YamlSequenceNode? mountSeq = null;
         double? peakRcsM2 = null;
+        ChaffObscurationParameters? chaffObscuration = null;
         switch (role)
         {
             case "atmosphere":
@@ -127,7 +128,7 @@ public static class ConfigBaker
                 rcsFields = fields.OptionalMapping("rcs");
                 mountSeq = fields.OptionalSequence("sensor_mounts");
                 peakRcsM2 = fields.OptionalNumber("peak_rcs_m2");
-                WriteBallistic(encoding, fields);
+                WriteBallistic(encoding, fields, out chaffObscuration);
                 break;
             case "radar":
                 WriteRadar(encoding, fields);
@@ -242,6 +243,29 @@ public static class ConfigBaker
             encoding.Write((ushort)0);
             encoding.Write((uint)sizeof(double));
             encoding.Write(peakRcs);
+            sectionCount++;
+            pack.Position = 14;
+            encoding.Write(sectionCount);
+            encoding.Write(checked((uint)pack.Length) - SimDef.HeaderSize);
+        }
+
+        if (chaffObscuration is { } obscuration)
+        {
+            // Section 7, optional: chaff cloud volume/extinction parameters. Legacy packs omit it and load unchanged.
+            pack.Position = pack.Length;
+            encoding.Write((ushort)7);
+            encoding.Write((ushort)0);
+            encoding.Write((ushort)1);
+            encoding.Write((ushort)0);
+            encoding.Write((uint)ChaffObscurationParameters.PayloadBytes);
+            encoding.Write(obscuration.InitialRadiusM);
+            encoding.Write(obscuration.MaxCloudRadiusM);
+            encoding.Write(obscuration.BloomTimeS);
+            encoding.Write(obscuration.ExtinctionCrossSectionM2PerKg);
+            encoding.Write(obscuration.BandExtinctionScale);
+            encoding.Write(obscuration.ResonanceFrequencyHz);
+            encoding.Write(obscuration.ResonanceHalfWidthHz);
+            encoding.Write(obscuration.DopplerSpreadMps);
             sectionCount++;
             pack.Position = 14;
             encoding.Write(sectionCount);
@@ -576,8 +600,9 @@ public static class ConfigBaker
         return 2;
     }
 
-    private static void WriteBallistic(BinaryWriter writer, Fields fields)
+    private static void WriteBallistic(BinaryWriter writer, Fields fields, out ChaffObscurationParameters? obscuration)
     {
+        obscuration = null;
         string kindText = fields.Text("kind");
         BallisticKind kind = kindText switch
         {
@@ -620,9 +645,33 @@ public static class ConfigBaker
             decoyFields.Finish();
         }
 
+        Fields? obscurationFields = fields.OptionalMapping("chaff_obscuration");
+        if (obscurationFields is not null)
+        {
+            if (kind != BallisticKind.Chaff)
+            {
+                throw new InvalidDataException("'chaff_obscuration' is only valid for kind 'chaff'.");
+            }
+
+            obscuration = new ChaffObscurationParameters(
+                obscurationFields.Number("initial_radius_m"),
+                obscurationFields.Number("max_cloud_radius_m"),
+                obscurationFields.Number("bloom_time_s"),
+                obscurationFields.Number("extinction_cross_section_m2_per_kg"),
+                obscurationFields.OptionalNumber("band_extinction_scale") ?? 1.0,
+                obscurationFields.Number("resonance_frequency_hz"),
+                obscurationFields.Number("resonance_half_width_hz"),
+                obscurationFields.Number("doppler_spread_mps"));
+            obscurationFields.Finish();
+        }
+
         try
         {
-            _ = new BallisticDefinition(kind, massKg, caliberM, dispersionRad, cdCurve, decoy);
+            BallisticDefinition definition = new BallisticDefinition(kind, massKg, caliberM, dispersionRad, cdCurve, decoy);
+            if (obscuration is { } p)
+            {
+                _ = definition.WithChaffObscuration(in p);
+            }
         }
         catch (ArgumentException error)
         {

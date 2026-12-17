@@ -201,7 +201,8 @@ public static class SimDef
         {
             ReadOnlySpan<byte> payload = DefinitionPayload(pack.Value.Span, out SimDefRole role, out ushort schema,
                 out ReadOnlySpan<byte> groundEffect, out ReadOnlySpan<byte> gear,
-                out ReadOnlySpan<byte> rcsSection, out ReadOnlySpan<byte> mountsSection, out ReadOnlySpan<byte> peakRcsSection);
+                out ReadOnlySpan<byte> rcsSection, out ReadOnlySpan<byte> mountsSection, out ReadOnlySpan<byte> peakRcsSection,
+                out ReadOnlySpan<byte> chaffObscurationSection);
             try
             {
                 switch (role)
@@ -268,6 +269,11 @@ public static class SimDef
                         if (!peakRcsSection.IsEmpty)
                         {
                             ballistic = ballistic.WithPeakRcsM2(ReadDouble(ref peakRcsSection));
+                        }
+
+                        if (!chaffObscurationSection.IsEmpty)
+                        {
+                            ballistic = ballistic.WithChaffObscuration(ReadChaffObscuration(ref chaffObscurationSection));
                         }
 
                         ballistics.Add(pack.Key, ballistic);
@@ -341,13 +347,15 @@ public static class SimDef
 
     private static ReadOnlySpan<byte> DefinitionPayload(ReadOnlySpan<byte> pack, out SimDefRole role, out ushort schema,
         out ReadOnlySpan<byte> groundEffect, out ReadOnlySpan<byte> gear,
-        out ReadOnlySpan<byte> rcsSection, out ReadOnlySpan<byte> mountsSection, out ReadOnlySpan<byte> peakRcsSection)
+        out ReadOnlySpan<byte> rcsSection, out ReadOnlySpan<byte> mountsSection, out ReadOnlySpan<byte> peakRcsSection,
+        out ReadOnlySpan<byte> chaffObscurationSection)
     {
         gear = default;
         groundEffect = default;
         rcsSection = default;
         mountsSection = default;
         peakRcsSection = default;
+        chaffObscurationSection = default;
         if (pack.Length < HeaderSize || pack.Length > MaxPackBytes || !pack[..8].SequenceEqual(Magic) ||
             BinaryPrimitives.ReadUInt16LittleEndian(pack[8..]) != 1 ||
             BinaryPrimitives.ReadUInt32LittleEndian(pack[16..]) != pack.Length - HeaderSize)
@@ -441,6 +449,15 @@ public static class SimDef
                 }
 
                 peakRcsSection = payload;
+            }
+            else if (id == 7 && role == SimDefRole.Ballistic)
+            {
+                if (flags != 0 || version != 1 || payload.Length != ChaffObscurationParameters.PayloadBytes)
+                {
+                    throw new InvalidDataException("Incompatible ballistic chaff obscuration section.");
+                }
+
+                chaffObscurationSection = payload;
             }
             else if (flags == 1)
             {
@@ -588,6 +605,26 @@ public static class SimDef
         }
 
         return new BallisticDefinition(kind, massKg, caliberM, dispersionRad, cdCurve, decoy);
+    }
+
+    private static ChaffObscurationParameters ReadChaffObscuration(ref ReadOnlySpan<byte> payload)
+    {
+        if (payload.Length != ChaffObscurationParameters.PayloadBytes)
+        {
+            throw new InvalidDataException("Incompatible ballistic chaff obscuration payload length.");
+        }
+
+        var obscuration = new ChaffObscurationParameters(
+            ReadDouble(ref payload),
+            ReadDouble(ref payload),
+            ReadDouble(ref payload),
+            ReadDouble(ref payload),
+            ReadDouble(ref payload),
+            ReadDouble(ref payload),
+            ReadDouble(ref payload),
+            ReadDouble(ref payload));
+        obscuration.Validate();
+        return obscuration;
     }
 
     private static DlzTable ReadDlz(ReadOnlySpan<byte> payload)

@@ -101,6 +101,9 @@ internal sealed class PkEngagement
     private readonly BallisticState[] chaffStates = new BallisticState[MaxChaffElements];
     private int chaffCount;
     private double chaffInCellRcsM2;
+    private readonly ChaffCloudDescriptor[] chaffDescriptors = new ChaffCloudDescriptor[MaxChaffElements];
+    private readonly double[] inCellRcsScratch = new double[MaxTargets];
+    private readonly int[] resolvedChaffScratch = new int[MaxChaffElements];
 
     // Stand-off jammer emission on the radar receive bus.
     private readonly RfEmission sojEmission;
@@ -325,7 +328,26 @@ internal sealed class PkEngagement
             {
                 long c0 = GC.GetAllocatedBytesForCurrentThread();
                 UpdateChaff(t, halfPeriodS);
-                chaffInCellRcsM2 = ComputeInCellChaffRcs(targetPos);
+                FillChaffDescriptors();
+                targetPool[0] = targetPool[0] with { PositionM = targetPos };
+                var chaffCell = new ChaffCellSpec
+                {
+                    RadarPosM = radarPosM,
+                    WavelengthM = RfMath.SpeedOfLightMps / PkModel.RadarFrequencyHz,
+                    RangeHalfWidthM = PkModel.ChaffRangeCellHalfWidthM,
+                    AngleHalfWidthRad = Math.PI,
+                    DopplerHalfWidthHz = PkModel.ChaffDopplerCellHalfWidthHz,
+                    HasDoppler = radarKind == PkRadarKind.CoherentMprf,
+                    Band = RfBand.X,
+                };
+                _ = ChaffObscuration.PartitionInCellRcsM2(
+                    targetPool.AsSpan(0, 1),
+                    chaffDescriptors.AsSpan(0, chaffCount),
+                    in chaffCell,
+                    inCellRcsScratch.AsSpan(0, 1),
+                    resolvedChaffScratch);
+                chaffInCellRcsM2 = inCellRcsScratch[0];
+                targetPool[0] = targetPool[0] with { InCellChaffRcsM2 = chaffInCellRcsM2 };
                 if (chaffInCellRcsM2 > MaxChaffInCellRcsM2)
                 {
                     MaxChaffInCellRcsM2 = chaffInCellRcsM2;
@@ -363,7 +385,8 @@ internal sealed class PkEngagement
                 }
             }
 
-            FrontEndConfig frontEnd = frontEndBase with { ChaffInCellRcsM2 = chaffInCellRcsM2 };
+            // In-cell chaff now rides on the aircraft target descriptor; the legacy scalar stays 0.
+            FrontEndConfig frontEnd = frontEndBase;
             int detectionCount = FrontEndReceiver.EvaluateRadarTargets(
                 filteredTargets.AsSpan(0, filteredTargetCount),
                 filteredBus.AsSpan(0, filteredBusCount),
@@ -481,46 +504,23 @@ internal sealed class PkEngagement
     }
 
     /// <summary>
-    /// Aggregates the bloomed RCS of clouds that share the aircraft's resolution cell: always a range-cell test,
-    /// plus a Doppler-cell test only for coherent pulse-Doppler radars (non-Doppler radars have no Doppler resolution).
+    /// Projects the Pk corridor clouds into the shared <see cref="ChaffCloudDescriptor"/> form. PkChaff carries no
+    /// <c>chaff_obscuration</c> block, so radius/extinction/resonance/spread stay 0 and path extinction is exactly
+    /// unity while the bloomed RCS <c>PeakRcsM2 * Intensity</c> feeds the shared in-cell partition helper.
     /// </summary>
-    private double ComputeInCellChaffRcs(Vec3d targetPos)
+    private void FillChaffDescriptors()
     {
-        double wavelengthM = RfMath.SpeedOfLightMps / PkModel.RadarFrequencyHz;
-        Vec3d targetLos = SimMath.SafeNormalize(new Vec3d(targetPos.X - radarPosM.X, targetPos.Y - radarPosM.Y, targetPos.Z - radarPosM.Z));
-        double targetRangeM = Distance(targetPos, radarPosM);
-        double targetRadialMps = (targetVelMps.X * targetLos.X) + (targetVelMps.Y * targetLos.Y) + (targetVelMps.Z * targetLos.Z);
-        bool dopplerResolved = radarKind == PkRadarKind.CoherentMprf;
-        double inCellRcsM2 = 0.0;
+        double peakRcsM2 = chaffDefinition.PeakRcsM2!.Value;
         for (int i = 0; i < chaffCount; i++)
         {
             ref readonly BallisticState cloud = ref chaffStates[i];
-            if (!cloud.Active || cloud.Intensity <= 0.0)
+            chaffDescriptors[i] = new ChaffCloudDescriptor
             {
-                continue;
-            }
-
-            Vec3d delta = new(cloud.PositionM.X - radarPosM.X, cloud.PositionM.Y - radarPosM.Y, cloud.PositionM.Z - radarPosM.Z);
-            double rangeM = Math.Sqrt((delta.X * delta.X) + (delta.Y * delta.Y) + (delta.Z * delta.Z));
-            if (Math.Abs(rangeM - targetRangeM) > PkModel.ChaffRangeCellHalfWidthM)
-            {
-                continue;
-            }
-
-            if (dopplerResolved)
-            {
-                double chaffRadialMps = ((cloud.VelocityMps.X * delta.X) + (cloud.VelocityMps.Y * delta.Y) + (cloud.VelocityMps.Z * delta.Z)) / Math.Max(1.0, rangeM);
-                double dopplerSeparationHz = 2.0 * Math.Abs(chaffRadialMps - targetRadialMps) / wavelengthM;
-                if (dopplerSeparationHz > PkModel.ChaffDopplerCellHalfWidthHz)
-                {
-                    continue;
-                }
-            }
-
-            inCellRcsM2 += chaffDefinition.PeakRcsM2!.Value * cloud.Intensity;
+                PositionM = cloud.PositionM,
+                VelocityMps = cloud.VelocityMps,
+                EffectiveRcsM2 = cloud.Active && cloud.Intensity > 0.0 ? peakRcsM2 * cloud.Intensity : 0.0,
+            };
         }
-
-        return inCellRcsM2;
     }
 
     private double ResolveExpectedTrackRangeRate(double currentTimeS)
