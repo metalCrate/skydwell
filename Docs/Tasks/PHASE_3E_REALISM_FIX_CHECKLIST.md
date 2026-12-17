@@ -1,13 +1,21 @@
 # Phase 3E Realism Fix — Execution Checklist
 
-Status: **Preflight complete; awaiting scope/policy decisions before the first code slice**  
-Execution baseline: `2c1eacf` (adds the audit and roadmap; code identical to `d203060`)  
+Status: **Preflight complete; decisions recorded; batch B1 (R1-C1 + R1-A1) in progress**
+Execution baseline: `2c1eacf` (adds the audit and roadmap; code identical to `d203060`)
 Last updated: 2026-12-17
 
 Requirements source of truth: [REALISM_AND_ASSUMPTIONS_AUDIT.md](../Reports/REALISM_AND_ASSUMPTIONS_AUDIT.md) (findings 1–46)  
 Work breakdown: [PHASE_3E_REALISM_FIX_ROADMAP.md](PHASE_3E_REALISM_FIX_ROADMAP.md)
 
 This file is the live tracker for the realism-fix effort. The audit IDs are the requirements; the roadmap supplies intent and a suggested order, but its `Addresses` lists, ownership table, traceability matrix and R4 section contain verified errata (see [Preflight findings](#preflight-findings-verified-against-2c1eacf)). Where they conflict, this file and the audit govern until the roadmap is corrected.
+
+The checklist is split into three non-overlapping buckets at the user's direction (2026-12-17):
+
+1. **Main items** — current execution scope. Work proceeds in small, coherent batches (usually 1–2 related slices), each followed by an independent review before the next batch.
+2. **R4 extras** — lower-priority polish, including audit #46 and the non-audit R4 list. Not current work.
+3. **Future ROADMAP steps** — items whose natural home is a later main-ROADMAP phase (Phase 4/5/post-v1) or deferred flight-model calibration. Not current work; to be delegated later.
+
+An audit ID appears once in its owning bucket. Where a single finding spans buckets (for example #32), the main row states what closes in the current scope and the other bucket names the deferred sub-item.
 
 ## How to maintain this file
 
@@ -17,25 +25,26 @@ This file is the live tracker for the realism-fix effort. The audit IDs are the 
 - **Small chunks:** one coherent bug/model per slice. Split a roadmap task when its bullets need different contracts, owners or models. Do not start a slice until its done test and contract shape are written down.
 - **One writer per file.** For parallel work, use disjoint ownership or separate worktrees/branches and let the Lead integrate and re-run the full gate. Shared files (`RfContracts.cs`, `RfDefinitions.cs`, `SimWorld*.cs`, `SimDef.cs`, `ConfigBaker.cs`, `Docs/CONTRACTS.md`) move only in a declared contract-first slice or in integration.
 - **No debt laundering:** a fix must not be closed by loosening a tolerance, deleting a gate, hardcoding a per-vehicle exception, or writing an unverified claim. New stochastic draws, mutable state and schema fields require the corresponding hashing, snapshot, warmup and documentation work.
-- **Baseline/tolerance policy:** see D2. Record every intentional expected-value/digest/hash change in the Changed-expectations log with old/new values and why.
+- **Baseline/tolerance policy:** see D2. Existing expected values/digests/hashes/tolerances may change only after explicit user approval with old → new values and physical justification. Record the approval in the Changed-expectations log before committing the change.
 - **Recovery after compaction:** read the current Goal, this file's **Next action**, **Decisions** and **Slice log**, then `git status --short --branch` and `git log -5 --oneline` before touching code. Do not rely on memory.
 
 ## Current state
 
-- **Audit progress:** 0 / 46 verified. No code slice has started; tree is clean at `2c1eacf`.
-- **Active slice:** none.
-- **Next action:** obtain D1–D3 answers (below), then start the first approved small slice. Recommended pilot: **R1-C1** (gate zero-limit fin/TVC authority, part of #40), followed by **R1-A1** (#41 USSA-76 extension). Both are self-contained; R1-C1 is the smallest complete bug fix and R1-A1 is the smallest model-only environment fix.
-- **Why not the whole R1 wave yet:** preflight found that R1-A, R1-C, R1-D and R1-E each bundle ready fixes with items requiring a contract/schema decision or a physics-model decision. Starting them as four parallel epics would repeat the debt the small-slice approach is meant to avoid.
+- **Main progress:** 0 / 35 main audit items verified. No code slice has started; code tree is clean at `44f76bc`.
+- **Deferred buckets:** R4 extras (audit #46 plus non-audit polish) and Future ROADMAP steps (10 audit items plus sub-items) are recorded but deliberately not being implemented now.
+- **Active batch (B1):** **R1-C1** (gate zero-limit fin/TVC authority, part of #40), then **R1-A1** (#41 USSA-76 extension). User selected this order on 2026-12-17. Both are self-contained, non-schema R1 correctness fixes; run one independent review on the batch before B2.
+- **Next action after B1 review:** update the tracker with verdict/findings and pick the next coherent main batch (candidate: R1-E1 #37 then R1-D1 #32 part; needs D2 approval because R1-E1 changes an existing W-band test expectation).
+- **Why not the whole R1 wave:** preflight found that R1-A, R1-C, R1-D and R1-E each bundle ready fixes with items requiring a contract/schema decision or a physics-model decision. Starting them as four parallel epics would repeat the debt this small-batch cadence is meant to avoid.
 
 ## Decisions
 
-These are the only calls that need an explicit answer before execution. Further technical decisions are recorded as they are made in the slice's design note; do not silently assume them.
+User answers were recorded on 2026-12-17. Further technical decisions are recorded as they are made in the slice's design note; do not silently assume them.
 
 | ID | Question / proposed default | Status | Answer / owner |
 | --- | --- | --- | --- |
-| **D1** | **Completion scope.** Proposed: all 46 audit findings are required, including #46; R1–R3 are the main path. R4 extra items that are not audit findings (Hungarian assignment, mutual interference, gun dispersion/drift, weather/turbulence, etc.) go to a separate optional backlog and do not block Phase 3E completion. | Open | User |
-| **D2** | **Changed expectations.** Existing tests/baselines/tolerances may not be changed without explicit human approval (CSHARP rules). Proposed policy: when a fix intentionally changes old behavior, update only the affected expected values/digests/config hash in the same independently reviewed slice, and record old → new and the physical reason in the Changed-expectations log. No tolerance loosening, no silent hash churn, no baseline edits before the physical test is written. | Open | User |
-| **D3** | **Post-v1 scope pull-in.** R2-E (bistatic chaff range/Doppler cell) and R3-D/E (polarization mismatch loss) are currently listed as post-v1/inactive in `Docs/ROADMAP.md` and `Docs/CSHARP_MILSIM_RULES.md`. Proposed: the user's adoption of this roadmap explicitly pulls those two items into Phase 3E scope; record the decision in an ADR and update the conflicting docs in that slice. All other post-v1 hooks stay excluded. | Open | User |
+| **D1** | **Scope and cadence.** User: split the checklist into main items, R4 extras, and items that belong to future steps of the main ROADMAP. Work main items only for now; do not batch-fix everything; fix a coherent small batch and run an independent review. The three buckets below implement this. | **Answered** | User, 2026-12-17 |
+| **D2** | **Changed expectations.** User: ask for explicit user approval with justification for every change to an existing expected value, digest, hash or tolerance. No existing expectation may be edited silently; record old → new and the physical reason in the Changed-expectations log before committing. New tests only may be added without approval. | **Answered** | User, 2026-12-17 |
+| **D3** | **Post-v1 scope.** User: the post-v1 items (R2-E bistatic chaff cell / channel coding and R3-D/E polarization mismatch) land in the post-v1/future section of the checklist to be delegated later; they are not part of current main work. No ADR/scope pull-in is needed now. | **Answered — deferred** | User, 2026-12-17 |
 | **D4** | **R1-A ceiling.** Proposed implementation: full USSA-76 lapse-rate layers through 84.852 km geopotential (satisfies "at least 80 km" and uses the standard model's full conventional top), integrate pressure per layer, clamp at the documented model top, and extend the wind-knot upper bound consistently (or explicitly document winds above 20 km as last-knot hold). | Proposed lead decision | Lead, note in R1-A1 report |
 | **D5** | **R1-D #31 field of regard.** Proposed: do not reuse `AzimuthHalfWidthRad` / `ElevationHalfWidthRad` (search scan volume; `ElevationHalfWidthRad == 0` on the reference cold-war/WWII MSA radars; Az is command-overridable). Either add dedicated gimbal/FOR config fields in a small X contract-first slice, or defer #31 to R3-D/E. | Proposed lead decision | Lead, after D1/D2 |
 | **D6** | **R1-C #40 unguided lift.** Proposed: implement fin/TVC gating now; hold `CnAlpha` until there is an authored field or an explicit constant policy. A silent hardcoded `CnAlpha` is debt, not a fix. | Proposed lead decision | Lead, note in R1-C2 report |
@@ -126,32 +135,32 @@ Run from the repository root on the slice commit. Record exact counts/outputs in
 8. When YAML, public schemas, contract docs or architecture change: run the affected EM/DLZ sweeps, update `Docs/CONTRACTS.md`, `Docs/ORDNANCE_SCHEMA.md`, `Docs/SENSOR_SCHEMA.md`, `Docs/AIRFRAME_SCHEMA.md`, `Docs/ROADMAP.md`, `configs/reference/README.md` as applicable, and record baseline approvals.
 9. Independent review before `Verified`: commit the reviewed code, open/record the review, then commit the report under `Docs/Handoffs/` and update Moldarium. The Lead runs the gates; the reviewer must be independent of the author and may approve the exact reviewed SHA only.
 
-## Proposed R1 slice map
+## Main items — current execution scope
 
-`R1-A/C/D/E` from the roadmap are epics, not slices. Suggested decomposition; adjust only with a note in Decisions. Each slice gets its own gate/review row in the Slice log.
+### Main R1 slice map
+
+`R1-A/C/D/E` from the roadmap are epics, not slices. Suggested decomposition for main items only; adjust with a note in Decisions. Each slice gets its own gate row in the Verification ledger and is included in the next independent review batch.
 
 | Slice | Audit | Scope | Readiness |
 | --- | --- | --- | --- |
-| **R1-A1** | #41 | USSA-76 layers/pressure integration through the model top; align wind bound; update contracts/tests | Ready after D4 |
-| **R1-A2** | #45 | Additive LOS medium (RF 4/3 default, optical geometric radius) with horizon tests | Ready; additive-interface option only |
-| **R1-C1** | #40 (part) | Gate fin/TVC authority on their own nonzero limits; regression for fin-only/TVC-only | **Ready now** — recommended first slice |
+| **R1-A1** | #41 | USSA-76 layers/pressure integration through the model top; align wind bound; update contracts/tests | Ready; D4 proposed. **Active batch B1 after R1-C1** |
+| **R1-C1** | #40 (part) | Gate fin/TVC authority on their own nonzero limits; regression for fin-only/TVC-only | **Ready now — active batch B1 first** |
 | **R1-C2** | #40 (part) | Unguided `CnAlpha` lift/weathercock stability | Blocked on D6/schema or explicit default policy |
-| **R1-C3** | #39 (part) | Fragment ejection velocity model, belt tilt, energy, CPA-state closure | Blocked on physical model note + D2 baseline approval; #39 remains partial until R3-C |
-| **R1-D1** | #32 (part) | Gate blind-speed cancellation on coherent PD; fix/unify CW gain with `WaveformEmitter`; tests for non-coherent beaming + coherent CW | Ready after CW formula choice; folding stays R4 |
-| **R1-D2** | #35 (part) | Clip interior chord; dipole resonance in in-cell partition with legacy fallback | Ready after fallback decision + D2 expected-value updates |
+| **R1-C3** | #39 (part) | Fragment ejection velocity model, belt tilt, energy, CPA-state closure | Blocked on physical model note + D2 approval; #39 remains partial until R3-C |
+| **R1-D1** | #32 (part) | Gate blind-speed cancellation on coherent PD; fix/unify CW gain with `WaveformEmitter`; tests for non-coherent beaming + coherent CW | Ready after CW formula choice; folding is R4 extras |
+| **R1-D2** | #35 (part) | Clip interior chord; dipole resonance in in-cell partition with legacy fallback | Ready after fallback decision + D2 approval |
 | **R1-D3** | #35 (part) | Coherent-only in-cell decorrelation using dwell and `DopplerSpreadMps`; resolved-chaff resonance consistency | Needs `ChaffCellSpec`/X caller wiring; split from D2 |
 | **R1-D4** | #30 | Separate main/side jammer power observables; SLC nulls sidelobe only; update Js/SINR | Needs X `RfContracts`/SimWorld + FE/CCM signature contract |
 | **R1-D5** | #31 | Dedicated gimbal/FOR for explicit MSA STT/SAM and ESA dwells; reject/hold semantics | Needs X schema/serialization contract or defer to R3-D/E (D5) |
 | **R1-D6** | #33 | Jammer antenna gain, true spectral-overlap fraction, chaff-extinction wiring; zero-BW rule | Needs FE signature/X wiring; real pod Tx pattern belongs R3-D/E |
 | **R1-D7** | #36 | Ground-intersection clutter geometry/patch range instead of `losUnit.Z < 0` | Needs terrain/geometry contract decision |
-| **R1-D8** | #27 | Deterministic Gaussian HOJ bearing error with chosen sigma model | Needs sigma/RNG decision + D2 replay handling |
-| **R1-D9** | — | `RfMath` interpolation/two-way culling cleanup | Not an audit finding; defer unless independently justified |
-| **R1-E1** | #37 | Prefer measured detection/sensor center frequency; validation; update existing W-band test | Ready; recommended early small slice |
+| **R1-D8** | #27 | Deterministic Gaussian HOJ bearing error with chosen sigma model | Needs sigma/RNG decision + D2 replay approval |
+| **R1-E1** | #37 | Prefer measured detection/sensor center frequency; validation; existing W-band test needs approval | Ready; D2 approval needed for `TrackerFusionTests` expectation |
 | **R1-E2** | #22 | Remove handle lock-in; deterministic mainlobe/Doppler-gated capture policy; seduction/chaff tests | Needs capture-policy decision + D2 expected changes |
 | **R1-E3** | #34 (part) | Steer receive mainlobe along gimbal with search fallback; jammer horizon/terrain/chaff; rear-reference SINR criterion | Partly ready; rear-reference criterion open; DRFM stays R2-E |
 | **R1-E4** | #34 (part) | Seeker DRFM/CCM observables | In R2-E after observable contract freeze |
 
-## Audit item checklist (authoritative)
+### Main audit checklist (35 findings)
 
 Status is per audit finding. A finding with work in more than one task stays `Open`/`Partial` until every part is verified. Evidence records the slice commit and the test/report that proves the claim.
 
@@ -162,21 +171,15 @@ Status is per audit finding. A finding with work in more than one task stays `Op
 | 3 | High | 360° omniscient pre-handoff HOBS turn-in before seeker handoff | R3-C | C | Open | HandoffMode/LoblFovOnly, seeker-aware guidance |
 | 4 | High | Wind-AoA probe + exact mass/thrust/moment cancellation in autopilot | R3-C | C | Open | Optional 3-loop autopilot, C+X schema |
 | 5 | High | Rigid [20,30]/[50,100] Hz PN/APN-only clocks; no low-rate/analog/other laws | R3-C | C | Open | Additive schema; preserve legacy defaults |
-| 6 | High | Launcher-to-missile datalink is infinite-range, noiseless, unjammable, zero-latency | R2-X | X (+C/E) | Open | D7 design note first; see PF-02/PF-07 |
 | 7 | High | Mandatory proximity fuze; time-only arming; contact/kinetic impossible | R3-C | C | Open | Contact/kinetic + G/distance arming; X replay impacts |
 | 8 | Medium | ARH is full 16-track IMM radar; binds first Firm slot instead of INS-cued basket | R3-X | X (+C/E?) | Open | Needs lightweight seeker/basket design; see PF-07 |
 | 9 | High | Every radar, incl. WWII Freya/Würzburg, runs digital 9-state IMM + 16-track GNN | R3-D/E | E (+X) | Open | TrackerKind tiers + raw/2D output contract |
 | 10 | High | Universal NCTR (HRR/JEM) regardless of era, coherence or target propulsion | R2-D | D (+X) | Open | Explicit capability + coherence + propulsion gating |
 | 11 | High | Mandatory 2D Az+El monopulse and circular pencil beam; no fan/cosecant beams | R3-D/E | D/E (+X) | Open | Split beamwidths; additive taper/validity contract |
-| 12 | High | Full-sphere RWR, no boresight/elevation blind cones, mainlobe-to-mainlobe intercept | R2-D | D (+X) | Open | RWR observable/capability contract first; #12-track is separate telemetry item |
-| 13 | High | Perfect own-ship INS/attitude/velocity/clock on every sensor platform | R3-D/E | D/E/X | Open | Hook + X wiring; not assigned concretely yet (PF-01) |
+| 12 | High | Full-sphere RWR, no boresight/elevation blind cones, mainlobe-to-mainlobe intercept | R2-D | D (+X) | Open | RWR observable/capability contract first; telemetry identity marking is a separate R2-X enabler |
+| 13 | High | Perfect own-ship INS/attitude/velocity/clock on every sensor platform | R3-D/E | D/E/X | Open | Hook + X wiring; assign concrete slice in R3 planning |
 | 14 | Medium | One global modern FrontEnd/Ccm config for all eras | R3-D/E | D/X | Open | Per-radar configs; R2-E #14 claim is errata |
 | 15 | Medium | EW pod 360° steering, simultaneous Tx/Rx, hardcoded 0.5 s drop timer | R3-D/E | D (+X) | Open | Pod FOR/look-through/Tx pattern/hold config |
-| 16 | Medium | Unlimited chaff/flare and weapon stores; no magazine, cooldown, pylon mass/drag | R3-X | X (+B/C) | Open | New SoA/snapshot fields; split stores work |
-| 17 | High | Infinite hydraulic hinge-moment authority; no blowback/stick-force limits | R3-B | B | Open | Authored hinge-moment model; frozen P-51 baseline approval |
-| 18 | High | Tricycle gear only; no taildraggers, steering or differential braking | R3-B | B | Open | Gear topology schema/design required |
-| 19 | Medium | Perfect ADC/AoA vane/rate gyro/accelerometer; gear reactions in FBW G-loop | R3-B | B | Open | Sensor lag/noise hooks; separate gear from aero load feedback |
-| 20 | Medium | Rigid binary SAS vs FBW; no CAS/stick-pusher/landing laws | R3-B | B | Open | Decouple load-factor/AoA limits from control mode |
 | 21 | High | Omniscient same-faction/owner IFF bypass in proximity fuzes | R2-X | X | Open | Remove bypass, retain arm/owner safety only; independently sliceable |
 | 22 | High | SARH locks onto `EntityHandle`; cannot be seduced by chaff/decoy/wingman | R1-E | E | Open | R1-E2; capture policy + RNG/test updates needed |
 | 23 | High | SARH closing speed leaks illuminator/missile truth velocity and un-noised LOS; fake 500 m world point | R2-E | E (+C/X) | Open | Cross-sector closing-rate/angle-only guidance design; PF-07 |
@@ -188,36 +191,66 @@ Status is per audit finding. A finding with work in more than one task stays `Op
 | 29 | High | DLZ baking uses target truth every tick and `Detonated`, ignoring seeker/datalink/battery/lethal kill | R3-C | C | Open | Seeker/datalink/battery-constrained DLZ + kinetic variants |
 | 30 | High | SLC cancels mainlobe self-screening jamming; 20 dB inflation | R1-D | D (+X) | Open | R1-D4; needs main/side power observables + gate signature |
 | 31 | High | No FOR/gimbal limits on MSA STT/SAM and explicit ESA dwells; rearward steering | R1-D | D (+X) | Open | R1-D5 / D5; dedicated gimbal/FOR fields; scan fields unsafe |
-| 32 | High | LPRF blind speeds applied to non-coherent WWII radars; CW gain wrong; folding missing | R1-D + R4 | D | Open | R1-D1 for coherence/CW; range/Doppler folding remains R4; CW claim corrected |
+| 32 | High | LPRF blind speeds applied to non-coherent WWII radars; CW gain wrong; folding missing | R1-D + R4 | D | Open | R1-D1 for coherence/CW; range/Doppler folding in R4 extras; CW claim corrected |
 | 33 | High | Noise jammers ignore jammer beam, real spectral overlap and chaff extinction | R1-D | D (+X) | Open | R1-D6; FE signature/SimWorld wiring; pod Tx pattern in R3-D/E |
-| 34 | High | SARH fixed nose +X gain; ignores DRFM; skips jammer LOS/chaff; rear-ref ignores jamming/noise | R1-E + R2-E | E (+D/X) | Open | R1-E3 gimbal/jammer/rear-ref; R1-E4 DRFM/CCM after R2-D contract |
+| 34 | High | SARH fixed nose +X gain; ignores DRFM; skips jammer LOS/chaff; rear-ref ignores jamming/noise | R1-E + R2-E | E (+D/X) | Open | R1-E3 gimbal/jammer/rear-ref; R1-E4 DRFM/CCM after R2-D contract; bistatic cell is future |
 | 35 | High | Chaff in-cell ignores dipole resonance; chord overcounts interior; gets full coherent gain | R1-D | D (+X) | Open | R1-D2 chord/resonance; R1-D3 decorrelation + caller wiring; legacy fallback |
 | 36 | High | Look-down clutter triggers on `losUnit.Z < -1e-4` without ground intersection | R1-D | D (+X) | Open | R1-D7; needs terrain/geometry contract; PF-06 |
-| 37 | Medium | Tracker Doppler ignores `sensorCenterFreqHz`; 5–24% radial-velocity bias | R1-E | E | Open | R1-E1 ready; update `TrackerFusionTests` expectation |
-| 38 | Medium | FrequencyAgility/PriJitter dead; polarization unused; ESA sub-array beamwidth | R3-D/E | D/X | Open | Agility/jitter and ESA width additive; polarization needs D3 |
-| 39 | High | Warhead omits V_frag/blast; aspect-independent target sphere/subset assumptions | R1-C + R3-C | C | Open | R1-C3 V_frag (model note needed); R3-C blast/vulnerability profile; D2 |
-| 40 | High | Control allocation dilutes fins when TVC limit is zero; unguided lacks CnAlpha lift | R1-C | C | Open | R1-C1 gating ready now; R1-C2 needs schema/D6 |
-| 41 | High | Atmosphere density/pressure/temperature freeze above 20 km | R1-A | A (+X docs) | Open | R1-A1; USSA-76 layers; contracts and `WorldServiceTests` |
-| 42 | High | No structural limits, gear-up terrain collision, rolling resistance or pilot G-LOC | R3-B | B (+X) | Open | Split limits/ground/propulsion; G-LOC model undefined |
-| 43 | High | Scalar +X thrust; throttle-linear fuel with no idle/TSFC/afterburner; prop effects absent | R3-B | B | Open | Propulsion/fuel slice; B+X state serialization |
-| 44 | High | Station/table aero gaps: downwash, dihedral Cl_beta, fuselage moments, flaps/slats, table ground effect | R3-B | B | Open | Split aero derivative work; frozen P-51/F-16 baselines need approval |
-| 45 | Medium | 4/3 RF Earth radius hardcoded for all `RaycastLos`; optical should use geometric radius | R1-A | A | Open | R1-A2; additive interface; default RF 4/3 must stay |
-| 46 | Medium | Chaff and flares forced into identical rectangular burn/bloom model | R4 | C | Open | Required per D1 proposal; give real slice/acceptance criteria, not optional label |
+| 37 | Medium | Tracker Doppler ignores `sensorCenterFreqHz`; 5–24% radial-velocity bias | R1-E | E | Open | R1-E1 ready; needs D2 approval to update `TrackerFusionTests` expectation |
+| 38 | Medium | FrequencyAgility/PriJitter dead; polarization unused; ESA sub-array beamwidth | R3-D/E | D/X | Open | Agility/jitter and ESA width in main scope; polarization sub-item moved to Future per D3 |
+| 39 | High | Warhead omits V_frag/blast; aspect-independent target sphere/subset assumptions | R1-C + R3-C | C | Open | R1-C3 V_frag (model note needed); R3-C blast/vulnerability profile; D2 approval |
+| 40 | High | Control allocation dilutes fins when TVC limit is zero; unguided lacks CnAlpha lift | R1-C | C | Open | R1-C1 gating active batch B1; R1-C2 needs schema/D6 |
+| 41 | High | Atmosphere density/pressure/temperature freeze above 20 km | R1-A | A (+X docs) | Open | R1-A1 active batch B1; USSA-76 layers; contracts and `WorldServiceTests` |
 
-### R4 optional backlog (not audit findings; scope D1)
+## R4 extras — deferred polish (not current work)
 
-These appear only in roadmap R4 and have no audit ID, owner or acceptance test yet. If D1 keeps them optional, move them to a separate backlog rather than tracking them as Phase 3E completion criteria.
+These are lower-priority refinements from roadmap R4 and audit #46. They do not block main items. `#46` is in this bucket per audit's R4 mapping and user direction to work main items only; it will need its own slice/acceptance test when picked up.
 
-- MPRF range folding / LPRF–MPRF Doppler aliasing (part of audit #32; plan alongside R1-D1/R4).
-- Hungarian/Munkres optimal GNN assignment; mutual radar-to-radar interference; multi-point aspect-dependent RCS tables.
-- Decoupled chaff dispersion/diffusion vs flare mass-burn/IR output (#46 is the audit item); 3D gun spin drift, cannon self-destruct timers, muzzle-velocity dispersion.
-- Continuous Dryden/von Kármán turbulence, non-ISA hot/cold-day offsets, rain/weather RF attenuation, heightfield terrain/out-of-bounds clamping, higher-order flight integrator.
+| Ref | Item | Source | Status | Notes |
+| --- | --- | --- | --- | --- |
+| **#46** | Chaff and flares forced into identical rectangular burn/bloom model | Audit #46 / roadmap R4 | Deferred | Separate chaff dispersion/diffusion vs flare mass-burn/IR output; no work now |
+| #32-folding | MPRF range folding / LPRF–MPRF Doppler aliasing | Roadmap R4; remaining part of audit #32 | Deferred | Plan after R1-D1 coherent/CW fix |
+| R4-01 | Hungarian/Munkres optimal GNN assignment | Roadmap R4 | Deferred | No audit ID or acceptance test yet |
+| R4-02 | Mutual radar-to-radar interference | Roadmap R4 | Deferred | No audit ID or acceptance test yet |
+| R4-03 | Multi-point aspect-dependent RCS tables | Roadmap R4 | Deferred | Audit's RCS profile is single-point; no audit ID |
+| R4-04 | 3D gun projectile spin drift, cannon self-destruct timers, muzzle-velocity dispersion | Roadmap R4 | Deferred | No audit ID or acceptance test yet |
+| R4-05 | Continuous Dryden/von Kármán turbulence | Roadmap R4 | Deferred | Gust field exists; continuous turbulence is polish |
+| R4-06 | Non-ISA hot/cold-day offsets, rain/weather RF attenuation | Roadmap R4 | Deferred | Roadmap audit calls out ISA-only; lower priority |
+| R4-07 | Heightfield terrain / out-of-bounds clamping | Roadmap R4 | Deferred | No audit ID |
+| R4-08 | Higher-order (RK2/RK4) flight integrator | Roadmap R4 | Deferred | Only if stiff modes demand it |
+| R4-09 | `RfMath.InterpolateLogClamped` / two-way culling cleanup | Preflight PF-06 | Deferred | Not an audit finding; needs independent justification + RfCulling test approval |
+
+## Future ROADMAP steps — deferred to later phases (not current work)
+
+Per D1/D3, these audit findings fit later main-ROADMAP phases or the deferred flight-model/calibration effort rather than the current main batch. They stay visible here; do not implement or close them in current slices. Each will be delegated later with its own acceptance criteria.
+
+| # | Sev | Finding | Natural home on main ROADMAP | Related roadmap task | Status |
+| --- | --- | --- | --- | --- | --- |
+| 6 | High | Launcher-to-missile datalink is infinite-range, noiseless, unjammable, zero-latency | Phase 4 cross-domain fusion & latency-modeled datalinks / Phase 5 weapon flow | R2-X | Future — D7 design note before delegation |
+| 16 | Medium | Unlimited chaff/flare and weapon stores; no magazine, cooldown, pylon mass/drag | Phase 5 pilot & weapon flow (stores/LOAL) | R3-X | Future |
+| 17 | High | Infinite hydraulic hinge-moment authority; no blowback/stick-force limits | Phase 1 flight-model/calibration expansion | R3-B | Future |
+| 18 | High | Tricycle gear only; no taildraggers, steering or differential braking | Phase 1 flight-model/calibration expansion (WWII ground ops) | R3-B | Future |
+| 19 | Medium | Perfect ADC/AoA vane/rate gyro/accelerometer; gear reactions in FBW G-loop | Phase 1/5 avionics & pilot systems | R3-B | Future |
+| 20 | Medium | Rigid binary SAS vs FBW; no CAS/stick-pusher/landing laws | Phase 1 flight-model/calibration expansion | R3-B | Future |
+| 42 | High | No structural limits, gear-up terrain collision, rolling resistance or pilot G-LOC | Phase 1 structural/ground model + Phase 5 G-LOC/redout | R3-B | Future |
+| 43 | High | Scalar +X thrust; throttle-linear fuel with no idle/TSFC/afterburner; prop effects absent | Phase 1 flight-model/calibration expansion (propulsion/fuel) | R3-B | Future |
+| 44 | High | Station/table aero gaps: downwash, dihedral Cl_beta, fuselage moments, flaps/slats, table ground effect | Phase 1 flight-model/calibration expansion (station/table aero) | R3-B | Future |
+| 45 | Medium | 4/3 RF Earth radius hardcoded for all `RaycastLos`; optical should use geometric radius | Phase 4 EO/IR optical LOS; no current optical caller | R1-A (R1-A2 deferred) | Future — forward hook only; default RF 4/3 unaffected |
+
+Future sub-items without their own audit ID:
+
+- **R2-E bistatic chaff resolution cell & illuminator channel coding** (roadmap R2-E item 3): post-v1/future per D3; do not implement during R2-E main observables work. Revisit when bistatic/PCL work is delegated.
+- **R3-D/E polarization mismatch loss** (sub-item of audit #38): post-v1/future per D3; audit #38's main row covers only FrequencyAgility, PriJitter and ESA sub-array beamwidth.
+- **R3-X multiple sensor mounts of the same kind** (roadmap pseudo-ID `#13-mounts`) and other non-audit R3-X extras: evaluate at R3-X design gate; not current.
+- **R2-X telemetry/sensor identity separation** (`#12-track`): this is a small main enabler for #12/#24; schedule with R2-X after R2-D contract freeze.
 
 ## Slice log
 
 | Slice | Audit | Status | Owner | Commit(s) | Tests / evidence | Independent review | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | S0 | — | Done (docs only) | Lead | this commit | `git status` clean; no code changed | n/a (tracker only) | Preflight checklist; roadmap errata logged in PF-01/PF-02 |
+| R1-C1 | #40 (part) | In progress | Lead | — | Add fin-only/TVC-only authority regressions; inspect `TerminalLethalityTests` fin-only fixture | Batch B1 independent review after R1-A1 | Gate zero-limit actuator terms on their own limits |
+| R1-A1 | #41 | Pending (batch B1) | Lead | — | Analytical USSA-76 tests at 25/40/60/top km; contract/test updates | Batch B1 independent review after R1-C1 | USSA-76 layers/pressure through model top; D4 proposed |
 
 ## Verification ledger
 
@@ -236,16 +269,19 @@ No changes yet. For each entry: slice, test/baseline or pinned hash, old value �
 | --- | --- | --- | --- | --- | --- |
 | | | | | | |
 
-## Deferred / out-of-scope log (explicit user approval only)
+## Deferred / out-of-scope log
 
-| Audit # | What is deferred | Reason | Approved by / date | Revisit trigger |
+| Audit # / ref | What is deferred | Reason | Approved by / date | Revisit trigger |
 | --- | --- | --- | --- | --- |
-| | | | | |
+| #46 and R4 extras | Chaff/flare dispersion split, folding/aliasing, non-audit R4 polish | D1: main items only for now; R4 is a separate bucket | User, 2026-12-17 | After main items; pick R4 batches separately |
+| #6, #16–#20, #42–#45 | Datalink, stores, flight-model/calibration items, G-LOC, optical LOS hook | D1: fit later main-ROADMAP phases or calibration; not current main work | User, 2026-12-17 | When the owning later phase is scheduled/delegated |
+| R2-E bistatic chaff cell, R3-D/E polarization | Post-v1 items | D3: land in post-v1/future section to be delegated later | User, 2026-12-17 | When post-v1 work is delegated |
 
 ## Next action
 
-1. User answers D1 (scope), D2 (baseline/expectation policy) and D3 (post-v1 pull-in). D4–D8 are proposed lead decisions; user may override.
-2. After D2/D3, Lead corrects roadmap traceability/ownership errata (or adds a short "Errata superseded by checklist" note) in a docs-only commit; no code yet.
-3. Start **R1-C1** (recommended): add fin/TVC-zero regression tests, gate the two authority terms on their own limits, run full gate, commit, request independent review.
-4. Then **R1-A1** (#41): write analytical USSA-76 tests for 25/40/60/top km first, implement layers/pressure/wind-bound/contract update, run full gate, review.
-5. Continue down the R1 slice map, updating this file after every slice. Do not start a contract-dependent slice (R1-D3–D8, R2-D/E, R3) until its contract decision is recorded.
+1. D1–D3 are answered and reflected above. D4–D8 remain proposed lead decisions; user may override.
+2. **Batch B1 — R1-C1** (#40 part): add fin-only/TVC-only authority regressions, gate each authority term on its own limit, run full gate, commit. No existing expectation changes are expected; if a legacy test changes, stop and request D2 approval before editing it.
+3. **Batch B1 — R1-A1** (#41): write analytical USSA-76 tests for 25/40/60/top km first, implement layers/pressure/wind-bound and `CONTRACTS.md` update. If any existing expectation needs to change, request D2 approval.
+4. After B1 is green, commit candidate and run one independent review of B1 (both commits or the combined candidate diff). Record report/findings; fix any findings, recheck, then mark B1 verified.
+5. Next batch from main items: candidate **R1-E1** (#37) + **R1-D1** (#32 coherent/CW part), but R1-E1 needs explicit D2 approval for the existing W-band expectation before editing. Confirm with user/record approval first.
+6. Continue small main batches, updating this file after each. Do not start contract-dependent main slices (R1-D3–D8, R2-D/E, R3) until their contract decisions are recorded; do not touch R4 extras or Future items unless the user redirects.
