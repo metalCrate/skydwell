@@ -396,6 +396,20 @@ public readonly struct RfDetection
     public double SinrLin { get; init; }
     public double SnrLin { get; init; }
     public double JsRatioLin { get; init; }
+
+    /// <summary>
+    /// Portion of <see cref="JsRatioLin"/> caused by noise jammers inside the receiver's mainlobe.
+    /// Sidelobe cancellation cannot null this component. Zero on legacy/manual detections.
+    /// </summary>
+    public double MainlobeJsRatioLin { get; init; }
+
+    /// <summary>
+    /// Portion of <see cref="JsRatioLin"/> caused by noise jammers outside the receiver's mainlobe.
+    /// Sidelobe cancellation nulls only this component. When both split fields are zero on a legacy
+    /// detection, the counter-countermeasure gate treats the total <see cref="JsRatioLin"/> as sidelobe.
+    /// </summary>
+    public double SidelobeJsRatioLin { get; init; }
+
     public RfEccmCapabilities EccmFlags { get; init; }
     public bool HasDeception { get; init; }
     public RfDeceptionParams Deception { get; init; }

@@ -383,6 +383,136 @@ public sealed class FrontEndEccmTests
     }
 
     [Fact]
+    public void SidelobeCancellationNullsOnlyTheSidelobeJammingComponent()
+    {
+        var cfg = new CcmConfig
+        {
+            SlbGuardRatioLin = 1.0,
+            SlcNullDepthLin = 0.01,
+            LeadingEdgeRangeGateM = 150.0,
+            RangeRateConsistencyTolMps = 40.0,
+            ConicalScanAmSensitivityRad = 0.15,
+            CrossEyeAngleScaleRad = 0.10,
+            CrossEyePhaseAnomalyTolRad = 0.35,
+        };
+        RfReceiverSpec slcRx = MakeRadarRx(eccm: RfEccmCapabilities.SidelobeCancellation);
+        RfDetection baseDet = new()
+        {
+            Source = EntityHandle.Create(1, 1),
+            Target = EntityHandle.Create(2, 1),
+            Kind = RfMeasurementKind.Full3D,
+            Mask = MeasurementMask.Range | MeasurementMask.Azimuth | MeasurementMask.Elevation | MeasurementMask.Doppler,
+            Band = RfBand.X,
+            Mode = RfRadarMode.Stt,
+            RangeM = 20_000.0,
+            DopplerHz = -2_000.0,
+            RangeSigmaM = 5.0,
+            AngleSigmaRad = 0.002,
+            DopplerSigmaHz = 50.0,
+            SinrLin = 5.0,
+            SnrLin = 20.0,
+            JsRatioLin = 0.0,
+        };
+        Span<CcmOutcome> outcomes = stackalloc CcmOutcome[1];
+
+        // Mainlobe self-screening jamming cannot be nulled by sidelobe cancellation.
+        RfDetection mainlobeOnly = baseDet with { JsRatioLin = 10.0, MainlobeJsRatioLin = 10.0, SidelobeJsRatioLin = 0.0 };
+        CounterCountermeasureGate.Evaluate([mainlobeOnly], in slcRx, in cfg, -300.0, 0.0, outcomes);
+        Assert.True(outcomes[0].Accepted);
+        Assert.Equal(10.0, outcomes[0].Detection.JsRatioLin, 9);
+        Assert.Equal(10.0, outcomes[0].Detection.MainlobeJsRatioLin, 9);
+        Assert.Equal(0.0, outcomes[0].Detection.SidelobeJsRatioLin, 9);
+        Assert.Equal(5.0, outcomes[0].Detection.SinrLin, 9);
+
+        // Sidelobe-only jamming is nulled by SlcNullDepthLin and improves SINR.
+        RfDetection sidelobeOnly = baseDet with { JsRatioLin = 10.0, MainlobeJsRatioLin = 0.0, SidelobeJsRatioLin = 10.0 };
+        CounterCountermeasureGate.Evaluate([sidelobeOnly], in slcRx, in cfg, -300.0, 0.0, outcomes);
+        Assert.True(outcomes[0].Accepted);
+        Assert.Equal(0.1, outcomes[0].Detection.JsRatioLin, 9);
+        Assert.Equal(0.0, outcomes[0].Detection.MainlobeJsRatioLin, 9);
+        Assert.Equal(0.1, outcomes[0].Detection.SidelobeJsRatioLin, 9);
+        Assert.Equal(50.0, outcomes[0].Detection.SinrLin, 9);
+
+        // Mixed jamming: only the sidelobe half is nulled, and the mainlobe half remains in JS/SINR.
+        RfDetection mixed = baseDet with { JsRatioLin = 20.0, MainlobeJsRatioLin = 10.0, SidelobeJsRatioLin = 10.0 };
+        CounterCountermeasureGate.Evaluate([mixed], in slcRx, in cfg, -300.0, 0.0, outcomes);
+        Assert.True(outcomes[0].Accepted);
+        Assert.Equal(10.1, outcomes[0].Detection.JsRatioLin, 9);
+        Assert.Equal(10.0, outcomes[0].Detection.MainlobeJsRatioLin, 9);
+        Assert.Equal(0.1, outcomes[0].Detection.SidelobeJsRatioLin, 9);
+        Assert.Equal(5.0 * 21.0 / 11.1, outcomes[0].Detection.SinrLin, 9);
+
+        // Legacy/manual detections without the split keep the historical sidelobe interpretation.
+        RfDetection legacy = baseDet with { JsRatioLin = 10.0 };
+        CounterCountermeasureGate.Evaluate([legacy], in slcRx, in cfg, -300.0, 0.0, outcomes);
+        Assert.True(outcomes[0].Accepted);
+        Assert.Equal(0.1, outcomes[0].Detection.JsRatioLin, 9);
+        Assert.Equal(0.0, outcomes[0].Detection.MainlobeJsRatioLin, 9);
+        Assert.Equal(0.1, outcomes[0].Detection.SidelobeJsRatioLin, 9);
+        Assert.Equal(50.0, outcomes[0].Detection.SinrLin, 9);
+
+        // Invalid jammer split components are rejected before any outcome is written.
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            CounterCountermeasureGate.Evaluate([baseDet with { MainlobeJsRatioLin = -1.0 }], in slcRx, in cfg, -300.0, 0.0, new CcmOutcome[1]));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            CounterCountermeasureGate.Evaluate([baseDet with { SidelobeJsRatioLin = double.NaN }], in slcRx, in cfg, -300.0, 0.0, new CcmOutcome[1]));
+    }
+
+    [Fact]
+    public void FrontEndSplitsMainlobeAndSidelobeJammingForSidelobeCancellation()
+    {
+        RfReceiverSpec rx = MakeRadarRx(eccm: RfEccmCapabilities.SidelobeCancellation);
+        RfEmission tx = MakeRadarTx();
+        FrontEndConfig fe = MakeFeConfig() with { LookDownClutterSigma0Lin = 0.0, BypassCfarThreshold = true };
+        var mainJammer = new RfEmission
+        {
+            Emitter = EntityHandle.Create(90, 1),
+            Band = RfBand.X,
+            WaveformKind = RfWaveformKind.NoiseJammer,
+            Coherence = RfCoherenceMode.NonCoherent,
+            CenterFrequencyHz = 10.0e9,
+            BandwidthHz = 2.0e6,
+            DwellS = 0.005,
+            PeakPowerW = 1.0,
+            SystemLossLin = 1.5,
+            PositionM = new Vec3d(30_000, 0, 5000),
+            BeamDirection = new Vec3d(-1, 0, 0),
+            Antenna = new RfAntennaPattern { MainlobeGainLin = 1.0, HalfBeamwidthRad = 0.1, SidelobeGainLin = 1.0 },
+        };
+        RfEmission sideJammer = mainJammer with { Emitter = EntityHandle.Create(91, 1), PositionM = new Vec3d(30_000, 5000, 5000) };
+        RfTargetDescriptor[] target = [MakeTarget(new Vec3d(20_000, 0, 5000), new Vec3d(-250, 0, 0))];
+        Span<RfDetection> detections = stackalloc RfDetection[1];
+        var rng = Xoroshiro128Plus.FromSeed(47);
+        int count = FrontEndReceiver.EvaluateRadarTargets(
+            target, [mainJammer, sideJammer], in tx, in rx, in fe,
+            new Vec3d(0, 0, 5000), default, new Vec3d(1, 0, 0), 0.0, RfRadarMode.Stt, ref rng, detections);
+        Assert.Equal(1, count);
+        RfDetection det = detections[0];
+        Assert.True(det.MainlobeJsRatioLin > 0.0, "Expected the +X-boresight jammer in the mainlobe bucket.");
+        Assert.True(det.SidelobeJsRatioLin > 0.0, "Expected the off-boresight jammer in the sidelobe bucket.");
+        Assert.Equal(det.MainlobeJsRatioLin + det.SidelobeJsRatioLin, det.JsRatioLin, 12);
+
+        var cfg = new CcmConfig
+        {
+            SlbGuardRatioLin = 1.0,
+            SlcNullDepthLin = 0.01,
+            LeadingEdgeRangeGateM = 150.0,
+            RangeRateConsistencyTolMps = 40.0,
+            ConicalScanAmSensitivityRad = 0.15,
+            CrossEyeAngleScaleRad = 0.10,
+            CrossEyePhaseAnomalyTolRad = 0.35,
+        };
+        Span<CcmOutcome> outcomes = stackalloc CcmOutcome[1];
+        CounterCountermeasureGate.Evaluate(detections[..count], in rx, in cfg, -300.0, 0.0, outcomes);
+        Assert.True(outcomes[0].Accepted);
+        RfDetection after = outcomes[0].Detection;
+        Assert.Equal(det.MainlobeJsRatioLin, after.MainlobeJsRatioLin, 12);
+        Assert.Equal(det.SidelobeJsRatioLin * 0.01, after.SidelobeJsRatioLin, 12);
+        Assert.Equal(det.MainlobeJsRatioLin + (det.SidelobeJsRatioLin * 0.01), after.JsRatioLin, 12);
+        Assert.True(after.SinrLin > det.SinrLin, "Nulling the sidelobe component should improve SINR.");
+    }
+
+    [Fact]
     public void Review349FixesHoldAcrossEccmHojSidelobeDrfmClutterAndFrequencyOverlap()
     {
         var ccmCfg = new CcmConfig

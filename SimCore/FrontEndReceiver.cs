@@ -251,10 +251,13 @@ public static class FrontEndReceiver
         double cosHalfBeam = cosRxHalfBeam;
 
         // Accumulate 1-way wideband noise jamming entering mainlobe/sidelobe from busEmissions.
-        double totalJamNoiseW = 0.0;
+        // Sidelobe cancellation may null only the sidelobe bucket; self-screening/mainlobe jamming stays.
+        double mainlobeJamNoiseW = 0.0;
+        double sidelobeJamNoiseW = 0.0;
         EntityHandle strongestJammer = default;
         Vec3d strongestJammerDir = boresight;
         double strongestJamPowerW = 0.0;
+        bool strongestJammerInMainlobe = false;
 
         for (int j = 0; j < busEmissions.Length; j++)
         {
@@ -270,7 +273,8 @@ public static class FrontEndReceiver
             double jRange = Math.Max(MinRangeM, Math.Sqrt((jDx * jDx) + (jDy * jDy) + (jDz * jDz)));
             Vec3d jDir = SimMath.SafeNormalize(new Vec3d(jDx, jDy, jDz));
             double jDot = (jDir.X * boresight.X) + (jDir.Y * boresight.Y) + (jDir.Z * boresight.Z);
-            double rxGain = (jDot >= cosHalfBeam ? radarRx.Antenna.MainlobeGainLin * esaScanGainScale : radarRx.Antenna.SidelobeGainLin);
+            bool jammerInMainlobe = jDot >= cosHalfBeam;
+            double rxGain = jammerInMainlobe ? radarRx.Antenna.MainlobeGainLin * esaScanGainScale : radarRx.Antenna.SidelobeGainLin;
 
             double avgAlt = 0.5 * (radarPosM.Z + e.PositionM.Z) + config.OriginAltitudeM;
             double atmLoss = RfMath.ComputeAtmosphericLossLin(jRange, e.CenterFrequencyHz, avgAlt, twoWay: false);
@@ -283,14 +287,25 @@ public static class FrontEndReceiver
                 jRange,
                 radarRx.SystemLossLin * atmLoss) * bwRatio;
 
-            totalJamNoiseW += pJam;
+            if (jammerInMainlobe)
+            {
+                mainlobeJamNoiseW += pJam;
+            }
+            else
+            {
+                sidelobeJamNoiseW += pJam;
+            }
+
             if (pJam > strongestJamPowerW)
             {
                 strongestJamPowerW = pJam;
                 strongestJammer = e.Emitter;
                 strongestJammerDir = jDir;
+                strongestJammerInMainlobe = jammerInMainlobe;
             }
         }
+
+        double totalJamNoiseW = mainlobeJamNoiseW + sidelobeJamNoiseW;
 
         // Chaff in cell acts as additive interference power at the target's range: per-target partitioned RCS
         // from the unified chaff cell kernel plus the legacy caller-supplied scalar (SimWorld keeps the scalar 0).
@@ -427,6 +442,8 @@ public static class FrontEndReceiver
             double interferenceW = thermalNoiseW + totalJamNoiseW + clutterPowerW + chaffPowerW;
             double sinrLin = signalProcessedW / (cfarLossLin * interferenceW);
             double jsRatioLin = totalJamNoiseW / Math.Max(1e-30, signalProcessedW);
+            double mainlobeJsRatioLin = mainlobeJamNoiseW / Math.Max(1e-30, signalProcessedW);
+            double sidelobeJsRatioLin = sidelobeJamNoiseW / Math.Max(1e-30, signalProcessedW);
 
             // Check matching in-band DRFM/deception emitter on the bus (collocated/escort geometry; RGPO/VGPO restricted to DrfmRepeater)
             bool hasDeception = false;
@@ -554,6 +571,8 @@ public static class FrontEndReceiver
                 SinrLin = sinrLin,
                 SnrLin = snrLin,
                 JsRatioLin = jsRatioLin,
+                MainlobeJsRatioLin = mainlobeJsRatioLin,
+                SidelobeJsRatioLin = sidelobeJsRatioLin,
                 EccmFlags = radarRx.EccmFlags,
                 HasDeception = hasDeception,
                 Deception = deception,
@@ -570,6 +589,7 @@ public static class FrontEndReceiver
 
             double jAz = Math.Atan2(strongestJammerDir.Y, strongestJammerDir.X);
             double jEl = Math.Atan2(strongestJammerDir.Z, Math.Sqrt((strongestJammerDir.X * strongestJammerDir.X) + (strongestJammerDir.Y * strongestJammerDir.Y)));
+            double strongestJsRatio = strongestJamPowerW / thermalNoiseW;
             detections[outCount++] = new RfDetection
             {
                 Source = radarTx.Emitter,
@@ -587,7 +607,9 @@ public static class FrontEndReceiver
                 AngleSigmaRad = radarRx.Antenna.HalfBeamwidthRad,
                 SinrLin = 0.0,
                 SnrLin = 0.0,
-                JsRatioLin = strongestJamPowerW / thermalNoiseW,
+                JsRatioLin = strongestJsRatio,
+                MainlobeJsRatioLin = strongestJammerInMainlobe ? strongestJsRatio : 0.0,
+                SidelobeJsRatioLin = strongestJammerInMainlobe ? 0.0 : strongestJsRatio,
                 EccmFlags = radarRx.EccmFlags,
             };
         }

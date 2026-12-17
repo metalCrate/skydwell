@@ -72,6 +72,8 @@ public static class CounterCountermeasureGate
                 !double.IsFinite(chk.AngleSigmaRad) || chk.AngleSigmaRad < 0.0 ||
                 !double.IsFinite(chk.DopplerSigmaHz) || chk.DopplerSigmaHz < 0.0 ||
                 !double.IsFinite(chk.SinrLin) || !double.IsFinite(chk.SnrLin) || !double.IsFinite(chk.JsRatioLin) ||
+                !double.IsFinite(chk.MainlobeJsRatioLin) || chk.MainlobeJsRatioLin < 0.0 ||
+                !double.IsFinite(chk.SidelobeJsRatioLin) || chk.SidelobeJsRatioLin < 0.0 ||
                 (chk.HasDeception &&
                  (!double.IsFinite(chk.Deception.RangeOffsetM) ||
                   !double.IsFinite(chk.Deception.DopplerOffsetMps) ||
@@ -104,14 +106,28 @@ public static class CounterCountermeasureGate
                 continue;
             }
 
-            // 2. SLC (Sidelobe Cancellation): attenuate continuous sidelobe noise jamming.
-            if (!bypass && (eccm & RfEccmCapabilities.SidelobeCancellation) != 0 && d.JsRatioLin > 0.0)
+            // 2. SLC (Sidelobe Cancellation): attenuate only the sidelobe noise-jammer component.
+            // Mainlobe self-screening jamming remains in both JsRatioLin and the SINR denominator.
+            // Legacy/manual detections that do not carry the main/side split keep the historical
+            // interpretation of their total JsRatioLin as sidelobe jamming.
+            if (!bypass && (eccm & RfEccmCapabilities.SidelobeCancellation) != 0 &&
+                (d.JsRatioLin > 0.0 || d.MainlobeJsRatioLin > 0.0 || d.SidelobeJsRatioLin > 0.0))
             {
-                double improvedJs = d.JsRatioLin * config.SlcNullDepthLin;
+                double mainlobeJs = d.MainlobeJsRatioLin;
+                double sidelobeJs = d.SidelobeJsRatioLin;
+                if (mainlobeJs == 0.0 && sidelobeJs == 0.0)
+                {
+                    sidelobeJs = d.JsRatioLin;
+                }
+
+                double improvedSidelobeJs = sidelobeJs * config.SlcNullDepthLin;
+                double improvedJs = mainlobeJs + improvedSidelobeJs;
                 double boost = (1.0 + d.JsRatioLin) / Math.Max(1e-12, 1.0 + improvedJs);
                 d = d with
                 {
                     JsRatioLin = improvedJs,
+                    MainlobeJsRatioLin = mainlobeJs,
+                    SidelobeJsRatioLin = improvedSidelobeJs,
                     SinrLin = d.SinrLin * boost,
                 };
             }
