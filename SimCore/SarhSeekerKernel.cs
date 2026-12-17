@@ -178,7 +178,6 @@ public static class SarhSeekerKernel
         bool trackingAssociation = prior.Target != default &&
             (prior.Phase is SarhSeekerPhase.Locked or SarhSeekerPhase.Coasting ||
              (prior.Phase == SarhSeekerPhase.Lost && LengthSq(prior.LosDirWorld) > 0.5));
-        EntityHandle trackedTarget = prior.Target;
         bool gateDoppler = trackingAssociation;
         double trackedPathRate = prior.TrackedPathRateMps;
 
@@ -191,11 +190,6 @@ public static class SarhSeekerKernel
         {
             ref readonly RfTargetDescriptor target = ref targets[i];
             if (target.Target == emission.Emitter || target.Target == default)
-            {
-                continue;
-            }
-
-            if (trackingAssociation && target.Target != trackedTarget)
             {
                 continue;
             }
@@ -242,6 +236,10 @@ public static class SarhSeekerKernel
             return false;
         }
 
+        // All candidates passing the physical gimbal/antenna and Doppler gates compete on
+        // processed signal; the prior track has no EntityHandle identity privilege, so a
+        // stronger gate-matched scatterer (resolved chaff, decoy or wingman) can capture lock.
+        // Gate continuity around the tracked path rate stands in for the range/angle track gate.
         diag = diag with { EvaluatedTarget = bestReturn.Target };
         double wavelength = RfMath.SpeedOfLightMps / emission.CenterFrequencyHz;
         double measuredPathRate = -wavelength * bestReturn.DopplerMeasuredHz;

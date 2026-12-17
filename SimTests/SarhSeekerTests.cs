@@ -1005,6 +1005,62 @@ public sealed class SarhSeekerTests
     }
 
     [Fact]
+    public void KernelStrongerGatedScattererCanCaptureAnAlreadyLockedSeeker()
+    {
+        SarhSeekerSpec spec = MakeSpec(dopplerGateHalfWidthMps: 90.0);
+        var terrain = new ClearTerrain();
+        var targetPos = new Vec3d(3000.0, 0.0, 5000.0);
+        var targetVel = new Vec3d(-160.0, 0.0, 0.0);
+        var txPos = new Vec3d(0.0, 0.0, 5000.0);
+        var txVel = new Vec3d(220.0, 0.0, 0.0);
+        var mslPos = new Vec3d(20.0, 500.0, 5000.0);
+        Vec3d u2 = Unit(Sub(targetPos, mslPos));
+        var mslVel = new Vec3d(u2.X * 520.0, u2.Y * 520.0, 0.0);
+        Quatd mslBody = QuatZ(Math.Atan2(u2.Y, u2.X));
+        Vec3d beam = Unit(Sub(targetPos, txPos));
+        RfEmission emission = MakeEmission(txPos, txVel, beam);
+        EntityHandle targetHandle = EntityHandle.Create(2, 1);
+        EntityHandle cloudHandle = EntityHandle.Create(9, 1);
+        RfTargetDescriptor target = MakeTarget(targetPos, targetVel, QuatZ(Pi),
+            noseM2: 5.0, beamM2: 5.0, tailM2: 5.0, lengthM: 15.0, handle: targetHandle);
+        RfTargetDescriptor chaff = MakeTarget(targetPos, targetVel, new Quatd(0, 0, 0, 1),
+            noseM2: 30.0, beamM2: 30.0, tailM2: 30.0, lengthM: 0.05, handle: cloudHandle);
+        ChaffCloudDescriptor noObscuration = new()
+        {
+            Cloud = cloudHandle,
+            PositionM = targetPos,
+            VelocityMps = targetVel,
+            RadiusM = 15.0,
+            EffectiveRcsM2 = 30.0,
+            ExtinctionCoeffPerM = 0.0,
+        };
+        FrontEndConfig byPass = SarhSeekerKernel.DefaultFrontEndConfig with { BypassCfarThreshold = true };
+
+        // Acquire the weaker airframe first.
+        Xoroshiro128Plus rng = SeededRng(115);
+        bool acquired = SarhSeekerKernel.EvaluateSarhSeeker([emission], [RfRadarMode.Stt], [target],
+            terrain, spec, default, mslPos, mslVel, mslBody, 0.0, Dt, byPass,
+            [noObscuration], default, ref rng, out SarhSeekerState locked, out _, out _);
+        Assert.True(acquired);
+        Assert.True(locked.Locked);
+        Assert.Equal(targetHandle, locked.Target);
+
+        // Next dwell both returns are inside the gimbal/antenna and Doppler gates at the same geometry.
+        // The stronger resolved chaff scatterer must be allowed to capture the existing airframe lock.
+        Xoroshiro128Plus rng2 = SeededRng(116);
+        bool captured = SarhSeekerKernel.EvaluateSarhSeeker([emission], [RfRadarMode.Stt], [target, chaff],
+            terrain, spec, locked, mslPos, mslVel, mslBody, Dt, Dt, byPass,
+            [noObscuration], default, ref rng2, out SarhSeekerState seduced, out OrdnanceTrackEstimate estimate,
+            out SarhSeekerDiagnostics diag);
+        Assert.True(captured);
+        Assert.True(seduced.Locked);
+        Assert.Equal(cloudHandle, seduced.Target);
+        Assert.Equal(cloudHandle, diag.EvaluatedTarget);
+        Assert.Equal(2, diag.CandidatesEvaluated);
+        Assert.True(estimate.Valid);
+    }
+
+    [Fact]
     public void KernelLockCoastsThenDropsAndClearsGuidanceEstimate()
     {
         SarhSeekerSpec spec = MakeSpec(coastDurationS: 0.25, dropThresholdS: 1.0);
