@@ -837,6 +837,49 @@ public sealed class MultiBodyRfCombatTests
     }
 
     [Fact]
+    public void RadarSearchPhaseInitializesPerSlotAndSurvivesPowerAndModeTransitions()
+    {
+        SimDefSet assets = LoadCombatAssets();
+        SimWorld world = SimWorld.CreateMultiBody(Dt, 707UL, 8, 32, assets.ConfigSetHash);
+        var radar0Init = new FlightState(new Vec3d(0, 0, 5000), new Vec3d(200, 0, 0), new Quatd(0, 0, 0, 1), default);
+        var radar1Init = new FlightState(new Vec3d(2000, 2000, 5200), new Vec3d(200, 0, 0), new Quatd(0, 0, 0, 1), default);
+        EntityHandle radar0 = world.SpawnAirframe(assets, "shooter.simdef", "air.simdef", null, in radar0Init, faction: 1);
+        EntityHandle radar1 = world.SpawnAirframe(assets, "shooter.simdef", "air.simdef", null, in radar1Init, faction: 1);
+        Assert.Equal(0u, radar0.Index);
+        Assert.Equal(1u, radar1.Index);
+
+        var apertureField = typeof(SimWorld).GetField("slotApertureStates", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        var states = (ApertureState[])apertureField.GetValue(world)!;
+        Assert.Equal(0.0, states[radar0.Index].SearchAccumS);
+        Assert.Equal(0.6180339887498949, states[radar1.Index].SearchAccumS, 12);
+        double phaseBefore = states[radar1.Index].SearchAccumS;
+
+        world.SetRadarCommand(radar0, new RadarCommand { PowerOn = true, Mode = RfRadarMode.Rws, AzimuthHalfWidthRad = Math.PI * 0.5 });
+        world.SetRadarCommand(radar1, new RadarCommand { PowerOn = true, Mode = RfRadarMode.Rws, AzimuthHalfWidthRad = Math.PI * 0.5 });
+        SimWorld.AdvanceSteps(ref world, default, 1, Dt);
+        Assert.Equal(0.0, states[radar0.Index].SearchAccumS);
+        Assert.Equal(phaseBefore, states[radar1.Index].SearchAccumS);
+        Assert.Equal(1.0 / 120.0, states[radar1.Index].SttAccumS, 12);
+
+        world.SetRadarCommand(radar1, new RadarCommand { PowerOn = false, Mode = RfRadarMode.Rws });
+        SimWorld.AdvanceSteps(ref world, default, 16, Dt);
+        Assert.Equal(phaseBefore, states[radar1.Index].SearchAccumS);
+        double sttWhileOff = states[radar1.Index].SttAccumS;
+        Assert.Equal(1.0 / 120.0, sttWhileOff, 12);
+
+        world.SetRadarCommand(radar1, new RadarCommand { PowerOn = true, Mode = RfRadarMode.Tws, AzimuthHalfWidthRad = Math.PI * 0.5 });
+        SimWorld.AdvanceSteps(ref world, default, 1, Dt);
+        Assert.Equal(phaseBefore, states[radar1.Index].SearchAccumS);
+        Assert.Equal(2.0 / 120.0, states[radar1.Index].SttAccumS, 12);
+
+        world.SetRadarCommand(radar1, new RadarCommand { PowerOn = true, Mode = RfRadarMode.Stt, AzimuthCenterRad = 0.02 });
+        SimWorld.AdvanceSteps(ref world, default, 12, Dt);
+        Assert.Equal(phaseBefore, states[radar1.Index].SearchAccumS);
+        Assert.True(states[radar1.Index].SttAccumS > 2.0 / 120.0);
+        Assert.Equal(0.0, states[radar0.Index].SearchAccumS);
+    }
+
+    [Fact]
     public void SixteenPlatformRadarRwrWorldDoesNotTruncateRwrDetectedEvents()
     {
         string airYaml = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "FlightFixtures", "air.yaml"));

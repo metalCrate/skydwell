@@ -411,8 +411,10 @@ public sealed class ApertureWaveformTests
         Assert.Equal(1, halfCount);
         Assert.Equal(7, firstZero);
         Assert.Equal(3, firstHalf);
+        Assert.Equal(0.0, zeroState.SearchAccumS);
+        Assert.Equal(0.5, halfState.SearchAccumS);
+        Assert.Equal(8.0 / 120.0, zeroState.SttAccumS, 12);
         Assert.Equal(zeroState.SttAccumS, halfState.SttAccumS);
-        Assert.Equal(0.0, halfState.TrackAccumS);
 
         var badEsaPhase = new ApertureState { SearchAccumS = 1.0 };
         Assert.Throws<ArgumentOutOfRangeException>(() =>
@@ -437,8 +439,137 @@ public sealed class ApertureWaveformTests
         }
 
         Assert.Equal(2, msaFirst);
+        Assert.Equal(1.0 / 60.0, msaState.SearchAccumS, 12);
         var badMsaAccum = new ApertureState { SearchAccumS = (1.0 / 10.0) + 1e-6 };
         Assert.Throws<ArgumentOutOfRangeException>(() =>
             ApertureScheduler.Step(in msa, ref badMsaAccum, [], default, identity, 1.0 / 60.0, dwells));
+    }
+
+    [Fact]
+    public void EsaExplicitRequestsKeepCadenceWhileSearchPhaseOnlyMovesBackgroundSearch()
+    {
+        ApertureConfig esa = MakeEsaConfig() with { SearchRateHz = 15.0, DwellBudgetSPerSec = 1.0 };
+        var identity = new Quatd(0, 0, 0, 1);
+        var dwells = new ScheduledDwell[8];
+        DwellRequest[] requests =
+        [
+            new DwellRequest
+            {
+                Target = EntityHandle.Create(7, 1),
+                TargetPosM = new Vec3d(10_000, 0, 5_000),
+                RequestedMode = RfRadarMode.Tws,
+                Priority = 5,
+                DesiredRateHz = 15.0,
+            },
+        ];
+        var zeroState = new ApertureState();
+        var halfState = new ApertureState { SearchAccumS = 0.5 };
+        var zeroExplicit = new System.Collections.Generic.List<int>();
+        var halfExplicit = new System.Collections.Generic.List<int>();
+        var zeroBackground = new System.Collections.Generic.List<RfRadarMode>();
+        var halfBackground = new System.Collections.Generic.List<int>();
+        for (int i = 0; i < 16; i++)
+        {
+            int nZero = ApertureScheduler.Step(in esa, ref zeroState, requests, new Vec3d(0, 0, 5000), identity, 1.0 / 120.0, dwells);
+            for (int k = 0; k < nZero; k++)
+            {
+                if (dwells[k].Mode == RfRadarMode.Tws)
+                {
+                    zeroExplicit.Add(i);
+                }
+                else
+                {
+                    zeroBackground.Add(dwells[k].Mode);
+                }
+            }
+
+            int nHalf = ApertureScheduler.Step(in esa, ref halfState, requests, new Vec3d(0, 0, 5000), identity, 1.0 / 120.0, dwells);
+            for (int k = 0; k < nHalf; k++)
+            {
+                if (dwells[k].Mode == RfRadarMode.Tws)
+                {
+                    halfExplicit.Add(i);
+                }
+                else
+                {
+                    halfBackground.Add(i);
+                }
+            }
+        }
+
+        Assert.Equal(2, zeroExplicit.Count);
+        Assert.Equal(7, zeroExplicit[0]);
+        Assert.Equal(15, zeroExplicit[1]);
+        Assert.Equal(2, halfExplicit.Count);
+        Assert.Equal(7, halfExplicit[0]);
+        Assert.Equal(15, halfExplicit[1]);
+        Assert.Empty(zeroBackground);
+        Assert.Equal(2, halfBackground.Count);
+        Assert.Equal(3, halfBackground[0]);
+        Assert.Equal(11, halfBackground[1]);
+        Assert.Equal(0.0, zeroState.SearchAccumS);
+        Assert.Equal(0.5, halfState.SearchAccumS);
+        Assert.Equal(16.0 / 120.0, zeroState.SttAccumS, 12);
+        Assert.Equal(zeroState.SttAccumS, halfState.SttAccumS);
+    }
+
+    [Fact]
+    public void MsaTrackAccumAdvancesIndependentlyAndSearchRateFloorClampsBound()
+    {
+        ApertureConfig msa = MakeEsaConfig() with
+        {
+            Steering = RfSteeringKind.Msa,
+            MechanicalSlewRateRadps = 2.0,
+            AzimuthHalfWidthRad = 0.0,
+            BarCount = 1,
+            SearchRateHz = 10.0,
+            TrackRateHz = 5.0,
+            DwellBudgetSPerSec = 1.0,
+        };
+        var identity = new Quatd(0, 0, 0, 1);
+        var dwells = new ScheduledDwell[2];
+        DwellRequest[] sam =
+        [
+            new DwellRequest
+            {
+                Target = EntityHandle.Create(9, 1),
+                TargetPosM = new Vec3d(10_000, 0, 5_000),
+                RequestedMode = RfRadarMode.Sam,
+                Priority = 5,
+                DesiredRateHz = 5.0,
+            },
+        ];
+        var state = new ApertureState { SearchAccumS = 0.03 };
+        int first = ApertureScheduler.Step(in msa, ref state, sam, new Vec3d(0, 0, 5000), identity, 1.0 / 120.0, dwells);
+        Assert.Equal(0, first);
+        Assert.Equal(1.0 / 120.0, state.TrackAccumS, 12);
+        Assert.Equal(0.03 + (1.0 / 120.0), state.SearchAccumS, 12);
+
+        int samCount = 0;
+        for (int i = 0; i < 30; i++)
+        {
+            int n = ApertureScheduler.Step(in msa, ref state, sam, new Vec3d(0, 0, 5000), identity, 1.0 / 120.0, dwells);
+            for (int k = 0; k < n; k++)
+            {
+                if (dwells[k].Mode == RfRadarMode.Sam)
+                {
+                    samCount++;
+                }
+            }
+        }
+
+        Assert.InRange(samCount, 1, 3);
+        Assert.InRange(state.TrackAccumS, 0.0, 0.2);
+
+        // The MSA search period is clamped to Math.Max(0.1, SearchRateHz): a 0.05 Hz
+        // configuration uses a 10 s period and accepts the boundary accumulator.
+        ApertureConfig slow = msa with { SearchRateHz = 0.05 };
+        var boundary = new ApertureState { SearchAccumS = 10.0 };
+        int emitted = ApertureScheduler.Step(in slow, ref boundary, [], default, identity, 1.0 / 60.0, dwells);
+        Assert.Equal(1, emitted);
+        Assert.Equal(0.0, boundary.SearchAccumS, 12);
+        var tooLarge = new ApertureState { SearchAccumS = 10.0 + 1e-6 };
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            ApertureScheduler.Step(in slow, ref tooLarge, [], default, identity, 1.0 / 60.0, dwells));
     }
 }

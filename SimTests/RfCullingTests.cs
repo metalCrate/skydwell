@@ -496,16 +496,24 @@ public sealed class RfCullingTests
             SystemLossLin = 1.2,
             Antenna = new RfAntennaPattern { MainlobeGainLin = gain, HalfBeamwidthRad = Math.PI, SidelobeGainLin = gain },
         };
-        RfEmission[] em = [MakeEmission(RfBand.W, RfWaveformKind.ContinuousWave, new Vec3d(15_000, 0, 0), 60.0e9, 1e6, 1_000.0)];
+        // Keep both ends above the horizon so the free-space upper bound, not the
+        // radio horizon, is what passes and the atmospheric loss is what culls.
+        const double linkAltitudeM = 100.0;
+        Vec3d rxPos = new(0, 0, linkAltitudeM);
+        RfEmission[] em = [MakeEmission(RfBand.W, RfWaveformKind.ContinuousWave, new Vec3d(15_000, 0, linkAltitudeM), 60.0e9, 1e6, 1_000.0)];
         double wl = RfMath.SpeedOfLightMps / 60.0e9;
         double freeW = RfMath.ComputeOneWayReceivedPowerW(em[0].ErpW, 1.0, gain, wl, 15_000.0, rx.SystemLossLin);
-        double atmW = RfMath.ComputeAtmosphericLossLin(15_000.0, 60.0e9, 0.0, twoWay: false);
+        double atmW = RfMath.ComputeAtmosphericLossLin(15_000.0, 60.0e9, linkAltitudeM, twoWay: false);
         double actualW = RfMath.ComputeOneWayReceivedPowerW(em[0].ErpW, 1.0, gain, wl, 15_000.0, rx.SystemLossLin * atmW);
+        Assert.True(RfMath.ComputeRadioHorizonM(linkAltitudeM, linkAltitudeM) > 15_000.0);
         Assert.True(freeW >= mds);
         Assert.True(actualW < mds);
         Span<int> surviving = stackalloc int[1];
-        Assert.Equal(0, RfCulling.FilterEmissions(em, in rx, new Vec3d(0, 0, 0), new Vec3d(1, 0, 0), terrain, surviving, out RfCullStats stats));
+        Assert.Equal(0, RfCulling.FilterEmissions(em, in rx, rxPos, new Vec3d(1, 0, 0), terrain, surviving, out RfCullStats stats));
         Assert.Equal(1, stats.CulledByRangeHorizonMds);
+        Assert.Equal(0, stats.CulledByAperture);
+        Assert.Equal(0, stats.Survived);
+        Assert.Equal(0, terrain.RaycastCalls);
     }
 
     [Fact]
@@ -528,9 +536,10 @@ public sealed class RfCullingTests
         };
         RfEmission[] bus =
         [
+            // Index 0 is band-culled, so survivors index 1 and 2 exercise compaction.
+            MakeEmission(RfBand.Uhf, RfWaveformKind.PulseDopplerLprf, new Vec3d(0, 5_000, 5_000), 500e6, 2e6, 5_000.0),
             MakeEmission(RfBand.X, RfWaveformKind.PulseDopplerMprf, new Vec3d(10_000, 0, 5_000), 10.0e9, 2e6, 25_000.0),
             MakeEmission(RfBand.X, RfWaveformKind.PulseDopplerLprf, new Vec3d(0, 15_000, 5_000), 10.0e9, 2e6, 5_000.0),
-            MakeEmission(RfBand.Uhf, RfWaveformKind.PulseDopplerLprf, new Vec3d(0, 5_000, 5_000), 500e6, 2e6, 5_000.0),
         ];
         int[] survivePublic = new int[bus.Length];
         int[] surviveFast = new int[bus.Length];
@@ -540,12 +549,18 @@ public sealed class RfCullingTests
         int nPublic = RfCulling.FilterEmissions(bus, in rwrRx, pos, bore, terrain, survivePublic, out _);
         int nFast = RfCulling.FilterEmissionsPrevalidated(bus, in rwrRx, pos, bore, terrain, surviveFast, powerCache, out _);
         Assert.Equal(nPublic, nFast);
+        int[] expectedRwrSurvivors = [1, 2];
+        Assert.Equal(expectedRwrSurvivors, survivePublic.AsSpan(0, nPublic).ToArray());
+        Assert.Equal(expectedRwrSurvivors, surviveFast.AsSpan(0, nFast).ToArray());
         for (int i = 0; i < nPublic; i++)
         {
             Assert.Equal(survivePublic[i], surviveFast[i]);
             RfEmission e = bus[surviveFast[i]];
             double wl = RfMath.SpeedOfLightMps / e.CenterFrequencyHz;
-            double range = Math.Sqrt((e.PositionM.X * e.PositionM.X) + ((e.PositionM.Y - pos.Y) * (e.PositionM.Y - pos.Y)));
+            double dx = e.PositionM.X - pos.X;
+            double dy = e.PositionM.Y - pos.Y;
+            double dz = e.PositionM.Z - pos.Z;
+            double range = Math.Sqrt((dx * dx) + (dy * dy) + (dz * dz));
             double avgAlt = 0.5 * (e.PositionM.Z + pos.Z);
             double atm = RfMath.ComputeAtmosphericLossLin(range, e.CenterFrequencyHz, avgAlt, twoWay: false);
             double expected = RfMath.ComputeOneWayReceivedPowerW(e.ErpW, 1.0, rwrRx.Antenna.MainlobeGainLin, wl, range, rwrRx.SystemLossLin * atm);
@@ -574,11 +589,20 @@ public sealed class RfCullingTests
         int nDetA = FrontEndReceiver.EvaluateRwrEsm(filtered, in rwrRx, in fe, pos, ref rngA, detA);
         int nDetB = FrontEndReceiver.EvaluateRwrEsmPrevalidated(filtered, in rwrRx, in fe, pos, powerCache.AsSpan(0, nFast), ref rngB, detB);
         Assert.Equal(nDetA, nDetB);
+        Assert.True(nDetA > 0);
         Assert.True(detA.AsSpan(0, nDetA).SequenceEqual(detB.AsSpan(0, nDetB)));
+
+        // Poisoning the compacted cache must suppress detections. If the prevalidated
+        // receiver recomputed propagation instead of consuming the cache, this would still detect.
+        double[] poisonedCache = new double[nFast];
+        var rngC = Xoroshiro128Plus.FromSeed(424242UL);
+        RfDetection[] detC = new RfDetection[bus.Length];
+        int nDetC = FrontEndReceiver.EvaluateRwrEsmPrevalidated(filtered, in rwrRx, in fe, pos, poisonedCache, ref rngC, detC);
+        Assert.Equal(0, nDetC);
     }
 
     [Fact]
-    public void PrevalidatedRadarPipelineMatchesPublicPipeline()
+    public void PrevalidatedRadarPipelineMatchesPublicPipelineAcrossCullBranches()
     {
         var radarRx = new RfReceiverSpec
         {
@@ -607,30 +631,22 @@ public sealed class RfCullingTests
         var faceOrigin180Z = new Quatd(0, 0, 1, 0);
         RfTargetDescriptor[] targets =
         [
-            new RfTargetDescriptor
-            {
-                PositionM = new Vec3d(40_000, 0, 1_000),
-                BodyToWorld = faceOrigin180Z,
-                Rcs = new RcsProfile { NoseRcsM2 = 3.0, BeamRcsM2 = 15.0, TailRcsM2 = 5.0 },
-                PhysicalLengthM = 12.0,
-                SwerlingCase = 1,
-            },
-            new RfTargetDescriptor
-            {
-                PositionM = new Vec3d(60_000, 0, 10),
-                BodyToWorld = faceOrigin180Z,
-                Rcs = new RcsProfile { NoseRcsM2 = 10.0, BeamRcsM2 = 20.0, TailRcsM2 = 10.0 },
-                PhysicalLengthM = 12.0,
-                SwerlingCase = 1,
-            },
-            new RfTargetDescriptor
-            {
-                PositionM = new Vec3d(0, 30_000, 5_000),
-                BodyToWorld = faceOrigin180Z,
-                Rcs = new RcsProfile { NoseRcsM2 = 1.0, BeamRcsM2 = 2.0, TailRcsM2 = 1.0 },
-                PhysicalLengthM = 12.0,
-                SwerlingCase = 1,
-            },
+            // 0: mainlobe survivor.
+            MakeRadarTarget(new Vec3d(40_000, 0, 1_000), faceOrigin180Z),
+            // 1: off-boresight survivor via the sidelobe gain branch.
+            MakeRadarTarget(new Vec3d(5_000, 1_000, 200), faceOrigin180Z),
+            // 2: off-boresight, beyond free-space MDS even on the mainlobe; public attributes range/MDS.
+            MakeRadarTarget(new Vec3d(0, 300_000, 5_000), faceOrigin180Z),
+            // 3: off-boresight, range passes but sidelobe power is below MDS; public attributes aperture.
+            MakeRadarTarget(new Vec3d(0, 30_000, 5_000), faceOrigin180Z),
+            // 4: in-aperture, free-space bound passes but atmospheric two-way MDS check fails.
+            MakeRadarTarget(new Vec3d(60_000, 0, 10), faceOrigin180Z),
+            // 5: second off-boresight survivor via sidelobe.
+            MakeRadarTarget(new Vec3d(2_000, 500, 100), faceOrigin180Z),
+            // 6: another off-boresight aperture cull.
+            MakeRadarTarget(new Vec3d(10_000, 2_000, 1_000), faceOrigin180Z),
+            // 7: second mainlobe survivor.
+            MakeRadarTarget(new Vec3d(20_000, 0, 1_000), faceOrigin180Z),
         ];
         var terrain = new CountingTerrainService();
         Vec3d lowPos = new(0, 0, 10);
@@ -639,13 +655,33 @@ public sealed class RfCullingTests
         int[] surviveFast = new int[targets.Length];
         double[] rcsCache = new double[targets.Length];
         double[] lossCache = new double[targets.Length];
-        int nPublic = RfCulling.FilterTargets(targets, in radarTx, in radarRx, lowPos, boresight, terrain, survivePublic, out _);
-        int nFast = RfCulling.FilterTargetsPrevalidated(targets, in radarTx, in radarRx, lowPos, boresight, terrain, surviveFast, rcsCache, lossCache, out _);
+        int[] singleIdx = new int[1];
+        double[] singleRcs = new double[1];
+        double[] singleLoss = new double[1];
+        foreach (RfTargetDescriptor one in targets)
+        {
+            int onePublic = RfCulling.FilterTargets([one], in radarTx, in radarRx, lowPos, boresight, terrain, singleIdx, out RfCullStats singlePublicStats);
+            int oneFast = RfCulling.FilterTargetsPrevalidated([one], in radarTx, in radarRx, lowPos, boresight, terrain, singleIdx, singleRcs, singleLoss, out RfCullStats singleFastStats);
+            Assert.Equal(onePublic, oneFast);
+            Assert.Equal(singlePublicStats, singleFastStats);
+        }
+
+        int nPublic = RfCulling.FilterTargets(targets, in radarTx, in radarRx, lowPos, boresight, terrain, survivePublic, out RfCullStats publicStats);
+        int nFast = RfCulling.FilterTargetsPrevalidated(targets, in radarTx, in radarRx, lowPos, boresight, terrain, surviveFast, rcsCache, lossCache, out RfCullStats fastStats);
         Assert.Equal(nPublic, nFast);
-        Assert.True(nPublic >= 1);
+        Assert.Equal(publicStats, fastStats);
+        int[] expectedRadarSurvivors = [0, 1, 5, 7];
+        Assert.Equal(expectedRadarSurvivors, survivePublic.AsSpan(0, nPublic).ToArray());
+        Assert.Equal(expectedRadarSurvivors, surviveFast.AsSpan(0, nFast).ToArray());
+        Assert.Equal(4, publicStats.Survived);
+        Assert.Equal(2, publicStats.CulledByRangeHorizonMds);
+        Assert.Equal(2, publicStats.CulledByAperture);
         for (int i = 0; i < nPublic; i++)
         {
             Assert.Equal(survivePublic[i], surviveFast[i]);
+            Assert.Equal(1, RfCulling.FilterTargetsPrevalidated([targets[surviveFast[i]]], in radarTx, in radarRx, lowPos, boresight, terrain, singleIdx, singleRcs, singleLoss, out _));
+            Assert.Equal(singleRcs[0], rcsCache[i]);
+            Assert.Equal(singleLoss[0], lossCache[i]);
             Assert.True(rcsCache[i] > 0.0);
             Assert.True(lossCache[i] >= 1.5 * 2.0);
         }
@@ -668,13 +704,30 @@ public sealed class RfCullingTests
         };
         var rngA = Xoroshiro128Plus.FromSeed(777UL);
         var rngB = Xoroshiro128Plus.FromSeed(777UL);
-        RfDetection[] detA = new RfDetection[4];
-        RfDetection[] detB = new RfDetection[4];
+        RfDetection[] detA = new RfDetection[targets.Length];
+        RfDetection[] detB = new RfDetection[targets.Length];
         Vec3d vel = new(100, 0, 0);
         int nDetA = FrontEndReceiver.EvaluateRadarTargets(filtered, [], in radarTx, in radarRx, in fe, lowPos, vel, boresight, 0.0, RfRadarMode.Tws, ref rngA, detA);
         int nDetB = FrontEndReceiver.EvaluateRadarTargetsPrevalidated(filtered, [], in radarTx, in radarRx, in fe, lowPos, vel, boresight, 0.0, RfRadarMode.Tws, rcsCache.AsSpan(0, nFast), lossCache.AsSpan(0, nFast), ref rngB, detB);
         Assert.Equal(nDetA, nDetB);
-        Assert.True(nDetA >= 1);
+        Assert.True(nDetA >= 2);
         Assert.True(detA.AsSpan(0, nDetA).SequenceEqual(detB.AsSpan(0, nDetB)));
+
+        // A zeroed RCS cache must eliminate detections, proving the prevalidated
+        // radar receiver consumes the cached propagation values.
+        double[] poisonedRcs = new double[nFast];
+        var rngC = Xoroshiro128Plus.FromSeed(777UL);
+        RfDetection[] detC = new RfDetection[targets.Length];
+        int nDetC = FrontEndReceiver.EvaluateRadarTargetsPrevalidated(filtered, [], in radarTx, in radarRx, in fe, lowPos, vel, boresight, 0.0, RfRadarMode.Tws, poisonedRcs, lossCache.AsSpan(0, nFast), ref rngC, detC);
+        Assert.Equal(0, nDetC);
     }
+
+    private static RfTargetDescriptor MakeRadarTarget(Vec3d positionM, Quatd bodyToWorld) => new()
+    {
+        PositionM = positionM,
+        BodyToWorld = bodyToWorld,
+        Rcs = new RcsProfile { NoseRcsM2 = 3.0, BeamRcsM2 = 15.0, TailRcsM2 = 5.0 },
+        PhysicalLengthM = 12.0,
+        SwerlingCase = 1,
+    };
 }
