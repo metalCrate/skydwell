@@ -1286,6 +1286,83 @@ public sealed class DlzTests
                 CoarseGridYaml + "\nseeker_track_velocity_bias_mps: [20.0, -8.0, 2.0]\nseeker_track_velocity_bias_oscillation_phase_rad: -3.141592653589793\n");
             Assert.Equal(-Math.PI, negativeSeekerPhaseGrid.SeekerTrackVelocityBiasOscillationPhaseRad, 12);
 
+            // B77: bounded deterministic oscillatory multiplicative velocity scale error:
+            // polynomial factor * (1 + amplitude*sin(omega*t)), amplitude in [0,1].
+            // Unit amplitude at sin=-1 gives a nonnegative zero factor; it never reverses velocity.
+            Assert.Equal(0.0, legacyGrid.DatalinkTrackVelocityScaleErrorOscillationAmplitude);
+            Assert.Equal(0.0, legacyGrid.SeekerTrackVelocityScaleErrorOscillationAmplitude);
+            Assert.Equal(0.0, legacyGrid.DatalinkTrackVelocityScaleErrorOscillationRadPerS);
+            Assert.Equal(0.0, legacyGrid.SeekerTrackVelocityScaleErrorOscillationRadPerS);
+            Vec3d scaleOscPeakDl = decayCleanVel;
+            TerminalLethality.ApplyDatalinkTrackVelocityScaleError(ref scaleOscPeakDl, 0.0, elapsedS: 1.0, oscillationAmplitude: 0.5, oscillationRadPerS: Math.PI * 0.5);
+            Assert.Equal(new Vec3d(150.0, 30.0, 7.5), scaleOscPeakDl);
+            Vec3d scaleOscTroughDl = decayCleanVel;
+            TerminalLethality.ApplyDatalinkTrackVelocityScaleError(ref scaleOscTroughDl, 0.0, elapsedS: 1.0, oscillationAmplitude: 0.25, oscillationRadPerS: Math.PI * 1.5);
+            Assert.Equal(new Vec3d(75.0, 15.0, 3.75), scaleOscTroughDl);
+            Vec3d scaleOscUnitAmpDl = decayCleanVel;
+            TerminalLethality.ApplyDatalinkTrackVelocityScaleError(ref scaleOscUnitAmpDl, 0.0, elapsedS: 1.0, oscillationAmplitude: 1.0, oscillationRadPerS: Math.PI * 1.5);
+            Assert.Equal(default(Vec3d), scaleOscUnitAmpDl);
+            Vec3d scaleOscZeroFreqDl = decayCleanVel;
+            TerminalLethality.ApplyDatalinkTrackVelocityScaleError(ref scaleOscZeroFreqDl, 0.0, elapsedS: 1.0, oscillationAmplitude: 0.5, oscillationRadPerS: 0.0);
+            Assert.Equal(decayCleanVel, scaleOscZeroFreqDl);
+            Vec3d scaleOscZeroElapsedDl = decayCleanVel;
+            TerminalLethality.ApplyDatalinkTrackVelocityScaleError(ref scaleOscZeroElapsedDl, 0.0, elapsedS: 0.0, oscillationAmplitude: 0.5, oscillationRadPerS: Math.PI * 0.5);
+            Assert.Equal(decayCleanVel, scaleOscZeroElapsedDl);
+            Vec3d scaleOscNegativeElapsedDl = decayCleanVel;
+            TerminalLethality.ApplyDatalinkTrackVelocityScaleError(ref scaleOscNegativeElapsedDl, 0.0, elapsedS: -1.0, oscillationAmplitude: 0.5, oscillationRadPerS: Math.PI * 0.5);
+            Assert.Equal(decayCleanVel, scaleOscNegativeElapsedDl);
+            Vec3d scaleOscCombinedDl = decayCleanVel;
+            TerminalLethality.ApplyDatalinkTrackVelocityScaleError(ref scaleOscCombinedDl, 0.25, elapsedS: 1.0, oscillationAmplitude: 0.5, oscillationRadPerS: Math.PI * 0.5);
+            Assert.Equal(new Vec3d(187.5, 37.5, 9.375), scaleOscCombinedDl);
+            Vec3d scaleOscPeakSeeker = decayCleanVel;
+            TerminalLethality.ApplySeekerTrackVelocityScaleError(ref scaleOscPeakSeeker, 0.0, elapsedS: 1.0, oscillationAmplitude: 0.5, oscillationRadPerS: Math.PI * 0.5);
+            Assert.Equal(new Vec3d(150.0, 30.0, 7.5), scaleOscPeakSeeker);
+            Vec3d scaleOscTroughSeeker = decayCleanVel;
+            TerminalLethality.ApplySeekerTrackVelocityScaleError(ref scaleOscTroughSeeker, 0.0, elapsedS: 1.0, oscillationAmplitude: 0.25, oscillationRadPerS: Math.PI * 1.5);
+            Assert.Equal(new Vec3d(75.0, 15.0, 3.75), scaleOscTroughSeeker);
+            Vec3d scaleOscZeroFreqSeeker = decayCleanVel;
+            TerminalLethality.ApplySeekerTrackVelocityScaleError(ref scaleOscZeroFreqSeeker, 0.0, elapsedS: 1.0, oscillationAmplitude: 0.5, oscillationRadPerS: 0.0);
+            Assert.Equal(decayCleanVel, scaleOscZeroFreqSeeker);
+
+            DlzGridConfig zeroDatalinkScaleOscAmpGrid = DlzBaker.ParseGrid(
+                CoarseGridYaml + "\ndatalink_track_velocity_scale_error_oscillation_amplitude: 0.0\ndatalink_track_velocity_scale_error_oscillation_rad_per_s: 1.5707963267948966\n");
+            byte[] zeroDatalinkScaleOscAmpPack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", zeroDatalinkScaleOscAmpGrid, parallel: false);
+            Assert.True(zeroDatalinkScaleOscAmpPack.AsSpan().SequenceEqual(legacyPack),
+                "Zero datalink oscillatory scale-error amplitude should reproduce legacy full pack bytes exactly.");
+            DlzGridConfig zeroDatalinkScaleOscFreqGrid = DlzBaker.ParseGrid(
+                CoarseGridYaml + "\ndatalink_track_velocity_scale_error_oscillation_amplitude: 0.5\ndatalink_track_velocity_scale_error_oscillation_rad_per_s: 0.0\n");
+            byte[] zeroDatalinkScaleOscFreqPack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", zeroDatalinkScaleOscFreqGrid, parallel: false);
+            Assert.True(zeroDatalinkScaleOscFreqPack.AsSpan().SequenceEqual(legacyPack),
+                "Zero datalink oscillatory scale-error angular frequency should reproduce legacy full pack bytes exactly (sin(0)=0).");
+            DlzGridConfig datalinkScaleOscGrid = DlzBaker.ParseGrid(
+                CoarseGridYaml + "\ndatalink_track_velocity_scale_error_oscillation_amplitude: 0.5\ndatalink_track_velocity_scale_error_oscillation_rad_per_s: 1.5707963267948966\n");
+            Assert.Equal(0.5, datalinkScaleOscGrid.DatalinkTrackVelocityScaleErrorOscillationAmplitude);
+            Assert.Equal(Math.PI * 0.5, datalinkScaleOscGrid.DatalinkTrackVelocityScaleErrorOscillationRadPerS, 12);
+            byte[] datalinkScaleOscPack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", datalinkScaleOscGrid, parallel: false);
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), datalinkScaleOscPack);
+            DlzRangeBracket datalinkScaleOscHeadOn = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"].Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            Assert.True(datalinkScaleOscHeadOn.RMaxM != legacyHeadOn.RMaxM || datalinkScaleOscHeadOn.RNeM != legacyHeadOn.RNeM,
+                "Expected deterministic oscillatory multiplicative datalink velocity scale error to change the DLZ envelope versus legacy.");
+
+            DlzGridConfig seekerScaleOscNoGateGrid = DlzBaker.ParseGrid(
+                CoarseGridYaml + "\nseeker_track_velocity_scale_error_oscillation_amplitude: 0.5\nseeker_track_velocity_scale_error_oscillation_rad_per_s: 1.5707963267948966\n");
+            byte[] seekerScaleOscNoGatePack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", seekerScaleOscNoGateGrid, parallel: false);
+            Assert.True(seekerScaleOscNoGatePack.AsSpan().SequenceEqual(legacyPack),
+                "Positive seeker oscillatory scale-error amplitude and frequency without a finite acquisition gate should reproduce legacy pack bytes exactly (seeker never activates).");
+            DlzGridConfig seekerScaleOscGrid = DlzBaker.ParseGrid(
+                CoarseGridYaml + "\nseeker_acquisition_range_m: 1500.0\nseeker_track_velocity_scale_error_oscillation_amplitude: 0.5\nseeker_track_velocity_scale_error_oscillation_rad_per_s: 1.5707963267948966\n");
+            Assert.Equal(0.5, seekerScaleOscGrid.SeekerTrackVelocityScaleErrorOscillationAmplitude);
+            Assert.Equal(Math.PI * 0.5, seekerScaleOscGrid.SeekerTrackVelocityScaleErrorOscillationRadPerS, 12);
+            byte[] seekerScaleOscPack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", seekerScaleOscGrid, parallel: false);
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), seekerScaleOscPack);
+            DlzRangeBracket seekerScaleOscHeadOn = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"].Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            Assert.True(seekerScaleOscHeadOn.RMaxM != legacyHeadOn.RMaxM || seekerScaleOscHeadOn.RNeM != legacyHeadOn.RNeM,
+                "Expected deterministic oscillatory multiplicative active-seeker velocity scale error inside a finite acquisition gate to change the DLZ envelope versus legacy.");
+            DlzGridConfig unitSeekerScaleOscGrid = DlzBaker.ParseGrid(
+                CoarseGridYaml + "\nseeker_track_velocity_scale_error_oscillation_amplitude: 1.0\nseeker_track_velocity_scale_error_oscillation_rad_per_s: 1.5707963267948966\n");
+            Assert.Equal(1.0, unitSeekerScaleOscGrid.SeekerTrackVelocityScaleErrorOscillationAmplitude);
+            Assert.Equal(1.0, DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_velocity_scale_error_oscillation_amplitude: 1.0\n").DatalinkTrackVelocityScaleErrorOscillationAmplitude);
+
             // Shot-correlated datalink cue position bias: one random world-frame bias draw per
             // shot/flyout held constant on every non-seeker tick (perfectly correlated over time).
             // Zero sigma is an exact no-op with no RNG advance; positive sigma uses three draws.
@@ -2021,6 +2098,16 @@ public sealed class DlzTests
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_velocity_bias_oscillation_rad_per_s: Infinity\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_velocity_bias_oscillation_phase_rad: Infinity\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_velocity_bias_oscillation_phase_rad: Infinity\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_velocity_scale_error_oscillation_amplitude: -0.01\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_velocity_scale_error_oscillation_amplitude: 1.01\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_velocity_scale_error_oscillation_amplitude: Infinity\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_velocity_scale_error_oscillation_amplitude: -0.01\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_velocity_scale_error_oscillation_amplitude: 1.01\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_velocity_scale_error_oscillation_amplitude: Infinity\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_velocity_scale_error_oscillation_rad_per_s: -1.0\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_velocity_scale_error_oscillation_rad_per_s: Infinity\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_velocity_scale_error_oscillation_rad_per_s: -1.0\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_velocity_scale_error_oscillation_rad_per_s: Infinity\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_correlated_bias_sigma_m: -1.0\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_correlated_bias_sigma_m: Infinity\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_colored_noise_sigma_m: -1.0\n"));

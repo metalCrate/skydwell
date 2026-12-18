@@ -279,7 +279,7 @@ public static class TerminalLethality
         ApplyDatalinkTrackVelocityNoise(ref trackVelMps, sigmaMps, ref rng);
     }
 
-    /// <summary>Multiplies a datalink/INS cue track velocity by (1 + scaleError + ratePerS * elapsed + quadraticPerS2 * elapsed^2 + cubicPerS3 * elapsed^3 + quarticPerS4 * elapsed^4) (no RNG use).</summary>
+    /// <summary>Multiplies a datalink/INS cue track velocity by the deterministic polynomial factor (1 + scaleError + ratePerS * elapsed + quadraticPerS2 * elapsed^2 + cubicPerS3 * elapsed^3 + quarticPerS4 * elapsed^4) and optional nonnegative oscillatory multiplier (1 + oscillationAmplitude * sin(oscillationRadPerS * elapsed)) (no RNG use).</summary>
     internal static void ApplyDatalinkTrackVelocityScaleError(
         ref Vec3d trackVelMps,
         double scaleError,
@@ -287,23 +287,26 @@ public static class TerminalLethality
         double elapsedS = 0.0,
         double quadraticPerS2 = 0.0,
         double cubicPerS3 = 0.0,
-        double quarticPerS4 = 0.0)
+        double quarticPerS4 = 0.0,
+        double oscillationAmplitude = 0.0,
+        double oscillationRadPerS = 0.0)
     {
         double elapsed = elapsedS > 0.0 ? elapsedS : 0.0;
         double rateTerm = ratePerS * elapsed;
         double quadraticTerm = quadraticPerS2 * elapsed * elapsed;
         double cubicTerm = cubicPerS3 * elapsed * elapsed * elapsed;
         double quarticTerm = quarticPerS4 * elapsed * elapsed * elapsed * elapsed;
-        if (scaleError == 0.0 && rateTerm == 0.0 && quadraticTerm == 0.0 && cubicTerm == 0.0 && quarticTerm == 0.0)
+        double oscillationTerm = oscillationAmplitude * Math.Sin(oscillationRadPerS * elapsed);
+        if (scaleError == 0.0 && rateTerm == 0.0 && quadraticTerm == 0.0 && cubicTerm == 0.0 && quarticTerm == 0.0 && oscillationTerm == 0.0)
         {
             return;
         }
 
-        double factor = (1.0 + scaleError) + rateTerm + quadraticTerm + cubicTerm + quarticTerm;
+        double factor = ((1.0 + scaleError) + rateTerm + quadraticTerm + cubicTerm + quarticTerm) * (1.0 + oscillationTerm);
         trackVelMps = new Vec3d(trackVelMps.X * factor, trackVelMps.Y * factor, trackVelMps.Z * factor);
     }
 
-    /// <summary>Multiplies an active-seeker track velocity by (1 + scaleError + ratePerS * elapsed + quadraticPerS2 * elapsed^2 + cubicPerS3 * elapsed^3 + quarticPerS4 * elapsed^4) (no RNG use).</summary>
+    /// <summary>Multiplies an active-seeker track velocity by the deterministic polynomial factor (1 + scaleError + ratePerS * elapsed + quadraticPerS2 * elapsed^2 + cubicPerS3 * elapsed^3 + quarticPerS4 * elapsed^4) and optional nonnegative oscillatory multiplier (1 + oscillationAmplitude * sin(oscillationRadPerS * elapsed)) (no RNG use).</summary>
     internal static void ApplySeekerTrackVelocityScaleError(
         ref Vec3d trackVelMps,
         double scaleError,
@@ -311,9 +314,11 @@ public static class TerminalLethality
         double elapsedS = 0.0,
         double quadraticPerS2 = 0.0,
         double cubicPerS3 = 0.0,
-        double quarticPerS4 = 0.0)
+        double quarticPerS4 = 0.0,
+        double oscillationAmplitude = 0.0,
+        double oscillationRadPerS = 0.0)
     {
-        ApplyDatalinkTrackVelocityScaleError(ref trackVelMps, scaleError, ratePerS, elapsedS, quadraticPerS2, cubicPerS3, quarticPerS4);
+        ApplyDatalinkTrackVelocityScaleError(ref trackVelMps, scaleError, ratePerS, elapsedS, quadraticPerS2, cubicPerS3, quarticPerS4, oscillationAmplitude, oscillationRadPerS);
     }
 
     private static void AddWhiteTrackNoise(ref Vec3d value, double sigma, ref Xoroshiro128Plus rng)
@@ -575,7 +580,11 @@ public static class TerminalLethality
         double datalinkTrackVelocityBiasOscillationRadPerS = 0.0,
         double seekerTrackVelocityBiasOscillationRadPerS = 0.0,
         double datalinkTrackVelocityBiasOscillationPhaseRad = 0.0,
-        double seekerTrackVelocityBiasOscillationPhaseRad = 0.0)
+        double seekerTrackVelocityBiasOscillationPhaseRad = 0.0,
+        double datalinkTrackVelocityScaleErrorOscillationAmplitude = 0.0,
+        double seekerTrackVelocityScaleErrorOscillationAmplitude = 0.0,
+        double datalinkTrackVelocityScaleErrorOscillationRadPerS = 0.0,
+        double seekerTrackVelocityScaleErrorOscillationRadPerS = 0.0)
     {
         ArgumentNullException.ThrowIfNull(world);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxSteps);
@@ -780,6 +789,26 @@ public static class TerminalLethality
             throw new ArgumentOutOfRangeException(nameof(seekerTrackVelocityBiasOscillationPhaseRad), "Seeker track velocity bias oscillation phase must be finite.");
         }
 
+        if (!double.IsFinite(datalinkTrackVelocityScaleErrorOscillationAmplitude) || datalinkTrackVelocityScaleErrorOscillationAmplitude < 0.0 || datalinkTrackVelocityScaleErrorOscillationAmplitude > 1.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(datalinkTrackVelocityScaleErrorOscillationAmplitude), "Datalink track velocity scale error oscillation amplitude must be finite and in [0, 1].");
+        }
+
+        if (!double.IsFinite(seekerTrackVelocityScaleErrorOscillationAmplitude) || seekerTrackVelocityScaleErrorOscillationAmplitude < 0.0 || seekerTrackVelocityScaleErrorOscillationAmplitude > 1.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(seekerTrackVelocityScaleErrorOscillationAmplitude), "Seeker track velocity scale error oscillation amplitude must be finite and in [0, 1].");
+        }
+
+        if (!double.IsFinite(datalinkTrackVelocityScaleErrorOscillationRadPerS) || datalinkTrackVelocityScaleErrorOscillationRadPerS < 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(datalinkTrackVelocityScaleErrorOscillationRadPerS), "Datalink track velocity scale error oscillation angular frequency must be finite and nonnegative.");
+        }
+
+        if (!double.IsFinite(seekerTrackVelocityScaleErrorOscillationRadPerS) || seekerTrackVelocityScaleErrorOscillationRadPerS < 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(seekerTrackVelocityScaleErrorOscillationRadPerS), "Seeker track velocity scale error oscillation angular frequency must be finite and nonnegative.");
+        }
+
         // Perfectly correlated (constant per shot) random datalink cue position bias drawn once
         // before the flyout; zero sigma consumes no RNG and yields the exact legacy zero vector.
         Vec3d datalinkCorrelatedBiasM = DrawDatalinkTrackCorrelatedBias(datalinkTrackCorrelatedBiasSigmaM, ref rng);
@@ -892,7 +921,9 @@ public static class TerminalLethality
                         Math.Max(0.0, weaponBefore.FlightTimeS),
                         seekerTrackVelocityScaleErrorQuadraticPerS2,
                         seekerTrackVelocityScaleErrorCubicPerS3,
-                        seekerTrackVelocityScaleErrorQuarticPerS4);
+                        seekerTrackVelocityScaleErrorQuarticPerS4,
+                        seekerTrackVelocityScaleErrorOscillationAmplitude,
+                        seekerTrackVelocityScaleErrorOscillationRadPerS);
                     ApplySeekerTrackVelocityBiasWithDecay(
                         ref seekerVel, seekerTrackVelocityBiasMps, seekerTrackVelocityBiasDecayPerS, Math.Max(0.0, weaponBefore.FlightTimeS), seekerTrackVelocityBiasOscillationRadPerS, seekerTrackVelocityBiasOscillationPhaseRad);
                     if (seekerTrackVelocityCorrelatedBiasSigmaMps > 0.0)
@@ -942,7 +973,9 @@ public static class TerminalLethality
                         Math.Max(0.0, weaponBefore.FlightTimeS),
                         datalinkTrackVelocityScaleErrorQuadraticPerS2,
                         datalinkTrackVelocityScaleErrorCubicPerS3,
-                        datalinkTrackVelocityScaleErrorQuarticPerS4);
+                        datalinkTrackVelocityScaleErrorQuarticPerS4,
+                        datalinkTrackVelocityScaleErrorOscillationAmplitude,
+                        datalinkTrackVelocityScaleErrorOscillationRadPerS);
                     ApplyDatalinkTrackBias(ref trackPos, datalinkTrackBiasM);
                     ApplyDatalinkTrackBiasDrift(ref trackPos, datalinkTrackBiasRateMps, Math.Max(0.0, weaponBefore.FlightTimeS));
                     ApplyDatalinkTrackBias(ref trackPos, datalinkCorrelatedBiasM);

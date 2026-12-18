@@ -99,6 +99,10 @@ B76 adds optional phase offsets to that scalar deterministic additive-bias cosin
 `seeker_track_velocity_bias_oscillation_phase_rad`, functional code/tests/docs `a62e523`;
 independent review #990 approved `a62e523` on first pass, findings none; report included
 closure commit, outcome991/resolved992).
+B77 adds optional bounded deterministic oscillatory multiplicative velocity scale error for both
+tracks (`datalink_track_velocity_scale_error_oscillation_amplitude`/`_rad_per_s`,
+`seeker_track_velocity_scale_error_oscillation_amplitude`/`_rad_per_s`, code/tests/docs this
+commit; independent review pending).
 Audit #29 remains **Partial**: DLZ
 baking's seeker lock time is a deterministic continuous in-basket dwell gate only (no acquisition
 probability/track-quality/angle-error model); white per-tick datalink position noise is modeled
@@ -132,6 +136,8 @@ B65's constant-per-shot random active-seeker track position bias, and B66 adds a
   scale-error oscillation, or decay/oscillation of correlated/stochastic error components,
   while B74/B75 add deterministic additive-bias exponential decay and zero-phase cosine
   modulation and B76 adds an optional phase offset to that scalar deterministic modulation,
+  while B77 candidate adds bounded deterministic sinusoidal multiplicative velocity scale-error
+  modulation (not colored/stochastic/geometry-dependent scaling),
   direction-dependent seeker angle/measurement bias
 or full cue-accuracy model; diving or 3D evasion, speed-dependent drag polar/thrust, stall,
 altitude loss or energy recovery are not modeled; and there is no INS error propagation. Battery/lethal/latency/acquisition-range/lock-time/track-
@@ -141,7 +147,7 @@ age only; datalink cue latency is no longer an unmodeled item.
 
 ## Model
 
-`DlzGridConfig` gains forty-four optional fields parsed from new optional root YAML keys (legacy grids
+`DlzGridConfig` gains forty-eight optional fields parsed from new optional root YAML keys (legacy grids
 omit them and are byte/output identical):
 
 - `max_battery_s` (default `+Infinity` = legacy `max_flight_s` horizon only): finite positive
@@ -971,6 +977,43 @@ omit them and are byte/output identical):
   time-varying phase, chirp/nonlinear frequency modulation, vector rotation/precession,
   multiplicative/scale-error or stochastic oscillation, or further decay/oscillation terms.
 
+- B77 `datalink_track_velocity_scale_error_oscillation_amplitude`,
+  `datalink_track_velocity_scale_error_oscillation_rad_per_s`,
+  `seeker_track_velocity_scale_error_oscillation_amplitude` and
+  `seeker_track_velocity_scale_error_oscillation_rad_per_s` (defaults `0.0`; amplitude
+  dimensionless finite in `[0,1]`, angular frequency finite `>=0 rad/s`): optional bounded
+  deterministic oscillatory multiplicative velocity scale error for each track's deterministic
+  track-velocity vector. The existing B56–B73 polynomial factor is multiplied by the
+  nonnegative oscillatory factor `1 + amplitude * sin(oscillationRadPerS * t)` with
+  `t=max(0, elapsed flight time)`. Total deterministic velocity scale factor becomes
+  `((1 + scaleError) + rate*t + quadratic*t^2 + cubic*t^3 + quartic*t^4) * (1 + amplitude*sin(omega*t))`.
+  Amplitude `0` or angular frequency `0` (with `t>=0`, `sin(0)=0`) leaves the track velocity
+  exactly unchanged; `t=0` always has unit oscillatory factor. Amplitude in `[0,1]` bounds the
+  factor to `[0,2]`: it never reverses the velocity vector, and unit amplitude at `sin=-1`
+  can zero it. It scales the track velocity along its current direction like the existing
+  polynomial scale factor (a multiplicative error), unlike B74–B76 which add a bias vector.
+  Existing `ApplyDatalinkTrackVelocityScaleError`/`ApplySeekerTrackVelocityScaleError` gain
+  trailing optional `double oscillationAmplitude=0.0, double oscillationRadPerS=0.0` after the
+  quartic coefficient, multiply the polynomial factor by this oscillatory factor, and return
+  early when both oscillatory term and polynomial terms are zero; no RNG is used. Existing
+  polynomial callers retain default zeros. `RunShot` gains trailing optional
+  `double datalinkTrackVelocityScaleErrorOscillationAmplitude=0.0`,
+  `double seekerTrackVelocityScaleErrorOscillationAmplitude=0.0`,
+  `double datalinkTrackVelocityScaleErrorOscillationRadPerS=0.0`,
+  `double seekerTrackVelocityScaleErrorOscillationRadPerS=0.0` after the bias-phase pair;
+  amplitudes must be finite in `[0,1]` and frequencies finite `>=0`, else
+  `ArgumentOutOfRangeException`. Deterministic polynomial/oscillatory scaling is applied to
+  the track velocity before the existing deterministic additive bias/decay/phase and colored
+  noise terms in RunShot and evading TryHit; correlated/colored/white stochastic terms are not
+  oscillated and unrelated tracks/legacy grids unchanged. Config parsing validates the same
+  ranges, wraps failures as `InvalidDataException`, and evading TryHit passes the same per-track
+  amplitude/frequency. Models only deterministic sine multiplicative scaling of the whole
+  polynomial scale factor at a single constant frequency/constant amplitude, not shrinking/
+  negative factor (bounded nonnegative), amplitude modulation, time-varying phase/chirp, vector
+  rotation, geometry/direction/range-dependent scaling, per-component scale errors,
+  colored/stochastic/AR scaling or stochastic decay/oscillation. A zero frequency is inert even
+  with nonzero amplitude; use the existing polynomial terms for nonoscillatory scale offset.
+
 ## Verification
 
 - `DlzTests.DlzOptionalBatteryAndLethalKillConstraintsNarrowEngagementEnvelope`: legacy grid has
@@ -1313,6 +1356,32 @@ omit them and are byte/output identical):
   TerminalLethalityTests 15/15, and inspected the lazy first-active-tick draw, hold across lock
   loss/reacquisition, ordering and no-gate no-RNG behavior; B65 closed as verified partial slice
   for #29.
+
+- B77 bounded oscillatory multiplicative velocity scale-error verification: legacy four
+  oscillatory fields default `0.0`; base track velocity `(100,20,5)`. Datalink amplitude `0.5`,
+  angular frequency `pi/2 rad/s`, `t=1 s` gives `sin(pi/2)=+1`, oscillatory factor `1.5`,
+  velocity `(150,30,7.5)`; amplitude `0.25`, angular frequency `3*pi/2`, `t=1 s` gives
+  `sin(3*pi/2)=-1`, factor `0.75`, velocity `(75,15,3.75)`; unit amplitude with `sin=-1`
+  yields exact zero vector (nonnegative no reversal). Zero angular frequency with amplitude
+  `0.5` at `t=1 s`, zero elapsed with positive amplitude/frequency, and negative elapsed
+  `-1 s` clamped to `t=0` all leave `(100,20,5)` unchanged. Combined scale error `0.25`
+  with amplitude `0.5`, angular frequency `pi/2`, `t=1 s` multiplies polynomial `1.25` by
+  oscillatory `1.5` giving `1.875` and velocity `(187.5,37.5,9.375)` (multiplicative, not
+  additive). Seeker helpers mirror peak `(150,30,7.5)`, trough `(75,15,3.75)` and inert zero
+  frequency. Baked zero datalink amplitude with positive frequency and zero datalink frequency
+  with positive amplitude each reproduce `legacyPack` full bytes exactly; positive datalink
+  amplitude/frequency changes head-on bracket versus `legacyHeadOn`. Positive seeker amplitude/
+  frequency with amplitude `0.5` and frequency `pi/2`, no acquisition gate, reproduces
+  `legacyPack` bytes exactly (never active); inside acquisition gate `1500 m` changes head-on
+  bracket versus `legacyHeadOn`. Config parsing accepts boundary amplitude `1.0` on both tracks
+  and reads authored values. Invalid amplitude `-0.01`, `1.01`, `Infinity` and frequency `-1`,
+  `Infinity` rejected as `InvalidDataException` on both tracks. Lead candidate gate: Release
+  0 warn/0 err; format pass; focused 1/1 in 91.700 s; standard 518/514/0/4 in 102.820 s;
+  invariants 520/516/0/4 in 105.949 s; config hash `0xf2e7be50c99d562e` unchanged
+  (`airframes=3`); Pk digest `0xae489b757e6733c4` unchanged, alloc/timing PASS 874.7 ms; all
+  eight analyzer fixtures expected; benchmark n=130 on mean 1.168 ms, p50 1.090, p99 2.004,
+  max 9.817, alloc 15,144 B; off mean 0.139, p50 0.129, p99 0.205, max 0.273, alloc 4,640 B,
+  gen0=0. Independent review pending.
 
 - B66 evader reaction-delay verification: legacy `EvasionReactionDelayS == 0`; direct
   `DlzBaker.ComputeEvaderHeadingDelta` with turn rate `2 rad/s` and `dt = 0.1 s` returns `0` at
@@ -1763,11 +1832,19 @@ omit them and are byte/output identical):
   B76 extends B75 with a constant optional phase offset `cos(omega*t + phase)` (including
   constant reversed/scaled bias at zero frequency; not time-varying phase, chirp, vector
   rotation/precession, multiplicative/scale-error or stochastic oscillation, or further
-  decay/oscillation terms).
+  decay/oscillation terms), and B77 adds optional bounded deterministic sinusoidal
+  multiplicative modulation `(polynomial factor)*(1 + amplitude*sin(omega*t))` of each track's
+  deterministic velocity scale factor (amplitude in `[0,1]`, nonnegative factor up to 2x,
+  zero amplitude or zero frequency inert; not shrinking/negative factors, amplitude modulation,
+  chirp/time-varying phase, vector rotation, geometry-dependent or colored/stochastic scaling,
+  or further decay/oscillation).
   Seeker acquisition probability/track-quality and
   direction-dependent angle/measurement-bias models, other colored/temporal stochastic processes
   (higher-order or non-exponential correlation beyond first-order autoregression),
-  loss/dropout, quintic or higher-order scale terms beyond B73's quartic, vector/rotating,
+  loss/dropout, quintic or higher-order scale terms beyond B73's quartic, deterministic
+  oscillatory multiplicative scale beyond B77's bounded constant-amplitude constant-frequency
+  sine (e.g. chirp, higher harmonics, geometry-dependent/stochastic/colored scaling),
+  vector/rotating,
   multiplicative or stochastic velocity-error oscillation, decay/oscillation beyond B74/B75/B76
   deterministic additive velocity biases and their constant phase offset, evader diving or 3D
   evasion, speed-dependent drag polar/thrust, stall,

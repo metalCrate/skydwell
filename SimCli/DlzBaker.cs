@@ -62,6 +62,14 @@ public sealed class DlzGridConfig
     public double DatalinkTrackVelocityBiasOscillationPhaseRad { get; init; }
     /// <summary>Optional phase offset (rad) in cos(omega*t + phase) of deterministic world-frame active-seeker velocity bias modulation; zero = legacy zero-phase cosine.</summary>
     public double SeekerTrackVelocityBiasOscillationPhaseRad { get; init; }
+    /// <summary>Optional dimensionless amplitude in [0, 1] of nonnegative multiplicative sinusoidal velocity scale-error modulation (1 + amplitude*sin(omega*t)); zero = no oscillatory scale error.</summary>
+    public double DatalinkTrackVelocityScaleErrorOscillationAmplitude { get; init; }
+    /// <summary>Optional dimensionless amplitude in [0, 1] of nonnegative multiplicative sinusoidal velocity scale-error modulation (1 + amplitude*sin(omega*t)); zero = no oscillatory scale error.</summary>
+    public double SeekerTrackVelocityScaleErrorOscillationAmplitude { get; init; }
+    /// <summary>Optional angular frequency (rad/s) of deterministic datalink multiplicative velocity scale-error oscillation; zero = no oscillation.</summary>
+    public double DatalinkTrackVelocityScaleErrorOscillationRadPerS { get; init; }
+    /// <summary>Optional angular frequency (rad/s) of deterministic active-seeker multiplicative velocity scale-error oscillation; zero = no oscillation.</summary>
+    public double SeekerTrackVelocityScaleErrorOscillationRadPerS { get; init; }
     /// <summary>Optional per-axis velocity noise sigma (m/s) on the datalink/INS cue track velocity; zero = legacy noiseless cue velocity.</summary>
     public double DatalinkTrackVelocityNoiseMps { get; init; }
     /// <summary>Optional per-axis velocity noise sigma (m/s) on active-seeker track velocity; zero = legacy noiseless seeker track velocity.</summary>
@@ -238,6 +246,8 @@ public static class DlzBaker
         "datalink_track_velocity_bias_decay_per_s", "seeker_track_velocity_bias_decay_per_s",
         "datalink_track_velocity_bias_oscillation_rad_per_s", "seeker_track_velocity_bias_oscillation_rad_per_s",
         "datalink_track_velocity_bias_oscillation_phase_rad", "seeker_track_velocity_bias_oscillation_phase_rad",
+        "datalink_track_velocity_scale_error_oscillation_amplitude", "seeker_track_velocity_scale_error_oscillation_amplitude",
+        "datalink_track_velocity_scale_error_oscillation_rad_per_s", "seeker_track_velocity_scale_error_oscillation_rad_per_s",
         "evasion_reaction_delay_s",
         "evasion_induced_drag_bleed_mps2_per_g2"
     ];
@@ -332,6 +342,14 @@ public static class DlzBaker
             ReadOptionalNumber(root, "datalink_track_velocity_bias_oscillation_phase_rad") ?? 0.0;
         double seekerTrackVelocityBiasOscillationPhaseRad =
             ReadOptionalNumber(root, "seeker_track_velocity_bias_oscillation_phase_rad") ?? 0.0;
+        double datalinkTrackVelocityScaleErrorOscillationAmplitude =
+            ReadOptionalNumber(root, "datalink_track_velocity_scale_error_oscillation_amplitude") ?? 0.0;
+        double seekerTrackVelocityScaleErrorOscillationAmplitude =
+            ReadOptionalNumber(root, "seeker_track_velocity_scale_error_oscillation_amplitude") ?? 0.0;
+        double datalinkTrackVelocityScaleErrorOscillationRadPerS =
+            ReadOptionalNumber(root, "datalink_track_velocity_scale_error_oscillation_rad_per_s") ?? 0.0;
+        double seekerTrackVelocityScaleErrorOscillationRadPerS =
+            ReadOptionalNumber(root, "seeker_track_velocity_scale_error_oscillation_rad_per_s") ?? 0.0;
         double evasionReactionDelayS = ReadOptionalNumber(root, "evasion_reaction_delay_s") ?? 0.0;
         double evasionInducedDragBleedMps2PerG2 = ReadOptionalNumber(root, "evasion_induced_drag_bleed_mps2_per_g2") ?? 0.0;
 
@@ -383,6 +401,10 @@ public static class DlzBaker
             SeekerTrackVelocityBiasOscillationRadPerS = seekerTrackVelocityBiasOscillationRadPerS,
             DatalinkTrackVelocityBiasOscillationPhaseRad = datalinkTrackVelocityBiasOscillationPhaseRad,
             SeekerTrackVelocityBiasOscillationPhaseRad = seekerTrackVelocityBiasOscillationPhaseRad,
+            DatalinkTrackVelocityScaleErrorOscillationAmplitude = datalinkTrackVelocityScaleErrorOscillationAmplitude,
+            SeekerTrackVelocityScaleErrorOscillationAmplitude = seekerTrackVelocityScaleErrorOscillationAmplitude,
+            DatalinkTrackVelocityScaleErrorOscillationRadPerS = datalinkTrackVelocityScaleErrorOscillationRadPerS,
+            SeekerTrackVelocityScaleErrorOscillationRadPerS = seekerTrackVelocityScaleErrorOscillationRadPerS,
             DatalinkTrackVelocityNoiseMps = datalinkTrackVelocityNoiseMps,
             SeekerTrackVelocityNoiseMps = seekerTrackVelocityNoiseMps,
             DatalinkTrackVelocityScaleError = datalinkTrackVelocityScaleError,
@@ -572,6 +594,10 @@ public static class DlzBaker
             !double.IsFinite(grid.SeekerTrackVelocityBiasOscillationRadPerS) || grid.SeekerTrackVelocityBiasOscillationRadPerS < 0.0 ||
             !double.IsFinite(grid.DatalinkTrackVelocityBiasOscillationPhaseRad) ||
             !double.IsFinite(grid.SeekerTrackVelocityBiasOscillationPhaseRad) ||
+            !double.IsFinite(grid.DatalinkTrackVelocityScaleErrorOscillationAmplitude) || grid.DatalinkTrackVelocityScaleErrorOscillationAmplitude < 0.0 || grid.DatalinkTrackVelocityScaleErrorOscillationAmplitude > 1.0 ||
+            !double.IsFinite(grid.SeekerTrackVelocityScaleErrorOscillationAmplitude) || grid.SeekerTrackVelocityScaleErrorOscillationAmplitude < 0.0 || grid.SeekerTrackVelocityScaleErrorOscillationAmplitude > 1.0 ||
+            !double.IsFinite(grid.DatalinkTrackVelocityScaleErrorOscillationRadPerS) || grid.DatalinkTrackVelocityScaleErrorOscillationRadPerS < 0.0 ||
+            !double.IsFinite(grid.SeekerTrackVelocityScaleErrorOscillationRadPerS) || grid.SeekerTrackVelocityScaleErrorOscillationRadPerS < 0.0 ||
             !double.IsFinite(grid.DatalinkTrackCorrelatedBiasSigmaM) || grid.DatalinkTrackCorrelatedBiasSigmaM < 0.0 ||
             !double.IsFinite(grid.DatalinkTrackColoredNoiseSigmaM) || grid.DatalinkTrackColoredNoiseSigmaM < 0.0 ||
             !double.IsFinite(grid.DatalinkTrackColoredNoiseTauS) || grid.DatalinkTrackColoredNoiseTauS <= 0.0 ||
@@ -732,7 +758,11 @@ public static class DlzBaker
                     datalinkTrackVelocityBiasOscillationRadPerS: grid.DatalinkTrackVelocityBiasOscillationRadPerS,
                     seekerTrackVelocityBiasOscillationRadPerS: grid.SeekerTrackVelocityBiasOscillationRadPerS,
                     datalinkTrackVelocityBiasOscillationPhaseRad: grid.DatalinkTrackVelocityBiasOscillationPhaseRad,
-                    seekerTrackVelocityBiasOscillationPhaseRad: grid.SeekerTrackVelocityBiasOscillationPhaseRad);
+                    seekerTrackVelocityBiasOscillationPhaseRad: grid.SeekerTrackVelocityBiasOscillationPhaseRad,
+                    datalinkTrackVelocityScaleErrorOscillationAmplitude: grid.DatalinkTrackVelocityScaleErrorOscillationAmplitude,
+                    seekerTrackVelocityScaleErrorOscillationAmplitude: grid.SeekerTrackVelocityScaleErrorOscillationAmplitude,
+                    datalinkTrackVelocityScaleErrorOscillationRadPerS: grid.DatalinkTrackVelocityScaleErrorOscillationRadPerS,
+                    seekerTrackVelocityScaleErrorOscillationRadPerS: grid.SeekerTrackVelocityScaleErrorOscillationRadPerS);
                 return CountsAsHit(in outcome);
             }
 
@@ -856,7 +886,9 @@ public static class DlzBaker
                         flightTimeBefore,
                         grid.SeekerTrackVelocityScaleErrorQuadraticPerS2,
                         grid.SeekerTrackVelocityScaleErrorCubicPerS3,
-                        grid.SeekerTrackVelocityScaleErrorQuarticPerS4);
+                        grid.SeekerTrackVelocityScaleErrorQuarticPerS4,
+                        grid.SeekerTrackVelocityScaleErrorOscillationAmplitude,
+                        grid.SeekerTrackVelocityScaleErrorOscillationRadPerS);
                     TerminalLethality.ApplySeekerTrackVelocityBiasWithDecay(
                         ref trackVel, grid.SeekerTrackVelocityBiasMps, grid.SeekerTrackVelocityBiasDecayPerS, flightTimeBefore,
                         grid.SeekerTrackVelocityBiasOscillationRadPerS, grid.SeekerTrackVelocityBiasOscillationPhaseRad);
@@ -902,7 +934,9 @@ public static class DlzBaker
                         flightTimeBefore,
                         grid.DatalinkTrackVelocityScaleErrorQuadraticPerS2,
                         grid.DatalinkTrackVelocityScaleErrorCubicPerS3,
-                        grid.DatalinkTrackVelocityScaleErrorQuarticPerS4);
+                        grid.DatalinkTrackVelocityScaleErrorQuarticPerS4,
+                        grid.DatalinkTrackVelocityScaleErrorOscillationAmplitude,
+                        grid.DatalinkTrackVelocityScaleErrorOscillationRadPerS);
                     TerminalLethality.ApplyDatalinkTrackBias(ref trackPos, grid.DatalinkTrackBiasM);
                     TerminalLethality.ApplyDatalinkTrackBiasDrift(ref trackPos, grid.DatalinkTrackBiasRateMps, flightTimeBefore);
                     TerminalLethality.ApplyDatalinkTrackBias(ref trackPos, datalinkCorrelatedBiasM);
