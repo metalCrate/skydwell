@@ -226,7 +226,8 @@ public static class TerminalLethality
         int maxSteps,
         ref Xoroshiro128Plus rng,
         Stream? failureReplayStream = null,
-        double trackLatencyS = 0.0)
+        double trackLatencyS = 0.0,
+        double seekerAcquisitionRangeM = double.PositiveInfinity)
     {
         ArgumentNullException.ThrowIfNull(world);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxSteps);
@@ -234,6 +235,11 @@ public static class TerminalLethality
         if (!double.IsFinite(trackLatencyS) || trackLatencyS < 0.0)
         {
             throw new ArgumentOutOfRangeException(nameof(trackLatencyS), "Track cue latency must be finite and nonnegative.");
+        }
+
+        if (double.IsNaN(seekerAcquisitionRangeM) || seekerAcquisitionRangeM <= 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(seekerAcquisitionRangeM), "Seeker acquisition range must be positive or +Infinity.");
         }
 
         double dt = world.Dt;
@@ -254,12 +260,22 @@ public static class TerminalLethality
             Vec3d velBefore = targetVel;
             if (world.HasGuidedOrdnance)
             {
-                double lagS = Math.Min(trackLatencyS, Math.Max(0.0, weaponBefore.FlightTimeS));
-                Vec3d trackPos = lagS > 0.0
-                    ? Add(Subtract(targetStart, Scale(velBefore, lagS)), Scale(targetAccel, 0.5 * lagS * lagS))
-                    : targetStart;
-                Vec3d trackVel = lagS > 0.0 ? Subtract(velBefore, Scale(targetAccel, lagS)) : velBefore;
-                world.SetOrdnanceTrack(new OrdnanceTrackEstimate(true, trackPos, trackVel, targetAccel));
+                double rangeToTargetM = Length(Subtract(targetStart, weaponBefore.PositionM));
+                bool seekerTrack = !double.IsPositiveInfinity(seekerAcquisitionRangeM) && rangeToTargetM <= seekerAcquisitionRangeM;
+                if (seekerTrack)
+                {
+                    // Inside the acquisition basket the active seeker supplies a current target track.
+                    world.SetOrdnanceTrack(new OrdnanceTrackEstimate(true, targetStart, velBefore, targetAccel));
+                }
+                else
+                {
+                    double lagS = Math.Min(trackLatencyS, Math.Max(0.0, weaponBefore.FlightTimeS));
+                    Vec3d trackPos = lagS > 0.0
+                        ? Add(Subtract(targetStart, Scale(velBefore, lagS)), Scale(targetAccel, 0.5 * lagS * lagS))
+                        : targetStart;
+                    Vec3d trackVel = lagS > 0.0 ? Subtract(velBefore, Scale(targetAccel, lagS)) : velBefore;
+                    world.SetOrdnanceTrack(new OrdnanceTrackEstimate(true, trackPos, trackVel, targetAccel));
+                }
             }
             SimWorld.AdvanceSteps(ref world, default, 1, dt);
             OrdnanceState weaponAfter = world.OrdnanceState;

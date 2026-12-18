@@ -32,6 +32,8 @@ public sealed class DlzGridConfig
     public bool RequireLethalKill { get; init; }
     /// <summary>Optional datalink/track cue latency from launch; zero is the legacy perfect real-time truth cue.</summary>
     public double DatalinkLatencyS { get; init; }
+    /// <summary>Optional active-seeker acquisition range; outside it the datalink/INS cue (with latency) guides. Infinity = legacy always-current track.</summary>
+    public double SeekerAcquisitionRangeM { get; init; } = double.PositiveInfinity;
 }
 
 public static class DlzBaker
@@ -80,7 +82,7 @@ public static class DlzBaker
     [
         "launch_altitudes_m", "launch_machs", "target_altitudes_m", "target_machs", "target_aspects_rad",
         "min_range_m", "max_range_m", "search_steps", "max_flight_s", "dt", "evasion_accel_g", "warhead",
-        "max_battery_s", "require_lethal_kill", "datalink_latency_s"
+        "max_battery_s", "require_lethal_kill", "datalink_latency_s", "seeker_acquisition_range_m"
     ];
 
     private static readonly string[] WarheadKeys =
@@ -118,6 +120,7 @@ public static class DlzBaker
         double maxBatteryS = ReadOptionalNumber(root, "max_battery_s") ?? double.PositiveInfinity;
         bool requireLethalKill = ReadOptionalBool(root, "require_lethal_kill") ?? false;
         double datalinkLatencyS = ReadOptionalNumber(root, "datalink_latency_s") ?? 0.0;
+        double seekerAcquisitionRangeM = ReadOptionalNumber(root, "seeker_acquisition_range_m") ?? double.PositiveInfinity;
 
         if (!root.Children.TryGetValue(new YamlScalarNode("warhead"), out YamlNode? warheadNode) ||
             warheadNode is not YamlMappingNode warheadMap)
@@ -151,7 +154,8 @@ public static class DlzBaker
             Warhead = warhead,
             MaxBatteryS = maxBatteryS,
             RequireLethalKill = requireLethalKill,
-            DatalinkLatencyS = datalinkLatencyS
+            DatalinkLatencyS = datalinkLatencyS,
+            SeekerAcquisitionRangeM = seekerAcquisitionRangeM
         };
 
         try
@@ -287,7 +291,8 @@ public static class DlzBaker
             !double.IsFinite(grid.Dt) || grid.Dt <= 0 ||
             !double.IsFinite(grid.EvasionAccelG) || grid.EvasionAccelG < 0 ||
             double.IsNaN(grid.MaxBatteryS) || grid.MaxBatteryS <= 0.0 ||
-            !double.IsFinite(grid.DatalinkLatencyS) || grid.DatalinkLatencyS < 0.0)
+            !double.IsFinite(grid.DatalinkLatencyS) || grid.DatalinkLatencyS < 0.0 ||
+            double.IsNaN(grid.SeekerAcquisitionRangeM) || grid.SeekerAcquisitionRangeM <= 0.0)
         {
             throw new ArgumentOutOfRangeException(nameof(grid), "Invalid DLZ grid search parameters.");
         }
@@ -395,7 +400,8 @@ public static class DlzBaker
             {
                 LethalityOutcome outcome = TerminalLethality.RunShot(
                     ref world, in warhead, targetPos, nominalTargetVel, default, effectiveMaxSteps, ref rng,
-                    failureReplayStream: null, trackLatencyS: grid.DatalinkLatencyS);
+                    failureReplayStream: null, trackLatencyS: grid.DatalinkLatencyS,
+                    seekerAcquisitionRangeM: grid.SeekerAcquisitionRangeM);
                 return CountsAsHit(in outcome);
             }
 
@@ -434,8 +440,16 @@ public static class DlzBaker
                 OrdnanceState wBefore = world.OrdnanceState;
                 Vec3d tStart = targetPos;
                 double flightTimeBefore = Math.Max(0.0, wBefore.FlightTimeS);
-                (Vec3d trackPos, Vec3d trackVel, Vec3d trackAccel) = ComputeEvaderCue(
-                    grid.DatalinkLatencyS, flightTimeBefore, tStart, vel, accel, initialEvaderPos, initialEvaderVel);
+                double rangeToTargetM = Math.Sqrt(
+                    ((tStart.X - wBefore.PositionM.X) * (tStart.X - wBefore.PositionM.X)) +
+                    ((tStart.Y - wBefore.PositionM.Y) * (tStart.Y - wBefore.PositionM.Y)) +
+                    ((tStart.Z - wBefore.PositionM.Z) * (tStart.Z - wBefore.PositionM.Z)));
+                bool seekerTrack = !double.IsPositiveInfinity(grid.SeekerAcquisitionRangeM) &&
+                    rangeToTargetM <= grid.SeekerAcquisitionRangeM;
+                (Vec3d trackPos, Vec3d trackVel, Vec3d trackAccel) = seekerTrack
+                    ? (tStart, vel, accel)
+                    : ComputeEvaderCue(
+                        grid.DatalinkLatencyS, flightTimeBefore, tStart, vel, accel, initialEvaderPos, initialEvaderVel);
                 world.SetOrdnanceTrack(new OrdnanceTrackEstimate(true, trackPos, trackVel, trackAccel));
                 SimWorld.AdvanceSteps(ref world, default, 1, dt);
                 OrdnanceState wAfter = world.OrdnanceState;
