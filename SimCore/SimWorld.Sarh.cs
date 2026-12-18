@@ -31,6 +31,11 @@ public sealed partial class SimWorld
         SarhSeekerState prior = ordnanceSarhStates![w];
         RfReceiverSpec seekerRx = spec.Receiver;
         int targetCount = 0;
+        Vec3d seekerPosM = ordnanceStates![w].PositionM;
+        Vec3d seekerVelMps = ordnanceStates[w].VelocityMps;
+        Quatd seekerBodyToWorld = ordnanceStates[w].BodyToWorld;
+        OwnShipSensorError seekerError = GetOwnShipSensorError(w);
+        OwnShipSensorError.Apply(in seekerError, ref seekerPosM, ref seekerVelMps, ref seekerBodyToWorld);
 
         // Build the seeker's physical target pool with the unified 3F-1
         // non-chaff/resolved-chaff partition. The cell uses the seeker's own
@@ -81,7 +86,7 @@ public sealed partial class SimWorld
                 w,
                 self,
                 sarhTargetScratch!,
-                ordnanceStates![w].PositionM,
+                seekerPosM,
                 in cellTx,
                 in seekerRx,
                 in cellDwell,
@@ -96,9 +101,9 @@ public sealed partial class SimWorld
             rfTerrain!,
             spec,
             in prior,
-            ordnanceStates![w].PositionM,
-            ordnanceStates[w].VelocityMps,
-            ordnanceStates[w].BodyToWorld,
+            seekerPosM,
+            seekerVelMps,
+            seekerBodyToWorld,
             simTimeS,
             Dt,
             in seekerFrontEnd,

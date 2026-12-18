@@ -57,6 +57,9 @@ public sealed partial class SimWorld
     private double[]? ordnanceSeekerCueMaxRanges;
     private double[]? ordnanceSeekerCueMaxAngles;
     private bool[]? ordnanceSeekerCueValid;
+    private Vec3d[]? ownShipSensorPositionErrors;
+    private Vec3d[]? ownShipSensorVelocityErrors;
+    private Vec3d[]? ownShipSensorAttitudeErrors;
 
     private ITerrainService? rfTerrain;
     private string? rfTerrainPath;
@@ -121,6 +124,9 @@ public sealed partial class SimWorld
         ordnanceSeekerCueMaxRanges = new double[entityCapacity];
         ordnanceSeekerCueMaxAngles = new double[entityCapacity];
         ordnanceSeekerCueValid = new bool[entityCapacity];
+        ownShipSensorPositionErrors = new Vec3d[entityCapacity];
+        ownShipSensorVelocityErrors = new Vec3d[entityCapacity];
+        ownShipSensorAttitudeErrors = new Vec3d[entityCapacity];
 
         rfTerrain = new PlanarTerrainService(
             new TerrainBounds(-1e9, -1e9, 1e9, 1e9), 0.0, 0.0, 0.0, SurfaceMaterialId.SoilDryFlat, 0.0);
@@ -348,6 +354,54 @@ public sealed partial class SimWorld
 
         ordnanceSeekerCueValid![ordnanceHandle.Index] = false;
     }
+
+    /// <summary>
+    /// Installs an optional own-ship navigation/sensor error for all sensor inputs owned by a live
+    /// entity (radar, RWR, EW pod, passive SARH seeker): world-frame position offset, velocity
+    /// offset and attitude rotation vector in radians. Default/zero errors are exact and preserve
+    /// legacy behavior. Use <see cref="ClearOwnShipSensorError"/> to remove them.
+    /// </summary>
+    public void SetOwnShipSensorError(EntityHandle ownerHandle, Vec3d positionErrorM, Vec3d velocityErrorMps, Vec3d attitudeErrorRad)
+    {
+        EnsureMultiBody();
+        if (!Entities.IsAlive(ownerHandle))
+        {
+            throw new ArgumentException("Handle does not reference a live entity.", nameof(ownerHandle));
+        }
+
+        var error = new OwnShipSensorError(positionErrorM, velocityErrorMps, attitudeErrorRad);
+        try
+        {
+            error.Validate();
+        }
+        catch (ArgumentException exception)
+        {
+            throw new ArgumentOutOfRangeException(nameof(positionErrorM), exception.Message);
+        }
+
+        int idx = (int)ownerHandle.Index;
+        ownShipSensorPositionErrors![idx] = positionErrorM;
+        ownShipSensorVelocityErrors![idx] = velocityErrorMps;
+        ownShipSensorAttitudeErrors![idx] = attitudeErrorRad;
+    }
+
+    /// <summary>Clears any own-ship sensor error injection for the live entity.</summary>
+    public void ClearOwnShipSensorError(EntityHandle ownerHandle)
+    {
+        EnsureMultiBody();
+        if (!Entities.IsAlive(ownerHandle))
+        {
+            throw new ArgumentException("Handle does not reference a live entity.", nameof(ownerHandle));
+        }
+
+        int idx = (int)ownerHandle.Index;
+        ownShipSensorPositionErrors![idx] = default;
+        ownShipSensorVelocityErrors![idx] = default;
+        ownShipSensorAttitudeErrors![idx] = default;
+    }
+
+    private OwnShipSensorError GetOwnShipSensorError(int slot) =>
+        new(ownShipSensorPositionErrors![slot], ownShipSensorVelocityErrors![slot], ownShipSensorAttitudeErrors![slot]);
 
     public bool TryGetJammerState(EntityHandle handle, out EwJammerState stateOut)
     {
@@ -689,7 +743,9 @@ public sealed partial class SimWorld
                 continue;
             }
 
-            ComputeSensorPose(posM, bodyToWorld, in slotEwPodMounts![i], out Vec3d ewPosM, out _);
+            ComputeSensorPose(posM, bodyToWorld, in slotEwPodMounts![i], out Vec3d ewPosM, out Quatd ewEmitToWorld);
+            OwnShipSensorError ewEmitError = GetOwnShipSensorError(i);
+            OwnShipSensorError.Apply(in ewEmitError, ref ewPosM, ref velMps, ref ewEmitToWorld);
             EntityHandle selfHandle = EntityHandle.Create((uint)i, Entities.Generations[i]);
             if (rfBusCount < rfBusEmissions!.Length &&
                 EwJammerKernel.TryBuildEmission(in ewPod, in slotJammerStates![i], selfHandle, ewPosM, velMps, Dt, out RfEmission jamEmission))
@@ -743,6 +799,9 @@ public sealed partial class SimWorld
             {
                 FrontEndConfig ewFrontEnd = ewDef.FrontEnd;
                 ComputeSensorPose(posM, bodyToWorld, in slotEwPodMounts![i], out Vec3d ewPosM, out Quatd ewToWorld);
+                OwnShipSensorError ewError = GetOwnShipSensorError(i);
+                Vec3d ewVelocityUnused = default;
+                OwnShipSensorError.Apply(in ewError, ref ewPosM, ref ewVelocityUnused, ref ewToWorld);
                 Vec3d ewBoresight = FrameRotation.Rotate(ewToWorld, new Vec3d(1.0, 0.0, 0.0));
                 Vec3d ewUp = FrameRotation.Rotate(ewToWorld, new Vec3d(0.0, 0.0, 1.0));
                 RfReceiverSpec ewRx = ewDef.Receiver;
@@ -783,6 +842,9 @@ public sealed partial class SimWorld
             if (rwrDef is not null && !IsEwDisabled(i))
             {
                 ComputeSensorPose(posM, bodyToWorld, in slotRwrMounts![i], out Vec3d rwrPosM, out Quatd rwrToWorld);
+                OwnShipSensorError rwrError = GetOwnShipSensorError(i);
+                Vec3d rwrVelocityUnused = default;
+                OwnShipSensorError.Apply(in rwrError, ref rwrPosM, ref rwrVelocityUnused, ref rwrToWorld);
                 Vec3d rwrBoresight = FrameRotation.Rotate(rwrToWorld, new Vec3d(1.0, 0.0, 0.0));
                 Vec3d rwrUp = FrameRotation.Rotate(rwrToWorld, new Vec3d(0.0, 0.0, 1.0));
                 RfReceiverSpec rwrRx = rwrDef.Receiver;
@@ -841,6 +903,8 @@ public sealed partial class SimWorld
             }
 
             ComputeSensorPose(posM, bodyToWorld, in slotRadarMounts![i], out Vec3d radarPosM, out Quatd radarToWorld);
+            OwnShipSensorError radarError = GetOwnShipSensorError(i);
+            OwnShipSensorError.Apply(in radarError, ref radarPosM, ref velMps, ref radarToWorld);
 
             int trackBase = i * MaxTracksPerSlot;
             Span<TrackSlot> tracks = slotTracks.AsSpan(trackBase, MaxTracksPerSlot);
@@ -1397,6 +1461,9 @@ public sealed partial class SimWorld
         ordnanceSeekerCueMaxRanges![idx] = 0.0;
         ordnanceSeekerCueMaxAngles![idx] = 0.0;
         ordnanceSeekerCueValid![idx] = false;
+        ownShipSensorPositionErrors![idx] = default;
+        ownShipSensorVelocityErrors![idx] = default;
+        ownShipSensorAttitudeErrors![idx] = default;
     }
 
     private void CopyRfTo(SimWorld destination)
@@ -1424,6 +1491,9 @@ public sealed partial class SimWorld
         ordnanceSeekerCueMaxRanges!.CopyTo(destination.ordnanceSeekerCueMaxRanges!, 0);
         ordnanceSeekerCueMaxAngles!.CopyTo(destination.ordnanceSeekerCueMaxAngles!, 0);
         ordnanceSeekerCueValid!.CopyTo(destination.ordnanceSeekerCueValid!, 0);
+        ownShipSensorPositionErrors!.CopyTo(destination.ownShipSensorPositionErrors!, 0);
+        ownShipSensorVelocityErrors!.CopyTo(destination.ownShipSensorVelocityErrors!, 0);
+        ownShipSensorAttitudeErrors!.CopyTo(destination.ownShipSensorAttitudeErrors!, 0);
 
         destination.rfTerrain = rfTerrain;
         destination.rfTerrainPath = rfTerrainPath;
@@ -1532,6 +1602,10 @@ public sealed partial class SimWorld
                 writer.Write(world.ordnanceSeekerCueMaxAngles![slot]);
             }
         }
+
+        WriteVector(writer, world.ownShipSensorPositionErrors![slot]);
+        WriteVector(writer, world.ownShipSensorVelocityErrors![slot]);
+        WriteVector(writer, world.ownShipSensorAttitudeErrors![slot]);
     }
 
 #if SIM_INVARIANTS

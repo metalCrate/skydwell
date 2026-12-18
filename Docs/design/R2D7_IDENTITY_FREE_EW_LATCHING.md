@@ -20,7 +20,7 @@ measured RF/bearing observables, the EW latch still recorded emitter identity.
   phase/timing, measured RF latch (`LatchedBand`, `LatchedCenterFreqHz`, `LatchedBandwidthHz`),
   measured bearing direction (`LatchedThreatDirWorld`) and active deception. `MultiBodySchemaVersion`
   is bumped `13 -> 14` because the serialized/hashed EW state layout changed. The world hash no
-  longer writes an emitter handle for EW state; snapshot restore/SARH schema test updated to 14 at B24 (current schema 15 since B34 ARH basket state)
+  longer writes an emitter handle for EW state; snapshot restore/SARH schema test updated to 14 at B24 (current schema 16 since B37 sensor error state; schema 15 at B34 ARH basket state)
   under D2. Handles in RWR detections/events are not part of EW state.
 - **Kernel:** `EwJammerKernel.LatchThreat` / `UpdateThreatDirection` never read `det.Source` or
   `det.Target`; they latch measured `Band`, `CenterFrequencyHz`, `BandwidthHz`, `AzRad`/`ElRad`

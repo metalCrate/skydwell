@@ -1915,7 +1915,7 @@ public sealed class SarhSeekerTests
         Assert.True(world.TryGetOrdnanceSeekerState(missile, out SarhSeekerState liveState));
         Assert.True(liveState.Locked || liveState.Coasting, $"Expected seeker tracking at snapshot point, got {liveState}.");
         SimSnapshot snapshot = SimWorld.CaptureSnapshot(in world);
-        Assert.Equal(15u, snapshot.Header.SchemaVersion);
+        Assert.Equal(16u, snapshot.Header.SchemaVersion);
 
         SimWorld scratch = SimWorld.CreateMultiBody(Dt, 0UL, 512, 8192, world.ConfigSetHash);
         SimWorld.CloneForScratch(in world, ref scratch);

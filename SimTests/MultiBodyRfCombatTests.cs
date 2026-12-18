@@ -845,9 +845,9 @@ public sealed class MultiBodyRfCombatTests
         SimWorld.AdvanceSteps(ref world, default, 1, Dt);
         Assert.True(world.GetOrdnanceTrackForTest(missile).Valid);
 
-        // Basket state is covered by snapshot schema 15, hash and restore.
+        // Basket state is covered by snapshot schema 16, hash and restore.
         SimSnapshot snapshot = SimWorld.CaptureSnapshot(in world);
-        Assert.Equal(15u, snapshot.Header.SchemaVersion);
+        Assert.Equal(16u, snapshot.Header.SchemaVersion);
         SimWorld scratchWorld = SimWorld.CreateMultiBody(Dt, 0UL, 8, 32, world.ConfigSetHash);
         SimWorld.CloneForScratch(in world, ref scratchWorld);
         Assert.True(SimWorld.TryRestoreSnapshot(in snapshot, ref scratchWorld));
@@ -890,6 +890,23 @@ public sealed class MultiBodyRfCombatTests
             missile, new Vec3d(2000, 0, 5000), default, 0.0, 0.3));
         Assert.Throws<ArgumentOutOfRangeException>(() => world.SetOrdnanceActiveSeekerBasket(
             missile, new Vec3d(2000, 0, 5000), default, 5000.0, 0.0));
+
+        // Optional own-ship sensor error injection (R3-D/E #13 partial): runtime state is
+        // snapshotted/hashed, clearable and validated; zero errors preserve legacy behavior.
+        world.SetOwnShipSensorError(missile, new Vec3d(12, -4, 1), new Vec3d(0.5, 0, 0), new Vec3d(0, 0, 0.05));
+        SimSnapshot errorSnapshot = SimWorld.CaptureSnapshot(in world);
+        Assert.Equal(16u, errorSnapshot.Header.SchemaVersion);
+        SimWorld errorScratch = SimWorld.CreateMultiBody(Dt, 0UL, 8, 32, world.ConfigSetHash);
+        SimWorld.CloneForScratch(in world, ref errorScratch);
+        Assert.True(SimWorld.TryRestoreSnapshot(in errorSnapshot, ref errorScratch));
+        SimWorld.ComputeStateHash(in world, hashWorld);
+        SimWorld.ComputeStateHash(in errorScratch, hashScratch);
+        Assert.Equal(hashWorld.ToArray(), hashScratch.ToArray());
+        world.ClearOwnShipSensorError(missile);
+        SimWorld.AdvanceSteps(ref world, default, 1, Dt);
+        Assert.True(world.GetOrdnanceTrackForTest(missile).Valid);
+        Assert.Throws<ArgumentOutOfRangeException>(() => world.SetOwnShipSensorError(
+            missile, new Vec3d(double.NaN, 0, 0), default, default));
     }
 
     [Fact]

@@ -53,7 +53,7 @@ Any Firm track elsewhere in the scan volume could capture the seeker.
   (`ComputeSensorPose` of the onboard radar mount) and `TrackerConfig`; a zero result leaves the
   ordnance track invalid for that tick instead of falling back to another Firm track. With no
   basket installed, the legacy designated/first-Firm fallback is unchanged.
-- **State/snapshot schema 15:** the six basket arrays (cue position, cue velocity, cue time,
+- **State/snapshot schema 15 at B34 (current schema 16 since B37 adds own-ship sensor error state):** the six basket arrays (cue position, cue velocity, cue time,
   max range, max angle, valid flag) are allocated per entity slot, cloned in `CloneForScratch`,
   copied by `CopyRfTo`, cleared in `ClearSoaSlot`, and written in `WriteRfHash` (valid flag always,
   geometry only when valid). `MultiBodySchemaVersion` moved `14 -> 15`; the SARH snapshot test
