@@ -329,7 +329,6 @@ public static class FrontEndReceiver
         // Sidelobe cancellation may null only the sidelobe bucket; self-screening/mainlobe jamming stays.
         double mainlobeJamNoiseW = 0.0;
         double sidelobeJamNoiseW = 0.0;
-        EntityHandle strongestJammer = default;
         Vec3d strongestJammerDir = boresight;
         double strongestJamPowerW = 0.0;
         bool strongestJammerInMainlobe = false;
@@ -401,7 +400,6 @@ public static class FrontEndReceiver
             if (pJam > strongestJamPowerW)
             {
                 strongestJamPowerW = pJam;
-                strongestJammer = e.Emitter;
                 strongestJammerDir = jDir;
                 strongestJammerInMainlobe = jammerInMainlobe;
             }
@@ -547,14 +545,18 @@ public static class FrontEndReceiver
             double mainlobeJsRatioLin = mainlobeJamNoiseW / Math.Max(1e-30, signalProcessedW);
             double sidelobeJsRatioLin = sidelobeJamNoiseW / Math.Max(1e-30, signalProcessedW);
 
-            // Check matching in-band DRFM/deception emitter on the bus (collocated/escort geometry; RGPO/VGPO restricted to DrfmRepeater)
+            // Escort/stand-off DRFM association is physical: any in-band repeater or
+            // noise jammer whose arrival direction is in the receive mainlobe and
+            // angularly collocated with this target return (within the receive
+            // half-beam) can inject deception. Emitter identity is never consulted,
+            // so a jammer with a different EntityHandle than the protected target
+            // still deceives when it appears in the same radar resolution beam.
             bool hasDeception = false;
             RfDeceptionParams deception = default;
             for (int j = 0; j < busEmissions.Length; j++)
             {
                 ref readonly RfEmission e = ref busEmissions[j];
-                if (e.Emitter == t.Target &&
-                    (e.WaveformKind is RfWaveformKind.DrfmRepeater or RfWaveformKind.NoiseJammer) &&
+                if ((e.WaveformKind is RfWaveformKind.DrfmRepeater or RfWaveformKind.NoiseJammer) &&
                     HasFrequencyOverlap(in e, in radarRx))
                 {
                     double eDx = e.PositionM.X - radarPosM.X;
@@ -569,6 +571,12 @@ public static class FrontEndReceiver
                     Vec3d eDir = SimMath.SafeNormalize(new Vec3d(eDx, eDy, eDz));
                     double eDotBore = (eDir.X * boresight.X) + (eDir.Y * boresight.Y) + (eDir.Z * boresight.Z);
                     if (eDotBore < cosRxHalfBeam)
+                    {
+                        continue;
+                    }
+
+                    double eDotTarget = (eDir.X * losUnit.X) + (eDir.Y * losUnit.Y) + (eDir.Z * losUnit.Z);
+                    if (eDotTarget < cosRxHalfBeam)
                     {
                         continue;
                     }
@@ -592,7 +600,12 @@ public static class FrontEndReceiver
                 continue;
             }
 
-            if (t.Target == strongestJammer)
+            // A detected skin return unresolved from the strongest jammer (same
+            // angular receive beam) already supplies the target measurement, so no
+            // separate angle-only HOJ strobe is needed. This is angular collocation,
+            // not EntityHandle equality between target and jammer.
+            if (strongestJamPowerW > 0.0 &&
+                ((losUnit.X * strongestJammerDir.X) + (losUnit.Y * strongestJammerDir.Y) + (losUnit.Z * strongestJammerDir.Z)) >= cosRxHalfBeam)
             {
                 jammerDetectedBySkin = true;
             }

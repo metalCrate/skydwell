@@ -617,6 +617,130 @@ public sealed class FrontEndEccmTests
     }
 
     [Fact]
+    public void EscortDrfmDeceivesByAngularCollocationWithoutEmitterIdentity()
+    {
+        RfReceiverSpec rx = MakeRadarRx();
+        RfEmission tx = MakeRadarTx();
+        FrontEndConfig fe = MakeFeConfig() with { LookDownClutterSigma0Lin = 0.0, BypassCfarThreshold = true };
+        RfTargetDescriptor target = MakeTarget(new Vec3d(20_000, 0, 5000), new Vec3d(-250, 0, 0));
+        RfEmission escortDrfm = new()
+        {
+            Emitter = EntityHandle.Create(77, 1), // different from target handle: no identity shortcut
+            Band = RfBand.X,
+            WaveformKind = RfWaveformKind.DrfmRepeater,
+            Coherence = RfCoherenceMode.CoherentPulseDoppler,
+            PositionM = new Vec3d(20_000, 800, 5000), // ~0.04 rad from target LOS, inside 0.05 rad half-beam
+            CenterFrequencyHz = 10.0e9,
+            BandwidthHz = 2.0e6,
+            PeakPowerW = 1000.0,
+            SystemLossLin = 1.2,
+            Antenna = new RfAntennaPattern { MainlobeGainLin = 100.0, HalfBeamwidthRad = 0.2, SidelobeGainLin = 10.0 },
+            Deception = new RfDeceptionParams
+            {
+                RangeOffsetM = 500.0,
+                DopplerOffsetMps = 100.0,
+                AmModDepth = 0.5,
+                CrossEyeGainRatio = 0.3,
+                CrossEyePhaseRad = 1.0,
+            },
+        };
+        Span<RfDetection> dets = stackalloc RfDetection[2];
+        var rng = Xoroshiro128Plus.FromSeed(71);
+        int count = FrontEndReceiver.EvaluateRadarTargets(
+            [target], [escortDrfm], in tx, in rx, in fe,
+            new Vec3d(0, 0, 5000), default, new Vec3d(1, 0, 0), 0.0, RfRadarMode.Stt, ref rng, dets);
+        Assert.Equal(1, count);
+        Assert.True(dets[0].HasDeception, "Escort repeater with a different handle must deceive when angularly collocated.");
+        Assert.Equal(500.0, dets[0].Deception.RangeOffsetM, 12);
+        Assert.Equal(100.0, dets[0].Deception.DopplerOffsetMps, 12);
+        Assert.Equal(0.5, dets[0].Deception.AmModDepth, 12);
+
+        // A different-handle noise jammer in the same angular cell also supplies AM/CrossEye
+        // (with RGPO/VGPO stripped), again without any identity match.
+        RfEmission escortNoise = escortDrfm with
+        {
+            WaveformKind = RfWaveformKind.NoiseJammer,
+            Deception = new RfDeceptionParams { RangeOffsetM = 500.0, DopplerOffsetMps = 100.0, AmModDepth = 0.4, CrossEyeGainRatio = 0.2, CrossEyePhaseRad = 0.7 },
+        };
+        var rngNoise = Xoroshiro128Plus.FromSeed(72);
+        count = FrontEndReceiver.EvaluateRadarTargets(
+            [target], [escortNoise], in tx, in rx, in fe,
+            new Vec3d(0, 0, 5000), default, new Vec3d(1, 0, 0), 0.0, RfRadarMode.Stt, ref rngNoise, dets);
+        Assert.Equal(1, count);
+        Assert.True(dets[0].HasDeception);
+        Assert.Equal(0.0, dets[0].Deception.RangeOffsetM, 12);
+        Assert.Equal(0.0, dets[0].Deception.DopplerOffsetMps, 12);
+        Assert.Equal(0.4, dets[0].Deception.AmModDepth, 12);
+
+        // Identity equality cannot buy deception when the emitter is angularly separated
+        // from the target by more than the receive half-beam. Target is in the sidelobe but
+        // still detectable at short range with bypassed CFAR; emitter sits on boresight.
+        RfTargetDescriptor nearTarget = MakeTarget(new Vec3d(1000, 100, 5000), new Vec3d(-250, 0, 0));
+        RfEmission identityOnly = escortDrfm with
+        {
+            Emitter = nearTarget.Target,
+            PositionM = new Vec3d(1000, 0, 5000),
+        };
+        var rngSep = Xoroshiro128Plus.FromSeed(73);
+        count = FrontEndReceiver.EvaluateRadarTargets(
+            [nearTarget], [identityOnly], in tx, in rx, in fe,
+            new Vec3d(0, 0, 5000), default, new Vec3d(1, 0, 0), 0.0, RfRadarMode.Stt, ref rngSep, dets);
+        Assert.Equal(1, count);
+        Assert.False(dets[0].HasDeception, "Emitter identity must not substitute for angular-beam collocation.");
+    }
+
+    [Fact]
+    public void HojSkinSuppressionUsesAngularCollocationNotJammerHandle()
+    {
+        RfReceiverSpec hojRx = MakeRadarRx(eccm: RfEccmCapabilities.HomeOnJam);
+        RfEmission tx = MakeRadarTx();
+        FrontEndConfig fe = MakeFeConfig() with { LookDownClutterSigma0Lin = 0.0, BypassCfarThreshold = true };
+        RfTargetDescriptor target = MakeTarget(new Vec3d(20_000, 0, 5000), new Vec3d(-250, 0, 0));
+        EntityHandle otherJammer = EntityHandle.Create(78, 1);
+        RfEmission RfJammer(EntityHandle emitter, Vec3d pos) => new()
+        {
+            Emitter = emitter,
+            Band = RfBand.X,
+            WaveformKind = RfWaveformKind.NoiseJammer,
+            Coherence = RfCoherenceMode.NonCoherent,
+            PositionM = pos,
+            BeamDirection = SimMath.SafeNormalize(new Vec3d(-pos.X, -pos.Y, -pos.Z)),
+            CenterFrequencyHz = 10.0e9,
+            BandwidthHz = 2.0e6,
+            PeakPowerW = 50_000.0,
+            SystemLossLin = 1.2,
+            Antenna = new RfAntennaPattern { MainlobeGainLin = 20.0, HalfBeamwidthRad = 0.2, SidelobeGainLin = 1.0 },
+        };
+        Span<RfDetection> dets = stackalloc RfDetection[2];
+
+        // Different handle, same angular cell (~0.04 rad): detected skin return already resolves
+        // the target, so the radar emits only the skin detection and no extra HOJ strobe.
+        RfEmission collocated = RfJammer(otherJammer, new Vec3d(20_000, 800, 5000));
+        var rngCollocated = Xoroshiro128Plus.FromSeed(74);
+        int collocatedCount = FrontEndReceiver.EvaluateRadarTargets(
+            [target], [collocated], in tx, in hojRx, in fe,
+            new Vec3d(0, 0, 5000), default, new Vec3d(1, 0, 0), 0.0, RfRadarMode.Stt, ref rngCollocated, dets);
+        Assert.Equal(1, collocatedCount);
+        Assert.NotEqual(RfMeasurementKind.AngleOnlyStrobe, dets[0].Kind);
+
+        // Same handle as the target but angularly separated (~0.149 rad > 0.05 rad): identity
+        // must not suppress HOJ; the radar emits the skin detection plus an HOJ strobe.
+        RfEmission separated = RfJammer(target.Target, new Vec3d(20_000, 3000, 5000));
+        var rngSeparated = Xoroshiro128Plus.FromSeed(75);
+        int separatedCount = FrontEndReceiver.EvaluateRadarTargets(
+            [target], [separated], in tx, in hojRx, in fe,
+            new Vec3d(0, 0, 5000), default, new Vec3d(1, 0, 0), 0.0, RfRadarMode.Stt, ref rngSeparated, dets);
+        Assert.Equal(2, separatedCount);
+        bool foundStrobe = false;
+        for (int i = 0; i < separatedCount; i++)
+        {
+            foundStrobe |= dets[i].Kind == RfMeasurementKind.AngleOnlyStrobe;
+        }
+
+        Assert.True(foundStrobe, "Angularly separated jammer must not be suppressed merely because its handle equals the target's.");
+    }
+
+    [Fact]
     public void Review349FixesHoldAcrossEccmHojSidelobeDrfmClutterAndFrequencyOverlap()
     {
         var ccmCfg = new CcmConfig
