@@ -1,7 +1,7 @@
 # DLZ Battery-Lifetime and Lethal-Kill Constraints Note
 
-Status: implemented as a partial slice of audit #29 / R3-C (realistic DLZ constraints) in Phase 3E
-batch B43. Audit #29 remains **Partial**: DLZ baking still guides the weapon with perfect target
+Status: **verified partial slice** of audit #29 / R3-C (realistic DLZ constraints) in Phase 3E
+batch B43 (review #835 approved `ac83e06`, findings none; code `5dcd11d` + fixes `ac83e06`). Audit #29 remains **Partial**: DLZ baking still guides the weapon with perfect target
 truth from launch (no seeker acquisition/lock, datalink cue latency/quality, or INS error model),
 and the battery/lethal constraints are optional authored scalar switches rather than a full
 seeker/datalink/battery simulation.
