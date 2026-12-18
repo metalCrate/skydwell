@@ -1,7 +1,9 @@
 # R2-D-6 RWR/ESM IFM/PDW Measurement Quality Note
 
-Status: implemented as a further RWR/ESM observable slice in Phase 3E batch B23 (review fixes
-pending). Audit #24 remains **Partial**: identity-free EW threat-cell latching (removing emitter
+Status: **verified partial slice** as a further RWR/ESM observable slice in Phase 3E batch B23
+(review #689 approved `44065b8`, findings none). With this slice, audit #12's beam/boresight/
+elevation/azimuth-only items are verified complete (B20–B23). Audit #24 remains **Partial**:
+identity-free EW threat-cell latching (removing emitter
 `EntityHandle` from EW state/latching and snapshot schema) and receiver-era calibration profiles
 beyond Gaussian measurement quality remain open. Audit #12's beam/coverage/boresight items were
 completed by B20–B22; PDW noise was the remaining observable part tracked under #24.
