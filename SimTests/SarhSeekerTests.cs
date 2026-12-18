@@ -356,7 +356,8 @@ public sealed class SarhSeekerTests
         double handoffRangeM = 1500.0,
         RfAntennaPattern? rearAntenna = null,
         RfReceiverSpec? receiver = null,
-        CcmConfig? ccm = null)
+        CcmConfig? ccm = null,
+        bool floodIllumination = false)
     {
         RfReceiverSpec rx = receiver ?? new()
         {
@@ -386,7 +387,8 @@ public sealed class SarhSeekerTests
             midcourseDatalinkEnabled,
             handoffRangeM,
             rearAntenna ?? default,
-            ccm);
+            ccm,
+            floodIllumination);
     }
 
     private static RfEmission MakeEmission(
@@ -2109,5 +2111,65 @@ public sealed class SarhSeekerTests
         Assert.True(leadingBypass.Detected);
         Assert.False(leadingBypass.Diag.CcmRejected);
         Assert.True(leadingBypass.Diag.CcmDeceptionObserved);
+    }
+
+    [Fact]
+    public void IlluminatorChannelMatchingRequiresTunedCenterUnlessFloodEnabled()
+    {
+        SarhSeekerSpec baseSpec = MakeSpec();
+        RfReceiverSpec wideRx = baseSpec.Receiver with { CenterFrequencyHz = 10.0e9, BandwidthHz = 20.0e6 };
+        RfEmission desired = MakeEmission(default, default, new Vec3d(1, 0, 0), emitter: EntityHandle.Create(1, 1)) with
+        {
+            CenterFrequencyHz = 10.0e9,
+            BandwidthHz = 2.0e6,
+        };
+        // Hostile radar 6 MHz away: within the wide 20 MHz receiver passband but outside one
+        // 2 MHz emission channel around the tuned center.
+        RfEmission hostile = desired with { Emitter = EntityHandle.Create(9, 1), CenterFrequencyHz = 10.006e9 };
+        // Within one emission bandwidth (1.9 MHz < 2 MHz) is still the tuned channel.
+        RfEmission nearTuned = desired with { Emitter = EntityHandle.Create(8, 1), CenterFrequencyHz = 10.0019e9 };
+        Assert.True(SarhSeekerKernel.IsIlluminatorEligible(in desired, RfRadarMode.Stt, in wideRx));
+        Assert.True(SarhSeekerKernel.IsIlluminatorEligible(in nearTuned, RfRadarMode.Stt, in wideRx));
+        Assert.False(SarhSeekerKernel.IsIlluminatorEligible(in hostile, RfRadarMode.Stt, in wideRx));
+        Assert.True(SarhSeekerKernel.IsIlluminatorEligible(in hostile, RfRadarMode.Stt, in wideRx, allowUnmatchedChannel: true));
+
+        RfEmission[] bus = [hostile, desired];
+        RfRadarMode[] modes = [RfRadarMode.Stt, RfRadarMode.Stt];
+        Assert.Equal(1, SarhSeekerKernel.SelectIllumination(bus, modes, wideRx, default, default));
+        // A previously latched emitter on an unrelated channel is no longer eligible.
+        Assert.Equal(1, SarhSeekerKernel.SelectIllumination(bus, modes, wideRx, hostile.Emitter, default));
+        Assert.Equal(1, SarhSeekerKernel.SelectIllumination(bus, modes, wideRx, hostile.Emitter, desired.Emitter));
+        // Explicit flood/HOJ bypass accepts the first eligible in-passband channel.
+        Assert.Equal(0, SarhSeekerKernel.SelectIllumination(bus, modes, wideRx, default, default,
+            allowUnmatchedChannel: true));
+
+        // EvaluateSarhSeeker consumes spec.FloodIllumination through the same selection.
+        var terrain = new ClearTerrain();
+        var targetPos = new Vec3d(3000.0, 0.0, 5000.0);
+        var targetVel = new Vec3d(-160.0, 0.0, 0.0);
+        var txPos = new Vec3d(0.0, 0.0, 5000.0);
+        var mslPos = new Vec3d(20.0, 500.0, 5000.0);
+        Vec3d u1 = Unit(Sub(targetPos, txPos));
+        Vec3d u2 = Unit(Sub(targetPos, mslPos));
+        RfEmission radarDesired = MakeEmission(txPos, new Vec3d(220, 0, 0), u1, targetPos);
+        radarDesired = radarDesired with { CenterFrequencyHz = 10.0e9, BandwidthHz = 2.0e6 };
+        RfEmission radarHostile = radarDesired with { Emitter = EntityHandle.Create(9, 1), CenterFrequencyHz = 10.006e9 };
+        RfTargetDescriptor target = MakeTarget(targetPos, targetVel, QuatZ(0.0), handle: EntityHandle.Create(2, 1));
+        FrontEndConfig fe = SarhSeekerKernel.DefaultFrontEndConfig with { BypassCfarThreshold = true };
+        RfReceiverSpec rxWide = baseSpec.Receiver with { CenterFrequencyHz = 10.0e9, BandwidthHz = 20.0e6 };
+        SarhSeekerSpec strictSpec = MakeSpec(receiver: rxWide);
+        SarhSeekerSpec floodSpec = MakeSpec(receiver: rxWide, floodIllumination: true);
+        RfEmission[] evalBus = [radarHostile, radarDesired];
+        RfRadarMode[] evalModes = [RfRadarMode.Stt, RfRadarMode.Stt];
+        Xoroshiro128Plus rngStrict = SeededRng(777);
+        _ = SarhSeekerKernel.EvaluateSarhSeeker(evalBus, evalModes, [target], terrain, strictSpec, default, mslPos,
+            new Vec3d(520, 0, 0), QuatZ(0.0), 0.0, Dt, fe, ReadOnlySpan<ChaffCloudDescriptor>.Empty, default, ref rngStrict,
+            out _, out _, out SarhSeekerDiagnostics strictDiag);
+        Assert.Equal(radarDesired.Emitter, strictDiag.Illuminator);
+        Xoroshiro128Plus rngFlood = SeededRng(777);
+        _ = SarhSeekerKernel.EvaluateSarhSeeker(evalBus, evalModes, [target], terrain, floodSpec, default, mslPos,
+            new Vec3d(520, 0, 0), QuatZ(0.0), 0.0, Dt, fe, ReadOnlySpan<ChaffCloudDescriptor>.Empty, default, ref rngFlood,
+            out _, out _, out SarhSeekerDiagnostics floodDiag);
+        Assert.Equal(radarHostile.Emitter, floodDiag.Illuminator);
     }
 }

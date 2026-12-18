@@ -809,4 +809,30 @@ public sealed class ReferenceConfigTests
         Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(baseYaml.Replace("seeker:\n",
             "seeker:\n  ccm:\n    unknown_gate: 1.0\n", StringComparison.Ordinal)));
     }
+
+    [Fact]
+    public void SarhSeekerFloodIlluminationFlagBakesAndLoads()
+    {
+        string root = RepoConfigRoot();
+        string baseYaml = File.ReadAllText(Path.Combine(root, "reference", "cold-war", "sarh-missile.yaml"));
+        byte[] legacyPack = ConfigBaker.Bake(baseYaml);
+        SimDefSet legacySet = SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>> { ["ordnance.simdef"] = legacyPack });
+        SarhSeekerSpec legacySeeker = legacySet.Ordnances["ordnance.simdef"].SarhSeeker!;
+        Assert.False(legacySeeker.FloodIllumination);
+        Assert.Equal(SarhSeekerKernel.DefaultCcmConfig.LeadingEdgeRangeGateM, legacySeeker.CcmConfig.LeadingEdgeRangeGateM, 12);
+
+        string floodYaml = baseYaml.Replace("seeker:\n", "seeker:\n  flood_illumination: true\n", StringComparison.Ordinal);
+        Assert.NotEqual(baseYaml, floodYaml);
+        byte[] floodPack = ConfigBaker.Bake(floodYaml);
+        // Only flag bit 3 changes; the section-7 payload length stays 151 bytes.
+        Assert.Equal(legacyPack.Length, floodPack.Length);
+        SimDefSet floodSet = SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>> { ["ordnance.simdef"] = floodPack });
+        SarhSeekerSpec floodSeeker = floodSet.Ordnances["ordnance.simdef"].SarhSeeker!;
+        Assert.True(floodSeeker.FloodIllumination);
+        Assert.Equal(legacySeeker.Receiver.CenterFrequencyHz, floodSeeker.Receiver.CenterFrequencyHz, 6);
+        Assert.Equal(legacySeeker.GimbalLimitRad, floodSeeker.GimbalLimitRad, 12);
+        Assert.Equal(legacySeeker.CcmConfig.ConicalScanAmSensitivityRad, floodSeeker.CcmConfig.ConicalScanAmSensitivityRad, 12);
+        Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(baseYaml.Replace("seeker:\n",
+            "seeker:\n  flood_illumination: maybe\n", StringComparison.Ordinal)));
+    }
 }

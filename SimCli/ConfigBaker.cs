@@ -705,6 +705,7 @@ public static class ConfigBaker
             bool requireRearReference = seekerFields.Boolean("require_rear_reference");
             bool midcourseDatalinkEnabled = seekerFields.OptionalBoolean("midcourse_datalink") ?? false;
             double handoffRangeM = seekerFields.OptionalNumber("handoff_range_m") ?? 0.0;
+            bool floodIllumination = seekerFields.OptionalBoolean("flood_illumination") ?? false;
             RfAntennaPattern rearAntenna = default;
             Fields? rearFields = seekerFields.OptionalMapping("rear_reference");
             if (rearFields is not null)
@@ -729,7 +730,8 @@ public static class ConfigBaker
                     midcourseDatalinkEnabled,
                     handoffRangeM,
                     rearAntenna,
-                    ccm);
+                    ccm,
+                    floodIllumination);
                 seekerCcm = ccm;
             }
             catch (ArgumentException error)

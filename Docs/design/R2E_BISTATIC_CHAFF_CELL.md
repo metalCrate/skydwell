@@ -2,9 +2,10 @@
 
 Status: **verified partial slice** of R2-E / audit #34/#14 in Phase 3E batch B29 (review #731
 approved `edcfc34`, findings none; bistatic chaff resolution cell partitioning for the SARH
-seeker target pool). Remaining R2-E
-scope: illuminator matching by tuned frequency/channel code with explicit flood/HOJ bypass, and
-seeker-side HOJ/SLC gate fallback. Audit #34 remains **Partial**.
+seeker target pool). Illuminator matching by tuned frequency/channel code with explicit flood/HOJ
+bypass was subsequently implemented in B30 (`Docs/design/R2E_ILLUMINATOR_CHANNEL_MATCHING.md`);
+only optional seeker-side HOJ/SLC gate fallback remains an extension. All audit #34 scope is
+implemented.
 
 ## Problem
 
@@ -56,9 +57,9 @@ large-bistatic-angle engagement.
   the bistatic cell's wavelength/band. The seeker still adds `InCellChaffRcsM2` to its SINR at the
   target's bistatic range/gains with coherent processing gain; path extinction on both legs is
   unchanged (`ComputeChaffPathAttenuationLin`).
-- **Still open:** tuned frequency/channel-code illuminator matching with explicit flood/HOJ bypass
-  is not added in this batch (`SelectIllumination` keeps its current eligibility/latching order);
-  seeker-side HOJ/SLC gate fallback remains unimplemented. #34 stays Partial; per-radar front-end
+- **Subsequent B30 completion:** tuned frequency/channel-code illuminator matching with explicit
+  flood/HOJ bypass is implemented in B30 (`Docs/design/R2E_ILLUMINATOR_CHANNEL_MATCHING.md`).
+  Seeker-side HOJ/SLC gate fallback remains an optional extension; per-radar front-end
   configuration remains #14.
 
 ## Verification

@@ -46,7 +46,8 @@ public sealed class SarhSeekerSpec
         bool midcourseDatalinkEnabled,
         double handoffRangeM,
         RfAntennaPattern rearReferenceAntenna,
-        CcmConfig? ccmConfig = null)
+        CcmConfig? ccmConfig = null,
+        bool floodIllumination = false)
     {
         RfDefinitionValidation.ValidateReceiverSpec(in receiver);
         if (receiver.Role != RfReceiverRole.OneWayIntercept)
@@ -116,6 +117,7 @@ public sealed class SarhSeekerSpec
         HandoffRangeM = handoffRangeM;
         RearReferenceAntenna = rearReferenceAntenna;
         CcmConfig = effectiveCcm;
+        FloodIllumination = floodIllumination;
     }
 
     public RfReceiverSpec Receiver { get; }
@@ -132,15 +134,18 @@ public sealed class SarhSeekerSpec
     public RfAntennaPattern RearReferenceAntenna { get; }
     /// <summary>Per-seeker CCM gate thresholds (defaults to SarhSeekerKernel.DefaultCcmConfig).</summary>
     public CcmConfig CcmConfig { get; }
+    /// <summary>Explicit flood/HOJ illumination mode: accepts any eligible in-passband illuminator channel.</summary>
+    public bool FloodIllumination { get; }
 
     internal SarhSeekerSpec WithCcm(CcmConfig ccmConfig) =>
         new(Receiver, GimbalLimitRad, DopplerGateHalfWidthMps, MinClosingSpeedMps, CoastDurationS, DropThresholdS,
             RequireContinuousIllumination, RequireRearReference, MidcourseDatalinkEnabled, HandoffRangeM,
-            RearReferenceAntenna, ccmConfig);
+            RearReferenceAntenna, ccmConfig, FloodIllumination);
 
     /// <summary>Stable flags byte used by the binary seeker section.</summary>
     public byte FlagsByte =>
-        (byte)((RequireContinuousIllumination ? 1 : 0) | (RequireRearReference ? 2 : 0) | (MidcourseDatalinkEnabled ? 4 : 0));
+        (byte)((RequireContinuousIllumination ? 1 : 0) | (RequireRearReference ? 2 : 0) | (MidcourseDatalinkEnabled ? 4 : 0) |
+            (FloodIllumination ? 8 : 0));
 }
 
 /// <summary>

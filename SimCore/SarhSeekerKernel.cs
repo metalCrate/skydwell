@@ -54,7 +54,8 @@ public static class SarhSeekerKernel
     };
 
     /// <summary>True for waveform/mode combinations that can illuminate a SARH target.</summary>
-    public static bool IsIlluminatorEligible(in RfEmission emission, RfRadarMode mode, in RfReceiverSpec seekerReceiver)
+    public static bool IsIlluminatorEligible(in RfEmission emission, RfRadarMode mode, in RfReceiverSpec seekerReceiver,
+        bool allowUnmatchedChannel = false)
     {
         if (!Enum.IsDefined(mode) ||
             !Enum.IsDefined(emission.WaveformKind) ||
@@ -79,7 +80,22 @@ public static class SarhSeekerKernel
             return false;
         }
 
-        return HasFrequencyOverlap(in emission, in seekerReceiver);
+        if (!HasFrequencyOverlap(in emission, in seekerReceiver))
+        {
+            return false;
+        }
+
+        // Tuned frequency/channel-code match: the seeker's tuned carrier must lie within one
+        // emission channel bandwidth of the illuminator's centre. A different radar merely
+        // overlapping a wide receiver passband is not a valid illuminator unless an explicit
+        // flood/HOJ illumination mode bypass is configured.
+        if (!allowUnmatchedChannel &&
+            Math.Abs(emission.CenterFrequencyHz - seekerReceiver.CenterFrequencyHz) > Math.Max(1.0, emission.BandwidthHz))
+        {
+            return false;
+        }
+
+        return true;
     }
 
     /// <summary>
@@ -127,7 +143,8 @@ public static class SarhSeekerKernel
         Vec3d missileForward = Normalize(FrameRotation.Rotate(missileBodyToWorld, new Vec3d(1.0, 0.0, 0.0)));
         Vec3d receiveBoresight = ComputeReceiveBoresight(missileForward, in prior, spec.GimbalLimitRad);
 
-        int illumIndex = SelectIllumination(busEmissions, busModes, spec.Receiver, prior.Illuminator, preferredIlluminator);
+        int illumIndex = SelectIllumination(busEmissions, busModes, spec.Receiver, prior.Illuminator, preferredIlluminator,
+            spec.FloodIllumination);
         if (illumIndex < 0)
         {
             diag = diag with { IlluminationValid = false };
@@ -361,7 +378,8 @@ public static class SarhSeekerKernel
         ReadOnlySpan<RfRadarMode> modes,
         RfReceiverSpec receiver,
         EntityHandle latched,
-        EntityHandle preferred)
+        EntityHandle preferred,
+        bool allowUnmatchedChannel = false)
     {
         if (modes.Length != bus.Length)
         {
@@ -372,7 +390,7 @@ public static class SarhSeekerKernel
         {
             for (int i = 0; i < bus.Length; i++)
             {
-                if (bus[i].Emitter == latched && IsIlluminatorEligible(in bus[i], modes[i], in receiver))
+                if (bus[i].Emitter == latched && IsIlluminatorEligible(in bus[i], modes[i], in receiver, allowUnmatchedChannel))
                 {
                     return i;
                 }
@@ -383,7 +401,7 @@ public static class SarhSeekerKernel
         {
             for (int i = 0; i < bus.Length; i++)
             {
-                if (bus[i].Emitter == preferred && IsIlluminatorEligible(in bus[i], modes[i], in receiver))
+                if (bus[i].Emitter == preferred && IsIlluminatorEligible(in bus[i], modes[i], in receiver, allowUnmatchedChannel))
                 {
                     return i;
                 }
@@ -392,7 +410,7 @@ public static class SarhSeekerKernel
 
         for (int i = 0; i < bus.Length; i++)
         {
-            if (IsIlluminatorEligible(in bus[i], modes[i], in receiver))
+            if (IsIlluminatorEligible(in bus[i], modes[i], in receiver, allowUnmatchedChannel))
             {
                 return i;
             }

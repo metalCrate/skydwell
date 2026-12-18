@@ -41,7 +41,8 @@ public sealed partial class SimWorld
             rfBusModes.AsSpan(0, rfBusCount),
             seekerRx,
             prior.Illuminator,
-            preferred);
+            preferred,
+            spec.FloodIllumination);
         if (illumIndex >= 0)
         {
             RfEmission illumination = rfBusEmissions![illumIndex];

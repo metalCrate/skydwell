@@ -135,6 +135,7 @@ seeker:
   require_rear_reference: false
   midcourse_datalink: false           # optional, default false; opt-in add-on only
   handoff_range_m: 1500.0             # optional, default 0 = no midcourse handoff
+  flood_illumination: false           # optional, default false; true accepts any eligible in-passband channel (flood/HOJ bypass)
   ccm:                                # optional; per-seeker CCM thresholds, omitted = kernel defaults
     conical_scan_am_sensitivity_rad: 0.1
     leading_edge_range_gate_m: 75.0
@@ -175,11 +176,11 @@ mapping overrides the seeker's CCM thresholds; omitted fields inherit
 `slc_null_depth_lin=0.01`, `leading_edge_range_gate_m=75`,
 `range_rate_consistency_tol_mps=40`, `conical_scan_am_sensitivity_rad=0.1`,
 `cross_eye_angle_scale_rad=0.05`, `cross_eye_phase_anomaly_tol_rad=0.3`,
-`bypass_ccm_gates=false`). Unknown keys or invalid thresholds fail bake.
+`bypass_ccm_gates=false`). Unknown keys or invalid thresholds fail bake. Illuminator matching (R2-E channel coding) requires the seeker's tuned carrier to lie within one emission channel bandwidth of the radar centre (`|f_emission - f_seeker| <= max(1.0, emission.BandwidthHz)`) in addition to existing mode/waveform/passband eligibility; `flood_illumination: true` explicitly bypasses that tuned-channel check for flood/HOJ illumination modes. The flag is section-7 `flags` bit 3 (`0x08`); payload length stays 151 bytes.
 
 **Binary layout, section 7** (little-endian, no padding): `seeker_kind` (`u8`,
 must be `3`), `flags` (`u8`, bit 0 `RequireContinuousIllumination`, bit 1
-`RequireRearReference`, bit 2 `MidcourseDatalinkEnabled`, other bits rejected), `RfReceiverSpec` in the existing
+`RequireRearReference`, bit 2 `MidcourseDatalinkEnabled`, bit 3 `FloodIllumination`, other bits rejected), `RfReceiverSpec` in the existing
 `WriteReceiverSpec` order (`role` u8, `passband` u32, `coherence` u8,
 `angle_tracker` u8, `steering` u8, `polarization` u8, `eccm_flags` u32, then
 `center_frequency_hz`, `bandwidth_hz`, `noise_figure_lin`, `min_detectable_signal_w`,
