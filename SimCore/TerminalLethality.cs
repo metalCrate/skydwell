@@ -320,6 +320,17 @@ public static class TerminalLethality
         trackVelMps = new Vec3d(trackVelMps.X + biasMps.X, trackVelMps.Y + biasMps.Y, trackVelMps.Z + biasMps.Z);
     }
 
+    /// <summary>Adds a constant world-frame velocity bias vector to an active-seeker track velocity (no RNG use).</summary>
+    internal static void ApplySeekerTrackVelocityBias(ref Vec3d trackVelMps, Vec3d biasMps)
+    {
+        if (biasMps.X == 0.0 && biasMps.Y == 0.0 && biasMps.Z == 0.0)
+        {
+            return;
+        }
+
+        trackVelMps = new Vec3d(trackVelMps.X + biasMps.X, trackVelMps.Y + biasMps.Y, trackVelMps.Z + biasMps.Z);
+    }
+
     public static LethalityOutcome RunShot(
         ref SimWorld world,
         in WarheadParameters warhead,
@@ -337,7 +348,8 @@ public static class TerminalLethality
         Vec3d datalinkTrackBiasM = default,
         Vec3d datalinkTrackBiasRateMps = default,
         Vec3d seekerTrackBiasM = default,
-        Vec3d datalinkTrackVelocityBiasMps = default)
+        Vec3d datalinkTrackVelocityBiasMps = default,
+        Vec3d seekerTrackVelocityBiasMps = default)
     {
         ArgumentNullException.ThrowIfNull(world);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxSteps);
@@ -387,6 +399,11 @@ public static class TerminalLethality
             throw new ArgumentOutOfRangeException(nameof(datalinkTrackVelocityBiasMps), "Datalink track velocity bias components must be finite.");
         }
 
+        if (!double.IsFinite(seekerTrackVelocityBiasMps.X) || !double.IsFinite(seekerTrackVelocityBiasMps.Y) || !double.IsFinite(seekerTrackVelocityBiasMps.Z))
+        {
+            throw new ArgumentOutOfRangeException(nameof(seekerTrackVelocityBiasMps), "Seeker track velocity bias components must be finite.");
+        }
+
         double dt = world.Dt;
         double seekerLockElapsedS = 0.0;
         LethalityOutcome bestOutcome = default;
@@ -416,7 +433,9 @@ public static class TerminalLethality
                     Vec3d seekerPos = targetStart;
                     ApplySeekerTrackBias(ref seekerPos, seekerTrackBiasM);
                     ApplySeekerTrackNoise(ref seekerPos, seekerTrackNoiseM, ref rng);
-                    world.SetOrdnanceTrack(new OrdnanceTrackEstimate(true, seekerPos, velBefore, targetAccel));
+                    Vec3d seekerVel = velBefore;
+                    ApplySeekerTrackVelocityBias(ref seekerVel, seekerTrackVelocityBiasMps);
+                    world.SetOrdnanceTrack(new OrdnanceTrackEstimate(true, seekerPos, seekerVel, targetAccel));
                 }
                 else
                 {

@@ -19,7 +19,8 @@ none). B51 adds optional constant world-frame active-seeker track position bias
 (`seeker_track_bias_m`, code/docs `8bbfbde`; review #885 approved `8bbfbde`, findings none).
 B52 adds optional constant world-frame datalink cue velocity bias
 (`datalink_track_velocity_bias_mps`, code/docs `52e5d36`; review #889 approved `52e5d36`, findings
-none). Audit #29 remains **Partial**: DLZ
+none). B53 adds optional constant world-frame active-seeker track velocity bias
+(`seeker_track_velocity_bias_mps`, candidate pending independent review). Audit #29 remains **Partial**: DLZ
 baking's seeker lock time is a deterministic continuous in-basket dwell gate only (no acquisition
 probability/track-quality/angle-error model); white per-tick datalink position noise is modeled
 through `datalink_track_noise_m` and white per-tick active-seeker position noise is modeled
@@ -28,7 +29,9 @@ cue position bias through `datalink_track_bias_m` (verified review #877), and B5
 bias drift rate through `datalink_track_bias_rate_mps` (verified review #881), and B51 adds a
 constant active-seeker track position bias through `seeker_track_bias_m` (verified review
 #885), and B52 adds a constant world-frame datalink cue velocity bias through
-`datalink_track_velocity_bias_mps` (verified review #889) — no higher-order or
+`datalink_track_velocity_bias_mps` (verified review #889), and B53 adds a constant world-frame
+active-seeker track velocity bias through `seeker_track_velocity_bias_mps` (candidate pending
+review) — no higher-order or
 stochastic/colored drift, correlation/loss/dropout, velocity noise or time-varying/scale
 velocity error, direction-dependent seeker angle/measurement bias or full cue-accuracy model;
 and there is no INS error propagation. Battery/lethal/latency/acquisition-range/lock-time/track-
@@ -38,7 +41,7 @@ age only; datalink cue latency is no longer an unmodeled item.
 
 ## Model
 
-`DlzGridConfig` gains eleven optional fields parsed from new optional root YAML keys (legacy grids
+`DlzGridConfig` gains twelve optional fields parsed from new optional root YAML keys (legacy grids
 omit them and are byte/output identical):
 
 - `max_battery_s` (default `+Infinity` = legacy `max_flight_s` horizon only): finite positive
@@ -207,6 +210,25 @@ omit them and are byte/output identical):
   only (no velocity noise, scale-factor/position-dependent velocity error, time-varying drift,
   correlation/loss/dropout, or seeker velocity/angle bias).
 
+- `seeker_track_velocity_bias_mps` (default `[0, 0, 0]` m/s = legacy unbiased seeker track
+  velocity): optional three-component finite world-frame velocity bias vector applied as a
+  constant offset to the active-seeker track velocity only.
+  `TerminalLethality.ApplySeekerTrackVelocityBias(ref trackVelMps, biasMps)` is an exact no-op
+  for zero vector and adds `(bx, by, bz)` otherwise; it consumes no RNG and does not alter the
+  seeker track position or acceleration. In `RunShot`, the seeker branch applies the bias to the
+  current true target velocity after seeker position bias/noise; the datalink/INS branch is
+  unaffected (uses only datalink velocity bias). In the evading DLZ loop the bias is applied
+  only when `seekerTrack` is true, to the current seeker track velocity after seeker position
+  bias/noise; non-seeker ticks are unaffected. `RunShot` gains trailing optional
+  `Vec3d seekerTrackVelocityBiasMps = default` after `datalinkTrackVelocityBiasMps` (validates
+  all components finite; existing callers unchanged). Grid key
+  `seeker_track_velocity_bias_mps` must be a three-number sequence `[x, y, z]`; wrong length,
+  non-numeric or non-finite components fail `InvalidDataException`. Without a finite acquisition
+  range the seeker never activates, so nonzero seeker velocity bias alone leaves the legacy
+  envelope exactly unchanged. This models a constant world-frame seeker track velocity bias only
+  (no velocity noise, time-varying/scale velocity error, direction-dependent/angle bias,
+  correlation/loss/dropout or track-quality model).
+
 ## Verification
 
 - `DlzTests.DlzOptionalBatteryAndLethalKillConstraintsNarrowEngagementEnvelope`: legacy grid has
@@ -330,6 +352,18 @@ omit them and are byte/output identical):
   alloc/timing PASS 954.6 ms; benchmark on mean 1.038 ms, p50 0.992, p99 1.311, max 8.181, alloc
   15,144 B; off 0.132/0.126/0.196, alloc 4,640 B, gen0=0.
 
+- B53 active-seeker velocity bias verification: legacy `SeekerTrackVelocityBiasMps == default`;
+  direct `ApplySeekerTrackVelocityBias((30,40,0),(20,-8,2)) == (50,32,2)` and zero vector is an
+  exact no-op; baked `seeker_track_velocity_bias_mps: [20,-8,2]` without a finite acquisition gate
+  reproduces legacy head-on `RMaxM`/`RNeM` exactly (seeker never activates);
+  `seeker_acquisition_range_m: 1500.0` plus `seeker_track_velocity_bias_mps: [20,-8,2]` changes
+  the head-on DLZ bracket versus legacy; malformed `[1.0,2.0]` and non-finite
+  `[0.0,Infinity,0.0]` are rejected as `InvalidDataException`. Lead gate: format pass; Release
+  0w/0e; focused test pass; full standard 518/514/0/4; SIM_INVARIANTS 520/516/0/4; config hash
+  `0xf2e7be50c99d562e` unchanged; Pk digest `0xae489b757e6733c4` unchanged alloc/timing PASS
+  841.5 ms; benchmark on mean 1.092 ms, p50 1.023, p99 1.796, max 8.295, alloc 15,144 B; off
+  0.134/0.128/0.204, alloc 4,640 B, gen0=0.
+
 ## Still open (#29 Partial)
 
 - B44's `datalink_latency_s` models cue age only, B45's `seeker_acquisition_range_m` models a
@@ -341,7 +375,8 @@ omit them and are byte/output identical):
   models a deterministic linear bias ramp only, and B51's `seeker_track_bias_m` models a constant
   world-frame active-seeker track position bias only, and B52's
   `datalink_track_velocity_bias_mps` models a constant world-frame datalink cue velocity bias
-  only. Seeker acquisition probability/track-quality and direction-dependent
+  only, and B53's `seeker_track_velocity_bias_mps` models a constant world-frame active-seeker
+  track velocity bias only. Seeker acquisition probability/track-quality and direction-dependent
   angle/measurement-bias models, higher-order/stochastic/colored drift, correlation/loss/dropout,
   velocity noise or time-varying/scale velocity error models, INS error propagation into the
   flyout, and battery-dependent guidance quality are not modeled in DLZ baking. Lethality/EVA
