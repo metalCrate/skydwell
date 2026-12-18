@@ -671,6 +671,53 @@ public sealed class DlzTests
             Assert.True(velNoiseHeadOn.RMaxM != legacyHeadOn.RMaxM || velNoiseHeadOn.RNeM != legacyHeadOn.RNeM,
                 "Expected datalink cue velocity noise to change the DLZ envelope versus the noiseless cue velocity.");
 
+            // Active-seeker track velocity noise: zero sigma is an exact no-op that does not advance the RNG;
+            // positive sigma adds bounded white noise to active-seeker velocity only, and without a finite
+            // acquisition gate the seeker never activates so legacy is unchanged.
+            Assert.Equal(0.0, legacyGrid.SeekerTrackVelocityNoiseMps);
+            var seekerVelNoiseRngZero = Xoroshiro128Plus.FromSeed(999UL);
+            var seekerVelNoiseRngReference = Xoroshiro128Plus.FromSeed(999UL);
+            var cleanSeekerNoiseVel = new Vec3d(30.0, 40.0, 0.0);
+            Vec3d zeroNoiseSeekerVel = cleanSeekerNoiseVel;
+            TerminalLethality.ApplySeekerTrackVelocityNoise(ref zeroNoiseSeekerVel, 0.0, ref seekerVelNoiseRngZero);
+            Assert.Equal(cleanSeekerNoiseVel, zeroNoiseSeekerVel);
+            Assert.Equal(seekerVelNoiseRngReference.NextUInt64(), seekerVelNoiseRngZero.NextUInt64());
+            var seekerVelNoiseRngA = Xoroshiro128Plus.FromSeed(999UL);
+            var seekerVelNoiseRngB = Xoroshiro128Plus.FromSeed(999UL);
+            var seekerVelNoiseRngThree = Xoroshiro128Plus.FromSeed(999UL);
+            Vec3d noisySeekerVelA = cleanSeekerNoiseVel;
+            Vec3d noisySeekerVelB = cleanSeekerNoiseVel;
+            TerminalLethality.ApplySeekerTrackVelocityNoise(ref noisySeekerVelA, 25.0, ref seekerVelNoiseRngA);
+            TerminalLethality.ApplySeekerTrackVelocityNoise(ref noisySeekerVelB, 25.0, ref seekerVelNoiseRngB);
+            Assert.Equal(noisySeekerVelA, noisySeekerVelB);
+            Assert.NotEqual(cleanSeekerNoiseVel, noisySeekerVelA);
+            double seekerVelNoiseBoundMps = Math.Sqrt(3.0) * 25.0 + 1e-9;
+            Assert.True(Math.Abs(noisySeekerVelA.X - cleanSeekerNoiseVel.X) <= seekerVelNoiseBoundMps);
+            Assert.True(Math.Abs(noisySeekerVelA.Y - cleanSeekerNoiseVel.Y) <= seekerVelNoiseBoundMps);
+            Assert.True(Math.Abs(noisySeekerVelA.Z - cleanSeekerNoiseVel.Z) <= seekerVelNoiseBoundMps);
+            seekerVelNoiseRngThree.NextUInt64();
+            seekerVelNoiseRngThree.NextUInt64();
+            seekerVelNoiseRngThree.NextUInt64();
+            Assert.Equal(seekerVelNoiseRngThree.NextUInt64(), seekerVelNoiseRngA.NextUInt64());
+
+            DlzGridConfig seekerVelNoiseWithoutGateGrid = DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_velocity_noise_mps: 25.0\n");
+            Assert.Equal(25.0, seekerVelNoiseWithoutGateGrid.SeekerTrackVelocityNoiseMps, 12);
+            byte[] seekerVelNoiseWithoutGatePack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", seekerVelNoiseWithoutGateGrid, parallel: false);
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), seekerVelNoiseWithoutGatePack);
+            DlzRangeBracket seekerVelNoiseWithoutGateHeadOn = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"].Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            Assert.Equal(legacyHeadOn.RMaxM, seekerVelNoiseWithoutGateHeadOn.RMaxM);
+            Assert.Equal(legacyHeadOn.RNeM, seekerVelNoiseWithoutGateHeadOn.RNeM);
+            DlzGridConfig seekerVelNoiseGrid = DlzBaker.ParseGrid(
+                CoarseGridYaml + "\nseeker_acquisition_range_m: 1500.0\nseeker_track_velocity_noise_mps: 25.0\n");
+            Assert.Equal(25.0, seekerVelNoiseGrid.SeekerTrackVelocityNoiseMps, 12);
+            byte[] seekerVelNoisePackA = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", seekerVelNoiseGrid, parallel: false);
+            byte[] seekerVelNoisePackB = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", seekerVelNoiseGrid, parallel: false);
+            Assert.True(seekerVelNoisePackA.AsSpan().SequenceEqual(seekerVelNoisePackB), "Seeker-velocity-noisy DLZ bake should be deterministic for fixed cell seeds.");
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), seekerVelNoisePackA);
+            DlzRangeBracket seekerVelNoiseHeadOn = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"].Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            Assert.True(seekerVelNoiseHeadOn.RMaxM != legacyHeadOn.RMaxM || seekerVelNoiseHeadOn.RNeM != legacyHeadOn.RNeM,
+                "Expected active-seeker track velocity noise inside a finite acquisition gate to change the DLZ envelope.");
+
             // A huge lethal-energy threshold makes proximity detonations non-lethal for the airframe:
             // legacy detonation-only DLZ still reports hits, while require_lethal_kill suppresses all cells.
             string nonLethalYaml = CoarseGridYaml.Replace("lethal_energy_threshold_j: 50000.0", "lethal_energy_threshold_j: 1.0e15");
@@ -723,6 +770,8 @@ public sealed class DlzTests
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_velocity_bias_mps: [0.0, Infinity, 0.0]\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_velocity_noise_mps: -1.0\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_velocity_noise_mps: Infinity\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_velocity_noise_mps: -1.0\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_velocity_noise_mps: Infinity\n"));
         }
         finally
         {
