@@ -18,7 +18,8 @@ datalink cue position bias (`datalink_track_bias_m`, code/docs `bf5fa32`; review
 none). B51 adds optional constant world-frame active-seeker track position bias
 (`seeker_track_bias_m`, code/docs `8bbfbde`; review #885 approved `8bbfbde`, findings none).
 B52 adds optional constant world-frame datalink cue velocity bias
-(`datalink_track_velocity_bias_mps`, candidate pending review). Audit #29 remains **Partial**: DLZ
+(`datalink_track_velocity_bias_mps`, code/docs `52e5d36`; review #889 approved `52e5d36`, findings
+none). Audit #29 remains **Partial**: DLZ
 baking's seeker lock time is a deterministic continuous in-basket dwell gate only (no acquisition
 probability/track-quality/angle-error model); white per-tick datalink position noise is modeled
 through `datalink_track_noise_m` and white per-tick active-seeker position noise is modeled
@@ -27,7 +28,7 @@ cue position bias through `datalink_track_bias_m` (verified review #877), and B5
 bias drift rate through `datalink_track_bias_rate_mps` (verified review #881), and B51 adds a
 constant active-seeker track position bias through `seeker_track_bias_m` (verified review
 #885), and B52 adds a constant world-frame datalink cue velocity bias through
-`datalink_track_velocity_bias_mps` (candidate pending review) — no higher-order or
+`datalink_track_velocity_bias_mps` (verified review #889) — no higher-order or
 stochastic/colored drift, correlation/loss/dropout, velocity noise or time-varying/scale
 velocity error, direction-dependent seeker angle/measurement bias or full cue-accuracy model;
 and there is no INS error propagation. Battery/lethal/latency/acquisition-range/lock-time/track-
