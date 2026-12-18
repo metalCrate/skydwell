@@ -110,8 +110,14 @@ public static class TerminalLethality
         SweptCpaResult cpa = ComputeSweptCpa(weaponStartM, weaponEndM, targetStartM, targetEndM, flightTimeStartS, dt);
         bool armed = cpa.FlightTimeS >= warhead.ArmingDelayS;
         bool directHit = cpa.MissDistanceM <= warhead.TargetRadiusM;
-        // Proximity fuzing must wait for true CPA (s* < 1) rather than firing prematurely on an approaching tick endpoint.
-        if (!armed || cpa.MissDistanceM > warhead.ProximityRadiusM || (!directHit && cpa.FractionS >= 1.0 - 1e-12))
+        // Contact fuzes (ProximityRadiusM == 0) and kinetic hit-to-kill warheads (FragMassKg == 0)
+        // trigger only on a direct hit (miss <= TargetRadiusM). A positive proximity radius keeps
+        // the legacy proximity trigger, which must wait for true CPA (s* < 1) rather than firing
+        // prematurely on an approaching tick endpoint.
+        bool kineticOnly = warhead.FragMassKg == 0.0;
+        bool contactOnly = warhead.ProximityRadiusM == 0.0 || kineticOnly;
+        bool fuzeTriggered = directHit || (!contactOnly && cpa.MissDistanceM <= warhead.ProximityRadiusM);
+        if (!armed || !fuzeTriggered || (!directHit && cpa.FractionS >= 1.0 - 1e-12))
         {
             return new LethalityOutcome(armed, false, cpa, 0.0, 0.0, SubsystemKills.None);
         }
@@ -134,6 +140,13 @@ public static class TerminalLethality
 
         Vec3d toTarget = Subtract(cpa.TargetCpaM, cpa.WeaponCpaM);
         double rEff = Math.Max(cpa.MissDistanceM, 0.25);
+
+        // Pure kinetic hit-to-kill: no blast/fragment charge. A direct body impact
+        // destroys the target airframe without consuming fragment-damage RNG.
+        if (kineticOnly)
+        {
+            return new LethalityOutcome(armed, true, cpa, 0.0, 0.0, SubsystemKills.AirframeDestroyed);
+        }
 
         double coneFactor = 1.0;
         if (!directHit && cpa.MissDistanceM > 1e-6)
@@ -492,7 +505,7 @@ public static class TerminalLethality
             throw new ArgumentOutOfRangeException(nameof(warhead));
         }
 
-        if (!double.IsFinite(warhead.ProximityRadiusM) || warhead.ProximityRadiusM <= 0)
+        if (!double.IsFinite(warhead.ProximityRadiusM) || warhead.ProximityRadiusM < 0)
         {
             throw new ArgumentOutOfRangeException(nameof(warhead));
         }
@@ -502,7 +515,7 @@ public static class TerminalLethality
             throw new ArgumentOutOfRangeException(nameof(warhead));
         }
 
-        if (!double.IsFinite(warhead.FragMassKg) || warhead.FragMassKg <= 0 ||
+        if (!double.IsFinite(warhead.FragMassKg) || warhead.FragMassKg < 0 ||
             !double.IsFinite(warhead.LethalEnergyThresholdJ) || warhead.LethalEnergyThresholdJ <= 0 ||
             !double.IsFinite(warhead.TargetRadiusM) || warhead.TargetRadiusM <= 0)
         {

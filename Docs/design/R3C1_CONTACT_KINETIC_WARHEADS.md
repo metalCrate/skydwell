@@ -1,0 +1,64 @@
+# R3-C-1a Contact-Fuzed and Kinetic Hit-to-Kill Warheads Note
+
+Status: implemented as the first R3-C warhead slice in Phase 3E batch B17. Audit #7 remains
+**Partial**: distance/G-setback arming, forward-canted fuze beam, per-target vulnerability profile
+and subsystem masks remain open.
+
+## Problem
+
+`TerminalLethality.ValidateWarhead` required `ProximityRadiusM > 0` and `FragMassKg > 0`, and
+`Evaluate` always required `cpa.MissDistanceM <= ProximityRadiusM` even when the swept segment
+passed directly through the target sphere. Contact-fuzed and kinetic hit-to-kill warheads were
+therefore impossible to represent with the existing six-field `WarheadParameters`.
+
+## Model
+
+`WarheadParameters` layout, ordering, replay/snapshot serialization and `DlzGridConfig` YAML keys
+are unchanged (no schema/layout change). Zero values now have explicit physical meaning:
+
+- `ProximityRadiusM == 0`: **contact fuze**. The weapon detonates only on a direct hit
+  (`cpa.MissDistanceM <= TargetRadiusM`); a miss outside the target radius does not detonate even
+  if it would be inside a legacy positive proximity envelope. With `FragMassKg > 0`, the existing
+  directed-fragment energy/belt model runs from the direct-hit CPA (clamped effective range 0.25 m,
+  `coneFactor = 1` for direct hits), giving normal fragment lethality and subsystem rolls.
+- `FragMassKg == 0`: **kinetic hit-to-kill**. Only a direct hit destroys the target; there is no
+  fragment/blast charge (`FragDensityPerM2 = 0`, `DepositedEnergyJ = 0`), and the outcome is
+  `Detonated = true, Kills = AirframeDestroyed` without consuming fragment-damage RNG. This holds
+  even if a positive `ProximityRadiusM` was configured: a kinetic-only weapon is contact-triggered,
+  so a proximity miss detonates nothing and kills nothing.
+- **Direct-hit precedence:** a direct hit (`miss <= TargetRadiusM`) triggers a contact-fuzed
+  fragmentation warhead even if the configured positive proximity radius is smaller than the
+  target radius; the legacy non-direct proximity trigger still requires `miss <= ProximityRadiusM`
+  and waits for true interior CPA (`cpa.FractionS < 1 - 1e-12`) so approaching tick endpoints do
+  not fire early.
+- **Arming:** the existing `ArmingDelayS` flight-time gate still applies to both contact-fuzed and
+  kinetic hits; an unarmed direct impact does not detonate. Distance and G-setback arming modes
+  are not yet modeled and remain open under R3-C #7.
+- **Validation:** negative `ProximityRadiusM` or `FragMassKg` are rejected; `FragConeHalfAngleRad`,
+  `LethalEnergyThresholdJ`, `TargetRadiusM` and nonnegative `ArmingDelayS` keep their prior bounds.
+- **Legacy behavior:** warheads with positive proximity radius and positive fragment mass follow
+  the existing proximity/direct-hit path and the B13 fragment energy/belt model unchanged. World
+  `SimWorld` fuzing, Pk, reference configs and DLZ grids use positive values, so Pk digest/config
+  hash are unchanged.
+
+## Deferred under #7 / R3-C
+
+- Distance arming and launch G-setback arming options (new authored parameters/schema required).
+- Forward-canted RF/optical fuze beam trigger and fuze delay.
+- Moving `TargetRadiusM` and aspect-dependent projected area/subsystem vulnerability masks onto a
+  per-target `TargetVulnerabilityProfile` (drones/fighters/bombers/missiles distinct).
+- Blast overpressure and aspect-dependent sphere/vulnerability (#39 R3-C remainder).
+
+## Verification
+
+- `TerminalLethalityTests.ContactFuzedFragmentationTriggersOnlyOnDirectHit`: `ProximityRadiusM=0,
+  FragMassKg=4.5`; 1.5 m miss inside 2 m target radius detonates, kills airframe; 5 m miss (inside
+  legacy 12 m envelope) does not detonate or kill.
+- `TerminalLethalityTests.KineticHitToKillTriggersOnlyOnDirectImpactAndIgnoresProximityRadius`:
+  `FragMassKg=0, ProximityRadiusM=12`; 1 m direct miss detonates with zero fragment density/energy
+  and `AirframeDestroyed` only; 5 m proximity miss gives no detonation/kills; pre-arm direct hit
+  gives no detonation; negative `FragMassKg` throws.
+- All 13 prior TerminalLethality tests (including B13 V_frag/belt tests) pass unchanged.
+- Full standard 484/480/0/4; `SIM_INVARIANTS` 486/482/0/4; format/build/config/Pk/analyzers pass;
+  Pk digest baseline `0xae489b757e6733c4` unchanged; config hash `0xf2e7be50c99d562e` unchanged;
+  timing 825.1 ms PASS; allocation PASS.

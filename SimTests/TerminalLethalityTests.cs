@@ -42,6 +42,86 @@ public sealed class TerminalLethalityTests
     }
 
     [Fact]
+    public void ContactFuzedFragmentationTriggersOnlyOnDirectHit()
+    {
+        var contactFrag = new WarheadParameters(
+            ArmingDelayS: 0.5,
+            ProximityRadiusM: 0.0,
+            FragConeHalfAngleRad: Math.PI / 3.0,
+            FragMassKg: 4.5,
+            LethalEnergyThresholdJ: 50000.0,
+            TargetRadiusM: 2.0);
+
+        // 1.5 m miss is inside the 2 m target radius: direct contact hit detonates and kills.
+        var rngHit = Xoroshiro128Plus.FromSeed(51);
+        LethalityOutcome hit = TerminalLethality.Evaluate(
+            in contactFrag, new Vec3d(-10, 1.5, 5000), new Vec3d(10, 1.5, 5000), new Vec3d(1, 0, 0),
+            new Vec3d(0, 0, 5000), new Vec3d(0, 0, 5000),
+            flightTimeStartS: 1.0, dt: 1.0 / 120.0, closingSpeedMps: 1000.0, ref rngHit);
+        Assert.True(hit.Armed);
+        Assert.True(hit.Detonated);
+        Assert.True(hit.Cpa.MissDistanceM <= 2.0);
+        Assert.True(hit.Kills.HasFlag(SubsystemKills.AirframeDestroyed));
+
+        // 5 m miss would be inside the legacy 12 m proximity envelope, but ProximityRadiusM=0
+        // is a pure contact fuze and must not detonate without a direct hit.
+        var rngMiss = Xoroshiro128Plus.FromSeed(51);
+        LethalityOutcome miss = TerminalLethality.Evaluate(
+            in contactFrag, new Vec3d(-10, 5, 5000), new Vec3d(10, 5, 5000), new Vec3d(1, 0, 0),
+            new Vec3d(0, 0, 5000), new Vec3d(0, 0, 5000),
+            flightTimeStartS: 1.0, dt: 1.0 / 120.0, closingSpeedMps: 1000.0, ref rngMiss);
+        Assert.True(miss.Armed);
+        Assert.False(miss.Detonated);
+        Assert.Equal(SubsystemKills.None, miss.Kills);
+    }
+
+    [Fact]
+    public void KineticHitToKillTriggersOnlyOnDirectImpactAndIgnoresProximityRadius()
+    {
+        var kinetic = new WarheadParameters(
+            ArmingDelayS: 0.5,
+            ProximityRadiusM: 12.0,
+            FragConeHalfAngleRad: Math.PI / 3.0,
+            FragMassKg: 0.0,
+            LethalEnergyThresholdJ: 50000.0,
+            TargetRadiusM: 2.0);
+        var rngHit = Xoroshiro128Plus.FromSeed(52);
+        LethalityOutcome hit = TerminalLethality.Evaluate(
+            in kinetic, new Vec3d(-10, 1.0, 5000), new Vec3d(10, 1.0, 5000), new Vec3d(1, 0, 0),
+            new Vec3d(0, 0, 5000), new Vec3d(0, 0, 5000),
+            flightTimeStartS: 1.0, dt: 1.0 / 120.0, closingSpeedMps: 1000.0, ref rngHit);
+        Assert.True(hit.Detonated);
+        Assert.Equal(0.0, hit.FragDensityPerM2);
+        Assert.Equal(0.0, hit.DepositedEnergyJ);
+        Assert.Equal(SubsystemKills.AirframeDestroyed, hit.Kills);
+
+        // FragMassKg=0 is kinetic-only even when a positive proximity radius is configured:
+        // a 5 m miss detonates nothing and kills nothing.
+        var rngMiss = Xoroshiro128Plus.FromSeed(52);
+        LethalityOutcome miss = TerminalLethality.Evaluate(
+            in kinetic, new Vec3d(-10, 5, 5000), new Vec3d(10, 5, 5000), new Vec3d(1, 0, 0),
+            new Vec3d(0, 0, 5000), new Vec3d(0, 0, 5000),
+            flightTimeStartS: 1.0, dt: 1.0 / 120.0, closingSpeedMps: 1000.0, ref rngMiss);
+        Assert.False(miss.Detonated);
+        Assert.Equal(SubsystemKills.None, miss.Kills);
+
+        // Arming delay still gates a kinetic direct hit.
+        var rngEarly = Xoroshiro128Plus.FromSeed(52);
+        LethalityOutcome early = TerminalLethality.Evaluate(
+            in kinetic, new Vec3d(-10, 1.0, 5000), new Vec3d(10, 1.0, 5000), new Vec3d(1, 0, 0),
+            new Vec3d(0, 0, 5000), new Vec3d(0, 0, 5000),
+            flightTimeStartS: 0.1, dt: 1.0 / 120.0, closingSpeedMps: 1000.0, ref rngEarly);
+        Assert.False(early.Armed);
+        Assert.False(early.Detonated);
+        Assert.Equal(SubsystemKills.None, early.Kills);
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => TerminalLethality.Evaluate(
+            kinetic with { FragMassKg = -0.1 }, new Vec3d(-10, 1.0, 5000), new Vec3d(10, 1.0, 5000), new Vec3d(1, 0, 0),
+            new Vec3d(0, 0, 5000), new Vec3d(0, 0, 5000),
+            flightTimeStartS: 1.0, dt: 1.0 / 120.0, closingSpeedMps: 1000.0, ref rngHit));
+    }
+
+    [Fact]
     public void ArmingDelayPreventsEarlyDetonation()
     {
         var rng = Xoroshiro128Plus.FromSeed(1);
