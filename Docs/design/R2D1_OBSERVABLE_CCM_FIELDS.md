@@ -56,9 +56,13 @@ measure, and it also required CCM validation to inspect emitter internals.
   every detection as before; existing tests/docs call it "legacy batch-scalar". Production
   `SimWorld.Rf` and `SimCli.PkEngagement` now call the per-detection overload.
 - **World wiring:** `SimWorld.Rf` computes the expected range rate from the designated track and
-  sets `HasExpectedTrackRangeRate=true` with that rate only on detections whose `Target` matches
-  `RadarCommand.DesignatedTargetHint`; other detections in the same dwell carry no expected rate
-  and skip range-rate consistency. `AuxGuardPowerRatioLin` defaults to 0 because no auxiliary
+  resolves the associated target handle: an explicit `RadarCommand.DesignatedTargetHint` wins;
+  otherwise, when `DesignatedTrackId != 0`, the designated `TrackSlot.LastTargetHint` is used.
+  `HasExpectedTrackRangeRate=true` with that rate is set on detections whose `Target` matches the
+  resolved handle; other detections in the same dwell carry no expected rate and skip range-rate
+  consistency. If a nonzero `DesignatedTrackId` has no resolvable handle, the legacy whole-dwell
+  association is retained (all detections carry the expected rate) so a legal command never
+  silently disables VGPO consistency. `AuxGuardPowerRatioLin` defaults to 0 because no auxiliary
   guard receiver is modeled in the world; SLB kernel behavior is exercised by tests. Pk sets the
   expected rate (and `HasExpectedTrackRangeRate=true`) on its detection scratch as before, with
   per-detection auxiliary guard default 0.
@@ -91,3 +95,8 @@ measure, and it also required CCM validation to inspect emitter internals.
   still applied). Negative per-detection guard and NaN expected rate throw upfront before any
   outcome mutation. Full standard 487/483/0/4; SIM_INVARIANTS 489/485/0/4; Pk digest and config
   hash unchanged.
+- B19 review regression `ReferenceConfigTests.DesignatedTrackIdWithoutHintResolvesTargetAndGatesItsVgpoDetection`:
+  explicit hint wins, missing hint derives `TrackSlot.LastTargetHint`; an unresolved designated
+  track keeps whole-dwell association; through the per-detection CCM overload the designated
+  target's VGPO detection (measured -180 m/s vs expected -300 m/s) is rejected while an unrelated
+  detection without an expectation is accepted and still Doppler-shifted.

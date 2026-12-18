@@ -819,11 +819,13 @@ public sealed partial class SimWorld
                         rfDetectionScratch!);
 
                     double expectedRangeRate = ResolveExpectedTrackRangeRate(tracks, slotRadarCommands![i].DesignatedTrackId, radarPosM, velMps, simTimeS, in trackerCfg);
-                    EntityHandle designatedHint = slotRadarCommands![i].DesignatedTargetHint;
+                    uint designatedTrackId = slotRadarCommands![i].DesignatedTrackId;
+                    EntityHandle designatedHint = ResolveDesignatedTargetHint(tracks, designatedTrackId, slotRadarCommands![i].DesignatedTargetHint);
+                    bool designatedWithoutHint = designatedTrackId != 0 && designatedHint == default;
                     for (int d = 0; d < detCount; d++)
                     {
                         RfDetection rawDet = rfDetectionScratch![d];
-                        bool hasExpected = designatedHint != default && rawDet.Target == designatedHint;
+                        bool hasExpected = DetectionHasExpectedTrackRangeRate(designatedHint, designatedWithoutHint, rawDet.Target);
                         rfDetectionScratch[d] = rawDet with
                         {
                             ExpectedTrackRangeRateMps = hasExpected ? expectedRangeRate : 0.0,
@@ -1186,6 +1188,42 @@ public sealed partial class SimWorld
         Vec3d relVel = new(est.VelocityMps.X - radarVelMps.X, est.VelocityMps.Y - radarVelMps.Y, est.VelocityMps.Z - radarVelMps.Z);
         return ((los.X * relVel.X) + (los.Y * relVel.Y) + (los.Z * relVel.Z)) / dist;
     }
+
+    /// <summary>
+    /// Resolves the entity handle associated with a designated track: an explicit
+    /// DesignatedTargetHint wins; otherwise the track's LastTargetHint is used. A legal
+    /// DesignatedTrackId with a default hint must not silently disable expected-range-rate gating.
+    /// </summary>
+    internal static EntityHandle ResolveDesignatedTargetHint(ReadOnlySpan<TrackSlot> tracks, uint trackId, EntityHandle explicitHint)
+    {
+        if (explicitHint != default)
+        {
+            return explicitHint;
+        }
+
+        if (trackId == 0)
+        {
+            return default;
+        }
+
+        for (int i = 0; i < tracks.Length; i++)
+        {
+            if (tracks[i].TrackId == trackId && tracks[i].LastTargetHint != default)
+            {
+                return tracks[i].LastTargetHint;
+            }
+        }
+
+        return default;
+    }
+
+    /// <summary>
+    /// True when the expected track range-rate belongs on this detection: the designated
+    /// track had no resolvable target handle (legacy whole-dwell association), or the
+    /// detection targets the resolved designated handle.
+    /// </summary>
+    internal static bool DetectionHasExpectedTrackRangeRate(EntityHandle designatedHint, bool designatedWithoutHint, EntityHandle detectionTarget) =>
+        designatedWithoutHint || (designatedHint != default && detectionTarget == designatedHint);
 
     private void ClearRfSlot(uint idx)
     {

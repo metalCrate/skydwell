@@ -539,4 +539,75 @@ public sealed class ReferenceConfigTests
             auxGuardPowerRatioLin: 0.0, outcomes);
         return outcomes[0];
     }
+
+    [Fact]
+    public void DesignatedTrackIdWithoutHintResolvesTargetAndGatesItsVgpoDetection()
+    {
+        EntityHandle target = EntityHandle.Create(22, 1);
+        EntityHandle unrelated = EntityHandle.Create(23, 1);
+        TrackSlot[] tracks =
+        [
+            new TrackSlot { TrackId = 7, LastTargetHint = target },
+            new TrackSlot { TrackId = 8, LastTargetHint = default },
+        ];
+
+        // Explicit hint wins; otherwise the designated track's LastTargetHint is derived.
+        Assert.Equal(target, SimWorld.ResolveDesignatedTargetHint(tracks, 7, default));
+        Assert.Equal(unrelated, SimWorld.ResolveDesignatedTargetHint(tracks, 7, unrelated));
+        Assert.Equal(default, SimWorld.ResolveDesignatedTargetHint(tracks, 8, default));
+        Assert.Equal(default, SimWorld.ResolveDesignatedTargetHint(tracks, 0, default));
+
+        // A designated track whose handle cannot be resolved keeps legacy whole-dwell
+        // association; a resolved handle associates only its own detections.
+        EntityHandle resolved = SimWorld.ResolveDesignatedTargetHint(tracks, 7, default);
+        Assert.True(SimWorld.DetectionHasExpectedTrackRangeRate(resolved, designatedWithoutHint: false, target));
+        Assert.False(SimWorld.DetectionHasExpectedTrackRangeRate(resolved, designatedWithoutHint: false, unrelated));
+        Assert.True(SimWorld.DetectionHasExpectedTrackRangeRate(default, designatedWithoutHint: true, unrelated));
+        Assert.False(SimWorld.DetectionHasExpectedTrackRangeRate(default, designatedWithoutHint: false, target));
+
+        // End-to-end through the per-detection CCM overload: the designated target's
+        // VGPO detection (measured -180 m/s vs expected -300 m/s) is rejected, while an
+        // unrelated detection without an expectation is accepted and still Doppler-shifted.
+        SimDefSet assets = LoadReferenceAssets(withTestPlatforms: false);
+        RfReceiverSpec rx = assets.Radars[AesaRadarKey].Receiver;
+        var ccm = new CcmConfig
+        {
+            SlbGuardRatioLin = 1.0,
+            SlcNullDepthLin = 0.01,
+            LeadingEdgeRangeGateM = 150.0,
+            RangeRateConsistencyTolMps = 40.0,
+            ConicalScanAmSensitivityRad = 0.1,
+            CrossEyeAngleScaleRad = 0.05,
+            CrossEyePhaseAnomalyTolRad = 0.3,
+        };
+        RfDetection baseDet = new()
+        {
+            Source = EntityHandle.Create(1, 1),
+            Target = target,
+            Kind = RfMeasurementKind.Full3D,
+            Mask = MeasurementMask.Range | MeasurementMask.Azimuth | MeasurementMask.Elevation | MeasurementMask.Doppler,
+            Band = RfBand.X,
+            Mode = RfRadarMode.Stt,
+            PrfHz = 15_000.0,
+            RangeM = 20_000.0,
+            DopplerHz = 20_000.0,
+            VelocityGateOffsetMps = 120.0,
+            SinrLin = 50.0,
+            SnrLin = 50.0,
+            ExpectedTrackRangeRateMps = -300.0,
+            HasExpectedTrackRangeRate = SimWorld.DetectionHasExpectedTrackRangeRate(resolved, designatedWithoutHint: false, target),
+        };
+        RfDetection unrelatedDet = baseDet with
+        {
+            Target = unrelated,
+            ExpectedTrackRangeRateMps = 0.0,
+            HasExpectedTrackRangeRate = SimWorld.DetectionHasExpectedTrackRangeRate(resolved, designatedWithoutHint: false, unrelated),
+        };
+        CcmOutcome[] outcomes = new CcmOutcome[2];
+        CounterCountermeasureGate.Evaluate([baseDet, unrelatedDet], in rx, in ccm, outcomes);
+        Assert.False(outcomes[0].Accepted);
+        Assert.Equal(ReasonCode.KinematicGateMismatch, outcomes[0].RejectionReason);
+        Assert.True(outcomes[1].Accepted);
+        Assert.Equal(20_000.0 + ((-2.0 * 120.0) / (RfMath.SpeedOfLightMps / rx.CenterFrequencyHz)), outcomes[1].Detection.DopplerHz, 9);
+    }
 }
