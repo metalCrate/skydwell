@@ -51,8 +51,10 @@ position bias (`seeker_track_correlated_bias_sigma_m`, code/docs `db8c7b7`; revi
 B66 adds an optional configurable evading-target reaction delay before the cold turn in `R_ne`
 flyouts (`evasion_reaction_delay_s`, code/docs `76e432f`; review #939 approved `76e432f`,
 findings none).
-B67 candidate adds an optional manoeuvre-induced drag speed bleed for the `R_ne` evading target
-(`evasion_induced_drag_bleed_mps2_per_g2`; independent review pending).
+B67 adds an optional manoeuvre-induced drag speed bleed for the `R_ne` evading target
+(`evasion_induced_drag_bleed_mps2_per_g2`, functional code/tests `2c9bb1c`, docs-only review-fix
+`99052ed`; review #946 approved `99052ed` over functional candidate `2c9bb1c`, findings none;
+first-pass #943 requested docs-only changes B67-F1/B67-F2, both resolved `99052ed`).
 Audit #29 remains **Partial**: DLZ
 baking's seeker lock time is a deterministic continuous in-basket dwell gate only (no acquisition
 probability/track-quality/angle-error model); white per-tick datalink position noise is modeled
@@ -69,7 +71,7 @@ and B54 adds white per-tick datalink cue velocity noise through `datalink_track_
 `seeker_track_velocity_noise_mps` (verified review #901) — beyond B62's constant-per-shot random
 datalink bias, B63/B64 first-order autoregressive colored datalink/seeker position noise, and
 B65's constant-per-shot random active-seeker track position bias, and B66 adds a configurable
-evader reaction delay for `R_ne` cold-turn flyouts, and B67 candidate adds manoeuvre-induced drag
+evader reaction delay for `R_ne` cold-turn flyouts, and B67 adds manoeuvre-induced drag
 speed bleed during that turn (effective excess drag proportional to squared lateral load factor,
 explicit per-tick update clamped at zero, with a low-speed turn guard that can freeze a residual
 speed in `(0, 1]`), no further
@@ -1031,15 +1033,24 @@ omit them and are byte/output identical):
   strictly smaller positive head-on `RNeM` within `[0, RMaxM]`; combined
   `evasion_reaction_delay_s: 1000.0` plus bleed `0.5` reproduces the no-turn baseline
   `RMaxM`/`RNeM` exactly; invalid `-0.01`/`NaN`/`Infinity` throw `InvalidDataException`.
-  Lead gate on B67 candidate: format pass; Release build 0 warn / 0 err; focused test pass
+  Lead gate on B67: format pass; Release build 0 warn / 0 err; focused test pass
   (1/1, 51.859 s); full standard 518/514/0/4; invariants 520/516/0/4; config hash
   `0xf2e7be50c99d562e` unchanged (`airframes=3`); Pk digest `0xae489b757e6733c4` unchanged,
   alloc/timing PASS 811.2 ms; analyzer fixtures pass; benchmark n=130 on mean 1.187 ms,
   p50 1.121, p99 2.246, max 8.347, alloc 15,144 B; off mean 0.134, p50 0.128, p99 0.196,
-  max 0.489, alloc 4,640 B, gen0=0. First-pass review #943 on `2c9bb1c` requested changes for
+  max 0.489, alloc 4,640 B, gen0=0. First-pass review #943 on `2c9bb1c` requested changes only for
   `B67-F1` (Low, required, docs-only: corrupted live checklist `Next action` item 2) and noted
   `B67-F2` (Low, non-blocking docs-only: speed-floor wording versus the `<= 1 m/s` residual
-  speed freeze). Both docs-only corrections are in the follow-up commit; recheck pending.
+  speed freeze); both docs-only corrections were committed in `99052ed`. Recheck #946 on
+  `99052ed` (over report-only `dbbaeb5` over functional candidate `2c9bb1c`) APPROVED, findings
+  none, `B67-F1` and `B67-F2` both resolved (outcome947/res948; report `182d8b8` ->
+  `Docs/Handoffs/review-946-b67-recheck-99052ed.md`). The reviewer independently reproduced
+  Release build 0w/0e (including clean rebuild), focused test 1/1 (~55 s), `DlzTests` 7/7
+  (~62 s, re-run 7/7 ~66 s after clean rebuild), format exit 0, and config verification exit 0
+  (`airframes=3`, hash `0xf2e7be50c99d562e`); it confirmed code/tests/configs/schema are
+  byte-identical between `2c9bb1c` and `99052ed` (only report plus four docs changed) and did
+  not rerun builds/tests for the docs-only recheck. Full standard/invariants/Pk/analyzers/
+  benchmark rely on the disclosed lead gate. B67 closed as a verified partial slice for #29.
 
 ## Still open (#29 Partial)
 
@@ -1072,8 +1083,8 @@ omit them and are byte/output identical):
   model first-order autoregressive colored active-seeker track position noise only, and B65's
   `seeker_track_correlated_bias_sigma_m` models a perfectly correlated constant-per-shot random
   active-seeker track position bias only, and B66's `evasion_reaction_delay_s` models a
-  deterministic pre-turn reaction delay only before the lateral cold turn resumes, and B67
-  candidate's `evasion_induced_drag_bleed_mps2_per_g2` models only a deterministic
+  deterministic pre-turn reaction delay only before the lateral cold turn resumes, and B67's
+  `evasion_induced_drag_bleed_mps2_per_g2` models only a deterministic
   manoeuvre-induced excess-drag speed bleed of the 2D level evader while it turns (proportional
   to squared achieved lateral load factor, explicit speed update with helper floor at zero and
   a `<= 1 m/s` turn guard that can leave a residual coasting speed, no drag
