@@ -1090,4 +1090,153 @@ public sealed class FrontEndEccmTests
         Assert.Throws<ArgumentOutOfRangeException>(() => CounterCountermeasureGate.Evaluate(pair, in rx, in ccmCfg, 0.0, 0.0, outcomesArr));
         Assert.Equal(default, outcomesArr[0]);
     }
+
+    [Fact]
+    public void FrequencyAgilityRetunesReceiverAndRejectsStaleNarrowbandJammerLatch()
+    {
+        RfReceiverSpec agileRx = MakeRadarRx() with
+        {
+            CenterFrequencyHz = 10.0e9,
+            BandwidthHz = 80.0e6,
+            EccmFlags = RfEccmCapabilities.FrequencyAgility,
+        };
+        RfEmission agileTx = MakeRadarTx(bwHz: 80.0e6) with
+        {
+            CenterFrequencyHz = 9.985e9, // hop index 2 of 8 across 80 MHz: 10 GHz + (2-3.5)*10 MHz
+            BandwidthHz = 8.0e6,        // 80% of 10 MHz channel spacing
+            EccmFlags = RfEccmCapabilities.FrequencyAgility,
+        };
+        FrontEndConfig fe = MakeFeConfig() with { LookDownClutterSigma0Lin = 0.0, BypassCfarThreshold = true };
+        RfTargetDescriptor target = MakeTarget(new Vec3d(20_000, 0, 5000), new Vec3d(-250, 0, 0));
+        RfEmission Jammer(double centerHz) => new()
+        {
+            Emitter = EntityHandle.Create(81, 1),
+            Band = RfBand.X,
+            WaveformKind = RfWaveformKind.NoiseJammer,
+            Coherence = RfCoherenceMode.NonCoherent,
+            PositionM = new Vec3d(20_000, 0, 5000),
+            BeamDirection = new Vec3d(-1, 0, 0),
+            CenterFrequencyHz = centerHz,
+            BandwidthHz = 8.0e6,
+            PeakPowerW = 50_000.0,
+            SystemLossLin = 1.2,
+            Antenna = new RfAntennaPattern { MainlobeGainLin = 20.0, HalfBeamwidthRad = 0.2, SidelobeGainLin = 1.0 },
+        };
+        Span<RfDetection> det = stackalloc RfDetection[1];
+        var rngClear = Xoroshiro128Plus.FromSeed(91);
+        Assert.Equal(1, FrontEndReceiver.EvaluateRadarTargets([target], [], in agileTx, in agileRx, in fe,
+            new Vec3d(0, 0, 5000), default, new Vec3d(1, 0, 0), 0.0, RfRadarMode.Stt, ref rngClear, det));
+        double clearSinr = det[0].SinrLin;
+        Assert.Equal(0.0, det[0].JsRatioLin, 12);
+
+        // Reactive jammer latched to the previous channel (9.995 GHz, 8 MHz bandwidth):
+        // disjoint from the receiver tuned to the current 9.985 GHz hop channel.
+        var rngStale = Xoroshiro128Plus.FromSeed(92);
+        Assert.Equal(1, FrontEndReceiver.EvaluateRadarTargets([target], [Jammer(9.995e9)], in agileTx, in agileRx, in fe,
+            new Vec3d(0, 0, 5000), default, new Vec3d(1, 0, 0), 0.0, RfRadarMode.Stt, ref rngStale, det));
+        Assert.Equal(0.0, det[0].JsRatioLin, 12);
+        Assert.True(Math.Abs((det[0].SinrLin / clearSinr) - 1.0) < 1e-12,
+            $"Stale-hop narrowband jammer must be outside the retuned receiver channel (Sinr {det[0].SinrLin:E6} vs clear {clearSinr:E6}).");
+
+        // A jammer actually on the current hop channel still injects full noise power.
+        var rngCoChannel = Xoroshiro128Plus.FromSeed(93);
+        Assert.Equal(1, FrontEndReceiver.EvaluateRadarTargets([target], [Jammer(9.985e9)], in agileTx, in agileRx, in fe,
+            new Vec3d(0, 0, 5000), default, new Vec3d(1, 0, 0), 0.0, RfRadarMode.Stt, ref rngCoChannel, det));
+        Assert.True(det[0].JsRatioLin > 0.0);
+        Assert.True(det[0].SinrLin < clearSinr * 0.9, "Expected co-channel jammer to degrade SINR.");
+    }
+
+    [Fact]
+    public void PriJitterBreaksNominalLprfBlindSpeed()
+    {
+        var aperture = new ApertureConfig
+        {
+            Steering = RfSteeringKind.Esa,
+            AngleTracker = RfAngleTrackerKind.Monopulse,
+            Antenna = new RfAntennaPattern { MainlobeGainLin = 2000.0, HalfBeamwidthRad = 0.05, SidelobeGainLin = 2.0 },
+            AzimuthHalfWidthRad = 1.0,
+            ElevationHalfWidthRad = 0.5,
+            BarCount = 1,
+            MechanicalSlewRateRadps = 1.0,
+            DwellBudgetSPerSec = 1.0,
+            TotalTrModules = 100,
+            NominalDwellS = 0.005,
+            RamDwellS = 0.005,
+            SearchRateHz = 10.0,
+            TrackRateHz = 10.0,
+            TerminalSttRateHz = 10.0,
+        };
+        var lprf = new WaveformConfig
+        {
+            Band = RfBand.X,
+            WaveformKind = RfWaveformKind.PulseDopplerLprf,
+            Coherence = RfCoherenceMode.CoherentPulseDoppler,
+            PrfRegime = RfPrfRegime.Lprf,
+            Polarization = RfPolarization.Horizontal,
+            EccmFlags = RfEccmCapabilities.PriJitter,
+            CenterFrequencyHz = 10.0e9,
+            BandwidthHz = 2.0e6,
+            PrfHz = 2000.0,
+            PulseWidthS = 2.0e-6,
+            PeakPowerW = 100_000.0,
+            SystemLossLin = 1.5,
+        };
+        var dwell = new ScheduledDwell
+        {
+            Target = EntityHandle.Create(2, 1),
+            Mode = RfRadarMode.Rws,
+            BeamDirectionWorld = new Vec3d(1, 0, 0),
+            DwellS = 0.005,
+            AllocatedTrFraction = 1.0,
+            EffectiveGainLin = aperture.Antenna.MainlobeGainLin,
+            ScheduleStep = 7u, // +8% PRF jitter -> v_unamb 32.4 m/s; 600 m/s is 15.6 m/s from blind
+            BeamwidthScale = 1.0,
+        };
+        WaveformEmitter.Emit(in aperture, in lprf, in dwell, EntityHandle.Create(1, 1), default, default, out RfEmission jitteredTx);
+        Assert.Equal(2160.0, jitteredTx.PrfHz, 6);
+        RfReceiverSpec rx = MakeRadarRx();
+        FrontEndConfig fe = MakeFeConfig() with { BypassCfarThreshold = true };
+        RfTargetDescriptor target = MakeTarget(new Vec3d(20_000, 0, 5000), new Vec3d(-600, 0, 0));
+        Span<RfDetection> det = stackalloc RfDetection[1];
+        var rngJittered = Xoroshiro128Plus.FromSeed(94);
+        int nJittered = FrontEndReceiver.EvaluateRadarTargets([target], [], in jitteredTx, in rx, in fe,
+            new Vec3d(0, 0, 5000), default, new Vec3d(1, 0, 0), 0.0, RfRadarMode.Rws, ref rngJittered, det);
+        Assert.Equal(1, nJittered);
+
+        // Same target with nominal 2000 Hz PRI is exactly blind (600 m/s = 20 * 30 m/s unamb).
+        RfEmission nominalTx = MakeRadarTx(RfPrfRegime.Lprf, prfHz: 2000.0, pulseWidthS: 2.0e-6) with { EccmFlags = RfEccmCapabilities.PriJitter };
+        var rngNominal = Xoroshiro128Plus.FromSeed(94);
+        int nNominal = FrontEndReceiver.EvaluateRadarTargets([target], [], in nominalTx, in rx, in fe,
+            new Vec3d(0, 0, 5000), default, new Vec3d(1, 0, 0), 0.0, RfRadarMode.Rws, ref rngNominal, det);
+        Assert.Equal(0, nNominal);
+    }
+
+    [Fact]
+    public void EsaSubarrayBeamwidthWidensReceivePatternForDetection()
+    {
+        RfReceiverSpec rx = MakeRadarRx();
+        double widenedHalfBeam = rx.Antenna.HalfBeamwidthRad * Math.Sqrt(2.0);
+        RfEmission tx = MakeRadarTx() with
+        {
+            Antenna = new RfAntennaPattern { MainlobeGainLin = 2000.0, HalfBeamwidthRad = widenedHalfBeam, SidelobeGainLin = 2.0 },
+        };
+        FrontEndConfig fe = MakeFeConfig() with { LookDownClutterSigma0Lin = 0.0, BypassCfarThreshold = true };
+        // Target at ~0.0699 rad: inside the sqrt(2)-widened 0.0707 rad beam, outside the full-aperture 0.05 rad beam.
+        RfTargetDescriptor target = MakeTarget(new Vec3d(5000, 350, 5000), new Vec3d(-250, 0, 0));
+        // Transmit pattern is already widened in both cases; only the transient BeamwidthScale widens the receive pattern.
+        RfEmission narrowRxTx = tx with { BeamwidthScale = 0.0 };
+        RfEmission widenedRxTx = tx with { BeamwidthScale = Math.Sqrt(2.0) };
+        Span<RfDetection> det = stackalloc RfDetection[1];
+        var rngNarrow = Xoroshiro128Plus.FromSeed(95);
+        int nNarrow = FrontEndReceiver.EvaluateRadarTargets([target], [], in narrowRxTx, in rx, in fe,
+            new Vec3d(0, 0, 5000), default, new Vec3d(1, 0, 0), 0.0, RfRadarMode.Stt, ref rngNarrow, det);
+        Assert.Equal(1, nNarrow);
+        double narrowSinr = det[0].SinrLin;
+        var rngWide = Xoroshiro128Plus.FromSeed(95);
+        int nWide = FrontEndReceiver.EvaluateRadarTargets([target], [], in widenedRxTx, in rx, in fe,
+            new Vec3d(0, 0, 5000), default, new Vec3d(1, 0, 0), 0.0, RfRadarMode.Stt, ref rngWide, det);
+        Assert.Equal(1, nWide);
+        Assert.True(det[0].SinrLin > narrowSinr * 100.0,
+            $"Widened receive beamwidth should place the target in the mainlobe instead of the sidelobe (wide SINR {det[0].SinrLin:E3}, narrow {narrowSinr:E3}).");
+    }
 }

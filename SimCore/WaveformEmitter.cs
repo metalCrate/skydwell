@@ -102,16 +102,55 @@ public static class WaveformEmitter
             ((dwell.BeamDirectionWorld.X * dwell.BeamDirectionWorld.X) + (dwell.BeamDirectionWorld.Y * dwell.BeamDirectionWorld.Y) + (dwell.BeamDirectionWorld.Z * dwell.BeamDirectionWorld.Z)) <= 0.0 ||
             !double.IsFinite(dwell.DwellS) || dwell.DwellS <= 0.0 ||
             !double.IsFinite(dwell.AllocatedTrFraction) || dwell.AllocatedTrFraction <= 0.0 || dwell.AllocatedTrFraction > 1.0 ||
-            !double.IsFinite(dwell.EffectiveGainLin) || dwell.EffectiveGainLin <= 0.0)
+            !double.IsFinite(dwell.EffectiveGainLin) || dwell.EffectiveGainLin <= 0.0 ||
+            !double.IsFinite(dwell.BeamwidthScale) || dwell.BeamwidthScale < 0.0 ||
+            (dwell.BeamwidthScale > 0.0 && dwell.BeamwidthScale < 1.0))
         {
             throw new ArgumentOutOfRangeException(nameof(dwell));
         }
 
+        double centerFrequencyHz = waveform.CenterFrequencyHz;
+        double emittedBandwidthHz = waveform.BandwidthHz;
+        if ((waveform.EccmFlags & RfEccmCapabilities.FrequencyAgility) != 0 &&
+            waveform.HopSetSize > 1 && waveform.BandwidthHz > 0.0)
+        {
+            // FrequencyAgility: HopSetSize guard-spaced channels spanning waveform.BandwidthHz.
+            // Each dwell uses one 80%-duty channel; the hop index is deterministic from the
+            // aperture schedule step so a reactive jammer latched to the previous channel is
+            // out of band on later hops while the receiver retunes to the emitted channel.
+            int hops = waveform.HopSetSize;
+            double spacing = waveform.BandwidthHz / hops;
+            double hopIndex = dwell.ScheduleStep % hops;
+            centerFrequencyHz = waveform.CenterFrequencyHz + ((hopIndex - (0.5 * (hops - 1))) * spacing);
+            emittedBandwidthHz = Math.Max(1.0, 0.8 * spacing);
+        }
+
+        double emittedPrfHz = waveform.PrfHz;
+        if ((waveform.EccmFlags & RfEccmCapabilities.PriJitter) != 0 &&
+            waveform.PrfRegime != RfPrfRegime.Cw && waveform.PrfHz > 0.0)
+        {
+            // PriJitter: deterministic stagger sequence around nominal PRI (PRF +/-8%).
+            double jitter = (dwell.ScheduleStep & 7u) switch
+            {
+                0u => -0.08,
+                1u => 0.03,
+                2u => -0.02,
+                3u => 0.06,
+                4u => -0.05,
+                5u => 0.02,
+                6u => -0.07,
+                _ => 0.08,
+            };
+            emittedPrfHz = waveform.PrfHz * (1.0 + jitter);
+        }
+
         double dutyCycle = waveform.PrfRegime == RfPrfRegime.Cw
             ? 1.0
-            : Math.Clamp(waveform.PrfHz * waveform.PulseWidthS, 0.0, 1.0);
+            : Math.Clamp(emittedPrfHz * waveform.PulseWidthS, 0.0, 1.0);
 
         double sidelobeClamped = Math.Min(aperture.Antenna.SidelobeGainLin, dwell.EffectiveGainLin);
+        double beamwidthScale = dwell.BeamwidthScale <= 0.0 ? 1.0 : dwell.BeamwidthScale;
+        double emittedHalfBeamwidthRad = Math.Min(Math.PI, aperture.Antenna.HalfBeamwidthRad * beamwidthScale);
         emission = new RfEmission
         {
             Emitter = emitter,
@@ -126,9 +165,9 @@ public static class WaveformEmitter
             PositionM = platformPosM,
             VelocityMps = platformVelMps,
             BeamDirection = dwell.BeamDirectionWorld,
-            CenterFrequencyHz = waveform.CenterFrequencyHz,
-            BandwidthHz = waveform.BandwidthHz,
-            PrfHz = waveform.PrfRegime == RfPrfRegime.Cw ? 0.0 : waveform.PrfHz,
+            CenterFrequencyHz = centerFrequencyHz,
+            BandwidthHz = emittedBandwidthHz,
+            PrfHz = waveform.PrfRegime == RfPrfRegime.Cw ? 0.0 : emittedPrfHz,
             PulseWidthS = waveform.PulseWidthS,
             DwellS = dwell.DwellS,
             DutyCycleLin = dutyCycle,
@@ -137,9 +176,10 @@ public static class WaveformEmitter
             Antenna = new RfAntennaPattern
             {
                 MainlobeGainLin = dwell.EffectiveGainLin,
-                HalfBeamwidthRad = aperture.Antenna.HalfBeamwidthRad,
+                HalfBeamwidthRad = emittedHalfBeamwidthRad,
                 SidelobeGainLin = sidelobeClamped,
             },
+            BeamwidthScale = beamwidthScale,
             SystemLossLin = waveform.SystemLossLin,
             Deception = waveform.Deception,
         };

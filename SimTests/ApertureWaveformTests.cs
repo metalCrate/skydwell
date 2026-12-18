@@ -975,4 +975,97 @@ public sealed class ApertureWaveformTests
         Assert.Throws<ArgumentOutOfRangeException>(() =>
             ApertureScheduler.Step(in slow, ref tooLarge, [], default, identity, 1.0 / 60.0, dwells));
     }
+
+    [Fact]
+    public void FrequencyAgilityAndPriJitterModulateEmissionsDeterministically()
+    {
+        ApertureConfig aperture = MakeEsaConfig();
+        WaveformConfig agile = MakeWaveformConfig() with
+        {
+            EccmFlags = RfEccmCapabilities.FrequencyAgility | RfEccmCapabilities.PriJitter,
+            HopSetSize = 8,
+            BandwidthHz = 80.0e6,
+            PrfHz = 15_000.0,
+        };
+        var dwell = new ScheduledDwell
+        {
+            Target = EntityHandle.Create(1, 1),
+            Mode = RfRadarMode.Stt,
+            BeamDirectionWorld = new Vec3d(1, 0, 0),
+            DwellS = 0.005,
+            AllocatedTrFraction = 1.0,
+            EffectiveGainLin = aperture.Antenna.MainlobeGainLin,
+            ScheduleStep = 0,
+            BeamwidthScale = 1.0,
+        };
+        double[] jitter = [-0.08, 0.03, -0.02, 0.06, -0.05, 0.02, -0.07, 0.08];
+        double spacingHz = agile.BandwidthHz / agile.HopSetSize;
+        double expectedChannelBw = 0.8 * spacingHz;
+        for (int step = 0; step < agile.HopSetSize; step++)
+        {
+            WaveformEmitter.Emit(in aperture, in agile, dwell with { ScheduleStep = (uint)step },
+                EntityHandle.Create(2, 1), default, default, out RfEmission emission);
+            double expectedCenter = agile.CenterFrequencyHz + (((step % agile.HopSetSize) - (0.5 * (agile.HopSetSize - 1))) * spacingHz);
+            Assert.Equal(expectedCenter, emission.CenterFrequencyHz, 3);
+            Assert.Equal(expectedChannelBw, emission.BandwidthHz, 6);
+            Assert.Equal(agile.PrfHz * (1.0 + jitter[step]), emission.PrfHz, 6);
+            Assert.Equal(agile.PrfHz * (1.0 + jitter[step]) * agile.PulseWidthS, emission.DutyCycleLin, 12);
+        }
+
+        // Same schedule step is deterministic; a different step (mod hop count) changes the channel.
+        WaveformEmitter.Emit(in aperture, in agile, dwell with { ScheduleStep = 8u },
+            EntityHandle.Create(2, 1), default, default, out RfEmission repeat0);
+        WaveformEmitter.Emit(in aperture, in agile, dwell with { ScheduleStep = 1u },
+            EntityHandle.Create(2, 1), default, default, out RfEmission step1);
+        WaveformEmitter.Emit(in aperture, in agile, dwell with { ScheduleStep = 9u },
+            EntityHandle.Create(2, 1), default, default, out RfEmission repeat1);
+        Assert.Equal(step1.CenterFrequencyHz, repeat1.CenterFrequencyHz, 3);
+        Assert.Equal(step1.PrfHz, repeat1.PrfHz, 6);
+        Assert.NotEqual(repeat0.CenterFrequencyHz, step1.CenterFrequencyHz);
+        Assert.InRange(repeat0.CenterFrequencyHz, agile.CenterFrequencyHz - (0.5 * agile.BandwidthHz), agile.CenterFrequencyHz + (0.5 * agile.BandwidthHz));
+
+        // Without the ECCM flags, emission stays nominal (flags are opt-in, not always-on).
+        WaveformConfig plain = MakeWaveformConfig();
+        WaveformEmitter.Emit(in aperture, in plain, dwell with { ScheduleStep = 3u },
+            EntityHandle.Create(2, 1), default, default, out RfEmission nominal);
+        Assert.Equal(plain.CenterFrequencyHz, nominal.CenterFrequencyHz, 6);
+        Assert.Equal(plain.BandwidthHz, nominal.BandwidthHz, 6);
+        Assert.Equal(plain.PrfHz, nominal.PrfHz, 6);
+    }
+
+    [Fact]
+    public void EsaPartitionedDwellsWidenBeamwidthInverseSqrtFraction()
+    {
+        ApertureConfig esa = MakeEsaConfig() with { TotalTrModules = 100, DwellBudgetSPerSec = 1.0 };
+        var identity = new Quatd(0, 0, 0, 1);
+        Span<ScheduledDwell> dwells = stackalloc ScheduledDwell[2];
+        DwellRequest[] twoTracks =
+        [
+            new DwellRequest { Target = EntityHandle.Create(1, 1), TargetPosM = new Vec3d(10_000, 0, 5000), RequestedMode = RfRadarMode.Tws, Priority = 5, DesiredRateHz = 10.0 },
+            new DwellRequest { Target = EntityHandle.Create(2, 1), TargetPosM = new Vec3d(10_000, 500, 5000), RequestedMode = RfRadarMode.Tws, Priority = 5, DesiredRateHz = 10.0 },
+        ];
+        var state = new ApertureState();
+        int n = ApertureScheduler.Step(in esa, ref state, twoTracks, new Vec3d(0, 0, 5000), identity, 0.1, dwells);
+        Assert.Equal(2, n);
+        double expectedScale = 1.0 / Math.Sqrt(0.5);
+        WaveformConfig waveform = MakeWaveformConfig();
+        for (int i = 0; i < n; i++)
+        {
+            Assert.Equal(0.5, dwells[i].AllocatedTrFraction, 12);
+            Assert.Equal(expectedScale, dwells[i].BeamwidthScale, 12);
+            Assert.Equal(esa.Antenna.MainlobeGainLin * 0.5, dwells[i].EffectiveGainLin, 9);
+            WaveformEmitter.Emit(in esa, in waveform, in dwells[i], EntityHandle.Create(9, 1), default, default, out RfEmission emission);
+            Assert.Equal(esa.Antenna.HalfBeamwidthRad * expectedScale, emission.Antenna.HalfBeamwidthRad, 12);
+            Assert.Equal(esa.Antenna.MainlobeGainLin * 0.5, emission.Antenna.MainlobeGainLin, 9);
+        }
+
+        // An unpartitioned ESA dwell keeps the full-aperture beamwidth.
+        var singleState = new ApertureState();
+        int one = ApertureScheduler.Step(in esa, ref singleState, [twoTracks[0]], new Vec3d(0, 0, 5000), identity, 0.1, dwells);
+        Assert.Equal(1, one);
+        Assert.Equal(1.0, dwells[0].AllocatedTrFraction, 12);
+        Assert.Equal(1.0, dwells[0].BeamwidthScale, 12);
+        WaveformEmitter.Emit(in esa, in waveform, in dwells[0], EntityHandle.Create(9, 1), default, default, out RfEmission fullAperture);
+        Assert.Equal(esa.Antenna.HalfBeamwidthRad, fullAperture.Antenna.HalfBeamwidthRad, 12);
+    }
 }

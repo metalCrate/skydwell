@@ -228,6 +228,8 @@ public readonly struct RfEmission
     public ushort HopSetSize { get; init; }
     public double PeakPowerW { get; init; }
     public RfAntennaPattern Antenna { get; init; }
+    /// <summary>Transient sub-array beam-broadening factor carried from the scheduled dwell (0/1 = full aperture).</summary>
+    public double BeamwidthScale { get; init; }
     public double SystemLossLin { get; init; }
     public double ErpW => (PeakPowerW * Antenna.MainlobeGainLin) / SystemLossLin;
     public RfDeceptionParams Deception { get; init; }
@@ -351,6 +353,10 @@ public readonly struct ScheduledDwell
     public double DwellS { get; init; }
     public double AllocatedTrFraction { get; init; }
     public double EffectiveGainLin { get; init; }
+    /// <summary>Monotonic aperture schedule step used for deterministic frequency-hop and PRI-jitter indexing.</summary>
+    public uint ScheduleStep { get; init; }
+    /// <summary>Sub-array beam broadening factor (1/sqrt(T/R fraction) for partitioned ESA dwells; 0 or 1 = full aperture).</summary>
+    public double BeamwidthScale { get; init; }
 }
 
 public enum RfMeasurementKind : byte

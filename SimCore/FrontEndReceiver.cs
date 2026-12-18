@@ -297,19 +297,41 @@ public static class FrontEndReceiver
         ref Xoroshiro128Plus rng,
         Span<RfDetection> detections)
     {
-        if (!HasFrequencyOverlap(in radarTx, in radarRx))
+        RfReceiverSpec rxEffective = radarRx;
+        if ((radarTx.EccmFlags & RfEccmCapabilities.FrequencyAgility) != 0)
+        {
+            rxEffective = radarRx with
+            {
+                CenterFrequencyHz = radarTx.CenterFrequencyHz,
+                BandwidthHz = radarTx.BandwidthHz,
+            };
+        }
+        if (radarTx.BeamwidthScale > 1.0 && double.IsFinite(radarTx.BeamwidthScale))
+        {
+            // Sub-array partitioning widens both transmit and receive beams by the
+            // same broadcast factor; apply the transient factor to the receiver pattern.
+            rxEffective = rxEffective with
+            {
+                Antenna = rxEffective.Antenna with
+                {
+                    HalfBeamwidthRad = Math.Min(Math.PI, rxEffective.Antenna.HalfBeamwidthRad * radarTx.BeamwidthScale),
+                },
+            };
+        }
+
+        if (!HasFrequencyOverlap(in radarTx, in rxEffective))
         {
             return 0;
         }
 
         double wavelengthM = RfMath.SpeedOfLightMps / radarTx.CenterFrequencyHz;
-        double rxBwHz = radarRx.BandwidthHz;
+        double rxBwHz = rxEffective.BandwidthHz;
         double effBwHz = Math.Max(rxBwHz, radarTx.BandwidthHz);
-        double thermalNoiseW = RfMath.ComputeThermalNoisePowerW(radarRx.NoiseFigureLin, rxBwHz);
+        double thermalNoiseW = RfMath.ComputeThermalNoisePowerW(rxEffective.NoiseFigureLin, rxBwHz);
         double cfarLossLin = ComputeCfarLossLin(config.CfarReferenceCellsHalfN, config.FalseAlarmProbabilityPfa, config.BypassCfarThreshold);
 
         // ESA off-boresight scan loss (deferred from Phase 3B): cos(theta_scan)^1.3
-        double esaScanGainScale = radarRx.Steering == RfSteeringKind.Esa
+        double esaScanGainScale = rxEffective.Steering == RfSteeringKind.Esa
             ? Math.Pow(Math.Max(0.1, Math.Cos(Math.Min(Math.PI * 0.45, Math.Abs(offBoresightScanAngleRad)))), 1.3)
             : 1.0;
 
@@ -322,7 +344,7 @@ public static class FrontEndReceiver
 
         Vec3d boresight = SimMath.SafeNormalize(radarBoresightWorld);
         double cosTxHalfBeam = Math.Cos(radarTx.Antenna.HalfBeamwidthRad);
-        double cosRxHalfBeam = Math.Cos(radarRx.Antenna.HalfBeamwidthRad);
+        double cosRxHalfBeam = Math.Cos(rxEffective.Antenna.HalfBeamwidthRad);
         double cosHalfBeam = cosRxHalfBeam;
 
         // Accumulate 1-way wideband noise jamming entering mainlobe/sidelobe from busEmissions.
@@ -336,7 +358,7 @@ public static class FrontEndReceiver
         for (int j = 0; j < busEmissions.Length; j++)
         {
             ref readonly RfEmission e = ref busEmissions[j];
-            double spectralFraction = ComputeSpectralOverlapFraction(in e, in radarRx);
+            double spectralFraction = ComputeSpectralOverlapFraction(in e, in rxEffective);
             if (e.WaveformKind != RfWaveformKind.NoiseJammer || spectralFraction <= 0.0)
             {
                 continue;
@@ -349,7 +371,7 @@ public static class FrontEndReceiver
             Vec3d jDir = SimMath.SafeNormalize(new Vec3d(jDx, jDy, jDz));
             double jDot = (jDir.X * boresight.X) + (jDir.Y * boresight.Y) + (jDir.Z * boresight.Z);
             bool jammerInMainlobe = jDot >= cosHalfBeam;
-            double rxGain = jammerInMainlobe ? radarRx.Antenna.MainlobeGainLin * esaScanGainScale : radarRx.Antenna.SidelobeGainLin;
+            double rxGain = jammerInMainlobe ? rxEffective.Antenna.MainlobeGainLin * esaScanGainScale : rxEffective.Antenna.SidelobeGainLin;
 
             // Jammer transmit pattern toward the victim radar: mainlobe only when the
             // emitted beam is aimed at the radar; off-axis or missing aiming uses the
@@ -386,7 +408,7 @@ public static class FrontEndReceiver
                 rxGain,
                 wavelengthM,
                 jRange,
-                radarRx.SystemLossLin * atmLoss * chaffLoss) * spectralFraction;
+                rxEffective.SystemLossLin * atmLoss * chaffLoss) * spectralFraction;
 
             if (jammerInMainlobe)
             {
@@ -421,7 +443,7 @@ public static class FrontEndReceiver
         if (!config.BypassCoherentFilter && config.LookDownClutterSigma0Lin > 0.0 && radarAglM > 0.0)
         {
             double boresightElRad = Math.Asin(Math.Clamp(boresight.Z, -1.0, 1.0));
-            double coneHalfRad = Math.Min(radarTx.Antenna.HalfBeamwidthRad, radarRx.Antenna.HalfBeamwidthRad);
+            double coneHalfRad = Math.Min(radarTx.Antenna.HalfBeamwidthRad, rxEffective.Antenna.HalfBeamwidthRad);
             double lowestConeElRad = boresightElRad - coneHalfRad;
             if (lowestConeElRad < -1e-9)
             {
@@ -464,7 +486,7 @@ public static class FrontEndReceiver
                             radarPosM.Z + (groundRayDir.Z * candidateRangeM));
                         double rangeCellM = 0.5 * RfMath.SpeedOfLightMps / effBwHz;
                         double patchRcs = config.LookDownClutterSigma0Lin *
-                            (2.0 * candidateRangeM * radarRx.Antenna.HalfBeamwidthRad) * rangeCellM;
+                            (2.0 * candidateRangeM * rxEffective.Antenna.HalfBeamwidthRad) * rangeCellM;
                         double groundChaffLoss = ChaffObscuration.ComputeChaffPathAttenuationLin(
                             radarPosM,
                             groundPoint,
@@ -476,12 +498,12 @@ public static class FrontEndReceiver
                             radarTx.CenterFrequencyHz,
                             0.5 * radarAglM + config.OriginAltitudeM,
                             twoWay: true);
-                        double groundTotalLoss = radarTx.SystemLossLin * radarRx.SystemLossLin *
+                        double groundTotalLoss = radarTx.SystemLossLin * rxEffective.SystemLossLin *
                             groundAtmTwoWay * groundChaffLoss * groundChaffLoss;
                         rawGroundClutterW = RfMath.ComputeTwoWayReceivedPowerW(
                             radarTx.PeakPowerW,
                             radarTx.Antenna.MainlobeGainLin * esaScanGainScale,
-                            radarRx.Antenna.MainlobeGainLin * esaScanGainScale,
+                            rxEffective.Antenna.MainlobeGainLin * esaScanGainScale,
                             wavelengthM,
                             patchRcs,
                             candidateRangeM,
@@ -509,7 +531,7 @@ public static class FrontEndReceiver
             bool inTxMainlobe = tgtDot >= cosTxHalfBeam;
             bool inRxMainlobe = tgtDot >= cosRxHalfBeam;
             double tgtTxGain = inTxMainlobe ? radarTx.Antenna.MainlobeGainLin * esaScanGainScale : radarTx.Antenna.SidelobeGainLin;
-            double tgtRxGain = inRxMainlobe ? radarRx.Antenna.MainlobeGainLin * esaScanGainScale : radarRx.Antenna.SidelobeGainLin;
+            double tgtRxGain = inRxMainlobe ? rxEffective.Antenna.MainlobeGainLin * esaScanGainScale : rxEffective.Antenna.SidelobeGainLin;
 
             // 1. Target aspect/band RCS & 2-way skin power
             Vec3d tgtToRadarLocal = RotateWorldToBody(t.BodyToWorld, new Vec3d(-losUnit.X, -losUnit.Y, -losUnit.Z));
@@ -526,7 +548,7 @@ public static class FrontEndReceiver
                 rcsM2 = RfMath.QueryRcsM2(in rcs, tgtToRadarLocal, tgtToRadarLocal, radarTx.Band);
                 double avgAlt = 0.5 * (radarPosM.Z + t.PositionM.Z) + config.OriginAltitudeM;
                 double atmTwoWay = RfMath.ComputeAtmosphericLossLin(rangeM, radarTx.CenterFrequencyHz, avgAlt, twoWay: true);
-                totalLoss = radarTx.SystemLossLin * radarRx.SystemLossLin * atmTwoWay;
+                totalLoss = radarTx.SystemLossLin * rxEffective.SystemLossLin * atmTwoWay;
             }
 
             double skinPowerW = RfMath.ComputeTwoWayReceivedPowerW(
@@ -538,7 +560,7 @@ public static class FrontEndReceiver
                 rangeM,
                 totalLoss);
 
-            if (skinPowerW < radarRx.MinDetectableSignalW)
+            if (skinPowerW < rxEffective.MinDetectableSignalW)
             {
                 continue;
             }
@@ -556,7 +578,7 @@ public static class FrontEndReceiver
             {
                 double clutterCellWidthM = 0.5 * RfMath.SpeedOfLightMps / effBwHz;
                 bool sameRangeCell = Math.Abs(rangeM - groundClutterRangeM) <= clutterCellWidthM;
-                if (radarRx.Coherence == RfCoherenceMode.NonCoherent)
+                if (rxEffective.Coherence == RfCoherenceMode.NonCoherent)
                 {
                     if (sameRangeCell)
                     {
@@ -574,7 +596,7 @@ public static class FrontEndReceiver
                     // Sidelobe clutter floor for a target return in the ground patch's range cell.
                     if (sameRangeCell)
                     {
-                        clutterPowerW += rawGroundClutterW * (radarRx.Antenna.SidelobeGainLin / radarRx.Antenna.MainlobeGainLin) * pulseCompGain;
+                        clutterPowerW += rawGroundClutterW * (rxEffective.Antenna.SidelobeGainLin / rxEffective.Antenna.MainlobeGainLin) * pulseCompGain;
                     }
                 }
             }
@@ -594,7 +616,7 @@ public static class FrontEndReceiver
             // LPRF MTI blind speeds apply only to coherent pulse-Doppler processing;
             // non-coherent (e.g. WWII) radars have no coherent Doppler filter to notch them.
             if (radarTx.PrfRegime == RfPrfRegime.Lprf &&
-                radarRx.Coherence == RfCoherenceMode.CoherentPulseDoppler &&
+                rxEffective.Coherence == RfCoherenceMode.CoherentPulseDoppler &&
                 double.IsFinite(vUnamb) && vUnamb > 0.0 && !config.BypassCoherentFilter)
             {
                 double modV = Math.Abs(relRadialV) % vUnamb;
@@ -611,7 +633,7 @@ public static class FrontEndReceiver
                 ? RfMath.ComputeTwoWayReceivedPowerW(
                     radarTx.PeakPowerW,
                     radarTx.Antenna.MainlobeGainLin * esaScanGainScale,
-                    radarRx.Antenna.MainlobeGainLin * esaScanGainScale,
+                    rxEffective.Antenna.MainlobeGainLin * esaScanGainScale,
                     wavelengthM,
                     inCellChaffRcsM2,
                     rangeM,
@@ -639,7 +661,7 @@ public static class FrontEndReceiver
             {
                 ref readonly RfEmission e = ref busEmissions[j];
                 if ((e.WaveformKind is RfWaveformKind.DrfmRepeater or RfWaveformKind.NoiseJammer) &&
-                    HasFrequencyOverlap(in e, in radarRx))
+                    HasFrequencyOverlap(in e, in rxEffective))
                 {
                     double eDx = e.PositionM.X - radarPosM.X;
                     double eDy = e.PositionM.Y - radarPosM.Y;
@@ -696,7 +718,7 @@ public static class FrontEndReceiver
             double crSnr = Math.Max(MinSnrForCramerRao, sinrLin);
             double sigmaR = Math.Max(MinRangeSigmaM, RfMath.SpeedOfLightMps / (2.0 * effBwHz * Math.Sqrt(2.0 * crSnr)));
             double km = Math.Max(0.5, config.MonopulseSlopeKm);
-            double sigmaThetaThermal = (2.0 * radarRx.Antenna.HalfBeamwidthRad) / (km * Math.Sqrt(2.0 * crSnr));
+            double sigmaThetaThermal = (2.0 * rxEffective.Antenna.HalfBeamwidthRad) / (km * Math.Sqrt(2.0 * crSnr));
             double sigmaGlint = (config.GlintFactor * t.PhysicalLengthM) / rangeM;
             double sigmaTheta = Math.Max(MinAngleSigmaRad, Math.Sqrt((sigmaThetaThermal * sigmaThetaThermal) + (sigmaGlint * sigmaGlint)));
             double sigmaVr = wavelengthM / (2.0 * cpiTimeS * Math.Sqrt(2.0 * crSnr));
@@ -711,7 +733,7 @@ public static class FrontEndReceiver
             double nDop = NextGaussian(ref rng) * sigmaDoppler;
 
             bool rangeValid = mode != RfRadarMode.Vs && radarTx.PrfRegime is not (RfPrfRegime.Hprf or RfPrfRegime.Cw);
-            bool dopplerValid = radarRx.Coherence == RfCoherenceMode.CoherentPulseDoppler;
+            bool dopplerValid = rxEffective.Coherence == RfCoherenceMode.CoherentPulseDoppler;
             RfMeasurementKind measKind = rangeValid
                 ? RfMeasurementKind.Full3D
                 : (dopplerValid ? RfMeasurementKind.VelocityAngleOnly : RfMeasurementKind.AngleOnlyStrobe);
@@ -770,14 +792,14 @@ public static class FrontEndReceiver
                 JsRatioLin = jsRatioLin,
                 MainlobeJsRatioLin = mainlobeJsRatioLin,
                 SidelobeJsRatioLin = sidelobeJsRatioLin,
-                EccmFlags = radarRx.EccmFlags,
+                EccmFlags = rxEffective.EccmFlags,
                 HasDeception = hasDeception,
                 Deception = deception,
             };
         }
 
         // Emit HOJ strobe toward strongest jammer when HOJ is enabled and the jammer was not already detected via skin return.
-        if ((radarRx.EccmFlags & RfEccmCapabilities.HomeOnJam) != 0 && strongestJamPowerW > thermalNoiseW && !jammerDetectedBySkin)
+        if ((rxEffective.EccmFlags & RfEccmCapabilities.HomeOnJam) != 0 && strongestJamPowerW > thermalNoiseW && !jammerDetectedBySkin)
         {
             if (outCount >= detections.Length)
             {
@@ -786,7 +808,7 @@ public static class FrontEndReceiver
 
             double jAzTrue = Math.Atan2(strongestJammerDir.Y, strongestJammerDir.X);
             double jElTrue = Math.Atan2(strongestJammerDir.Z, Math.Sqrt((strongestJammerDir.X * strongestJammerDir.X) + (strongestJammerDir.Y * strongestJammerDir.Y)));
-            double hojAngleSigmaRad = radarRx.Antenna.HalfBeamwidthRad;
+            double hojAngleSigmaRad = rxEffective.Antenna.HalfBeamwidthRad;
             double jAz = jAzTrue + (NextGaussian(ref rng) * hojAngleSigmaRad);
             double jEl = jElTrue + (NextGaussian(ref rng) * hojAngleSigmaRad);
             double strongestJsRatio = strongestJamPowerW / thermalNoiseW;
@@ -811,7 +833,7 @@ public static class FrontEndReceiver
                 JsRatioLin = strongestJsRatio,
                 MainlobeJsRatioLin = strongestJammerInMainlobe ? strongestJsRatio : 0.0,
                 SidelobeJsRatioLin = strongestJammerInMainlobe ? 0.0 : strongestJsRatio,
-                EccmFlags = radarRx.EccmFlags,
+                EccmFlags = rxEffective.EccmFlags,
             };
         }
 

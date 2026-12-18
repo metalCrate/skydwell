@@ -157,7 +157,8 @@ public static class ApertureScheduler
                 }
 
                 EmitDwell(outputDwells, 0, stt.Target, stt.RequestedMode, trackBeamWorld,
-                    state.AzimuthLocalRad, state.ElevationLocalRad, dwellS, 1.0, config.Antenna.MainlobeGainLin);
+                    state.AzimuthLocalRad, state.ElevationLocalRad, dwellS, 1.0, config.Antenna.MainlobeGainLin,
+                    state.PrfScheduleStep, 1.0);
                 return 1;
             }
 
@@ -190,7 +191,8 @@ public static class ApertureScheduler
                 {
                     state.TrackAccumS -= samPeriodS;
                     EmitDwell(outputDwells, 0, sam.Target, RfRadarMode.Sam, trackBeamWorld,
-                        state.AzimuthLocalRad, state.ElevationLocalRad, config.NominalDwellS, 1.0, config.Antenna.MainlobeGainLin);
+                        state.AzimuthLocalRad, state.ElevationLocalRad, config.NominalDwellS, 1.0, config.Antenna.MainlobeGainLin,
+                        state.PrfScheduleStep, 1.0);
                     return 1;
                 }
 
@@ -264,7 +266,8 @@ public static class ApertureScheduler
         }
 
         EmitDwell(outputDwells, 0, illuminatedTarget, rasterMode, beamWorld,
-            state.AzimuthLocalRad, state.ElevationLocalRad, config.NominalDwellS, 1.0, config.Antenna.MainlobeGainLin);
+            state.AzimuthLocalRad, state.ElevationLocalRad, config.NominalDwellS, 1.0, config.Antenna.MainlobeGainLin,
+            state.PrfScheduleStep, 1.0);
         return 1;
     }
 
@@ -379,7 +382,8 @@ public static class ApertureScheduler
 
             double trFraction = (double)allocTr / config.TotalTrModules;
             double gainLin = config.Antenna.MainlobeGainLin * trFraction;
-            EmitDwell(outputDwells, count++, req.Target, req.RequestedMode, worldDir, az, el, dwellS, trFraction, gainLin);
+            EmitDwell(outputDwells, count++, req.Target, req.RequestedMode, worldDir, az, el, dwellS, trFraction, gainLin,
+                state.PrfScheduleStep, 1.0 / Math.Sqrt(trFraction));
         }
 
         // Emit background ESA search beam on search cadence if no explicit search request was scheduled and budget allows.
@@ -404,7 +408,8 @@ public static class ApertureScheduler
             state.ElevationLocalRad = BarElevation(in config, state.CurrentBar);
             Vec3d beamWorld = FrameRotation.Rotate(platformBodyToWorld, LocalAnglesToUnitVec(state.AzimuthLocalRad, state.ElevationLocalRad));
             EmitDwell(outputDwells, count++, default, RfRadarMode.Rws, beamWorld,
-                state.AzimuthLocalRad, state.ElevationLocalRad, config.NominalDwellS, 1.0, config.Antenna.MainlobeGainLin);
+                state.AzimuthLocalRad, state.ElevationLocalRad, config.NominalDwellS, 1.0, config.Antenna.MainlobeGainLin,
+                state.PrfScheduleStep, 1.0);
         }
 
         return count;
@@ -636,7 +641,9 @@ public static class ApertureScheduler
         double elRad,
         double dwellS,
         double trFraction,
-        double gainLin)
+        double gainLin,
+        uint scheduleStep,
+        double beamwidthScale)
     {
         if (index >= output.Length)
         {
@@ -653,6 +660,8 @@ public static class ApertureScheduler
             DwellS = dwellS,
             AllocatedTrFraction = trFraction,
             EffectiveGainLin = gainLin,
+            ScheduleStep = scheduleStep,
+            BeamwidthScale = beamwidthScale,
         };
     }
 

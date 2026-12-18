@@ -387,8 +387,14 @@ public sealed class ReferenceConfigTests
         Assert.True(maxRangeOffsetM > 50.0, $"Expected RGPO range walk-off above 50 m, got {maxRangeOffsetM:F1} m.");
         Assert.Equal(shooter, lastWalkOff.LatchedEmitter);
         Assert.Equal(RfBand.X, lastWalkOff.LatchedBand);
-        Assert.Equal(10_000_000_000.0, lastWalkOff.LatchedCenterFreqHz);
-        Assert.Equal(500_000_000.0, lastWalkOff.LatchedBandwidthHz);
+        // The modern AESA radar is frequency-agile: RWR/DRFM latch the actual hopped
+        // channel, not the nominal band centre. Channels are guard-spaced across the
+        // 500 MHz hop band (32 hops, 80% channel duty).
+        double hopSpacingHz = 500_000_000.0 / 32.0;
+        double hopIndex = ((lastWalkOff.LatchedCenterFreqHz - 10_000_000_000.0) / hopSpacingHz) + (0.5 * (32 - 1));
+        Assert.InRange(hopIndex, -1e-9, 31.0 + 1e-9);
+        Assert.Equal(Math.Round(hopIndex), hopIndex, 9);
+        Assert.Equal(0.8 * hopSpacingHz, lastWalkOff.LatchedBandwidthHz, 6);
         Assert.Equal(0.25, lastWalkOff.ActiveDeception.AmModDepth);
     }
 
