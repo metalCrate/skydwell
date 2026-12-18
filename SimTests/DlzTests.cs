@@ -280,6 +280,71 @@ public sealed class DlzTests
         }
     }
 
+    [Fact]
+    public void DlzOptionalBatteryAndLethalKillConstraintsNarrowEngagementEnvelope()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"skydwell-dlz-constraints-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            SimDefSet assets = BuildSyntheticGuidedAssets(tempDir);
+            DlzGridConfig legacyGrid = DlzBaker.ParseGrid(CoarseGridYaml);
+            Assert.True(double.IsPositiveInfinity(legacyGrid.MaxBatteryS));
+            Assert.False(legacyGrid.RequireLethalKill);
+            byte[] legacyPack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", legacyGrid, parallel: false);
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), legacyPack);
+            DlzTable legacyTable = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"];
+            Assert.True(legacyTable.Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0).RMaxM > 2000.0);
+
+            // Battery lifetime shorter than minimum time-to-intercept suppresses every DLZ cell.
+            DlzGridConfig batteryGrid = DlzBaker.ParseGrid(CoarseGridYaml + "\nmax_battery_s: 0.15\n");
+            Assert.Equal(0.15, batteryGrid.MaxBatteryS, 12);
+            byte[] batteryPack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", batteryGrid, parallel: false);
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), batteryPack);
+            DlzTable batteryTable = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"];
+            foreach (DlzRangeBracket cell in batteryTable.Cells)
+            {
+                Assert.Equal(0.0, cell.RMaxM);
+            }
+
+            // Huge finite battery lifetimes (step quotient overflowing int) must not wrap the step cap.
+            DlzGridConfig hugeBatteryGrid = DlzBaker.ParseGrid(CoarseGridYaml + "\nmax_battery_s: 1.0e300\n");
+            Assert.True(hugeBatteryGrid.MaxBatteryS > 1.0e299);
+            byte[] hugeBatteryPack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", hugeBatteryGrid, parallel: false);
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), hugeBatteryPack);
+            DlzTable hugeBatteryTable = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"];
+            Assert.True(hugeBatteryTable.Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0).RMaxM > 2000.0);
+
+            // A huge lethal-energy threshold makes proximity detonations non-lethal for the airframe:
+            // legacy detonation-only DLZ still reports hits, while require_lethal_kill suppresses all cells.
+            string nonLethalYaml = CoarseGridYaml.Replace("lethal_energy_threshold_j: 50000.0", "lethal_energy_threshold_j: 1.0e15");
+            DlzGridConfig nonLethalGrid = DlzBaker.ParseGrid(nonLethalYaml);
+            Assert.False(nonLethalGrid.RequireLethalKill);
+            byte[] nonLethalPack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", nonLethalGrid, parallel: false);
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), nonLethalPack);
+            DlzTable nonLethalTable = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"];
+            Assert.True(nonLethalTable.Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0).RMaxM > 2000.0);
+
+            DlzGridConfig lethalGrid = DlzBaker.ParseGrid(nonLethalYaml + "\nrequire_lethal_kill: true\n");
+            Assert.True(lethalGrid.RequireLethalKill);
+            byte[] lethalPack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", lethalGrid, parallel: false);
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), lethalPack);
+            DlzTable lethalTable = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"];
+            foreach (DlzRangeBracket cell in lethalTable.Cells)
+            {
+                Assert.Equal(0.0, cell.RMaxM);
+            }
+
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nmax_battery_s: 0.0\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nmax_battery_s: -1.0\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nrequire_lethal_kill: maybe\n"));
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
     private static SimDefSet BuildSyntheticGuidedAssets(string tempDir, double cxK = 1.0)
     {
         string airYaml = Path.Combine(AppContext.BaseDirectory, "FlightFixtures", "air.yaml");

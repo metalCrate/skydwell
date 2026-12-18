@@ -1,0 +1,52 @@
+# DLZ Battery-Lifetime and Lethal-Kill Constraints Note
+
+Status: implemented as a partial slice of audit #29 / R3-C (realistic DLZ constraints) in Phase 3E
+batch B43. Audit #29 remains **Partial**: DLZ baking still guides the weapon with perfect target
+truth from launch (no seeker acquisition/lock, datalink cue latency/quality, or INS error model),
+and the battery/lethal constraints are optional authored scalar switches rather than a full
+seeker/datalink/battery simulation.
+
+## Model
+
+`DlzGridConfig` gains two optional fields parsed from new optional root YAML keys (legacy grids
+omit them and are byte/output identical):
+
+- `max_battery_s` (default `+Infinity` = legacy `max_flight_s` horizon only): finite positive
+  propulsion/battery lifetime measured from launch. `TryHit` limits both the non-evading
+  `TerminalLethality.RunShot(..., maxSteps, ...)` and the evading tick loop to
+  `min(maxSteps, max(1, floor(max_battery_s / dt + 1e-9)))` steps. A detonation after battery
+  exhaustion is impossible, narrowing or zeroing `R_min/R_ne/R_max` cells when the battery cannot
+  cover the flyout. Invalid zero/negative/NaN values are rejected as `InvalidDataException`.
+- `require_lethal_kill` (default false = legacy detonation-only): when true, a DLZ cell counts a
+  shot as a hit only when `outcome.Detonated` **and** `outcome.Kills` contains
+  `SubsystemKills.AirframeDestroyed`. A proximity detonation that only damages subsystems or fails
+  to reach the lethal fragment-energy threshold is no longer counted as a successful DLZ cell.
+  Invalid non-boolean values are rejected as `InvalidDataException`.
+- `TryHit` uses a shared `CountsAsHit(outcome)` predicate for both `RunShot` and the evading-target
+  `TerminalLethality.Evaluate` loop. Legacy `require_lethal_kill: false` returns `outcome.Detonated`
+  exactly as before; DLZ pack format/digest for legacy grids is unchanged.
+
+## Verification
+
+- `DlzTests.DlzOptionalBatteryAndLethalKillConstraintsNarrowEngagementEnvelope`: legacy grid has
+  `MaxBatteryS = +Infinity`, `RequireLethalKill = false`, head-on M1.2/5000 m `RMaxM > 2000 m`;
+  `max_battery_s: 0.15` makes every cell `RMaxM == 0`; a huge finite battery `1.0e300`
+  (step quotient overflowing `int`) keeps the legacy head-on `RMaxM > 2000 m` because the step
+  limit falls back to `maxSteps` when non-finite or >= `maxSteps`; a non-lethal warhead
+  (`lethal_energy_threshold_j: 1e15`) still yields `RMaxM > 2000 m` under legacy detonation-only
+  DLZ, but adding `require_lethal_kill: true` suppresses every cell to `RMaxM == 0`; invalid
+  `max_battery_s: 0.0`, `-1.0` and `require_lethal_kill: maybe` throw `InvalidDataException`.
+- Lead gate on B43 candidate: format pass; Release 0w/0e; DlzTests 7/7 incl new test; full standard
+  518/514/0/4; SIM_INVARIANTS 520/516/0/4; config hash `0xf2e7be50c99d562e` unchanged; Pk digest
+  `0xae489b757e6733c4` unchanged alloc/timing PASS 821.0 ms; analyzer fixtures unchanged; benchmark
+  n=130 on mean 1.084 ms, p50 1.019, p99 1.806, max 8.071, alloc 15,888 B; off mean 0.132, p50
+  0.126, p99 0.211, alloc 4,640 B, gen0=0.
+
+## Still open (#29 Partial)
+
+- Seeker acquisition/lock and track-quality constraints, datalink cue latency/accuracy, INS error
+  propagation into the flyout, and battery-dependent guidance quality are not modeled in DLZ
+  baking; the flyout still uses perfect target state every tick.
+- Battery lifetime is a single scalar cutoff (no energy management/thrust tail-off); lethal-kill
+  uses the existing fragment-energy/AirframeDestroyed outcome rather than a per-target
+  vulnerability profile (#7/#39).

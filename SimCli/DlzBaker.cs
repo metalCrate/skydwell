@@ -26,6 +26,10 @@ public sealed class DlzGridConfig
     public required double Dt { get; init; }
     public required double EvasionAccelG { get; init; }
     public required WarheadParameters Warhead { get; init; }
+    /// <summary>Optional propulsion/battery energy lifetime from launch; infinity = legacy max_flight_s only.</summary>
+    public double MaxBatteryS { get; init; } = double.PositiveInfinity;
+    /// <summary>When true, DLZ cells count only detonations that destroy the target airframe (lethal kill), not any detonation.</summary>
+    public bool RequireLethalKill { get; init; }
 }
 
 public static class DlzBaker
@@ -40,7 +44,8 @@ public static class DlzBaker
     private static readonly string[] RootKeys =
     [
         "launch_altitudes_m", "launch_machs", "target_altitudes_m", "target_machs", "target_aspects_rad",
-        "min_range_m", "max_range_m", "search_steps", "max_flight_s", "dt", "evasion_accel_g", "warhead"
+        "min_range_m", "max_range_m", "search_steps", "max_flight_s", "dt", "evasion_accel_g", "warhead",
+        "max_battery_s", "require_lethal_kill"
     ];
 
     private static readonly string[] WarheadKeys =
@@ -75,6 +80,8 @@ public static class DlzBaker
         double maxFlightS = ReadNumber(root, "max_flight_s");
         double dt = ReadNumber(root, "dt");
         double evasionG = ReadNumber(root, "evasion_accel_g");
+        double maxBatteryS = ReadOptionalNumber(root, "max_battery_s") ?? double.PositiveInfinity;
+        bool requireLethalKill = ReadOptionalBool(root, "require_lethal_kill") ?? false;
 
         if (!root.Children.TryGetValue(new YamlScalarNode("warhead"), out YamlNode? warheadNode) ||
             warheadNode is not YamlMappingNode warheadMap)
@@ -105,7 +112,9 @@ public static class DlzBaker
             MaxFlightS = maxFlightS,
             Dt = dt,
             EvasionAccelG = evasionG,
-            Warhead = warhead
+            Warhead = warhead,
+            MaxBatteryS = maxBatteryS,
+            RequireLethalKill = requireLethalKill
         };
 
         try
@@ -239,7 +248,8 @@ public static class DlzBaker
             grid.SearchSteps < 1 || grid.SearchSteps > 32 ||
             !double.IsFinite(grid.MaxFlightS) || grid.MaxFlightS <= 0 ||
             !double.IsFinite(grid.Dt) || grid.Dt <= 0 ||
-            !double.IsFinite(grid.EvasionAccelG) || grid.EvasionAccelG < 0)
+            !double.IsFinite(grid.EvasionAccelG) || grid.EvasionAccelG < 0 ||
+            double.IsNaN(grid.MaxBatteryS) || grid.MaxBatteryS <= 0.0)
         {
             throw new ArgumentOutOfRangeException(nameof(grid), "Invalid DLZ grid search parameters.");
         }
@@ -325,12 +335,24 @@ public static class DlzBaker
             SimWorld world = SimWorld.CreateOrdnance(grid.Dt, cellSeed, 4, 8, assets, ordKey, airKey, in initial);
             var rng = Xoroshiro128Plus.FromSeed(cellSeed);
             WarheadParameters warhead = grid.Warhead;
+            int effectiveMaxSteps = maxSteps;
+            if (!double.IsPositiveInfinity(grid.MaxBatteryS))
+            {
+                double batteryStepLimit = Math.Floor((grid.MaxBatteryS / grid.Dt) + 1e-9);
+                effectiveMaxSteps = !double.IsFinite(batteryStepLimit) || batteryStepLimit >= maxSteps
+                    ? maxSteps
+                    : Math.Max(1, (int)batteryStepLimit);
+            }
+
+            bool CountsAsHit(in LethalityOutcome outcome) =>
+                outcome.Detonated &&
+                (!grid.RequireLethalKill || (outcome.Kills & SubsystemKills.AirframeDestroyed) != 0);
 
             if (!evading)
             {
                 LethalityOutcome outcome = TerminalLethality.RunShot(
-                    ref world, in warhead, targetPos, nominalTargetVel, default, maxSteps, ref rng);
-                return outcome.Detonated;
+                    ref world, in warhead, targetPos, nominalTargetVel, default, effectiveMaxSteps, ref rng);
+                return CountsAsHit(in outcome);
             }
 
             // Evading target starts with its true aspect velocity and executes a constant-speed lateral turn toward cold (+X).
@@ -339,7 +361,7 @@ public static class DlzBaker
             double headingRad = Math.Atan2(nominalTargetVel.Y, nominalTargetVel.X);
             double turnRateMax = targetSpeed > 1.0 ? maxTurnAccel / targetSpeed : 0.0;
 
-            for (int step = 0; step < maxSteps; step++)
+            for (int step = 0; step < effectiveMaxSteps; step++)
             {
                 (double sinH, double cosH) = Math.SinCos(headingRad);
                 var vel = new Vec3d(targetSpeed * cosH, targetSpeed * sinH, 0.0);
@@ -387,7 +409,7 @@ public static class DlzBaker
                 LethalityOutcome outcome = TerminalLethality.Evaluate(
                     in warhead, wBefore.PositionM, wAfter.PositionM, fwd, tStart, tEnd,
                     wBefore.FlightTimeS, dt, closingSpeed, ref rng);
-                if (outcome.Detonated)
+                if (CountsAsHit(in outcome))
                 {
                     return true;
                 }
@@ -651,6 +673,37 @@ public static class DlzBaker
             !double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double v))
         {
             throw new InvalidDataException($"Missing or invalid number '{key}' in DLZ grid YAML.");
+        }
+
+        return v;
+    }
+
+    private static double? ReadOptionalNumber(YamlMappingNode map, string key)
+    {
+        if (!map.Children.TryGetValue(new YamlScalarNode(key), out YamlNode? node))
+        {
+            return null;
+        }
+
+        if (node is not YamlScalarNode { Value: string text } ||
+            !double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double v))
+        {
+            throw new InvalidDataException($"Invalid number '{key}' in DLZ grid YAML.");
+        }
+
+        return v;
+    }
+
+    private static bool? ReadOptionalBool(YamlMappingNode map, string key)
+    {
+        if (!map.Children.TryGetValue(new YamlScalarNode(key), out YamlNode? node))
+        {
+            return null;
+        }
+
+        if (node is not YamlScalarNode { Value: string text } || !bool.TryParse(text, out bool v))
+        {
+            throw new InvalidDataException($"Invalid boolean '{key}' in DLZ grid YAML.");
         }
 
         return v;
