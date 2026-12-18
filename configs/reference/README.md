@@ -113,8 +113,10 @@ receiver are the engine's existing `role: rwr` / `role: ew_pod` standalone asset
   Unknown), so the shipped reference engagement reports no NCTR classification;
   authors opt in by adding the flags and target propulsion kind.
   This radar asset also omits `front_end`/`ccm` stage overrides, so it inherits the
-  canonical legacy world-radar defaults; per-radar stage config authoring exists for
-  era-specific assets but no era-tuned reference profile is shipped yet.
+  canonical legacy world-radar defaults; the RWR, EW pod and SARH seeker reference assets
+  likewise omit their optional `front_end` mappings and inherit legacy front-end defaults.
+  Per-asset stage config authoring exists for era-specific assets, but no era-tuned
+  reference profile is shipped yet.
 - **RWR/ESM:** one `role: rwr` asset models both warning and ESM with a wide
   multi-band passband and a full-sphere antenna. The schema now supports an
   optional `elevation_coverage` mapping (local min/max elevation blind cones and

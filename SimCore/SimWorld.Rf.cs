@@ -654,6 +654,7 @@ public sealed partial class SimWorld
 
             if (ewDef is not null && !IsEwDisabled(i))
             {
+                FrontEndConfig ewFrontEnd = ewDef.FrontEnd;
                 ComputeSensorPose(posM, bodyToWorld, in slotEwPodMounts![i], out Vec3d ewPosM, out Quatd ewToWorld);
                 Vec3d ewBoresight = FrameRotation.Rotate(ewToWorld, new Vec3d(1.0, 0.0, 0.0));
                 Vec3d ewUp = FrameRotation.Rotate(ewToWorld, new Vec3d(0.0, 0.0, 1.0));
@@ -673,7 +674,7 @@ public sealed partial class SimWorld
                 int detCount = FrontEndReceiver.EvaluateRwrEsmPrevalidated(
                     rfSurvivingEmissions.AsSpan(0, survCount),
                     in ewRx,
-                    in DefaultFrontEndConfig,
+                    in ewFrontEnd,
                     ewPosM,
                     ewBoresight,
                     rfSurvivingRxPower.AsSpan(0, survCount),
@@ -698,6 +699,7 @@ public sealed partial class SimWorld
                 Vec3d rwrBoresight = FrameRotation.Rotate(rwrToWorld, new Vec3d(1.0, 0.0, 0.0));
                 Vec3d rwrUp = FrameRotation.Rotate(rwrToWorld, new Vec3d(0.0, 0.0, 1.0));
                 RfReceiverSpec rwrRx = rwrDef.Receiver;
+                FrontEndConfig rwrFrontEnd = rwrDef.FrontEnd;
                 int rwrOtherCount = CopyOtherEmissions(busSpan, selfHandle, rwrRx.Role, rfFilteredEmissions!);
                 int survCount = RfCulling.FilterEmissionsPrevalidated(
                     rfFilteredEmissions.AsSpan(0, rwrOtherCount),
@@ -713,7 +715,7 @@ public sealed partial class SimWorld
                 int detCount = FrontEndReceiver.EvaluateRwrEsmPrevalidated(
                     rfSurvivingEmissions.AsSpan(0, survCount),
                     in rwrRx,
-                    in DefaultFrontEndConfig,
+                    in rwrFrontEnd,
                     rwrPosM,
                     rwrBoresight,
                     rfSurvivingRxPower.AsSpan(0, survCount),

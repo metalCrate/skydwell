@@ -136,6 +136,10 @@ seeker:
   midcourse_datalink: false           # optional, default false; opt-in add-on only
   handoff_range_m: 1500.0             # optional, default 0 = no midcourse handoff
   flood_illumination: false           # optional, default false; true accepts any eligible in-passband channel (flood/HOJ bypass)
+  front_end:                          # optional; per-seeker receiver stage config, omitted fields inherit legacy defaults
+    false_alarm_probability_pfa: 1.0e-6
+    glint_factor: 0.25
+    bypass_cfar_threshold: false
   ccm:                                # optional; per-seeker CCM thresholds, omitted = kernel defaults
     conical_scan_am_sensitivity_rad: 0.1
     leading_edge_range_gate_m: 75.0
@@ -176,7 +180,7 @@ mapping overrides the seeker's CCM thresholds; omitted fields inherit
 `slc_null_depth_lin=0.01`, `leading_edge_range_gate_m=75`,
 `range_rate_consistency_tol_mps=40`, `conical_scan_am_sensitivity_rad=0.1`,
 `cross_eye_angle_scale_rad=0.05`, `cross_eye_phase_anomaly_tol_rad=0.3`,
-`bypass_ccm_gates=false`). Unknown keys or invalid thresholds fail bake. Illuminator matching (R2-E channel coding) requires the seeker's tuned carrier to lie within one emission channel bandwidth of the radar centre (`|f_emission - f_seeker| <= max(1.0, emission.BandwidthHz)`) in addition to existing mode/waveform/passband eligibility; `flood_illumination: true` explicitly bypasses that tuned-channel check for flood/HOJ illumination modes. The flag is section-7 `flags` bit 3 (`0x08`); payload length stays 151 bytes.
+`bypass_ccm_gates=false`). Unknown keys or invalid thresholds fail bake. `seeker.front_end` (optional mapping, same twelve keys as radar `front_end`: false_alarm_probability_pfa, cfar_reference_cells_half_n integer, non_coherent_integrations_n integer, mlc_notch_half_width_mps, blind_speed_half_width_mps, monopulse_slope_km, glint_factor, look_down_clutter_sigma0_lin, chaff_in_cell_rcs_m2, origin_altitude_m, bypass_coherent_filter, bypass_cfar_threshold) inherits legacy defaults for omitted fields, rejects unknown keys/non-integer counts/invalid ranges, and bakes to optional role-local ordnance section id 16 (flags=0, version=1, 74 bytes: eight LE `f64` in the same order as radar front-end, `int32` CFAR half-cells, `int32` non-coherent integrations, two strict `u8` bypass flags); it is valid only alongside a SARH seeker section 7 and absent leaves legacy packs byte-identical. `SimWorld.UpdateSarhOrdnance` passes `SarhSeekerSpec.FrontEnd` to `EvaluateSarhSeeker`. Illuminator matching (R2-E channel coding) requires the seeker's tuned carrier to lie within one emission channel bandwidth of the radar centre (`|f_emission - f_seeker| <= max(1.0, emission.BandwidthHz)`) in addition to existing mode/waveform/passband eligibility; `flood_illumination: true` explicitly bypasses that tuned-channel check for flood/HOJ illumination modes. The flag is section-7 `flags` bit 3 (`0x08`); payload length stays 151 bytes.
 
 **Binary layout, section 7** (little-endian, no padding): `seeker_kind` (`u8`,
 must be `3`), `flags` (`u8`, bit 0 `RequireContinuousIllumination`, bit 1

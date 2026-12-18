@@ -47,7 +47,8 @@ public sealed class SarhSeekerSpec
         double handoffRangeM,
         RfAntennaPattern rearReferenceAntenna,
         CcmConfig? ccmConfig = null,
-        bool floodIllumination = false)
+        bool floodIllumination = false,
+        FrontEndConfig? frontEnd = null)
     {
         RfDefinitionValidation.ValidateReceiverSpec(in receiver);
         if (receiver.Role != RfReceiverRole.OneWayIntercept)
@@ -118,6 +119,9 @@ public sealed class SarhSeekerSpec
         RearReferenceAntenna = rearReferenceAntenna;
         CcmConfig = effectiveCcm;
         FloodIllumination = floodIllumination;
+        FrontEndConfig effectiveFrontEnd = frontEnd ?? FrontEndConfig.LegacyRadarDefault;
+        FrontEndConfig.ValidateConfig(in effectiveFrontEnd);
+        FrontEnd = effectiveFrontEnd;
     }
 
     public RfReceiverSpec Receiver { get; }
@@ -136,11 +140,18 @@ public sealed class SarhSeekerSpec
     public CcmConfig CcmConfig { get; }
     /// <summary>Explicit flood/HOJ illumination mode: accepts any eligible in-passband illuminator channel.</summary>
     public bool FloodIllumination { get; }
+    /// <summary>Seeker receiver-stage configuration (defaults to the legacy world defaults).</summary>
+    public FrontEndConfig FrontEnd { get; }
 
     internal SarhSeekerSpec WithCcm(CcmConfig ccmConfig) =>
         new(Receiver, GimbalLimitRad, DopplerGateHalfWidthMps, MinClosingSpeedMps, CoastDurationS, DropThresholdS,
             RequireContinuousIllumination, RequireRearReference, MidcourseDatalinkEnabled, HandoffRangeM,
-            RearReferenceAntenna, ccmConfig, FloodIllumination);
+            RearReferenceAntenna, ccmConfig, FloodIllumination, FrontEnd);
+
+    internal SarhSeekerSpec WithFrontEnd(FrontEndConfig frontEnd) =>
+        new(Receiver, GimbalLimitRad, DopplerGateHalfWidthMps, MinClosingSpeedMps, CoastDurationS, DropThresholdS,
+            RequireContinuousIllumination, RequireRearReference, MidcourseDatalinkEnabled, HandoffRangeM,
+            RearReferenceAntenna, CcmConfig, FloodIllumination, frontEnd);
 
     /// <summary>Stable flags byte used by the binary seeker section.</summary>
     public byte FlagsByte =>

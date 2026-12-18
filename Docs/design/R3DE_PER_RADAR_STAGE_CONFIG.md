@@ -2,11 +2,11 @@
 
 Status: **verified partial slice** of audit #14 / roadmap R3-D/E item 3 (review #745 approved
 `847a5d4`, findings none; Move `FrontEndConfig` and `CcmConfig` onto `RadarDefinition`, with
-per-radar authored overrides). Audit #14 remains
-**Partial**: reference radar assets still omit stage overrides and therefore inherit the legacy
-modern defaults (no era-specific profiles shipped), RWR/ESM/EW/SARH receivers still use the
-shared legacy world defaults rather than per-asset stage configs, and the Pk synthetic harness
-retains its own `frontEndBase`/`ccmConfig` calibration values.
+per-radar authored overrides), extended by B33 with RWR, EW-pod and SARH-seeker per-asset
+front-end configs. Audit #14 remains **Partial**: reference assets still omit stage overrides and
+therefore inherit the legacy modern defaults (no era-specific profiles shipped), and the Pk
+synthetic harness retains its own `frontEndBase`/`ccmConfig` calibration values. All world sensor
+kinds now have per-asset stage configuration surfaces.
 
 ## Problem
 
@@ -53,9 +53,48 @@ stages.
   for that radar's dwell instead of the static defaults. RWR/EW/SARH paths keep the existing
   legacy defaults. Pk synthetic calibration is unchanged. Reference assets omit both mappings, so
   config hash and Pk digest are unchanged.
-- **Still open (#14 Partial):** actual era-appropriate reference profiles and RWR/EW/SARH per-asset
-  stage configs (R3-D/E) are not authored in this slice; per-sensor stage migration and reference
-  config tuning will change config hash/expected outputs when done as a separate reviewed batch.
+- **Still open (#14 Partial):** actual era-appropriate reference profiles are not authored (all
+  reference assets omit overrides and inherit legacy defaults); reference config tuning will
+  change config hash/expected outputs when done as a separate reviewed batch.
+
+## B33 extension: RWR, EW-pod and SARH-seeker front-end configs
+
+- `RwrDefinition` primary constructor gains optional trailing `FrontEndConfig? frontEnd = null`
+  and `FrontEnd` property defaulting/validating to `FrontEndConfig.LegacyRadarDefault`;
+  `EwPodDefinition` primary constructor likewise gains optional trailing `FrontEndConfig? frontEnd
+  = null` and `FrontEnd` property (its short constructors chain through the defaults). Both accept
+  the same `front_end` mapping fields as radar. `SarhSeekerSpec` gains optional trailing
+  `FrontEndConfig? frontEnd = null` after `floodIllumination`, property `FrontEnd` default legacy
+  validated, preserved by `WithCcm` and a new internal `WithFrontEnd`.
+- Authoring: root `front_end:` mapping for `role: rwr` and `role: ew_pod`, and nested
+  `seeker.front_end:` for SARH ordnance (same twelve keys; omitted fields legacy; unknown/
+  non-integer/invalid reject `InvalidDataException`). RWR/EW pods bake optional role-local
+  **section 15** (flags=0, version=1, 74 bytes: eight LE `f64`, `int32` CFAR half-cells, `int32`
+  non-coherent integrations, `u8` bypass-coherent, `u8` bypass-CFAR strict 0/1); only `Rwr`/`EwPod`
+  roles accept id 15. SARH seeker front-end bakes optional role-local ordnance **section 16**
+  (same 74-byte layout; only `Ordnance` accepts; requires a SARH seeker section 7). Absent mappings
+  leave legacy packs byte-identical.
+- `SimDef` applies id 15 to rebuild `RwrDefinition`/`EwPodDefinition` with their existing
+  coverage/quality/limits fields, and id 16 after seeker CCM to rebuild the SARH spec with
+  `WithFrontEnd`. `SimWorld.Rf` passes `rwrDef.FrontEnd` to `EvaluateRwrEsmPrevalidated` and
+  `ewDef.FrontEnd` to the EW-pod receiver; `SimWorld.UpdateSarhOrdnance` passes `spec.FrontEnd` to
+  `EvaluateSarhSeeker` instead of the static legacy defaults. Reference RWR/EW/SARH assets omit
+  the mappings, so config hash and Pk digest are unchanged.
+- Verification: `ReferenceConfigTests.RwrEwPodAndSeekerFrontEndSectionsBakeAndLoad` — modern
+  `rwr-esm.yaml` legacy defaults; authored `front_end` PFA 1e-5/CFAR 6/non-coherent 2/origin 120/
+  bypass-CFAR true loads those values with other defaults, receiver, coverage and quality intact;
+  `drfm-pod.yaml` authored PFA 2e-5/glint 0.1/bypass-coherent true loads with limits/quality
+  intact; cold-war `sarh-missile.yaml` `seeker.front_end` PFA 5e-6/slope 2.2/bypass-CFAR true loads
+  with CCM/flood/handoff/receiver intact; invalid PFA/CFAR/glint reject. Round-trip/schema tests are
+  direct; world consumption of the new properties is wired by code inspection plus existing world
+  RWR/EW/SARH suites, with no new dedicated world test asserting distinct outcomes for two
+  differently-tuned non-radar assets.
+- B33 lead gate: format pass; Release 0w/0e; Reference 21/21; standard 512/508/0/4 (one warmed
+  ChaffWorldTests allocation assertion reported 232 B on the first full run, then passed focused and
+  two consecutive full runs; no Chaff/allocation code changed); SIM_INVARIANTS 514/510/0/4; config
+  hash `0xf2e7be50c99d562e` unchanged; Pk digest `0xae489b757e6733c4` unchanged; analyzer fixtures
+  pass; benchmark n=130 radars on mean 1.036 ms, p50 0.990, p99 1.332, max 8.049, alloc 15,144 B;
+  off mean 0.132, p50 0.126, p99 0.215, alloc 4,640 B, gen0=0.
 
 ## Verification
 

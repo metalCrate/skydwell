@@ -113,7 +113,8 @@ public readonly record struct RwrMeasurementQuality(double FrequencySigmaHz, dou
 
 public sealed class RwrDefinition
 {
-    public RwrDefinition(in RfReceiverSpec receiver, RwrCoverage coverage, RwrMeasurementQuality quality)
+    public RwrDefinition(in RfReceiverSpec receiver, RwrCoverage coverage, RwrMeasurementQuality quality,
+        FrontEndConfig? frontEnd = null)
     {
         RfDefinitionValidation.ValidateReceiverSpec(in receiver);
         if (receiver.Role != RfReceiverRole.OneWayIntercept)
@@ -123,9 +124,12 @@ public sealed class RwrDefinition
 
         coverage.Validate();
         quality.Validate();
+        FrontEndConfig effectiveFrontEnd = frontEnd ?? FrontEndConfig.LegacyRadarDefault;
+        FrontEndConfig.ValidateConfig(in effectiveFrontEnd);
         Receiver = receiver;
         Coverage = coverage;
         Quality = quality;
+        FrontEnd = effectiveFrontEnd;
     }
 
     public RwrDefinition(in RfReceiverSpec receiver, RwrCoverage coverage) : this(in receiver, coverage, RwrMeasurementQuality.Ideal)
@@ -139,6 +143,7 @@ public sealed class RwrDefinition
     public RfReceiverSpec Receiver { get; }
     public RwrCoverage Coverage { get; }
     public RwrMeasurementQuality Quality { get; }
+    public FrontEndConfig FrontEnd { get; }
 }
 
 /// <summary>
@@ -175,7 +180,8 @@ public readonly record struct EwPodLimits(
 
 public sealed class EwPodDefinition
 {
-    public EwPodDefinition(in RfReceiverSpec receiver, in WaveformConfig waveform, in EwJammerParams jammer, RwrMeasurementQuality quality, EwPodLimits limits)
+    public EwPodDefinition(in RfReceiverSpec receiver, in WaveformConfig waveform, in EwJammerParams jammer, RwrMeasurementQuality quality, EwPodLimits limits,
+        FrontEndConfig? frontEnd = null)
     {
         RfDefinitionValidation.ValidateReceiverSpec(in receiver);
         if (receiver.Role != RfReceiverRole.OneWayIntercept)
@@ -187,11 +193,14 @@ public sealed class EwPodDefinition
         RfDefinitionValidation.ValidateJammerParams(in jammer);
         quality.Validate();
         limits.Validate();
+        FrontEndConfig effectiveFrontEnd = frontEnd ?? FrontEndConfig.LegacyRadarDefault;
+        FrontEndConfig.ValidateConfig(in effectiveFrontEnd);
         Receiver = receiver;
         Waveform = waveform;
         Jammer = jammer;
         Quality = quality;
         Limits = limits;
+        FrontEnd = effectiveFrontEnd;
     }
 
     public EwPodDefinition(in RfReceiverSpec receiver, in WaveformConfig waveform, in EwJammerParams jammer, RwrMeasurementQuality quality)
@@ -209,6 +218,7 @@ public sealed class EwPodDefinition
     public EwJammerParams Jammer { get; }
     public RwrMeasurementQuality Quality { get; }
     public EwPodLimits Limits { get; }
+    public FrontEndConfig FrontEnd { get; }
 }
 
 internal static class RfDefinitionValidation

@@ -112,6 +112,9 @@ public static class ConfigBaker
         CcmConfig? seekerCcm = null;
         FrontEndConfig? radarFrontEnd = null;
         CcmConfig? radarCcm = null;
+        FrontEndConfig? rwrFrontEnd = null;
+        FrontEndConfig? ewPodFrontEnd = null;
+        FrontEndConfig? seekerFrontEnd = null;
         switch (role)
         {
             case "atmosphere":
@@ -132,7 +135,7 @@ public static class ConfigBaker
             case "ordnance":
                 rcsFields = fields.OptionalMapping("rcs");
                 mountSeq = fields.OptionalSequence("sensor_mounts");
-                schema = WriteOrdnance(encoding, fields, out seekerSpec, out unguidedCnAlpha, out seekerCcm);
+                schema = WriteOrdnance(encoding, fields, out seekerSpec, out unguidedCnAlpha, out seekerCcm, out seekerFrontEnd);
                 break;
             case "ballistic":
                 rcsFields = fields.OptionalMapping("rcs");
@@ -147,10 +150,12 @@ public static class ConfigBaker
             case "rwr":
                 rwrCoverage = ReadOptionalRwrCoverage(fields);
                 rwrQuality = ReadOptionalRwrQuality(fields);
+                rwrFrontEnd = ReadOptionalFrontEnd(fields, "front_end");
                 WriteRwr(encoding, fields);
                 break;
             case "ew_pod":
                 rwrQuality = ReadOptionalRwrQuality(fields);
+                ewPodFrontEnd = ReadOptionalFrontEnd(fields, "front_end");
                 ewPodLimits = ReadOptionalEwPodLimits(fields, ReadReceiverSpecFields(fields.PeekMapping("receiver")).Antenna);
                 WriteEwPod(encoding, fields);
                 break;
@@ -428,6 +433,38 @@ public static class ConfigBaker
             encoding.Write(checked((uint)pack.Length) - SimDef.HeaderSize);
         }
 
+        if ((rwrFrontEnd ?? ewPodFrontEnd) is { } auxiliaryFrontEnd)
+        {
+            // Optional role-local RWR/EW-pod front-end section 15 (flags=0): same 74-byte body.
+            pack.Position = pack.Length;
+            encoding.Write((ushort)15);
+            encoding.Write((ushort)0);
+            encoding.Write((ushort)1);
+            encoding.Write((ushort)0);
+            encoding.Write((uint)((8 * sizeof(double)) + (2 * sizeof(int)) + 2));
+            WriteFrontEndBody(encoding, in auxiliaryFrontEnd);
+            sectionCount++;
+            pack.Position = 14;
+            encoding.Write(sectionCount);
+            encoding.Write(checked((uint)pack.Length) - SimDef.HeaderSize);
+        }
+
+        if (seekerFrontEnd is { } seekerStageFrontEnd)
+        {
+            // Optional role-local ordnance section 16 (flags=0): SARH seeker front-end overrides.
+            pack.Position = pack.Length;
+            encoding.Write((ushort)16);
+            encoding.Write((ushort)0);
+            encoding.Write((ushort)1);
+            encoding.Write((ushort)0);
+            encoding.Write((uint)((8 * sizeof(double)) + (2 * sizeof(int)) + 2));
+            WriteFrontEndBody(encoding, in seekerStageFrontEnd);
+            sectionCount++;
+            pack.Position = 14;
+            encoding.Write(sectionCount);
+            encoding.Write(checked((uint)pack.Length) - SimDef.HeaderSize);
+        }
+
         if (radarFrontEnd is not null || radarCcm is not null)
         {
             // Optional role-local radar section 14 (flags=0): per-radar front-end + CCM overrides.
@@ -620,11 +657,13 @@ public static class ConfigBaker
         }
     }
 
-    private static ushort WriteOrdnance(BinaryWriter writer, Fields fields, out SarhSeekerSpec? seekerSpec, out double? unguidedCnAlpha, out CcmConfig? seekerCcm)
+    private static ushort WriteOrdnance(BinaryWriter writer, Fields fields, out SarhSeekerSpec? seekerSpec, out double? unguidedCnAlpha, out CcmConfig? seekerCcm,
+        out FrontEndConfig? seekerFrontEnd)
     {
         seekerSpec = null;
         unguidedCnAlpha = null;
         seekerCcm = null;
+        seekerFrontEnd = null;
         double launchMass = fields.Number("launch_mass_kg");
         double[] inertia = fields.Numbers("inertia_kgm2");
         if (inertia.Length != 2)
@@ -756,6 +795,7 @@ public static class ConfigBaker
             }
 
             CcmConfig? ccm = ReadOptionalSeekerCcm(seekerFields);
+            FrontEndConfig? frontEnd = ReadOptionalFrontEnd(seekerFields, "front_end");
             seekerFields.Finish();
             try
             {
@@ -772,8 +812,10 @@ public static class ConfigBaker
                     handoffRangeM,
                     rearAntenna,
                     ccm,
-                    floodIllumination);
+                    floodIllumination,
+                    frontEnd);
                 seekerCcm = ccm;
+                seekerFrontEnd = frontEnd;
             }
             catch (ArgumentException error)
             {
@@ -2052,41 +2094,64 @@ public static class ConfigBaker
         return flags;
     }
 
+    private static void WriteFrontEndBody(BinaryWriter encoding, in FrontEndConfig fe)
+    {
+        encoding.Write(fe.FalseAlarmProbabilityPfa);
+        encoding.Write(fe.MlcNotchHalfWidthMps);
+        encoding.Write(fe.BlindSpeedHalfWidthMps);
+        encoding.Write(fe.MonopulseSlopeKm);
+        encoding.Write(fe.GlintFactor);
+        encoding.Write(fe.LookDownClutterSigma0Lin);
+        encoding.Write(fe.ChaffInCellRcsM2);
+        encoding.Write(fe.OriginAltitudeM);
+        encoding.Write(fe.CfarReferenceCellsHalfN);
+        encoding.Write(fe.NonCoherentIntegrationsN);
+        encoding.Write((byte)(fe.BypassCoherentFilter ? 1 : 0));
+        encoding.Write((byte)(fe.BypassCfarThreshold ? 1 : 0));
+    }
+
+    private static FrontEndConfig? ReadOptionalFrontEnd(Fields fields, string mappingName)
+    {
+        Fields? feFields = fields.OptionalMapping(mappingName);
+        if (feFields is null)
+        {
+            return null;
+        }
+
+        FrontEndConfig feDefaults = FrontEndConfig.LegacyRadarDefault;
+        var fe = new FrontEndConfig
+        {
+            FalseAlarmProbabilityPfa = feFields.OptionalNumber("false_alarm_probability_pfa") ?? feDefaults.FalseAlarmProbabilityPfa,
+            CfarReferenceCellsHalfN = OptionalInteger(feFields, "cfar_reference_cells_half_n", feDefaults.CfarReferenceCellsHalfN),
+            NonCoherentIntegrationsN = OptionalInteger(feFields, "non_coherent_integrations_n", feDefaults.NonCoherentIntegrationsN),
+            MlcNotchHalfWidthMps = feFields.OptionalNumber("mlc_notch_half_width_mps") ?? feDefaults.MlcNotchHalfWidthMps,
+            BlindSpeedHalfWidthMps = feFields.OptionalNumber("blind_speed_half_width_mps") ?? feDefaults.BlindSpeedHalfWidthMps,
+            MonopulseSlopeKm = feFields.OptionalNumber("monopulse_slope_km") ?? feDefaults.MonopulseSlopeKm,
+            GlintFactor = feFields.OptionalNumber("glint_factor") ?? feDefaults.GlintFactor,
+            LookDownClutterSigma0Lin = feFields.OptionalNumber("look_down_clutter_sigma0_lin") ?? feDefaults.LookDownClutterSigma0Lin,
+            ChaffInCellRcsM2 = feFields.OptionalNumber("chaff_in_cell_rcs_m2") ?? feDefaults.ChaffInCellRcsM2,
+            OriginAltitudeM = feFields.OptionalNumber("origin_altitude_m") ?? feDefaults.OriginAltitudeM,
+            BypassCoherentFilter = feFields.OptionalBoolean("bypass_coherent_filter") ?? feDefaults.BypassCoherentFilter,
+            BypassCfarThreshold = feFields.OptionalBoolean("bypass_cfar_threshold") ?? feDefaults.BypassCfarThreshold,
+        };
+        feFields.Finish();
+        try
+        {
+            FrontEndConfig.ValidateConfig(in fe);
+        }
+        catch (ArgumentException error)
+        {
+            throw new InvalidDataException(error.Message, error);
+        }
+
+        return fe;
+    }
+
     private static void ReadOptionalRadarStageConfigs(Fields fields, out FrontEndConfig? frontEnd, out CcmConfig? ccm)
     {
         frontEnd = null;
         ccm = null;
-        FrontEndConfig feDefaults = FrontEndConfig.LegacyRadarDefault;
-        Fields? feFields = fields.OptionalMapping("front_end");
-        if (feFields is not null)
-        {
-            var fe = new FrontEndConfig
-            {
-                FalseAlarmProbabilityPfa = feFields.OptionalNumber("false_alarm_probability_pfa") ?? feDefaults.FalseAlarmProbabilityPfa,
-                CfarReferenceCellsHalfN = OptionalInteger(feFields, "cfar_reference_cells_half_n", feDefaults.CfarReferenceCellsHalfN),
-                NonCoherentIntegrationsN = OptionalInteger(feFields, "non_coherent_integrations_n", feDefaults.NonCoherentIntegrationsN),
-                MlcNotchHalfWidthMps = feFields.OptionalNumber("mlc_notch_half_width_mps") ?? feDefaults.MlcNotchHalfWidthMps,
-                BlindSpeedHalfWidthMps = feFields.OptionalNumber("blind_speed_half_width_mps") ?? feDefaults.BlindSpeedHalfWidthMps,
-                MonopulseSlopeKm = feFields.OptionalNumber("monopulse_slope_km") ?? feDefaults.MonopulseSlopeKm,
-                GlintFactor = feFields.OptionalNumber("glint_factor") ?? feDefaults.GlintFactor,
-                LookDownClutterSigma0Lin = feFields.OptionalNumber("look_down_clutter_sigma0_lin") ?? feDefaults.LookDownClutterSigma0Lin,
-                ChaffInCellRcsM2 = feFields.OptionalNumber("chaff_in_cell_rcs_m2") ?? feDefaults.ChaffInCellRcsM2,
-                OriginAltitudeM = feFields.OptionalNumber("origin_altitude_m") ?? feDefaults.OriginAltitudeM,
-                BypassCoherentFilter = feFields.OptionalBoolean("bypass_coherent_filter") ?? feDefaults.BypassCoherentFilter,
-                BypassCfarThreshold = feFields.OptionalBoolean("bypass_cfar_threshold") ?? feDefaults.BypassCfarThreshold,
-            };
-            feFields.Finish();
-            try
-            {
-                FrontEndConfig.ValidateConfig(in fe);
-            }
-            catch (ArgumentException error)
-            {
-                throw new InvalidDataException(error.Message, error);
-            }
-
-            frontEnd = fe;
-        }
+        frontEnd = ReadOptionalFrontEnd(fields, "front_end");
 
         CcmConfig ccDefaults = CcmConfig.LegacyRadarDefault;
         Fields? ccmFields = fields.OptionalMapping("ccm");

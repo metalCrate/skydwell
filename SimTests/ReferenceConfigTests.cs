@@ -890,4 +890,89 @@ public sealed class ReferenceConfigTests
         Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(baseYaml + "\nfront_end:\n  cfar_reference_cells_half_n: 1.5\n"));
         Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(baseYaml + "\nccm:\n  unknown_gate: 1.0\n"));
     }
+
+    [Fact]
+    public void RwrEwPodAndSeekerFrontEndSectionsBakeAndLoad()
+    {
+        string root = RepoConfigRoot();
+
+        // RWR optional section 15: front_end override persists with coverage/quality defaults intact.
+        string rwrYaml = File.ReadAllText(Path.Combine(root, "reference", "modern", "rwr-esm.yaml"));
+        SimDefSet rwrLegacySet = SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>>
+        {
+            ["rwr.simdef"] = ConfigBaker.Bake(rwrYaml),
+        });
+        RwrDefinition rwrLegacy = rwrLegacySet.Rwrs["rwr.simdef"];
+        FrontEndConfig feLegacy = FrontEndConfig.LegacyRadarDefault;
+        Assert.Equal(feLegacy.FalseAlarmProbabilityPfa, rwrLegacy.FrontEnd.FalseAlarmProbabilityPfa, 15);
+        string rwrAuthoredYaml = rwrYaml +
+            "\nfront_end:\n  false_alarm_probability_pfa: 1.0e-5\n  cfar_reference_cells_half_n: 6\n  non_coherent_integrations_n: 2\n  origin_altitude_m: 120.0\n  bypass_cfar_threshold: true\n";
+        byte[] rwrLegacyPack = ConfigBaker.Bake(rwrYaml);
+        byte[] rwrAuthoredPack = ConfigBaker.Bake(rwrAuthoredYaml);
+        Assert.NotEqual(rwrLegacyPack.Length, rwrAuthoredPack.Length);
+        RwrDefinition rwrAuthored = SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>>
+        {
+            ["rwr.simdef"] = rwrAuthoredPack,
+        }).Rwrs["rwr.simdef"];
+        Assert.Equal(1.0e-5, rwrAuthored.FrontEnd.FalseAlarmProbabilityPfa, 15);
+        Assert.Equal(6, rwrAuthored.FrontEnd.CfarReferenceCellsHalfN);
+        Assert.Equal(2, rwrAuthored.FrontEnd.NonCoherentIntegrationsN);
+        Assert.Equal(120.0, rwrAuthored.FrontEnd.OriginAltitudeM, 12);
+        Assert.True(rwrAuthored.FrontEnd.BypassCfarThreshold);
+        Assert.Equal(feLegacy.MlcNotchHalfWidthMps, rwrAuthored.FrontEnd.MlcNotchHalfWidthMps, 12);
+        Assert.Equal(rwrLegacy.Receiver.CenterFrequencyHz, rwrAuthored.Receiver.CenterFrequencyHz, 6);
+        Assert.Equal(rwrLegacy.Coverage, rwrAuthored.Coverage);
+        Assert.Equal(rwrLegacy.Quality, rwrAuthored.Quality);
+
+        // EW pod optional section 15: front_end override persists with limits/quality defaults intact.
+        string ewYaml = File.ReadAllText(Path.Combine(root, "reference", "modern", "drfm-pod.yaml"));
+        EwPodDefinition ewLegacy = SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>>
+        {
+            ["ew.simdef"] = ConfigBaker.Bake(ewYaml),
+        }).EwPods["ew.simdef"];
+        string ewAuthoredYaml = ewYaml +
+            "\nfront_end:\n  false_alarm_probability_pfa: 2.0e-5\n  glint_factor: 0.1\n  bypass_coherent_filter: true\n";
+        Assert.NotEqual(ConfigBaker.Bake(ewYaml).Length, ConfigBaker.Bake(ewAuthoredYaml).Length);
+        EwPodDefinition ewAuthored = SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>>
+        {
+            ["ew.simdef"] = ConfigBaker.Bake(ewAuthoredYaml),
+        }).EwPods["ew.simdef"];
+        Assert.Equal(2.0e-5, ewAuthored.FrontEnd.FalseAlarmProbabilityPfa, 15);
+        Assert.Equal(0.1, ewAuthored.FrontEnd.GlintFactor, 12);
+        Assert.True(ewAuthored.FrontEnd.BypassCoherentFilter);
+        Assert.Equal(feLegacy.CfarReferenceCellsHalfN, ewAuthored.FrontEnd.CfarReferenceCellsHalfN);
+        Assert.Equal(ewLegacy.Receiver.CenterFrequencyHz, ewAuthored.Receiver.CenterFrequencyHz, 6);
+        Assert.Equal(ewLegacy.Limits.HoldTimeoutS, ewAuthored.Limits.HoldTimeoutS, 12);
+        Assert.Equal(ewLegacy.Quality, ewAuthored.Quality);
+
+        // SARH seeker optional section 16: seeker.front_end override persists with CCM/other defaults intact.
+        string seekerYaml = File.ReadAllText(Path.Combine(root, "reference", "cold-war", "sarh-missile.yaml"));
+        SarhSeekerSpec seekerLegacy = SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>>
+        {
+            ["ordnance.simdef"] = ConfigBaker.Bake(seekerYaml),
+        }).Ordnances["ordnance.simdef"].SarhSeeker!;
+        string seekerAuthoredYaml = seekerYaml.Replace("seeker:\n",
+            "seeker:\n  front_end:\n    false_alarm_probability_pfa: 5.0e-6\n    monopulse_slope_km: 2.2\n    bypass_cfar_threshold: true\n", StringComparison.Ordinal);
+        byte[] seekerLegacyPack = ConfigBaker.Bake(seekerYaml);
+        byte[] seekerAuthoredPack = ConfigBaker.Bake(seekerAuthoredYaml);
+        Assert.NotEqual(seekerLegacyPack.Length, seekerAuthoredPack.Length);
+        SarhSeekerSpec seekerAuthored = SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>>
+        {
+            ["ordnance.simdef"] = seekerAuthoredPack,
+        }).Ordnances["ordnance.simdef"].SarhSeeker!;
+        Assert.Equal(5.0e-6, seekerAuthored.FrontEnd.FalseAlarmProbabilityPfa, 15);
+        Assert.Equal(2.2, seekerAuthored.FrontEnd.MonopulseSlopeKm, 12);
+        Assert.True(seekerAuthored.FrontEnd.BypassCfarThreshold);
+        Assert.Equal(feLegacy.MlcNotchHalfWidthMps, seekerAuthored.FrontEnd.MlcNotchHalfWidthMps, 12);
+        Assert.False(seekerAuthored.FloodIllumination);
+        Assert.Equal(seekerLegacy.CcmConfig.LeadingEdgeRangeGateM, seekerAuthored.CcmConfig.LeadingEdgeRangeGateM, 12);
+        Assert.Equal(seekerLegacy.Receiver.CenterFrequencyHz, seekerAuthored.Receiver.CenterFrequencyHz, 6);
+        Assert.Equal(seekerLegacy.HandoffRangeM, seekerAuthored.HandoffRangeM, 12);
+
+        // Invalid values reject on every new mapping.
+        Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(rwrYaml + "\nfront_end:\n  false_alarm_probability_pfa: 0.0\n"));
+        Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(ewYaml + "\nfront_end:\n  cfar_reference_cells_half_n: 1.5\n"));
+        Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(seekerYaml.Replace("seeker:\n",
+            "seeker:\n  front_end:\n    glint_factor: -0.2\n", StringComparison.Ordinal)));
+    }
 }

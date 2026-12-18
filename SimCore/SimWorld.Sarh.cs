@@ -88,6 +88,7 @@ public sealed partial class SimWorld
                 bistaticCell);
         }
 
+        FrontEndConfig seekerFrontEnd = spec.FrontEnd;
         _ = SarhSeekerKernel.EvaluateSarhSeeker(
             rfBusEmissions.AsSpan(0, rfBusCount),
             rfBusModes.AsSpan(0, rfBusCount),
@@ -100,7 +101,7 @@ public sealed partial class SimWorld
             ordnanceStates[w].BodyToWorld,
             simTimeS,
             Dt,
-            in DefaultFrontEndConfig,
+            in seekerFrontEnd,
             chaffClouds,
             preferred,
             ref random[0],

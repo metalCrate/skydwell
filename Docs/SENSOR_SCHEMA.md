@@ -158,6 +158,19 @@ Optional binary section id 10 for roles `Rwr` and `EwPod` (flags=0, version 1, 2
 intercepting and latching threat measurements; RWR quality on a separate RWR asset affects only
 RWR detections/events. See `Docs/design/R2D6_RWR_MEASUREMENT_QUALITY.md`.
 
+Optional root `front_end:` mapping for `role: rwr` and `role: ew_pod` (R3-D/E, audit #14
+partial; B33): same twelve keys as radar `front_end` (`false_alarm_probability_pfa`,
+`cfar_reference_cells_half_n` integer, `non_coherent_integrations_n` integer,
+`mlc_notch_half_width_mps`, `blind_speed_half_width_mps`, `monopulse_slope_km`, `glint_factor`,
+`look_down_clutter_sigma0_lin`, `chaff_in_cell_rcs_m2`, `origin_altitude_m`,
+`bypass_coherent_filter`, `bypass_cfar_threshold`). Omitted fields inherit
+`FrontEndConfig.LegacyRadarDefault`; unknown keys/non-integer counts/invalid ranges fail bake.
+When present the effective config bakes to optional role-local section id 15 for `Rwr`/`EwPod`
+(flags=0, version=1, 74 bytes: eight LE `f64`, `int32` CFAR half-cells, `int32` non-coherent
+integrations, `u8` bypass-coherent, `u8` bypass-CFAR strict 0/1); absent mapping leaves legacy
+packs byte-identical. `SimWorld` passes the asset's `FrontEnd` to RWR/EW-pod reception. See
+`Docs/design/R3DE_PER_RADAR_STAGE_CONFIG.md`.
+
 ## `role: ew_pod`
 
 Requires `receiver` (`role: one_way_intercept`), `waveform` (with optional `deception`: `range_offset_m`, `doppler_offset_mps`, `am_mod_depth`, `cross_eye_gain_ratio`, `cross_eye_phase_rad`), and `jammer`:

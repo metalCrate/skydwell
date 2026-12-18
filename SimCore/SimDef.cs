@@ -206,7 +206,7 @@ public static class SimDef
                 out ReadOnlySpan<byte> unguidedAeroSection, out ReadOnlySpan<byte> rwrCoverageSection,
                 out ReadOnlySpan<byte> rwrQualitySection, out ReadOnlySpan<byte> airframePropulsionSection,
                 out ReadOnlySpan<byte> ewPodLimitsSection, out ReadOnlySpan<byte> seekerCcmSection,
-                out ReadOnlySpan<byte> radarStageSection);
+                out ReadOnlySpan<byte> radarStageSection, out ReadOnlySpan<byte> frontEndSection);
             try
             {
                 switch (role)
@@ -316,6 +316,17 @@ public static class SimDef
                         if (!unguidedAeroSection.IsEmpty)
                         {
                             ordnance = ordnance.WithUnguidedCnAlphaPerRad(ReadDouble(ref unguidedAeroSection));
+                        }
+
+                        if (!frontEndSection.IsEmpty)
+                        {
+                            SarhSeekerSpec? seekerForFrontEnd = ordnance.SarhSeeker;
+                            if (seekerForFrontEnd is null)
+                            {
+                                throw new InvalidDataException("SARH seeker front-end section requires a SARH seeker definition.");
+                            }
+
+                            ordnance = ordnance.WithSarhSeeker(seekerForFrontEnd.WithFrontEnd(ReadFrontEndSection(frontEndSection)));
                         }
 
                         ordnances.Add(pack.Key, ordnance);
@@ -463,10 +474,11 @@ public static class SimDef
                                 ReadDouble(ref qualityBytes));
                         }
 
-                        if (!rwrCoverageSection.IsEmpty || !rwrQualitySection.IsEmpty)
+                        if (!rwrCoverageSection.IsEmpty || !rwrQualitySection.IsEmpty || !frontEndSection.IsEmpty)
                         {
                             Contracts.RfReceiverSpec rwrReceiver = rwr.Receiver;
-                            rwr = new RwrDefinition(in rwrReceiver, rwrCov, rwrQuality);
+                            FrontEndConfig? rwrFrontEnd = frontEndSection.IsEmpty ? null : ReadFrontEndSection(frontEndSection);
+                            rwr = new RwrDefinition(in rwrReceiver, rwrCov, rwrQuality, rwrFrontEnd);
                         }
 
                         rwrs.Add(pack.Key, rwr);
@@ -516,11 +528,12 @@ public static class SimDef
                             ewLimits = new EwPodLimits(fovRad, rawLookThrough == 1, holdTimeoutS, txAntenna);
                         }
 
-                        if (!rwrQualitySection.IsEmpty || !ewPodLimitsSection.IsEmpty)
+                        if (!rwrQualitySection.IsEmpty || !ewPodLimitsSection.IsEmpty || !frontEndSection.IsEmpty)
                         {
                             WaveformConfig ewWaveform = ewPod.Waveform;
                             EwJammerParams ewJammer = ewPod.Jammer;
-                            ewPod = new EwPodDefinition(in ewReceiver, in ewWaveform, in ewJammer, ewQuality, ewLimits);
+                            FrontEndConfig? ewFrontEnd = frontEndSection.IsEmpty ? null : ReadFrontEndSection(frontEndSection);
+                            ewPod = new EwPodDefinition(in ewReceiver, in ewWaveform, in ewJammer, ewQuality, ewLimits, ewFrontEnd);
                         }
 
                         ewPods.Add(pack.Key, ewPod);
@@ -587,7 +600,7 @@ public static class SimDef
         out ReadOnlySpan<byte> unguidedAeroSection, out ReadOnlySpan<byte> rwrCoverageSection,
         out ReadOnlySpan<byte> rwrQualitySection, out ReadOnlySpan<byte> airframePropulsionSection,
         out ReadOnlySpan<byte> ewPodLimitsSection, out ReadOnlySpan<byte> seekerCcmSection,
-        out ReadOnlySpan<byte> radarStageSection)
+        out ReadOnlySpan<byte> radarStageSection, out ReadOnlySpan<byte> frontEndSection)
     {
         gear = default;
         groundEffect = default;
@@ -603,6 +616,7 @@ public static class SimDef
         ewPodLimitsSection = default;
         seekerCcmSection = default;
         radarStageSection = default;
+        frontEndSection = default;
         if (pack.Length < HeaderSize || pack.Length > MaxPackBytes || !pack[..8].SequenceEqual(Magic) ||
             BinaryPrimitives.ReadUInt16LittleEndian(pack[8..]) != 1 ||
             BinaryPrimitives.ReadUInt32LittleEndian(pack[16..]) != pack.Length - HeaderSize)
@@ -790,6 +804,28 @@ public static class SimDef
                 }
 
                 radarStageSection = payload;
+            }
+            else if (id == 15 && (role == SimDefRole.Rwr || role == SimDefRole.EwPod))
+            {
+                // Optional role-local RWR/EW-pod front-end section (flags=0): eight f64, two i32, two strict u8 bypass flags.
+                const int FrontEndBytes = (8 * sizeof(double)) + (2 * sizeof(int)) + 2;
+                if (flags != 0 || version != 1 || payload.Length != FrontEndBytes)
+                {
+                    throw new InvalidDataException("Incompatible RWR/EW-pod front-end section.");
+                }
+
+                frontEndSection = payload;
+            }
+            else if (id == 16 && role == SimDefRole.Ordnance)
+            {
+                // Optional role-local ordnance section 16 (flags=0): SARH seeker front-end overrides.
+                const int FrontEndBytes = (8 * sizeof(double)) + (2 * sizeof(int)) + 2;
+                if (flags != 0 || version != 1 || payload.Length != FrontEndBytes)
+                {
+                    throw new InvalidDataException("Incompatible SARH seeker front-end section.");
+                }
+
+                frontEndSection = payload;
             }
             else if (flags == 1)
             {
@@ -1738,6 +1774,44 @@ public static class SimDef
         }
 
         return new RadarDefinition(in aperture, in waveform, in receiver, in tracker);
+    }
+
+    private static FrontEndConfig ReadFrontEndSection(ReadOnlySpan<byte> section)
+    {
+        ReadOnlySpan<byte> body = section;
+        double pfa = ReadDouble(ref body);
+        double mlcHalf = ReadDouble(ref body);
+        double blindHalf = ReadDouble(ref body);
+        double slope = ReadDouble(ref body);
+        double glint = ReadDouble(ref body);
+        double lookDown = ReadDouble(ref body);
+        double chaffInCell = ReadDouble(ref body);
+        double originAlt = ReadDouble(ref body);
+        int cfarHalfN = BinaryPrimitives.ReadInt32LittleEndian(body);
+        int nonCohN = BinaryPrimitives.ReadInt32LittleEndian(body[4..]);
+        body = body[8..];
+        byte bypassCoherent = body[0];
+        byte bypassCfar = body[1];
+        if (bypassCoherent > 1 || bypassCfar > 1)
+        {
+            throw new InvalidDataException("Front-end bypass flags must be 0 or 1.");
+        }
+
+        return new FrontEndConfig
+        {
+            FalseAlarmProbabilityPfa = pfa,
+            CfarReferenceCellsHalfN = cfarHalfN,
+            NonCoherentIntegrationsN = nonCohN,
+            MlcNotchHalfWidthMps = mlcHalf,
+            BlindSpeedHalfWidthMps = blindHalf,
+            MonopulseSlopeKm = slope,
+            GlintFactor = glint,
+            LookDownClutterSigma0Lin = lookDown,
+            ChaffInCellRcsM2 = chaffInCell,
+            OriginAltitudeM = originAlt,
+            BypassCoherentFilter = bypassCoherent == 1,
+            BypassCfarThreshold = bypassCfar == 1,
+        };
     }
 
     private static RwrDefinition ReadRwr(ReadOnlySpan<byte> payload)
