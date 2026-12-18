@@ -34,6 +34,8 @@ public sealed class DlzGridConfig
     public double DatalinkLatencyS { get; init; }
     /// <summary>Optional active-seeker acquisition range; outside it the datalink/INS cue (with latency) guides. Infinity = legacy always-current track.</summary>
     public double SeekerAcquisitionRangeM { get; init; } = double.PositiveInfinity;
+    /// <summary>Optional continuous in-basket dwell required before the seeker supplies the terminal track; zero = immediate lock on entering the basket.</summary>
+    public double SeekerLockTimeS { get; init; }
 }
 
 public static class DlzBaker
@@ -82,7 +84,7 @@ public static class DlzBaker
     [
         "launch_altitudes_m", "launch_machs", "target_altitudes_m", "target_machs", "target_aspects_rad",
         "min_range_m", "max_range_m", "search_steps", "max_flight_s", "dt", "evasion_accel_g", "warhead",
-        "max_battery_s", "require_lethal_kill", "datalink_latency_s", "seeker_acquisition_range_m"
+        "max_battery_s", "require_lethal_kill", "datalink_latency_s", "seeker_acquisition_range_m", "seeker_lock_time_s"
     ];
 
     private static readonly string[] WarheadKeys =
@@ -121,6 +123,7 @@ public static class DlzBaker
         bool requireLethalKill = ReadOptionalBool(root, "require_lethal_kill") ?? false;
         double datalinkLatencyS = ReadOptionalNumber(root, "datalink_latency_s") ?? 0.0;
         double seekerAcquisitionRangeM = ReadOptionalNumber(root, "seeker_acquisition_range_m") ?? double.PositiveInfinity;
+        double seekerLockTimeS = ReadOptionalNumber(root, "seeker_lock_time_s") ?? 0.0;
 
         if (!root.Children.TryGetValue(new YamlScalarNode("warhead"), out YamlNode? warheadNode) ||
             warheadNode is not YamlMappingNode warheadMap)
@@ -155,7 +158,8 @@ public static class DlzBaker
             MaxBatteryS = maxBatteryS,
             RequireLethalKill = requireLethalKill,
             DatalinkLatencyS = datalinkLatencyS,
-            SeekerAcquisitionRangeM = seekerAcquisitionRangeM
+            SeekerAcquisitionRangeM = seekerAcquisitionRangeM,
+            SeekerLockTimeS = seekerLockTimeS
         };
 
         try
@@ -292,7 +296,8 @@ public static class DlzBaker
             !double.IsFinite(grid.EvasionAccelG) || grid.EvasionAccelG < 0 ||
             double.IsNaN(grid.MaxBatteryS) || grid.MaxBatteryS <= 0.0 ||
             !double.IsFinite(grid.DatalinkLatencyS) || grid.DatalinkLatencyS < 0.0 ||
-            double.IsNaN(grid.SeekerAcquisitionRangeM) || grid.SeekerAcquisitionRangeM <= 0.0)
+            double.IsNaN(grid.SeekerAcquisitionRangeM) || grid.SeekerAcquisitionRangeM <= 0.0 ||
+            !double.IsFinite(grid.SeekerLockTimeS) || grid.SeekerLockTimeS < 0.0)
         {
             throw new ArgumentOutOfRangeException(nameof(grid), "Invalid DLZ grid search parameters.");
         }
@@ -401,7 +406,8 @@ public static class DlzBaker
                 LethalityOutcome outcome = TerminalLethality.RunShot(
                     ref world, in warhead, targetPos, nominalTargetVel, default, effectiveMaxSteps, ref rng,
                     failureReplayStream: null, trackLatencyS: grid.DatalinkLatencyS,
-                    seekerAcquisitionRangeM: grid.SeekerAcquisitionRangeM);
+                    seekerAcquisitionRangeM: grid.SeekerAcquisitionRangeM,
+                    seekerLockTimeS: grid.SeekerLockTimeS);
                 return CountsAsHit(in outcome);
             }
 
@@ -412,6 +418,7 @@ public static class DlzBaker
             double turnRateMax = targetSpeed > 1.0 ? maxTurnAccel / targetSpeed : 0.0;
             Vec3d initialEvaderPos = targetPos;
             Vec3d initialEvaderVel = nominalTargetVel;
+            double evaderSeekerLockElapsedS = 0.0;
 
             for (int step = 0; step < effectiveMaxSteps; step++)
             {
@@ -444,8 +451,8 @@ public static class DlzBaker
                     ((tStart.X - wBefore.PositionM.X) * (tStart.X - wBefore.PositionM.X)) +
                     ((tStart.Y - wBefore.PositionM.Y) * (tStart.Y - wBefore.PositionM.Y)) +
                     ((tStart.Z - wBefore.PositionM.Z) * (tStart.Z - wBefore.PositionM.Z)));
-                bool seekerTrack = !double.IsPositiveInfinity(grid.SeekerAcquisitionRangeM) &&
-                    rangeToTargetM <= grid.SeekerAcquisitionRangeM;
+                bool seekerTrack = TerminalLethality.AdvanceSeekerLock(
+                    rangeToTargetM, grid.SeekerAcquisitionRangeM, grid.SeekerLockTimeS, dt, ref evaderSeekerLockElapsedS);
                 (Vec3d trackPos, Vec3d trackVel, Vec3d trackAccel) = seekerTrack
                     ? (tStart, vel, accel)
                     : ComputeEvaderCue(

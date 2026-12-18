@@ -6,7 +6,8 @@ battery-lifetime and lethal-kill constraints. B44 adds the optional datalink/tra
 (`datalink_latency_s`, code `aaecb8b` + fixes `419c819`/`ea2fd51`; review #845 approved
 `ea2fd51`, findings none). B45 adds the optional active-seeker acquisition range
 (`seeker_acquisition_range_m`, code `1dd3cf3` + docs `c00f174`; review #852 approved
-`c00f174`, findings none). Audit #29 remains **Partial**: DLZ
+`c00f174`, findings none). B46 adds the optional active-seeker lock-time dwell
+(`seeker_lock_time_s`, candidate pending review). Audit #29 remains **Partial**: DLZ
 baking still has no seeker lock-time/track-quality/angle-error model, no datalink cue
 accuracy/noise/loss model, and no INS error propagation; battery/lethal/latency/acquisition-range
 are optional authored scalar switches rather than a full seeker/datalink/battery simulation. Lethality/EVA still evaluate the true target. B44 models cue
@@ -14,7 +15,7 @@ age only; datalink cue latency is no longer an unmodeled item.
 
 ## Model
 
-`DlzGridConfig` gains four optional fields parsed from new optional root YAML keys (legacy grids
+`DlzGridConfig` gains five optional fields parsed from new optional root YAML keys (legacy grids
 omit them and are byte/output identical):
 
 - `max_battery_s` (default `+Infinity` = legacy `max_flight_s` horizon only): finite positive
@@ -67,6 +68,22 @@ omit them and are byte/output identical):
   geometric acquisition only (no lock time, acquisition probability, seeker field-of-view/angle
   error, track quality, or datalink noise/loss/accuracy).
 
+- `seeker_lock_time_s` (default `0` = lock immediately on entering the active-seeker basket): finite
+  nonnegative continuous dwell required inside the finite `seeker_acquisition_range_m` basket
+  before the seeker supplies the current true target track. `TerminalLethality.AdvanceSeekerLock`
+  implements the shared timer: outside the basket or with an infinite acquisition range the dwell
+  resets to zero and the seeker is not active; inside with zero lock time the seeker is active
+  immediately; otherwise the dwell accumulates `dt` and the seeker becomes active once accumulated
+  dwell reaches the lock time (tolerance `1e-12`). While not yet locked, guidance uses the
+  datalink/INS cue (RunShot latency stale/launch-state-hold rule; evading `ComputeEvaderCue`).
+  `RunShot` gains trailing optional `double seekerLockTimeS = 0.0` (validates finite nonnegative;
+  existing callers unchanged). Grid key `seeker_lock_time_s` finite >= 0; negative/non-finite fails
+  `InvalidDataException`. With zero datalink latency, datalink and seeker tracks are both current
+  truth, so adding range/lock settings leaves the envelope identical to legacy; with latency 100 s
+  + range 1500 m, adding lock time 0.5 s changes the head-on bracket versus immediate lock. This
+  models deterministic lock dwell only (no acquisition probability, track quality/angle error or
+  re-acquisition behavior during a lock dwell).
+
 ## Verification
 
 - `DlzTests.DlzOptionalBatteryAndLethalKillConstraintsNarrowEngagementEnvelope`: legacy grid has
@@ -114,12 +131,26 @@ omit them and are byte/output identical):
   903.2 ms; benchmark on mean 1.106 ms, p50 1.028, p99 1.865, max 12.208, alloc 17,736 B; off
   0.131/0.127/0.207, alloc 4,640 B, gen0=0.
 
+- B46 seeker lock-time dwell verification: legacy `SeekerLockTimeS == 0`; direct
+  `TerminalLethality.AdvanceSeekerLock` assertions: outside 1500 m basket resets dwell to 0 and
+  returns false; inside advances 0.2→0.4 s returning false; at 0.6 s returns true and remains true
+  while inside; leaving (1501 m) resets to 0 and returns false; zero lock time inside returns true
+  immediately; infinite acquisition range is never inside. Baked `datalink_latency_s: 100.0` +
+  `seeker_acquisition_range_m: 1500.0` + `seeker_lock_time_s: 0.5` changes the head-on bracket
+  versus the same grid with immediate lock; the same range/lock with zero latency reproduces
+  legacy `RMaxM`/`RNeM` exactly; invalid `seeker_lock_time_s: -0.1` is rejected. Lead gate: format
+  pass; Release 0w/0e; focused test pass; full standard 518/514/0/4; SIM_INVARIANTS 520/516/0/4;
+  config hash `0xf2e7be50c99d562e` unchanged; Pk digest `0xae489b757e6733c4` unchanged
+  alloc/timing PASS 831.0 ms; benchmark on mean 1.113 ms, p50 1.044, p99 1.865, max 8.374, alloc
+  15,144 B; off 0.133/0.127/0.198, alloc 4,640 B, gen0=0.
+
 ## Still open (#29 Partial)
 
 - B44's `datalink_latency_s` models cue age only and B45's `seeker_acquisition_range_m` models a
-  geometric acquisition-range gate only; seeker lock time/acquisition probability/track-quality
-  and angle-error models, datalink cue accuracy/noise/loss, INS error propagation into the
-  flyout, and battery-dependent guidance quality are not modeled in DLZ baking. Lethality/EVA
+  geometric acquisition-range gate and deterministic continuous lock-dwell gate only; seeker
+  acquisition probability/track-quality and angle-error models, datalink cue accuracy/noise/loss,
+  INS error propagation into the flyout, and battery-dependent guidance quality are not modeled
+  in DLZ baking. Lethality/EVA
   still use true target/EVA; the finite-lag evading back-extrapolation is approximate for long
   turning arcs as noted above.
 - Battery lifetime is a single scalar cutoff (no energy management/thrust tail-off); lethal-kill

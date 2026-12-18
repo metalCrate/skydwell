@@ -403,6 +403,45 @@ public sealed class DlzTests
             Assert.True(seekerOnlyHeadOn.RMaxM != longLatencyHeadOn.RMaxM || seekerOnlyHeadOn.RNeM != longLatencyHeadOn.RNeM,
                 "Expected seeker acquisition inside 1500 m to change the envelope versus launch-state-held cue without a seeker gate.");
 
+            // Active-seeker lock dwell: continuous time inside the acquisition basket is required
+            // before the seeker track replaces the datalink cue; leaving resets the dwell.
+            Assert.Equal(0.0, legacyGrid.SeekerLockTimeS);
+            double dwell = 0.0;
+            Assert.False(TerminalLethality.AdvanceSeekerLock(1600.0, 1500.0, 0.5, 0.2, ref dwell));
+            Assert.Equal(0.0, dwell);
+            Assert.False(TerminalLethality.AdvanceSeekerLock(1400.0, 1500.0, 0.5, 0.2, ref dwell));
+            Assert.Equal(0.2, dwell, 12);
+            Assert.False(TerminalLethality.AdvanceSeekerLock(1499.0, 1500.0, 0.5, 0.2, ref dwell));
+            Assert.Equal(0.4, dwell, 12);
+            Assert.True(TerminalLethality.AdvanceSeekerLock(1000.0, 1500.0, 0.5, 0.2, ref dwell));
+            Assert.Equal(0.6, dwell, 12);
+            Assert.True(TerminalLethality.AdvanceSeekerLock(1000.0, 1500.0, 0.5, 0.2, ref dwell));
+            Assert.False(TerminalLethality.AdvanceSeekerLock(1501.0, 1500.0, 0.5, 0.2, ref dwell));
+            Assert.Equal(0.0, dwell);
+            Assert.True(TerminalLethality.AdvanceSeekerLock(1000.0, 1500.0, 0.0, 0.2, ref dwell));
+            Assert.Equal(0.0, dwell);
+            double infiniteGateDwell = 0.0;
+            Assert.False(TerminalLethality.AdvanceSeekerLock(1000.0, double.PositiveInfinity, 0.5, 0.2, ref infiniteGateDwell));
+            Assert.Equal(0.0, infiniteGateDwell);
+
+            DlzGridConfig seekerNoLatencyLockGrid = DlzBaker.ParseGrid(
+                CoarseGridYaml + "\nseeker_acquisition_range_m: 1500.0\nseeker_lock_time_s: 0.5\n");
+            Assert.Equal(0.5, seekerNoLatencyLockGrid.SeekerLockTimeS, 12);
+            byte[] seekerNoLatencyLockPack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", seekerNoLatencyLockGrid, parallel: false);
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), seekerNoLatencyLockPack);
+            DlzRangeBracket seekerNoLatencyLockHeadOn = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"].Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            Assert.Equal(legacyHeadOn.RMaxM, seekerNoLatencyLockHeadOn.RMaxM);
+            Assert.Equal(legacyHeadOn.RNeM, seekerNoLatencyLockHeadOn.RNeM);
+
+            DlzGridConfig seekerLockGrid = DlzBaker.ParseGrid(
+                CoarseGridYaml + "\ndatalink_latency_s: 100.0\nseeker_acquisition_range_m: 1500.0\nseeker_lock_time_s: 0.5\n");
+            Assert.Equal(0.5, seekerLockGrid.SeekerLockTimeS, 12);
+            byte[] seekerLockPack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", seekerLockGrid, parallel: false);
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), seekerLockPack);
+            DlzRangeBracket seekerLockHeadOn = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"].Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            Assert.True(seekerLockHeadOn.RMaxM != seekerOnlyHeadOn.RMaxM || seekerLockHeadOn.RNeM != seekerOnlyHeadOn.RNeM,
+                "Expected a 0.5 s seeker lock dwell to delay terminal track acquisition and change the envelope versus immediate lock.");
+
             // A huge lethal-energy threshold makes proximity detonations non-lethal for the airframe:
             // legacy detonation-only DLZ still reports hits, while require_lethal_kill suppresses all cells.
             string nonLethalYaml = CoarseGridYaml.Replace("lethal_energy_threshold_j: 50000.0", "lethal_energy_threshold_j: 1.0e15");
@@ -440,6 +479,7 @@ public sealed class DlzTests
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_latency_s: -0.1\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_acquisition_range_m: 0.0\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_acquisition_range_m: -500.0\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_lock_time_s: -0.1\n"));
         }
         finally
         {

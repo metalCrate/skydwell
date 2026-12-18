@@ -217,6 +217,36 @@ public static class TerminalLethality
         return new LethalityOutcome(armed, true, cpa, fragDensity, depositedEnergyJ, kills);
     }
 
+    /// <summary>
+    /// Advances the active-seeker lock dwell while the target is inside the finite acquisition
+    /// range. Leaving the basket resets the dwell. Returns true once the seeker has been inside
+    /// the basket continuously for at least <paramref name="lockTimeS"/> seconds (immediately for
+    /// zero lock time); otherwise the datalink/INS cue remains the guidance source.
+    /// </summary>
+    internal static bool AdvanceSeekerLock(
+        double rangeM,
+        double acquisitionRangeM,
+        double lockTimeS,
+        double dt,
+        ref double lockElapsedS)
+    {
+        bool insideBasket = !double.IsPositiveInfinity(acquisitionRangeM) && rangeM <= acquisitionRangeM;
+        if (!insideBasket)
+        {
+            lockElapsedS = 0.0;
+            return false;
+        }
+
+        if (lockTimeS <= 0.0)
+        {
+            lockElapsedS = 0.0;
+            return true;
+        }
+
+        lockElapsedS += dt;
+        return lockElapsedS + 1e-12 >= lockTimeS;
+    }
+
     public static LethalityOutcome RunShot(
         ref SimWorld world,
         in WarheadParameters warhead,
@@ -227,7 +257,8 @@ public static class TerminalLethality
         ref Xoroshiro128Plus rng,
         Stream? failureReplayStream = null,
         double trackLatencyS = 0.0,
-        double seekerAcquisitionRangeM = double.PositiveInfinity)
+        double seekerAcquisitionRangeM = double.PositiveInfinity,
+        double seekerLockTimeS = 0.0)
     {
         ArgumentNullException.ThrowIfNull(world);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxSteps);
@@ -242,7 +273,13 @@ public static class TerminalLethality
             throw new ArgumentOutOfRangeException(nameof(seekerAcquisitionRangeM), "Seeker acquisition range must be positive or +Infinity.");
         }
 
+        if (!double.IsFinite(seekerLockTimeS) || seekerLockTimeS < 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(seekerLockTimeS), "Seeker lock time must be finite and nonnegative.");
+        }
+
         double dt = world.Dt;
+        double seekerLockElapsedS = 0.0;
         LethalityOutcome bestOutcome = default;
         OrdnanceState bestBefore = default;
         OrdnanceState bestAfter = default;
@@ -261,7 +298,8 @@ public static class TerminalLethality
             if (world.HasGuidedOrdnance)
             {
                 double rangeToTargetM = Length(Subtract(targetStart, weaponBefore.PositionM));
-                bool seekerTrack = !double.IsPositiveInfinity(seekerAcquisitionRangeM) && rangeToTargetM <= seekerAcquisitionRangeM;
+                bool seekerTrack = AdvanceSeekerLock(
+                    rangeToTargetM, seekerAcquisitionRangeM, seekerLockTimeS, dt, ref seekerLockElapsedS);
                 if (seekerTrack)
                 {
                     // Inside the acquisition basket the active seeker supplies a current target track.
