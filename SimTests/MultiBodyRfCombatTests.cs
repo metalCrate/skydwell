@@ -171,7 +171,7 @@ public sealed class MultiBodyRfCombatTests
           dump_duration_s: 1.0
         """;
 
-    private static SimDefSet LoadCombatAssets(bool withEccm = true)
+    private static SimDefSet LoadCombatAssets(bool withEccm = true, bool freezeEwDuringEmission = false)
     {
         string airYaml = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "FlightFixtures", "air.yaml"));
         string basePlane = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "FlightFixtures", "synthetic-airframe.yaml"));
@@ -246,7 +246,10 @@ public sealed class MultiBodyRfCombatTests
             ["air.simdef"] = ConfigBaker.Bake(airYaml),
             ["sensors/radar.simdef"] = ConfigBaker.Bake(BuildRadarYaml(withEccm)),
             ["sensors/rwr.simdef"] = ConfigBaker.Bake(RwrYaml),
-            ["sensors/ew.simdef"] = ConfigBaker.Bake(EwPodYaml),
+            ["sensors/ew.simdef"] = ConfigBaker.Bake(freezeEwDuringEmission
+                ? EwPodYaml.Replace("max_range_offset_m: 180.0", "max_range_offset_m: 900.0") +
+                  "\npod_limits:\n  receive_while_transmitting: false\n  hold_timeout_s: 10.0\n"
+                : EwPodYaml),
             ["shooter.simdef"] = ConfigBaker.Bake(shooterYaml),
             ["target.simdef"] = ConfigBaker.Bake(targetYaml),
             ["ord.simdef"] = ConfigBaker.Bake(ordYaml),
@@ -464,7 +467,7 @@ public sealed class MultiBodyRfCombatTests
     [Fact]
     public void LateOwnShipSensorErrorOnEmittingEwPodRemovesRgpoSeductionVersusNoErrorControl()
     {
-        SimDefSet assets = LoadCombatAssets(withEccm: false);
+        SimDefSet assets = LoadCombatAssets(withEccm: false, freezeEwDuringEmission: true);
         var shooterInit = new FlightState(new Vec3d(0, 0, 5000), new Vec3d(200, 0, 0), new Quatd(0, 0, 0, 1), default);
         var targetInit = new FlightState(new Vec3d(5000, 0, 5000), new Vec3d(-150, 0, 0), new Quatd(0, 0, 1, 0), default);
         SimWorld control = SimWorld.CreateMultiBody(Dt, 202UL, 8, 16, assets.ConfigSetHash);
@@ -497,32 +500,39 @@ public sealed class MultiBodyRfCombatTests
         }
         Assert.True(installed, "Expected the error-world EW pod to reach RGPO WalkOff before the own-ship error was installed.");
 
-        double controlError = MaxTargetTrackError(control, controlShooter, controlTarget, 180 * Dt);
-        double errorError = MaxTargetTrackError(errorWorld, errorShooter, errorTarget, 180 * Dt);
+        Assert.True(errorWorld.TryGetJammerState(errorTarget, out EwJammerState finalErrorJammer));
+        Assert.Equal(EwJammerPhase.WalkOff, finalErrorJammer.Phase);
+        Assert.True(finalErrorJammer.ActiveDeception.RangeOffsetM > 0.0, "Error-world EW pod must still be actively emitting RGPO WalkOff at tick 180.");
+        (double controlError, int controlTrackCount) = MaxTargetTrackError(control, controlShooter, controlTarget, 180 * Dt);
+        (double errorError, int errorTrackCount) = MaxTargetTrackError(errorWorld, errorShooter, errorTarget, 180 * Dt);
+        Assert.True(controlTrackCount >= 1, "No-error control radar must retain a target track.");
+        Assert.True(errorTrackCount >= 1, "Error-world radar must retain a valid target track for the accuracy comparison.");
         Assert.True(controlError > 120.0, $"No-error non-ECCM control should be seduced by RGPO (>120 m), got {controlError:F2} m.");
         Assert.True(errorError < 100.0, $"Late 1e9 m own-ship error on the emitting EW pod should remove RGPO seduction (<100 m), got {errorError:F2} m.");
         Assert.True(errorError < controlError, $"Expected displaced-emitter error ({errorError:F2} m) < control ({controlError:F2} m).");
     }
 
-    private static double MaxTargetTrackError(SimWorld world, EntityHandle shooter, EntityHandle target, double timeS)
+    private static (double MaxErrorM, int TargetTracks) MaxTargetTrackError(SimWorld world, EntityHandle shooter, EntityHandle target, double timeS)
     {
         Span<TrackSlot> tracks = stackalloc TrackSlot[SimWorld.MaxTracksPerSlot];
         int count = world.GetActiveRadarTracks(shooter, tracks);
         Assert.True(world.TryGetAirframeState(target, out FlightState truth, out _));
         double maxError = 0.0;
+        int targetTracks = 0;
         for (int i = 0; i < count; i++)
         {
             if (tracks[i].State is TrackLifecycleState.Firm or TrackLifecycleState.Coasting &&
                 tracks[i].LastTargetHint == target &&
                 world.TryGetRadarTrackEstimate(shooter, tracks[i].TrackId, timeS, out OrdnanceTrackEstimate estimate))
             {
+                targetTracks++;
                 double dx = estimate.PositionM.X - truth.PositionM.X;
                 double dy = estimate.PositionM.Y - truth.PositionM.Y;
                 double dz = estimate.PositionM.Z - truth.PositionM.Z;
                 maxError = Math.Max(maxError, Math.Sqrt((dx * dx) + (dy * dy) + (dz * dz)));
             }
         }
-        return maxError;
+        return (maxError, targetTracks);
     }
 
     [Fact]

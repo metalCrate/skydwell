@@ -128,26 +128,33 @@ seeking.
   allocation 17,008 B; off mean 0.146, p50 0.141, p99 0.218, allocation 3,712 B, gen0=0
   (allocation counters vary between runs as previously noted; Pk zero-allocation gate authoritative).
 
-## B42 Late own-ship error on the emitting EW pod removes RGPO seduction (test/docs only)
+## B42 Late own-ship error on the emitting EW pod removes RGPO seduction (test/docs only; review #819 fixes pending recheck)
 
 - `MultiBodyRfCombatTests.LateOwnShipSensorErrorOnEmittingEwPodRemovesRgpoSeductionVersusNoErrorControl`:
   two identical non-ECCM worlds (`seed 202`, same shooter/target/chaff spawns, shooter radar Stt on)
-  advance together tick by tick. The error-world EW pod is allowed to intercept, capture and reach
-  RGPO `WalkOff` with positive range offset using zero own-ship error; at that moment a `1e9 m`
-  own-ship position error is installed on the target/emitting pod only, leaving its receive/latch
-  history intact while displacing subsequent emission geometry. After 180 ticks total the no-error
-  control non-ECCM radar track is seduced by RGPO (`> 120 m` target track error), whereas the
-  late-displaced-emitter world stays below `100 m` and below the control error: the jammer emission
-  position error makes the RGPO emission ineffective at the shooter radar. This exercises the
-  world barrier-2 EW emit error application with a nonzero injected error and a changed outcome;
-  it would fail if the emit-branch error application were neutralized. No production/schema/asset
-  change.
-- B42 lead gate: format pass; Release 0w/0e; focused new test pass; full standard 517/513/0/4 (one
-  new test); SIM_INVARIANTS 519/515/0/4; config hash `0xf2e7be50c99d562e` unchanged; Pk digest
-  `0xae489b757e6733c4` unchanged alloc/timing PASS 984.9 ms; benchmark n=130 radars on mean
-  1.059 ms, p50 0.994, p99 1.808, max 12.173, allocation 17,736 B; off mean 0.132, p50 0.130,
-  p99 0.178, allocation 4,640 B, gen0=0 (allocation/max counters vary between runs as previously
-  noted; Pk zero-allocation gate authoritative).
+  use a frozen-during-emission EW pod fixture (`max_range_offset_m: 900`, `pod_limits:
+  receive_while_transmitting: false`, `hold_timeout_s: 10.0`). **Receive/look-through is disabled
+  and the hold timeout is extended so the pod cannot refresh or time out during WalkOff**; it
+  advances tick by tick until the error-world EW pod reaches RGPO `WalkOff` with positive range
+  offset using zero own-ship error, then installs a `1e9 m` own-ship position error on the
+  target/emitting pod only. Because `ReceiveWhileTransmitting=false`, the late error cannot change
+  the pod's receive/latch state during WalkOff (canReceive false); its only remaining effect is
+  the world barrier-2 **emit** error application on the emitted `RfEmission` position/velocity.
+  At tick 180 the test asserts the error-world EW pod is **still `WalkOff` with `RangeOffsetM > 0`**
+  (actively emitting) and both control and error-world radars retain at least one target track
+  (`MaxTargetTrackError` returns `(MaxErrorM, TargetTracks)` and counts are asserted `>= 1`).
+  The no-error control non-ECCM radar track is seduced by RGPO (`> 120 m`), whereas the displaced
+  late-emitter world stays `< 100 m` and `< control`: neutralizing the barrier-2 emit error
+  application would make the error world emit from the true pod position like the control and fail
+  the test. (Earlier candidate `f0b91eb` did not disable look-through/extend hold, so its error pod
+  timed out to Idle and the outcome was caused by receive loss rather than the emit branch;
+  review #819 Medium F1 corrected that isolation as described here.) No production/schema/asset change.
+- B42 lead gate (post-review-fix candidate): format pass; Release 0w/0e; focused new test pass;
+  full standard 517/513/0/4; SIM_INVARIANTS 519/515/0/4; config hash `0xf2e7be50c99d562e`
+  unchanged; Pk digest `0xae489b757e6733c4` unchanged alloc/timing PASS 984.9 ms; benchmark
+  n=130 radars on mean 1.059 ms, p50 0.994, p99 1.808, max 12.173, allocation 17,736 B; off
+  mean 0.132 ms, p50 0.130, p99 0.178, allocation 4,640 B, gen0=0 (counters vary between runs;
+  Pk zero-allocation gate authoritative).
 
 ## B41 EW-pod emission-input error propagation verification (test/docs only; verified review #815)
 
@@ -157,7 +164,7 @@ seeking.
   carries `(2125,970,5008)` and velocity `(222,0,0)`. This verifies the EW-emit error effect at the
   kernel input/output boundary (the world barrier-2 emit branch passes the error-corrected
   position/velocity produced by the same `Apply` call). It does not add a nonzero-error world
-  emit-branch scenario in B41 itself (receive/latch outcome verified in B40; B42 below adds a
+  emit-branch scenario in B41 itself (receive/latch outcome verified in B40; B42 above adds a
   nonzero-error world emit-branch outcome). No production/schema/asset change.
 - B41 lead gate: format pass; Release 0w/0e; existing EW pod test passes; full standard
   516/512/0/4 (no new test); SIM_INVARIANTS 518/514/0/4; config hash unchanged; Pk digest
