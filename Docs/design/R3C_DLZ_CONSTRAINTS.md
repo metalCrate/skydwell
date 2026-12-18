@@ -3,8 +3,8 @@
 Status: **verified partial slice** of audit #29 / R3-C (realistic DLZ constraints) in Phase 3E.
 B43 (`5dcd11d` + fix `ac83e06`, review #835 approved, findings none) added the optional
 battery-lifetime and lethal-kill constraints. B44 adds the optional datalink/track cue latency
-(`datalink_latency_s`, code `aaecb8b` + fix `419c819` + fix commit for review #842 Low findings;
-independent recheck pending). Audit #29 remains **Partial**: DLZ baking still has no seeker
+(`datalink_latency_s`, code `aaecb8b` + fixes `419c819`/`ea2fd51`; review #845 approved
+`ea2fd51`, findings none). Audit #29 remains **Partial**: DLZ baking still has no seeker
 acquisition/lock/track-quality model, no datalink cue accuracy/noise/loss model, and no INS error
 propagation; battery/lethal/latency are optional authored scalar switches rather than a full
 seeker/datalink/battery simulation. Lethality/EVA still evaluate the true target. B44 models cue
