@@ -3,7 +3,8 @@
 Status: **verified partial slice** of audit #14 / roadmap R3-D/E item 3 (review #745 approved
 `847a5d4`, findings none; Move `FrontEndConfig` and `CcmConfig` onto `RadarDefinition`, with
 per-radar authored overrides), extended by B33 with RWR, EW-pod and SARH-seeker per-asset
-front-end configs. Audit #14 remains **Partial**: reference assets still omit stage overrides and
+front-end configs (B33 verified separately: review #756 approved `d6ff9e1`, findings none).
+Audit #14 remains **Partial**: reference assets still omit stage overrides and
 therefore inherit the legacy modern defaults (no era-specific profiles shipped), and the Pk
 synthetic harness retains its own `frontEndBase`/`ccmConfig` calibration values. All world sensor
 kinds now have per-asset stage configuration surfaces.
