@@ -279,35 +279,38 @@ public static class TerminalLethality
         ApplyDatalinkTrackVelocityNoise(ref trackVelMps, sigmaMps, ref rng);
     }
 
-    /// <summary>Multiplies a datalink/INS cue track velocity by (1 + scaleError + ratePerS * elapsed + quadraticPerS2 * elapsed^2) (no RNG use).</summary>
+    /// <summary>Multiplies a datalink/INS cue track velocity by (1 + scaleError + ratePerS * elapsed + quadraticPerS2 * elapsed^2 + cubicPerS3 * elapsed^3) (no RNG use).</summary>
     internal static void ApplyDatalinkTrackVelocityScaleError(
         ref Vec3d trackVelMps,
         double scaleError,
         double ratePerS = 0.0,
         double elapsedS = 0.0,
-        double quadraticPerS2 = 0.0)
+        double quadraticPerS2 = 0.0,
+        double cubicPerS3 = 0.0)
     {
         double elapsed = elapsedS > 0.0 ? elapsedS : 0.0;
         double rateTerm = ratePerS * elapsed;
         double quadraticTerm = quadraticPerS2 * elapsed * elapsed;
-        if (scaleError == 0.0 && rateTerm == 0.0 && quadraticTerm == 0.0)
+        double cubicTerm = cubicPerS3 * elapsed * elapsed * elapsed;
+        if (scaleError == 0.0 && rateTerm == 0.0 && quadraticTerm == 0.0 && cubicTerm == 0.0)
         {
             return;
         }
 
-        double factor = (1.0 + scaleError) + rateTerm + quadraticTerm;
+        double factor = (1.0 + scaleError) + rateTerm + quadraticTerm + cubicTerm;
         trackVelMps = new Vec3d(trackVelMps.X * factor, trackVelMps.Y * factor, trackVelMps.Z * factor);
     }
 
-    /// <summary>Multiplies an active-seeker track velocity by (1 + scaleError + ratePerS * elapsed + quadraticPerS2 * elapsed^2) (no RNG use).</summary>
+    /// <summary>Multiplies an active-seeker track velocity by (1 + scaleError + ratePerS * elapsed + quadraticPerS2 * elapsed^2 + cubicPerS3 * elapsed^3) (no RNG use).</summary>
     internal static void ApplySeekerTrackVelocityScaleError(
         ref Vec3d trackVelMps,
         double scaleError,
         double ratePerS = 0.0,
         double elapsedS = 0.0,
-        double quadraticPerS2 = 0.0)
+        double quadraticPerS2 = 0.0,
+        double cubicPerS3 = 0.0)
     {
-        ApplyDatalinkTrackVelocityScaleError(ref trackVelMps, scaleError, ratePerS, elapsedS, quadraticPerS2);
+        ApplyDatalinkTrackVelocityScaleError(ref trackVelMps, scaleError, ratePerS, elapsedS, quadraticPerS2, cubicPerS3);
     }
 
     private static void AddWhiteTrackNoise(ref Vec3d value, double sigma, ref Xoroshiro128Plus rng)
@@ -534,7 +537,9 @@ public static class TerminalLethality
         double datalinkTrackVelocityColoredNoiseSigmaMps = 0.0,
         double datalinkTrackVelocityColoredNoiseTauS = 1.0,
         double seekerTrackVelocityColoredNoiseSigmaMps = 0.0,
-        double seekerTrackVelocityColoredNoiseTauS = 1.0)
+        double seekerTrackVelocityColoredNoiseTauS = 1.0,
+        double datalinkTrackVelocityScaleErrorCubicPerS3 = 0.0,
+        double seekerTrackVelocityScaleErrorCubicPerS3 = 0.0)
     {
         ArgumentNullException.ThrowIfNull(world);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxSteps);
@@ -689,6 +694,16 @@ public static class TerminalLethality
             throw new ArgumentOutOfRangeException(nameof(seekerTrackVelocityColoredNoiseTauS), "Seeker track velocity colored noise correlation time must be finite and positive.");
         }
 
+        if (!double.IsFinite(datalinkTrackVelocityScaleErrorCubicPerS3) || datalinkTrackVelocityScaleErrorCubicPerS3 < 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(datalinkTrackVelocityScaleErrorCubicPerS3), "Datalink track velocity scale error cubic coefficient must be finite and nonnegative.");
+        }
+
+        if (!double.IsFinite(seekerTrackVelocityScaleErrorCubicPerS3) || seekerTrackVelocityScaleErrorCubicPerS3 < 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(seekerTrackVelocityScaleErrorCubicPerS3), "Seeker track velocity scale error cubic coefficient must be finite and nonnegative.");
+        }
+
         // Perfectly correlated (constant per shot) random datalink cue position bias drawn once
         // before the flyout; zero sigma consumes no RNG and yields the exact legacy zero vector.
         Vec3d datalinkCorrelatedBiasM = DrawDatalinkTrackCorrelatedBias(datalinkTrackCorrelatedBiasSigmaM, ref rng);
@@ -799,7 +814,8 @@ public static class TerminalLethality
                         seekerTrackVelocityScaleError,
                         seekerTrackVelocityScaleErrorRatePerS,
                         Math.Max(0.0, weaponBefore.FlightTimeS),
-                        seekerTrackVelocityScaleErrorQuadraticPerS2);
+                        seekerTrackVelocityScaleErrorQuadraticPerS2,
+                        seekerTrackVelocityScaleErrorCubicPerS3);
                     ApplySeekerTrackVelocityBias(ref seekerVel, seekerTrackVelocityBiasMps);
                     if (seekerTrackVelocityCorrelatedBiasSigmaMps > 0.0)
                     {
@@ -846,7 +862,8 @@ public static class TerminalLethality
                         datalinkTrackVelocityScaleError,
                         datalinkTrackVelocityScaleErrorRatePerS,
                         Math.Max(0.0, weaponBefore.FlightTimeS),
-                        datalinkTrackVelocityScaleErrorQuadraticPerS2);
+                        datalinkTrackVelocityScaleErrorQuadraticPerS2,
+                        datalinkTrackVelocityScaleErrorCubicPerS3);
                     ApplyDatalinkTrackBias(ref trackPos, datalinkTrackBiasM);
                     ApplyDatalinkTrackBiasDrift(ref trackPos, datalinkTrackBiasRateMps, Math.Max(0.0, weaponBefore.FlightTimeS));
                     ApplyDatalinkTrackBias(ref trackPos, datalinkCorrelatedBiasM);
