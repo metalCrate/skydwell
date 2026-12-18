@@ -86,6 +86,10 @@ public sealed class DlzGridConfig
     public double DatalinkTrackVelocityColoredNoiseSigmaMps { get; init; }
     /// <summary>Optional correlation time (s) of the colored datalink cue velocity noise process; finite positive, default 1 s (irrelevant when sigma is zero).</summary>
     public double DatalinkTrackVelocityColoredNoiseTauS { get; init; } = 1.0;
+    /// <summary>Optional stationary per-axis sigma (m/s) of a colored (first-order autoregressive) active-seeker track velocity noise process; zero = legacy no colored seeker velocity noise.</summary>
+    public double SeekerTrackVelocityColoredNoiseSigmaMps { get; init; }
+    /// <summary>Optional correlation time (s) of the colored active-seeker track velocity noise process; finite positive, default 1 s (irrelevant when sigma is zero).</summary>
+    public double SeekerTrackVelocityColoredNoiseTauS { get; init; } = 1.0;
     /// <summary>Optional evader reaction delay (s) before the target starts its lateral cold turn in R_ne flyouts; finite nonnegative, default 0 = legacy immediate turn.</summary>
     public double EvasionReactionDelayS { get; init; }
     /// <summary>Optional effective excess induced-drag deceleration (m/s^2 per squared lateral g) while the evader turns in R_ne flyouts; finite nonnegative, default 0 = legacy constant-speed turn.</summary>
@@ -208,6 +212,7 @@ public static class DlzBaker
         "seeker_track_correlated_bias_sigma_m", "datalink_track_velocity_correlated_bias_sigma_mps",
         "seeker_track_velocity_correlated_bias_sigma_mps",
         "datalink_track_velocity_colored_noise_sigma_mps", "datalink_track_velocity_colored_noise_tau_s",
+        "seeker_track_velocity_colored_noise_sigma_mps", "seeker_track_velocity_colored_noise_tau_s",
         "evasion_reaction_delay_s",
         "evasion_induced_drag_bleed_mps2_per_g2"
     ];
@@ -278,6 +283,10 @@ public static class DlzBaker
             ReadOptionalNumber(root, "datalink_track_velocity_colored_noise_sigma_mps") ?? 0.0;
         double datalinkTrackVelocityColoredNoiseTauS =
             ReadOptionalNumber(root, "datalink_track_velocity_colored_noise_tau_s") ?? 1.0;
+        double seekerTrackVelocityColoredNoiseSigmaMps =
+            ReadOptionalNumber(root, "seeker_track_velocity_colored_noise_sigma_mps") ?? 0.0;
+        double seekerTrackVelocityColoredNoiseTauS =
+            ReadOptionalNumber(root, "seeker_track_velocity_colored_noise_tau_s") ?? 1.0;
         double evasionReactionDelayS = ReadOptionalNumber(root, "evasion_reaction_delay_s") ?? 0.0;
         double evasionInducedDragBleedMps2PerG2 = ReadOptionalNumber(root, "evasion_induced_drag_bleed_mps2_per_g2") ?? 0.0;
 
@@ -341,6 +350,8 @@ public static class DlzBaker
             SeekerTrackVelocityCorrelatedBiasSigmaMps = seekerTrackVelocityCorrelatedBiasSigmaMps,
             DatalinkTrackVelocityColoredNoiseSigmaMps = datalinkTrackVelocityColoredNoiseSigmaMps,
             DatalinkTrackVelocityColoredNoiseTauS = datalinkTrackVelocityColoredNoiseTauS,
+            SeekerTrackVelocityColoredNoiseSigmaMps = seekerTrackVelocityColoredNoiseSigmaMps,
+            SeekerTrackVelocityColoredNoiseTauS = seekerTrackVelocityColoredNoiseTauS,
             EvasionReactionDelayS = evasionReactionDelayS,
             EvasionInducedDragBleedMps2PerG2 = evasionInducedDragBleedMps2PerG2
         };
@@ -506,6 +517,8 @@ public static class DlzBaker
             !double.IsFinite(grid.SeekerTrackVelocityCorrelatedBiasSigmaMps) || grid.SeekerTrackVelocityCorrelatedBiasSigmaMps < 0.0 ||
             !double.IsFinite(grid.DatalinkTrackVelocityColoredNoiseSigmaMps) || grid.DatalinkTrackVelocityColoredNoiseSigmaMps < 0.0 ||
             !double.IsFinite(grid.DatalinkTrackVelocityColoredNoiseTauS) || grid.DatalinkTrackVelocityColoredNoiseTauS <= 0.0 ||
+            !double.IsFinite(grid.SeekerTrackVelocityColoredNoiseSigmaMps) || grid.SeekerTrackVelocityColoredNoiseSigmaMps < 0.0 ||
+            !double.IsFinite(grid.SeekerTrackVelocityColoredNoiseTauS) || grid.SeekerTrackVelocityColoredNoiseTauS <= 0.0 ||
             !double.IsFinite(grid.EvasionReactionDelayS) || grid.EvasionReactionDelayS < 0.0 ||
             !double.IsFinite(grid.EvasionInducedDragBleedMps2PerG2) || grid.EvasionInducedDragBleedMps2PerG2 < 0.0)
         {
@@ -642,7 +655,9 @@ public static class DlzBaker
                     datalinkTrackVelocityCorrelatedBiasSigmaMps: grid.DatalinkTrackVelocityCorrelatedBiasSigmaMps,
                     seekerTrackVelocityCorrelatedBiasSigmaMps: grid.SeekerTrackVelocityCorrelatedBiasSigmaMps,
                     datalinkTrackVelocityColoredNoiseSigmaMps: grid.DatalinkTrackVelocityColoredNoiseSigmaMps,
-                    datalinkTrackVelocityColoredNoiseTauS: grid.DatalinkTrackVelocityColoredNoiseTauS);
+                    datalinkTrackVelocityColoredNoiseTauS: grid.DatalinkTrackVelocityColoredNoiseTauS,
+                    seekerTrackVelocityColoredNoiseSigmaMps: grid.SeekerTrackVelocityColoredNoiseSigmaMps,
+                    seekerTrackVelocityColoredNoiseTauS: grid.SeekerTrackVelocityColoredNoiseTauS);
                 return CountsAsHit(in outcome);
             }
 
@@ -665,6 +680,8 @@ public static class DlzBaker
             bool datalinkVelocityColoredFirst = true;
             Vec3d seekerColoredNoiseM = default;
             bool seekerColoredFirst = true;
+            Vec3d seekerVelocityColoredNoiseMps = default;
+            bool seekerVelocityColoredFirst = true;
             Vec3d seekerCorrelatedBiasM = default;
             bool seekerCorrelatedDrawn = false;
             Vec3d seekerCorrelatedVelocityBiasMps = default;
@@ -776,12 +793,29 @@ public static class DlzBaker
                         TerminalLethality.ApplySeekerTrackVelocityBias(ref trackVel, seekerCorrelatedVelocityBiasMps);
                     }
 
+                    if (grid.SeekerTrackVelocityColoredNoiseSigmaMps > 0.0)
+                    {
+                        seekerVelocityColoredNoiseMps = seekerVelocityColoredFirst
+                            ? TerminalLethality.DrawSeekerTrackVelocityCorrelatedBias(
+                                grid.SeekerTrackVelocityColoredNoiseSigmaMps, ref rng)
+                            : TerminalLethality.AdvanceSeekerTrackVelocityColoredNoise(
+                                seekerVelocityColoredNoiseMps,
+                                grid.SeekerTrackVelocityColoredNoiseSigmaMps,
+                                grid.SeekerTrackVelocityColoredNoiseTauS,
+                                dt,
+                                ref rng);
+                        seekerVelocityColoredFirst = false;
+                        TerminalLethality.ApplySeekerTrackVelocityBias(ref trackVel, seekerVelocityColoredNoiseMps);
+                    }
+
                     TerminalLethality.ApplySeekerTrackVelocityNoise(ref trackVel, grid.SeekerTrackVelocityNoiseMps, ref rng);
                 }
                 else
                 {
                     seekerColoredFirst = true;
                     seekerColoredNoiseM = default;
+                    seekerVelocityColoredFirst = true;
+                    seekerVelocityColoredNoiseMps = default;
                     TerminalLethality.ApplyDatalinkTrackVelocityScaleError(
                         ref trackVel,
                         grid.DatalinkTrackVelocityScaleError,

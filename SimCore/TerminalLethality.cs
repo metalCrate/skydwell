@@ -427,6 +427,17 @@ public static class TerminalLethality
         return AdvanceDatalinkTrackColoredNoise(previous, sigmaMps, tauS, dtS, ref rng);
     }
 
+    /// <summary>Advances the same variance-stationary AR(1) kernel for active-seeker track velocity noise.</summary>
+    internal static Vec3d AdvanceSeekerTrackVelocityColoredNoise(
+        Vec3d previous,
+        double sigmaMps,
+        double tauS,
+        double dtS,
+        ref Xoroshiro128Plus rng)
+    {
+        return AdvanceDatalinkTrackVelocityColoredNoise(previous, sigmaMps, tauS, dtS, ref rng);
+    }
+
     /// <summary>Adds a constant world-frame position bias vector to a datalink/INS cue track (no RNG use).</summary>
     internal static void ApplyDatalinkTrackBias(ref Vec3d trackPosM, Vec3d biasM)
     {
@@ -521,7 +532,9 @@ public static class TerminalLethality
         double datalinkTrackVelocityCorrelatedBiasSigmaMps = 0.0,
         double seekerTrackVelocityCorrelatedBiasSigmaMps = 0.0,
         double datalinkTrackVelocityColoredNoiseSigmaMps = 0.0,
-        double datalinkTrackVelocityColoredNoiseTauS = 1.0)
+        double datalinkTrackVelocityColoredNoiseTauS = 1.0,
+        double seekerTrackVelocityColoredNoiseSigmaMps = 0.0,
+        double seekerTrackVelocityColoredNoiseTauS = 1.0)
     {
         ArgumentNullException.ThrowIfNull(world);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxSteps);
@@ -666,6 +679,16 @@ public static class TerminalLethality
             throw new ArgumentOutOfRangeException(nameof(datalinkTrackVelocityColoredNoiseTauS), "Datalink track velocity colored noise correlation time must be finite and positive.");
         }
 
+        if (!double.IsFinite(seekerTrackVelocityColoredNoiseSigmaMps) || seekerTrackVelocityColoredNoiseSigmaMps < 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(seekerTrackVelocityColoredNoiseSigmaMps), "Seeker track velocity colored noise sigma must be finite and nonnegative.");
+        }
+
+        if (!double.IsFinite(seekerTrackVelocityColoredNoiseTauS) || seekerTrackVelocityColoredNoiseTauS <= 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(seekerTrackVelocityColoredNoiseTauS), "Seeker track velocity colored noise correlation time must be finite and positive.");
+        }
+
         // Perfectly correlated (constant per shot) random datalink cue position bias drawn once
         // before the flyout; zero sigma consumes no RNG and yields the exact legacy zero vector.
         Vec3d datalinkCorrelatedBiasM = DrawDatalinkTrackCorrelatedBias(datalinkTrackCorrelatedBiasSigmaM, ref rng);
@@ -679,6 +702,8 @@ public static class TerminalLethality
         bool datalinkVelocityColoredFirst = true;
         Vec3d seekerColoredNoiseM = default;
         bool seekerColoredFirst = true;
+        Vec3d seekerVelocityColoredNoiseMps = default;
+        bool seekerVelocityColoredFirst = true;
         // Perfectly correlated (constant per shot) random active-seeker position bias is drawn
         // lazily on the first active-seeker tick and then held for the rest of the shot, including
         // across lock loss and reacquisition; a shot with no active-seeker tick never draws it.
@@ -788,6 +813,20 @@ public static class TerminalLethality
                         ApplySeekerTrackVelocityBias(ref seekerVel, seekerCorrelatedVelocityBiasMps);
                     }
 
+                    if (seekerTrackVelocityColoredNoiseSigmaMps > 0.0)
+                    {
+                        seekerVelocityColoredNoiseMps = seekerVelocityColoredFirst
+                            ? DrawSeekerTrackVelocityCorrelatedBias(seekerTrackVelocityColoredNoiseSigmaMps, ref rng)
+                            : AdvanceSeekerTrackVelocityColoredNoise(
+                                seekerVelocityColoredNoiseMps,
+                                seekerTrackVelocityColoredNoiseSigmaMps,
+                                seekerTrackVelocityColoredNoiseTauS,
+                                dt,
+                                ref rng);
+                        seekerVelocityColoredFirst = false;
+                        ApplySeekerTrackVelocityBias(ref seekerVel, seekerVelocityColoredNoiseMps);
+                    }
+
                     ApplySeekerTrackVelocityNoise(ref seekerVel, seekerTrackVelocityNoiseMps, ref rng);
                     world.SetOrdnanceTrack(new OrdnanceTrackEstimate(true, seekerPos, seekerVel, targetAccel));
                 }
@@ -795,6 +834,8 @@ public static class TerminalLethality
                 {
                     seekerColoredFirst = true;
                     seekerColoredNoiseM = default;
+                    seekerVelocityColoredFirst = true;
+                    seekerVelocityColoredNoiseMps = default;
                     double lagS = Math.Min(trackLatencyS, Math.Max(0.0, weaponBefore.FlightTimeS));
                     Vec3d trackPos = lagS > 0.0
                         ? Add(Subtract(targetStart, Scale(velBefore, lagS)), Scale(targetAccel, 0.5 * lagS * lagS))

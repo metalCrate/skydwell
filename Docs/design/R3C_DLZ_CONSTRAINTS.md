@@ -65,6 +65,10 @@ B70 adds optional variance-stationary first-order autoregressive colored datalin
 velocity noise (`datalink_track_velocity_colored_noise_sigma_mps` and
 `datalink_track_velocity_colored_noise_tau_s`, code/tests/docs `c206d0e`; review #963 approved
 `c206d0e`, findings none; reviewer report `1d2d6a9`, outcome964/res965).
+B71 adds optional variance-stationary first-order autoregressive colored active-seeker track
+velocity noise (`seeker_track_velocity_colored_noise_sigma_mps` and
+`seeker_track_velocity_colored_noise_tau_s`, code/tests/docs this commit; independent review
+pending).
 Audit #29 remains **Partial**: DLZ
 baking's seeker lock time is a deterministic continuous in-basket dwell gate only (no acquisition
 probability/track-quality/angle-error model); white per-tick datalink position noise is modeled
@@ -88,7 +92,9 @@ B65's constant-per-shot random active-seeker track position bias, and B66 adds a
   velocity bias drawn once per shot/flyout, and B69 adds the corresponding lazy shot-to-shot
   perfectly time-correlated random active-seeker track velocity bias, and B70 adds first-order
   autoregressive colored datalink cue velocity noise (stationary variance `sigma^2`, exponential
-  correlation time `tau`), no further
+  correlation time `tau`), and B71 adds first-order autoregressive colored active-seeker track
+  velocity noise (same stationary first-two-moment process, active-seeker ticks only, reset on
+  non-seeker ticks), no further
   stochastic/colored temporal drift, loss/dropout, cubic/higher-order scale terms,
 decaying/oscillatory velocity-error models, direction-dependent seeker angle/measurement bias
 or full cue-accuracy model; diving or 3D evasion, speed-dependent drag polar/thrust, stall,
@@ -99,7 +105,7 @@ age only; datalink cue latency is no longer an unmodeled item.
 
 ## Model
 
-`DlzGridConfig` gains thirty-two optional fields parsed from new optional root YAML keys (legacy grids
+`DlzGridConfig` gains thirty-four optional fields parsed from new optional root YAML keys (legacy grids
 omit them and are byte/output identical):
 
 - `max_battery_s` (default `+Infinity` = legacy `max_flight_s` horizon only): finite positive
@@ -771,6 +777,47 @@ omit them and are byte/output identical):
   colored noise, velocity random walk, decaying/oscillatory velocity error, loss/dropout or full
   cue-accuracy model).
 
+- `seeker_track_velocity_colored_noise_sigma_mps` (default `0` = legacy no colored seeker
+  velocity noise) and `seeker_track_velocity_colored_noise_tau_s` (default `1.0 s`; finite
+  positive; only relevant when sigma is positive): optional zero-mean colored active-seeker track
+  velocity noise with stationary per-axis variance `sigma^2` (units `(m/s)^2`) and correlation
+  time `tau`. The process uses the same variance-stationary AR(1) kernel as B70 with decay
+  `a = exp(-dt/tau)` and gain `sqrt(1 - a^2)`: `V_t = a * V_{t-1} + gain * w_t`, with per-axis
+  innovations `w_t ~ uniform(-sqrt(3)*sigma, +sqrt(3)*sigma)` (variance `sigma^2`) via the same
+  three-`NextUInt64` kernel. `TerminalLethality.AdvanceSeekerTrackVelocityColoredNoise(previous,
+  sigmaMps, tauS, dtS, ref rng)` forwards to the datalink velocity colored kernel; zero sigma
+  returns the zero vector without advancing the RNG, positive sigma consumes three draws for the
+  innovation. Stationary first two moments per axis are mean zero, variance `sigma^2` and
+  lag-m autocovariance `sigma^2 * exp(-m*dt/tau)`; the invariant marginal is an infinite
+  convolution of bounded uniforms, not strictly bounded or Gaussian, so stationarity is claimed
+  only for the first two moments. Unlike B70's datalink process, this process is advanced only
+  on active-seeker ticks (`seekerTrack` true) in `RunShot` and the evading `TryHit` loop: on the
+  first active tick of a seeker lock episode `V_0` is initialized from the same uniform kernel
+  with variance `sigma^2` via `DrawSeekerTrackVelocityCorrelatedBias`; on subsequent active ticks
+  it advances through the helper above; each active tick then adds the current `V_t` to seeker
+  `trackVel` after the multiplicative seeker velocity scale error, deterministic seeker velocity
+  bias and lazy B69 seeker velocity correlated bias, and before white seeker velocity noise.
+  Leaving the active-seeker branch (a non-seeker/datalink cue tick) resets the colored state
+  (`previous = 0`, `first = true`) in both `RunShot` and the evading `TryHit` loop, so a later
+  lock reacquisition starts a fresh stationary initialization rather than continuing the old
+  episode; datalink-only ticks neither advance nor apply this seeker velocity process. Therefore
+  positive sigma without a finite acquisition gate never activates the seeker, consumes no RNG
+  and reproduces legacy exactly. With coexisting random terms, each active-seeker tick consumes
+  its three colored-velocity draws after tick-top datalink position/velocity colored draws, all
+  active-seeker position draws (correlated position bias, colored position init/advance, white
+  position noise), deterministic seeker velocity scale/bias, and any lazy first-tick B69
+  correlated-velocity draw, and before white seeker velocity-noise draws. `RunShot` gains trailing
+  optional `double seekerTrackVelocityColoredNoiseSigmaMps = 0.0` and
+  `double seekerTrackVelocityColoredNoiseTauS = 1.0` after
+  `datalinkTrackVelocityColoredNoiseTauS` (validates sigma finite nonnegative and tau finite
+  positive; existing callers unchanged). Grid keys
+  `seeker_track_velocity_colored_noise_sigma_mps` (finite `>= 0`) and
+  `seeker_track_velocity_colored_noise_tau_s` (finite `> 0`) reject invalid values as
+  `InvalidDataException`. This models first-order autoregressive exponentially correlated colored
+  active-seeker track velocity noise only (no higher-order/non-exponential correlation, datalink
+  velocity changes, B69 correlated-bias changes, velocity random walk, decaying/oscillatory
+  velocity error, loss/dropout or full cue-accuracy model).
+
 ## Verification
 
 - `DlzTests.DlzOptionalBatteryAndLethalKillConstraintsNarrowEngagementEnvelope`: legacy grid has
@@ -1249,6 +1296,29 @@ omit them and are byte/output identical):
   tests, and the complete lead gate above on the exact reviewed candidate is the execution basis.
   B70 closed as a verified partial slice for #29.
 
+- B71 colored active-seeker velocity-noise verification: legacy
+  `SeekerTrackVelocityColoredNoiseSigmaMps == 0` and
+  `SeekerTrackVelocityColoredNoiseTauS == 1.0`; direct zero-sigma
+  `AdvanceSeekerTrackVelocityColoredNoise` returns the zero vector from a nonzero previous
+  state and leaves a same-seed RNG reference's next draw unchanged; one positive-sigma advance
+  from `(10,20,30)` with sigma `25 m/s`, tau `0.5 s`, `dt=1/120 s` differs from its predecessor,
+  stays within `sqrt(3)*25 m/s` per axis, and its RNG state matches a reference advanced exactly
+  three draws; two same-seed sigma `50 m/s`, tau `0.5 s` trajectories initialized from the same
+  uniform draw remain bit-identical over `64` advances and change over time. Baked positive
+  `seeker_track_velocity_colored_noise_sigma_mps: 50.0`/tau `0.5` **without** a finite
+  acquisition gate reproduces legacy DLZ pack bytes and head-on `RMaxM`/`RNeM` exactly (seeker
+  never activates, so no state/draw); baked gate `1500 m` with sigma `0.0` and tau `0.5`
+  reproduces legacy pack bytes/head-on exactly (tau inactive at zero sigma); gate `1500 m` plus
+  sigma `50.0`, tau `0.5` produces byte-identical packs on two bakes and changes the head-on DLZ
+  bracket versus legacy; invalid sigma `-1.0`/`Infinity` and tau `0.0`/`-0.1`/`Infinity` are
+  rejected as `InvalidDataException`. Lead gate on B71 candidate: format pass; Release build
+  0 warn / 0 err; focused test pass (1/1, 64.854 s); full standard 518/514/0/4; invariants
+  520/516/0/4; config hash `0xf2e7be50c99d562e` unchanged (`airframes=3`); Pk digest
+  `0xae489b757e6733c4` unchanged, alloc/timing PASS 1129.1 ms; analyzer fixtures pass (PS7-only
+  `#Requires` copy ran under Windows PowerShell 5.1 because pwsh 7 is absent); benchmark n=130
+  on mean 1.165 ms, p50 1.119, p99 1.901, max 11.164, alloc 15,144 B; off mean 0.135, p50 0.127,
+  p99 0.207, max 0.809, alloc 4,640 B, gen0=0. Independent review pending.
+
 ## Still open (#29 Partial)
 
 - B44's `datalink_latency_s` models cue age only, B45's `seeker_acquisition_range_m` models a
@@ -1295,11 +1365,16 @@ omit them and are byte/output identical):
   decaying/oscillatory error), and B70's
   `datalink_track_velocity_colored_noise_sigma_mps`/`_tau_s` model only first-order
   autoregressive exponentially correlated colored datalink cue velocity noise (stationary first
-  two moments only; not higher-order/non-exponential correlation, seeker-side velocity-colored
-  noise, velocity random walk or decaying/oscillatory error).
+  two moments only; not higher-order/non-exponential correlation, seeker-side colored velocity
+  noise or velocity random walk), and B71's
+  `seeker_track_velocity_colored_noise_sigma_mps`/`_tau_s` model only first-order autoregressive
+  exponentially correlated colored active-seeker track velocity noise on active-seeker lock
+  episodes (same stationary first-two-moment process, reset on non-seeker ticks; not
+  higher-order/non-exponential correlation, datalink velocity changes, velocity random walk or
+  decaying/oscillatory error).
   Seeker acquisition probability/track-quality and
   direction-dependent angle/measurement-bias models, other colored/temporal stochastic processes
-  (higher-order or non-exponential correlation, seeker-side velocity-colored noise),
+  (higher-order or non-exponential correlation beyond first-order autoregression),
   loss/dropout, datalink/seeker cubic or higher-order scale terms, decaying/oscillatory
   velocity-error models, evader diving or 3D evasion, speed-dependent drag polar/thrust, stall,
   altitude loss or energy recovery, INS error propagation into the
