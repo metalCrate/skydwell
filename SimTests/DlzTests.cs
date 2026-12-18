@@ -1139,6 +1139,52 @@ public sealed class DlzTests
             Assert.True(seekerColoredHeadOn.RMaxM != legacyHeadOn.RMaxM || seekerColoredHeadOn.RNeM != legacyHeadOn.RNeM,
                 "Expected colored active-seeker track position noise inside a finite acquisition gate to change the DLZ envelope.");
 
+            // B65: shot-correlated active-seeker track position bias. One random world-frame bias
+            // vector is drawn lazily on the first active-seeker tick and held constant for the rest
+            // of the shot/flyout (including across lock loss/reacquisition); zero sigma is an exact
+            // no-op with no RNG advance, while positive sigma uses three draws. A shot with no
+            // active-seeker tick never draws it, so positive sigma without a finite gate is legacy.
+            Assert.Equal(0.0, legacyGrid.SeekerTrackCorrelatedBiasSigmaM);
+            var seekerCorrRngZero = Xoroshiro128Plus.FromSeed(6501UL);
+            var seekerCorrRngReference = Xoroshiro128Plus.FromSeed(6501UL);
+            Vec3d zeroSeekerCorrBias = TerminalLethality.DrawSeekerTrackCorrelatedBias(0.0, ref seekerCorrRngZero);
+            Assert.Equal(default, zeroSeekerCorrBias);
+            Assert.Equal(seekerCorrRngReference.NextUInt64(), seekerCorrRngZero.NextUInt64());
+            var seekerCorrRngA = Xoroshiro128Plus.FromSeed(6502UL);
+            var seekerCorrRngB = Xoroshiro128Plus.FromSeed(6502UL);
+            var seekerCorrRngThree = Xoroshiro128Plus.FromSeed(6502UL);
+            Vec3d seekerCorrBiasA = TerminalLethality.DrawSeekerTrackCorrelatedBias(50.0, ref seekerCorrRngA);
+            Vec3d seekerCorrBiasB = TerminalLethality.DrawSeekerTrackCorrelatedBias(50.0, ref seekerCorrRngB);
+            Assert.Equal(seekerCorrBiasA, seekerCorrBiasB);
+            Assert.NotEqual(default, seekerCorrBiasA);
+            double seekerCorrBoundM = Math.Sqrt(3.0) * 50.0 + 1e-9;
+            Assert.True(Math.Abs(seekerCorrBiasA.X) <= seekerCorrBoundM);
+            Assert.True(Math.Abs(seekerCorrBiasA.Y) <= seekerCorrBoundM);
+            Assert.True(Math.Abs(seekerCorrBiasA.Z) <= seekerCorrBoundM);
+            seekerCorrRngThree.NextUInt64();
+            seekerCorrRngThree.NextUInt64();
+            seekerCorrRngThree.NextUInt64();
+            Assert.Equal(seekerCorrRngThree.NextUInt64(), seekerCorrRngA.NextUInt64());
+
+            DlzGridConfig seekerCorrWithoutGateGrid = DlzBaker.ParseGrid(
+                CoarseGridYaml + "\nseeker_track_correlated_bias_sigma_m: 50.0\n");
+            Assert.Equal(50.0, seekerCorrWithoutGateGrid.SeekerTrackCorrelatedBiasSigmaM, 12);
+            byte[] seekerCorrWithoutGatePack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", seekerCorrWithoutGateGrid, parallel: false);
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), seekerCorrWithoutGatePack);
+            DlzRangeBracket seekerCorrWithoutGateHeadOn = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"].Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            Assert.Equal(legacyHeadOn.RMaxM, seekerCorrWithoutGateHeadOn.RMaxM);
+            Assert.Equal(legacyHeadOn.RNeM, seekerCorrWithoutGateHeadOn.RNeM);
+            DlzGridConfig seekerCorrGrid = DlzBaker.ParseGrid(
+                CoarseGridYaml + "\nseeker_acquisition_range_m: 1500.0\nseeker_track_correlated_bias_sigma_m: 50.0\n");
+            Assert.Equal(50.0, seekerCorrGrid.SeekerTrackCorrelatedBiasSigmaM, 12);
+            byte[] seekerCorrPackA = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", seekerCorrGrid, parallel: false);
+            byte[] seekerCorrPackB = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", seekerCorrGrid, parallel: false);
+            Assert.True(seekerCorrPackA.AsSpan().SequenceEqual(seekerCorrPackB), "Seeker correlated-bias DLZ bake should be deterministic for fixed cell seeds.");
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), seekerCorrPackA);
+            DlzRangeBracket seekerCorrHeadOn = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"].Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            Assert.True(seekerCorrHeadOn.RMaxM != legacyHeadOn.RMaxM || seekerCorrHeadOn.RNeM != legacyHeadOn.RNeM,
+                "Expected shot-correlated active-seeker track position bias inside a finite acquisition gate to change the DLZ envelope.");
+
             // A huge lethal-energy threshold makes proximity detonations non-lethal for the airframe:
             // legacy detonation-only DLZ still reports hits, while require_lethal_kill suppresses all cells.
             string nonLethalYaml = CoarseGridYaml.Replace("lethal_energy_threshold_j: 50000.0", "lethal_energy_threshold_j: 1.0e15");
@@ -1217,6 +1263,8 @@ public sealed class DlzTests
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_colored_noise_tau_s: 0.0\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_colored_noise_tau_s: -0.1\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_colored_noise_tau_s: Infinity\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_correlated_bias_sigma_m: -1.0\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_correlated_bias_sigma_m: Infinity\n"));
         }
         finally
         {

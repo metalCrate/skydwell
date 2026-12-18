@@ -338,6 +338,17 @@ public static class TerminalLethality
     }
 
     /// <summary>
+    /// Draws the same one-shot zero-mean per-axis uniform(-sqrt(3)*sigma, +sqrt(3)*sigma) world-frame
+    /// position bias vector for a perfectly correlated constant-per-shot active-seeker track bias,
+    /// consuming three RNG draws for positive sigma. Zero sigma returns the zero vector without
+    /// advancing the RNG.
+    /// </summary>
+    internal static Vec3d DrawSeekerTrackCorrelatedBias(double sigmaM, ref Xoroshiro128Plus rng)
+    {
+        return DrawDatalinkTrackCorrelatedBias(sigmaM, ref rng);
+    }
+
+    /// <summary>
     /// Advances a stationary first-order autoregressive (colored) datalink track position noise
     /// process: previous*exp(-dt/tau) + sqrt(1-exp(-2*dt/tau))*innovation, where innovation is
     /// drawn with the same zero-mean uniform(-sqrt(3)*sigma,+sqrt(3)*sigma) kernel (variance
@@ -466,7 +477,8 @@ public static class TerminalLethality
         double datalinkTrackColoredNoiseSigmaM = 0.0,
         double datalinkTrackColoredNoiseTauS = 1.0,
         double seekerTrackColoredNoiseSigmaM = 0.0,
-        double seekerTrackColoredNoiseTauS = 1.0)
+        double seekerTrackColoredNoiseTauS = 1.0,
+        double seekerTrackCorrelatedBiasSigmaM = 0.0)
     {
         ArgumentNullException.ThrowIfNull(world);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxSteps);
@@ -586,6 +598,11 @@ public static class TerminalLethality
             throw new ArgumentOutOfRangeException(nameof(seekerTrackColoredNoiseTauS), "Seeker track colored noise correlation time must be finite and positive.");
         }
 
+        if (!double.IsFinite(seekerTrackCorrelatedBiasSigmaM) || seekerTrackCorrelatedBiasSigmaM < 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(seekerTrackCorrelatedBiasSigmaM), "Seeker track correlated bias sigma must be finite and nonnegative.");
+        }
+
         // Perfectly correlated (constant per shot) random datalink cue position bias drawn once
         // before the flyout; zero sigma consumes no RNG and yields the exact legacy zero vector.
         Vec3d datalinkCorrelatedBiasM = DrawDatalinkTrackCorrelatedBias(datalinkTrackCorrelatedBiasSigmaM, ref rng);
@@ -593,6 +610,11 @@ public static class TerminalLethality
         bool datalinkColoredFirst = true;
         Vec3d seekerColoredNoiseM = default;
         bool seekerColoredFirst = true;
+        // Perfectly correlated (constant per shot) random active-seeker position bias is drawn
+        // lazily on the first active-seeker tick and then held for the rest of the shot, including
+        // across lock loss and reacquisition; a shot with no active-seeker tick never draws it.
+        Vec3d seekerCorrelatedBiasM = default;
+        bool seekerCorrelatedDrawn = false;
 
         double dt = world.Dt;
         double seekerLockElapsedS = 0.0;
@@ -635,6 +657,17 @@ public static class TerminalLethality
                     // a current target track; its own white position noise is independent of the cue.
                     Vec3d seekerPos = targetStart;
                     ApplySeekerTrackBias(ref seekerPos, seekerTrackBiasM);
+                    if (seekerTrackCorrelatedBiasSigmaM > 0.0)
+                    {
+                        if (!seekerCorrelatedDrawn)
+                        {
+                            seekerCorrelatedBiasM = DrawSeekerTrackCorrelatedBias(seekerTrackCorrelatedBiasSigmaM, ref rng);
+                            seekerCorrelatedDrawn = true;
+                        }
+
+                        ApplySeekerTrackBias(ref seekerPos, seekerCorrelatedBiasM);
+                    }
+
                     if (seekerTrackColoredNoiseSigmaM > 0.0)
                     {
                         seekerColoredNoiseM = seekerColoredFirst

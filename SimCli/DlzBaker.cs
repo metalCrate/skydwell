@@ -76,6 +76,8 @@ public sealed class DlzGridConfig
     public double SeekerTrackColoredNoiseSigmaM { get; init; }
     /// <summary>Optional correlation time (s) of the colored active-seeker track position noise process; finite positive, default 1 s (irrelevant when sigma is zero).</summary>
     public double SeekerTrackColoredNoiseTauS { get; init; } = 1.0;
+    /// <summary>Optional per-axis sigma (m) of a perfectly correlated constant-per-shot random active-seeker track position bias; zero = legacy no shot-correlated seeker bias.</summary>
+    public double SeekerTrackCorrelatedBiasSigmaM { get; init; }
 }
 
 public static class DlzBaker
@@ -132,7 +134,8 @@ public static class DlzBaker
         "seeker_track_velocity_scale_error_rate_per_s", "datalink_track_velocity_scale_error_quadratic_per_s2",
         "seeker_track_velocity_scale_error_quadratic_per_s2", "datalink_track_correlated_bias_sigma_m",
         "datalink_track_colored_noise_sigma_m", "datalink_track_colored_noise_tau_s",
-        "seeker_track_colored_noise_sigma_m", "seeker_track_colored_noise_tau_s"
+        "seeker_track_colored_noise_sigma_m", "seeker_track_colored_noise_tau_s",
+        "seeker_track_correlated_bias_sigma_m"
     ];
 
     private static readonly string[] WarheadKeys =
@@ -192,6 +195,7 @@ public static class DlzBaker
         double datalinkTrackColoredNoiseTauS = ReadOptionalNumber(root, "datalink_track_colored_noise_tau_s") ?? 1.0;
         double seekerTrackColoredNoiseSigmaM = ReadOptionalNumber(root, "seeker_track_colored_noise_sigma_m") ?? 0.0;
         double seekerTrackColoredNoiseTauS = ReadOptionalNumber(root, "seeker_track_colored_noise_tau_s") ?? 1.0;
+        double seekerTrackCorrelatedBiasSigmaM = ReadOptionalNumber(root, "seeker_track_correlated_bias_sigma_m") ?? 0.0;
 
         if (!root.Children.TryGetValue(new YamlScalarNode("warhead"), out YamlNode? warheadNode) ||
             warheadNode is not YamlMappingNode warheadMap)
@@ -247,7 +251,8 @@ public static class DlzBaker
             DatalinkTrackColoredNoiseSigmaM = datalinkTrackColoredNoiseSigmaM,
             DatalinkTrackColoredNoiseTauS = datalinkTrackColoredNoiseTauS,
             SeekerTrackColoredNoiseSigmaM = seekerTrackColoredNoiseSigmaM,
-            SeekerTrackColoredNoiseTauS = seekerTrackColoredNoiseTauS
+            SeekerTrackColoredNoiseTauS = seekerTrackColoredNoiseTauS,
+            SeekerTrackCorrelatedBiasSigmaM = seekerTrackCorrelatedBiasSigmaM
         };
 
         try
@@ -405,7 +410,8 @@ public static class DlzBaker
             !double.IsFinite(grid.DatalinkTrackColoredNoiseSigmaM) || grid.DatalinkTrackColoredNoiseSigmaM < 0.0 ||
             !double.IsFinite(grid.DatalinkTrackColoredNoiseTauS) || grid.DatalinkTrackColoredNoiseTauS <= 0.0 ||
             !double.IsFinite(grid.SeekerTrackColoredNoiseSigmaM) || grid.SeekerTrackColoredNoiseSigmaM < 0.0 ||
-            !double.IsFinite(grid.SeekerTrackColoredNoiseTauS) || grid.SeekerTrackColoredNoiseTauS <= 0.0)
+            !double.IsFinite(grid.SeekerTrackColoredNoiseTauS) || grid.SeekerTrackColoredNoiseTauS <= 0.0 ||
+            !double.IsFinite(grid.SeekerTrackCorrelatedBiasSigmaM) || grid.SeekerTrackCorrelatedBiasSigmaM < 0.0)
         {
             throw new ArgumentOutOfRangeException(nameof(grid), "Invalid DLZ grid search parameters.");
         }
@@ -535,7 +541,8 @@ public static class DlzBaker
                     datalinkTrackColoredNoiseSigmaM: grid.DatalinkTrackColoredNoiseSigmaM,
                     datalinkTrackColoredNoiseTauS: grid.DatalinkTrackColoredNoiseTauS,
                     seekerTrackColoredNoiseSigmaM: grid.SeekerTrackColoredNoiseSigmaM,
-                    seekerTrackColoredNoiseTauS: grid.SeekerTrackColoredNoiseTauS);
+                    seekerTrackColoredNoiseTauS: grid.SeekerTrackColoredNoiseTauS,
+                    seekerTrackCorrelatedBiasSigmaM: grid.SeekerTrackCorrelatedBiasSigmaM);
                 return CountsAsHit(in outcome);
             }
 
@@ -553,6 +560,8 @@ public static class DlzBaker
             bool datalinkColoredFirst = true;
             Vec3d seekerColoredNoiseM = default;
             bool seekerColoredFirst = true;
+            Vec3d seekerCorrelatedBiasM = default;
+            bool seekerCorrelatedDrawn = false;
 
             for (int step = 0; step < effectiveMaxSteps; step++)
             {
@@ -607,6 +616,18 @@ public static class DlzBaker
                 if (seekerTrack)
                 {
                     TerminalLethality.ApplySeekerTrackBias(ref trackPos, grid.SeekerTrackBiasM);
+                    if (grid.SeekerTrackCorrelatedBiasSigmaM > 0.0)
+                    {
+                        if (!seekerCorrelatedDrawn)
+                        {
+                            seekerCorrelatedBiasM = TerminalLethality.DrawSeekerTrackCorrelatedBias(
+                                grid.SeekerTrackCorrelatedBiasSigmaM, ref rng);
+                            seekerCorrelatedDrawn = true;
+                        }
+
+                        TerminalLethality.ApplySeekerTrackBias(ref trackPos, seekerCorrelatedBiasM);
+                    }
+
                     if (grid.SeekerTrackColoredNoiseSigmaM > 0.0)
                     {
                         seekerColoredNoiseM = seekerColoredFirst
