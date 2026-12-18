@@ -462,6 +462,70 @@ public sealed class MultiBodyRfCombatTests
     }
 
     [Fact]
+    public void LateOwnShipSensorErrorOnEmittingEwPodRemovesRgpoSeductionVersusNoErrorControl()
+    {
+        SimDefSet assets = LoadCombatAssets(withEccm: false);
+        var shooterInit = new FlightState(new Vec3d(0, 0, 5000), new Vec3d(200, 0, 0), new Quatd(0, 0, 0, 1), default);
+        var targetInit = new FlightState(new Vec3d(5000, 0, 5000), new Vec3d(-150, 0, 0), new Quatd(0, 0, 1, 0), default);
+        SimWorld control = SimWorld.CreateMultiBody(Dt, 202UL, 8, 16, assets.ConfigSetHash);
+        SimWorld errorWorld = SimWorld.CreateMultiBody(Dt, 202UL, 8, 16, assets.ConfigSetHash);
+        EntityHandle controlShooter = control.SpawnAirframe(assets, "shooter.simdef", "air.simdef", null, in shooterInit, faction: 1);
+        EntityHandle controlTarget = control.SpawnAirframe(assets, "target.simdef", "air.simdef", null, in targetInit, faction: 2);
+        _ = control.SpawnBallistic(assets, "chaff.simdef", "air.simdef",
+            new BallisticState(new Vec3d(4950, 10, 5000), new Vec3d(-150, 0, 0), 0.0, true, 1.0), owner: controlTarget, faction: 2);
+        control.SetRadarCommand(controlShooter, new RadarCommand { PowerOn = true, Mode = RfRadarMode.Stt });
+        EntityHandle errorShooter = errorWorld.SpawnAirframe(assets, "shooter.simdef", "air.simdef", null, in shooterInit, faction: 1);
+        EntityHandle errorTarget = errorWorld.SpawnAirframe(assets, "target.simdef", "air.simdef", null, in targetInit, faction: 2);
+        _ = errorWorld.SpawnBallistic(assets, "chaff.simdef", "air.simdef",
+            new BallisticState(new Vec3d(4950, 10, 5000), new Vec3d(-150, 0, 0), 0.0, true, 1.0), owner: errorTarget, faction: 2);
+        errorWorld.SetRadarCommand(errorShooter, new RadarCommand { PowerOn = true, Mode = RfRadarMode.Stt });
+
+        // Advance both identical worlds until the error-world EW pod is emitting RGPO WalkOff,
+        // then displace that pod's own-ship position by 1e9 m. Its receive/latch history is
+        // already complete; only subsequent EW emission geometry is affected.
+        bool installed = false;
+        for (int tick = 0; tick < 180; tick++)
+        {
+            SimWorld.AdvanceSteps(ref control, default, 1, Dt);
+            SimWorld.AdvanceSteps(ref errorWorld, default, 1, Dt);
+            if (!installed && errorWorld.TryGetJammerState(errorTarget, out EwJammerState errorJammer) &&
+                errorJammer.Phase == EwJammerPhase.WalkOff && errorJammer.ActiveDeception.RangeOffsetM > 0.0)
+            {
+                errorWorld.SetOwnShipSensorError(errorTarget, new Vec3d(0, 1.0e9, 0), default, default);
+                installed = true;
+            }
+        }
+        Assert.True(installed, "Expected the error-world EW pod to reach RGPO WalkOff before the own-ship error was installed.");
+
+        double controlError = MaxTargetTrackError(control, controlShooter, controlTarget, 180 * Dt);
+        double errorError = MaxTargetTrackError(errorWorld, errorShooter, errorTarget, 180 * Dt);
+        Assert.True(controlError > 120.0, $"No-error non-ECCM control should be seduced by RGPO (>120 m), got {controlError:F2} m.");
+        Assert.True(errorError < 100.0, $"Late 1e9 m own-ship error on the emitting EW pod should remove RGPO seduction (<100 m), got {errorError:F2} m.");
+        Assert.True(errorError < controlError, $"Expected displaced-emitter error ({errorError:F2} m) < control ({controlError:F2} m).");
+    }
+
+    private static double MaxTargetTrackError(SimWorld world, EntityHandle shooter, EntityHandle target, double timeS)
+    {
+        Span<TrackSlot> tracks = stackalloc TrackSlot[SimWorld.MaxTracksPerSlot];
+        int count = world.GetActiveRadarTracks(shooter, tracks);
+        Assert.True(world.TryGetAirframeState(target, out FlightState truth, out _));
+        double maxError = 0.0;
+        for (int i = 0; i < count; i++)
+        {
+            if (tracks[i].State is TrackLifecycleState.Firm or TrackLifecycleState.Coasting &&
+                tracks[i].LastTargetHint == target &&
+                world.TryGetRadarTrackEstimate(shooter, tracks[i].TrackId, timeS, out OrdnanceTrackEstimate estimate))
+            {
+                double dx = estimate.PositionM.X - truth.PositionM.X;
+                double dy = estimate.PositionM.Y - truth.PositionM.Y;
+                double dz = estimate.PositionM.Z - truth.PositionM.Z;
+                maxError = Math.Max(maxError, Math.Sqrt((dx * dx) + (dy * dy) + (dz * dz)));
+            }
+        }
+        return maxError;
+    }
+
+    [Fact]
     public void ClosedLoopMissileInterceptsTargetViaTrackerSnapshotParityAndZeroAlloc()
     {
         SimDefSet assets = LoadCombatAssets(withEccm: true);
