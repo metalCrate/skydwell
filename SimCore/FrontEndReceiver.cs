@@ -116,6 +116,38 @@ public static class FrontEndReceiver
         double offBoresightScanAngleRad,
         RfRadarMode mode,
         ref Xoroshiro128Plus rng,
+        Span<RfDetection> detections) =>
+        EvaluateRadarTargets(
+            targets,
+            busEmissions,
+            in radarTx,
+            in radarRx,
+            in config,
+            radarPosM,
+            radarVelMps,
+            radarBoresightWorld,
+            offBoresightScanAngleRad,
+            mode,
+            ReadOnlySpan<ChaffCloudDescriptor>.Empty,
+            ref rng,
+            detections);
+
+    /// <summary>
+    /// Evaluates radar detections with chaff-cloud path extinction applied to noise-jammer links as well as targets.
+    /// </summary>
+    public static int EvaluateRadarTargets(
+        ReadOnlySpan<RfTargetDescriptor> targets,
+        ReadOnlySpan<RfEmission> busEmissions,
+        in RfEmission radarTx,
+        in RfReceiverSpec radarRx,
+        in FrontEndConfig config,
+        Vec3d radarPosM,
+        Vec3d radarVelMps,
+        Vec3d radarBoresightWorld,
+        double offBoresightScanAngleRad,
+        RfRadarMode mode,
+        ReadOnlySpan<ChaffCloudDescriptor> chaffClouds,
+        ref Xoroshiro128Plus rng,
         Span<RfDetection> detections)
     {
         ValidateCommon(in radarRx, in config, radarPosM, radarVelMps, radarBoresightWorld, offBoresightScanAngleRad);
@@ -153,6 +185,7 @@ public static class FrontEndReceiver
             mode,
             ReadOnlySpan<double>.Empty,
             ReadOnlySpan<double>.Empty,
+            chaffClouds,
             ref rng,
             detections);
     }
@@ -170,6 +203,39 @@ public static class FrontEndReceiver
         RfRadarMode mode,
         ReadOnlySpan<double> cachedRcsM2,
         ReadOnlySpan<double> cachedTotalLoss,
+        ref Xoroshiro128Plus rng,
+        Span<RfDetection> detections) =>
+        EvaluateRadarTargetsPrevalidated(
+            targets,
+            busEmissions,
+            in radarTx,
+            in radarRx,
+            in config,
+            radarPosM,
+            radarVelMps,
+            radarBoresightWorld,
+            offBoresightScanAngleRad,
+            mode,
+            cachedRcsM2,
+            cachedTotalLoss,
+            ReadOnlySpan<ChaffCloudDescriptor>.Empty,
+            ref rng,
+            detections);
+
+    internal static int EvaluateRadarTargetsPrevalidated(
+        ReadOnlySpan<RfTargetDescriptor> targets,
+        ReadOnlySpan<RfEmission> busEmissions,
+        in RfEmission radarTx,
+        in RfReceiverSpec radarRx,
+        in FrontEndConfig config,
+        Vec3d radarPosM,
+        Vec3d radarVelMps,
+        Vec3d radarBoresightWorld,
+        double offBoresightScanAngleRad,
+        RfRadarMode mode,
+        ReadOnlySpan<double> cachedRcsM2,
+        ReadOnlySpan<double> cachedTotalLoss,
+        ReadOnlySpan<ChaffCloudDescriptor> chaffClouds,
         ref Xoroshiro128Plus rng,
         Span<RfDetection> detections)
     {
@@ -202,6 +268,7 @@ public static class FrontEndReceiver
             mode,
             cachedRcsM2,
             cachedTotalLoss,
+            chaffClouds,
             ref rng,
             detections);
     }
@@ -219,6 +286,7 @@ public static class FrontEndReceiver
         RfRadarMode mode,
         ReadOnlySpan<double> cachedRcsM2,
         ReadOnlySpan<double> cachedTotalLoss,
+        ReadOnlySpan<ChaffCloudDescriptor> chaffClouds,
         ref Xoroshiro128Plus rng,
         Span<RfDetection> detections)
     {
@@ -262,7 +330,8 @@ public static class FrontEndReceiver
         for (int j = 0; j < busEmissions.Length; j++)
         {
             ref readonly RfEmission e = ref busEmissions[j];
-            if (e.WaveformKind != RfWaveformKind.NoiseJammer || !HasFrequencyOverlap(in e, in radarRx))
+            double spectralFraction = ComputeSpectralOverlapFraction(in e, in radarRx);
+            if (e.WaveformKind != RfWaveformKind.NoiseJammer || spectralFraction <= 0.0)
             {
                 continue;
             }
@@ -276,16 +345,42 @@ public static class FrontEndReceiver
             bool jammerInMainlobe = jDot >= cosHalfBeam;
             double rxGain = jammerInMainlobe ? radarRx.Antenna.MainlobeGainLin * esaScanGainScale : radarRx.Antenna.SidelobeGainLin;
 
+            // Jammer transmit pattern toward the victim radar: mainlobe only when the
+            // emitted beam is aimed at the radar; off-axis or missing aiming uses the
+            // sidelobe gain (never isotropic mainlobe ERP).
+            Vec3d beamDir = SimMath.SafeNormalize(e.BeamDirection);
+            double beamLenSq = (beamDir.X * beamDir.X) + (beamDir.Y * beamDir.Y) + (beamDir.Z * beamDir.Z);
+            double jamTxGain = e.Antenna.SidelobeGainLin;
+            if (double.IsFinite(beamLenSq) && beamLenSq > 0.5)
+            {
+                double aimDot = (beamDir.X * -jDir.X) + (beamDir.Y * -jDir.Y) + (beamDir.Z * -jDir.Z);
+                if (aimDot >= Math.Cos(e.Antenna.HalfBeamwidthRad))
+                {
+                    jamTxGain = e.Antenna.MainlobeGainLin;
+                }
+            }
+
+            if (!double.IsFinite(jamTxGain) || jamTxGain <= 0.0)
+            {
+                continue;
+            }
+
+            double jammerErpW = (e.PeakPowerW * jamTxGain) / e.SystemLossLin;
             double avgAlt = 0.5 * (radarPosM.Z + e.PositionM.Z) + config.OriginAltitudeM;
             double atmLoss = RfMath.ComputeAtmosphericLossLin(jRange, e.CenterFrequencyHz, avgAlt, twoWay: false);
-            double bwRatio = Math.Min(1.0, rxBwHz / Math.Max(1.0, e.BandwidthHz));
+            double chaffLoss = ChaffObscuration.ComputeChaffPathAttenuationLin(
+                e.PositionM,
+                radarPosM,
+                e.CenterFrequencyHz,
+                chaffClouds,
+                ChaffObscuration.DefaultMaxOpticalDepth);
             double pJam = RfMath.ComputeOneWayReceivedPowerW(
-                e.ErpW,
+                jammerErpW,
                 1.0,
                 rxGain,
                 wavelengthM,
                 jRange,
-                radarRx.SystemLossLin * atmLoss) * bwRatio;
+                radarRx.SystemLossLin * atmLoss * chaffLoss) * spectralFraction;
 
             if (jammerInMainlobe)
             {
@@ -836,6 +931,27 @@ public static class FrontEndReceiver
         double rxMin = rx.CenterFrequencyHz - (0.5 * rx.BandwidthHz);
         double rxMax = rx.CenterFrequencyHz + (0.5 * rx.BandwidthHz);
         return eMax >= rxMin && rxMax >= eMin;
+    }
+
+    private static double ComputeSpectralOverlapFraction(in RfEmission e, in RfReceiverSpec rx)
+    {
+        if ((e.Band & rx.Passband) == 0 || !double.IsFinite(e.BandwidthHz) || !double.IsFinite(rx.BandwidthHz) ||
+            e.BandwidthHz <= 0.0 || rx.BandwidthHz <= 0.0)
+        {
+            return 0.0;
+        }
+
+        double eMin = e.CenterFrequencyHz - (0.5 * e.BandwidthHz);
+        double eMax = e.CenterFrequencyHz + (0.5 * e.BandwidthHz);
+        double rxMin = rx.CenterFrequencyHz - (0.5 * rx.BandwidthHz);
+        double rxMax = rx.CenterFrequencyHz + (0.5 * rx.BandwidthHz);
+        double overlapHz = Math.Min(eMax, rxMax) - Math.Max(eMin, rxMin);
+        if (!double.IsFinite(overlapHz) || overlapHz <= 0.0)
+        {
+            return 0.0;
+        }
+
+        return Math.Min(1.0, overlapHz / e.BandwidthHz);
     }
 
     private static double NextUnitDouble(ref Xoroshiro128Plus rng) =>

@@ -399,6 +399,7 @@ internal sealed class PkEngagement
                 boresight,
                 0.0,
                 RfRadarMode.Stt,
+                chaffDescriptors.AsSpan(0, chaffCount),
                 ref rng,
                 detectionScratch);
             double expectedRangeRateMps = ResolveExpectedTrackRangeRate(t);

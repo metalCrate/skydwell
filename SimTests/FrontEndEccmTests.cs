@@ -76,6 +76,25 @@ public sealed class FrontEndEccmTests
         SwerlingCase = swerling,
     };
 
+    private static RfDetection EvaluateSingleTargetWithJammer(
+        RfReceiverSpec rx,
+        RfEmission tx,
+        FrontEndConfig fe,
+        RfTargetDescriptor target,
+        ReadOnlySpan<RfEmission> jamBus,
+        ReadOnlySpan<ChaffCloudDescriptor> chaff,
+        ulong seed)
+    {
+        var rng = Xoroshiro128Plus.FromSeed(seed);
+        Span<RfDetection> detections = stackalloc RfDetection[1];
+        int count = FrontEndReceiver.EvaluateRadarTargets(
+            [target], jamBus, in tx, in rx, in fe,
+            new Vec3d(0, 0, 5000), default, new Vec3d(1, 0, 0), 0.0, RfRadarMode.Stt,
+            chaff, ref rng, detections);
+        Assert.Equal(1, count);
+        return detections[0];
+    }
+
     [Fact]
     public void SwerlingPdCurvesMatchAnalyticalEquationsAndMonotonicity()
     {
@@ -117,6 +136,7 @@ public sealed class FrontEndEccmTests
                 Band = RfBand.X,
                 WaveformKind = RfWaveformKind.NoiseJammer,
                 PositionM = new Vec3d(40_000, 0, 5000),
+                BeamDirection = new Vec3d(-1, 0, 0),
                 CenterFrequencyHz = 10.0e9,
                 BandwidthHz = 20.0e6,
                 PeakPowerW = 500.0,
@@ -459,6 +479,70 @@ public sealed class FrontEndEccmTests
     }
 
     [Fact]
+    public void FrontEndJammerPatternSpectralOverlapAndChaffPathReduceNoise()
+    {
+        RfReceiverSpec rx = MakeRadarRx();
+        RfEmission tx = MakeRadarTx();
+        FrontEndConfig fe = MakeFeConfig() with { LookDownClutterSigma0Lin = 0.0, BypassCfarThreshold = true };
+        // Target is 200 m off the radar boresight so the jammer-to-radar ray along +X is
+        // geometrically separate from the target path for the chaff-screen check.
+        RfTargetDescriptor target = MakeTarget(new Vec3d(30_000, 200, 5000), new Vec3d(-250, 0, 0));
+        RfEmission jammer = new()
+        {
+            Emitter = EntityHandle.Create(60, 1),
+            Band = RfBand.X,
+            WaveformKind = RfWaveformKind.NoiseJammer,
+            Coherence = RfCoherenceMode.NonCoherent,
+            PositionM = new Vec3d(30_000, 0, 5000),
+            BeamDirection = new Vec3d(-1, 0, 0),
+            CenterFrequencyHz = 10.0e9,
+            BandwidthHz = 20.0e6,
+            PeakPowerW = 1000.0,
+            SystemLossLin = 1.2,
+            Antenna = new RfAntennaPattern { MainlobeGainLin = 100.0, HalfBeamwidthRad = 0.2, SidelobeGainLin = 10.0 },
+        };
+
+        RfDetection aimed = EvaluateSingleTargetWithJammer(rx, tx, fe, target, [jammer], ReadOnlySpan<ChaffCloudDescriptor>.Empty, 1);
+        double jsAimed = aimed.JsRatioLin;
+        Assert.True(jsAimed > 0.0);
+
+        // Beam pointed 90 degrees away from the victim: jammer sidelobe 10 vs mainlobe 100 -> 0.1x noise.
+        RfEmission misaimed = jammer with { BeamDirection = new Vec3d(0, 1, 0) };
+        RfDetection offAxis = EvaluateSingleTargetWithJammer(rx, tx, fe, target, [misaimed], ReadOnlySpan<ChaffCloudDescriptor>.Empty, 2);
+        Assert.True(Math.Abs((offAxis.JsRatioLin / jsAimed) - 0.1) < 1e-9,
+            $"Misaimed jammer should contribute its sidelobe ratio 0.1 (got {offAxis.JsRatioLin / jsAimed:E3}).");
+
+        // Missing/invalid beam aiming cannot claim mainlobe gain; it uses the sidelobe floor.
+        RfEmission noBeam = jammer with { BeamDirection = default };
+        RfDetection unaimed = EvaluateSingleTargetWithJammer(rx, tx, fe, target, [noBeam], ReadOnlySpan<ChaffCloudDescriptor>.Empty, 3);
+        Assert.True(Math.Abs((unaimed.JsRatioLin / jsAimed) - 0.1) < 1e-9);
+
+        // Only the 0.5 MHz band-edge overlap of a 20 MHz jammer enters the 2 MHz receiver:
+        // fraction 0.025 instead of the old binary-overlap full 2/20 = 0.1 -> 0.25x noise.
+        RfEmission edge = jammer with { CenterFrequencyHz = 9.9895e9 };
+        RfDetection spectralEdge = EvaluateSingleTargetWithJammer(rx, tx, fe, target, [edge], ReadOnlySpan<ChaffCloudDescriptor>.Empty, 4);
+        double edgeRatio = spectralEdge.JsRatioLin / jsAimed;
+        Assert.InRange(edgeRatio, 0.24, 0.26);
+
+        // A 10 m-radius cloud with extinction 0.025/m on the jammer ray gives optical depth 0.5
+        // (single-way transmission exp(-0.5)); the target rays miss it by >90 m.
+        ChaffCloudDescriptor screen = new()
+        {
+            Cloud = EntityHandle.Create(70, 1),
+            PositionM = new Vec3d(15_000, 0, 5000),
+            RadiusM = 10.0,
+            EffectiveRcsM2 = 0.0,
+            ExtinctionCoeffPerM = 0.025,
+            DesignFrequencyHz = 10.0e9,
+            ResonanceHalfWidthHz = 2.0e9,
+        };
+        RfDetection screened = EvaluateSingleTargetWithJammer(rx, tx, fe, target, [jammer], [screen], 5);
+        double chaffRatio = screened.JsRatioLin / jsAimed;
+        Assert.True(Math.Abs(chaffRatio - Math.Exp(-0.5)) < 1e-6,
+            $"Jammer link through chaff should be attenuated by exp(-0.5) (got {chaffRatio:E6}).");
+    }
+
+    [Fact]
     public void FrontEndSplitsMainlobeAndSidelobeJammingForSidelobeCancellation()
     {
         RfReceiverSpec rx = MakeRadarRx(eccm: RfEccmCapabilities.SidelobeCancellation);
@@ -762,6 +846,7 @@ public sealed class FrontEndEccmTests
             WaveformKind = RfWaveformKind.DrfmRepeater,
             CenterFrequencyHz = 8.0e9,
             PositionM = tgt[0].PositionM,
+            BeamDirection = new Vec3d(-1, 0, 0),
             Deception = new RfDeceptionParams { RangeOffsetM = 500.0 },
         };
         Assert.Equal(1, FrontEndReceiver.EvaluateRadarTargets(tgt, [oobDrfm], in tx, in rx, in fe, new Vec3d(0, 0, 5000), default, new Vec3d(1, 0, 0), 0.0, RfRadarMode.Stt, ref rng, dets));

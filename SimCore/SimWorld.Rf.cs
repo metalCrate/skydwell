@@ -813,6 +813,7 @@ public sealed partial class SimWorld
                         dwell.Mode,
                         rfFilteredTargetRcs.AsSpan(0, survTargetCount),
                         rfFilteredTargetLoss.AsSpan(0, survTargetCount),
+                        chaffClouds,
                         ref random[0],
                         rfDetectionScratch!);
 
