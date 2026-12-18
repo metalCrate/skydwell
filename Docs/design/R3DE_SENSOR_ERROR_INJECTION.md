@@ -99,9 +99,8 @@ seeking.
   if the stale track is still present/coasting). This is a causal differential assertion: if
   `SetOwnShipSensorError` were neutralized both branches would refresh and the test would fail.
   It demonstrates the hook changes a real radar detection outcome, not only stored state/snapshot
-  hashes. RWR/EW-pod application sites remain covered by code inspection plus existing world
-  suites rather than individual outcome assertions; B39 below adds a SARH seeker differential
-  outcome assertion.
+  hashes. All five sensor application families now have outcome verification: radar B38, SARH
+  B39, and RWR/EW-pod B40 below (RWR intercept events, EW pod Capture and RGPO WalkOff).
 - B38 lead gate: format pass; Release 0w/0e; focused active-seeker world test pass; full standard
   514/510/0/4; SIM_INVARIANTS 516/512/0/4; config hash `0xf2e7be50c99d562e` unchanged; Pk
   digest `0xae489b757e6733c4` unchanged, allocation/timing PASS 991.5 ms; analyzer fixtures pass;
@@ -118,11 +117,30 @@ seeking.
   causal differential outcome check for the passive SARH application branch (corrected seeker pose
   drives the target pool, bistatic chaff cell receiver pose and `EvaluateSarhSeeker`), so a
   neutralized hook/pose correction fails the error-world assertion while the control proves the
-  fixture otherwise locks. RWR/EW-pod individual outcome assertions remain disclosed as absent
-  (covered by code inspection and existing world suites). No production/schema/asset change.
+  fixture otherwise locks. No production/schema/asset change. (RWR/EW-pod outcome verification is
+  added by B40 below.)
 - B39 lead gate: format pass; Release 0w/0e; focused SARH differential test pass; full standard
   515/511/0/4 (one new test); SIM_INVARIANTS 517/513/0/4; config hash `0xf2e7be50c99d562e`
   unchanged; Pk digest `0xae489b757e6733c4` unchanged alloc/timing PASS 828.6 ms; analyzer
   fixtures pass; benchmark n=130 radars on mean 1.082 ms, p50 1.024, p99 1.762, max 8.271,
   allocation 17,008 B; off mean 0.146, p50 0.141, p99 0.218, allocation 3,712 B, gen0=0
   (allocation counters vary between runs as previously noted; Pk zero-allocation gate authoritative).
+
+## B40 RWR and EW-pod differential outcome verification (test/docs only)
+
+- `MultiBodyRfCombatTests.OwnShipSensorErrorSuppressesRwrInterceptAndEwPodCaptureVersusNoErrorControl`:
+  two identical deterministic worlds (`seed 101`, same shooter/target spawns, shooter radar TWS on).
+  The error world installs a `1e9 m` own-ship position error on the target only (the target carries
+  the RWR and EW pod); both worlds advance 60 ticks while draining causal events and reading the
+  target EW jammer state each tick. The no-error control records `RwrDetected` (subject target,
+  target shooter), EW pod `Capture`, and RGPO `WalkOff` with positive range offset, while the error
+  world records none of the three and its EW pod finishes `Idle`. A 500 km error was tried first
+  and was insufficient to suppress the sensitive RWR link, which is why the differential uses
+  1e9 m; the assertion would fail if the own-ship error were neutralized (both worlds would match
+  the control). This covers the RWR receive and EW receive/emitter-latch outcomes; no production,
+  schema or asset change.
+- B40 lead gate: format pass; Release 0w/0e; focused RWR/EW differential test pass; full standard
+  516/512/0/4 (one new test); SIM_INVARIANTS 518/514/0/4; config hash `0xf2e7be50c99d562e`
+  unchanged; Pk digest `0xae489b757e6733c4` unchanged alloc/timing PASS 847.8 ms; analyzer
+  fixtures pass; benchmark n=130 radars on mean 1.054 ms, p50 0.997, p99 1.752, max 7.835,
+  allocation 15,144 B; off mean 0.131, p50 0.125, p99 0.195, allocation 4,640 B, gen0=0.

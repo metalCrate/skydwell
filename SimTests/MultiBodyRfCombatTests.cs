@@ -327,6 +327,66 @@ public sealed class MultiBodyRfCombatTests
     }
 
     [Fact]
+    public void OwnShipSensorErrorSuppressesRwrInterceptAndEwPodCaptureVersusNoErrorControl()
+    {
+        SimDefSet assets = LoadCombatAssets();
+        var shooterInit = new FlightState(new Vec3d(0, 0, 5000), new Vec3d(200, 0, 0), new Quatd(0, 0, 0, 1), default);
+        var targetInit = new FlightState(new Vec3d(4000, 0, 5000), new Vec3d(-150, 0, 0), new Quatd(0, 0, 1, 0), default);
+        SimWorld control = SimWorld.CreateMultiBody(Dt, 101UL, 8, 16, assets.ConfigSetHash);
+        SimWorld errorWorld = SimWorld.CreateMultiBody(Dt, 101UL, 8, 16, assets.ConfigSetHash);
+        EntityHandle controlShooter = control.SpawnAirframe(assets, "shooter.simdef", "air.simdef", null, in shooterInit, faction: 1);
+        EntityHandle controlTarget = control.SpawnAirframe(assets, "target.simdef", "air.simdef", null, in targetInit, faction: 2);
+        EntityHandle errorShooter = errorWorld.SpawnAirframe(assets, "shooter.simdef", "air.simdef", null, in shooterInit, faction: 1);
+        EntityHandle errorTarget = errorWorld.SpawnAirframe(assets, "target.simdef", "air.simdef", null, in targetInit, faction: 2);
+        control.SetRadarCommand(controlShooter, new RadarCommand { PowerOn = true, Mode = RfRadarMode.Tws });
+        errorWorld.SetRadarCommand(errorShooter, new RadarCommand { PowerOn = true, Mode = RfRadarMode.Tws });
+        // Displace only the target's own sensors by 1e9 m; the target RWR and EW pod then see
+        // negligible emitter power and must not intercept or latch the shooter.
+        errorWorld.SetOwnShipSensorError(errorTarget, new Vec3d(0, 1.0e9, 0), default, default);
+
+        bool controlRwr = false, controlCapture = false, controlWalkOff = false;
+        bool errorRwr = false, errorCapture = false, errorWalkOff = false;
+        Span<CausalEvent> events = stackalloc CausalEvent[32];
+        for (int i = 0; i < 60; i++)
+        {
+            SimWorld.AdvanceSteps(ref control, default, 1, Dt);
+            int nControl = control.Events.Drain(events);
+            for (int e = 0; e < nControl; e++)
+            {
+                if (events[e].Code == EventCode.RwrDetected && events[e].Subject == controlTarget && events[e].Target == controlShooter)
+                {
+                    controlRwr = true;
+                }
+            }
+            Assert.True(control.TryGetJammerState(controlTarget, out EwJammerState controlJammer));
+            controlCapture |= controlJammer.Phase == EwJammerPhase.Capture;
+            controlWalkOff |= controlJammer.Phase == EwJammerPhase.WalkOff && controlJammer.ActiveDeception.RangeOffsetM > 0.0;
+
+            SimWorld.AdvanceSteps(ref errorWorld, default, 1, Dt);
+            int nError = errorWorld.Events.Drain(events);
+            for (int e = 0; e < nError; e++)
+            {
+                if (events[e].Code == EventCode.RwrDetected && events[e].Subject == errorTarget && events[e].Target == errorShooter)
+                {
+                    errorRwr = true;
+                }
+            }
+            Assert.True(errorWorld.TryGetJammerState(errorTarget, out EwJammerState errorJammer));
+            errorCapture |= errorJammer.Phase == EwJammerPhase.Capture;
+            errorWalkOff |= errorJammer.Phase == EwJammerPhase.WalkOff && errorJammer.ActiveDeception.RangeOffsetM > 0.0;
+        }
+
+        Assert.True(controlRwr, "No-error control RWR should intercept the emitting radar.");
+        Assert.True(controlCapture, "No-error control EW pod should capture the emitting radar.");
+        Assert.True(controlWalkOff, "No-error control EW pod should advance to RGPO WalkOff.");
+        Assert.False(errorRwr, "1e9 m own-ship sensor error must suppress target RWR intercept events.");
+        Assert.False(errorCapture, "1e9 m own-ship sensor error must prevent EW pod Capture.");
+        Assert.False(errorWalkOff, "1e9 m own-ship sensor error must prevent EW pod RGPO WalkOff.");
+        Assert.True(errorWorld.TryGetJammerState(errorTarget, out EwJammerState finalErrorJammer));
+        Assert.Equal(EwJammerPhase.Idle, finalErrorJammer.Phase);
+    }
+
+    [Fact]
     public void EccmRadarRejectsRgpoWhileNonEccmDegrades()
     {
         SimDefSet eccmAssets = LoadCombatAssets(withEccm: true);
