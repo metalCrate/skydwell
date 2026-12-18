@@ -24,8 +24,8 @@ stages.
   and `CcmConfig.LegacyRadarDefault` (SLB guard ratio 4, SLC null depth 0.01, leading-edge range
   gate 75 m, range-rate tolerance 40 m/s, conical-scan AM sensitivity 0.1 rad, cross-eye scale
   0.05 rad, phase-anomaly tolerance 0.3 rad, bypass false) reproduce the previous world radar
-  values exactly. `FrontEndReceiver.ValidateConfig` and `CounterCountermeasureGate.ValidateConfig`
-  are the shared validators.
+  values exactly. `FrontEndConfig.ValidateConfig` (called from `FrontEndReceiver.ValidateCommon`)
+  and `CounterCountermeasureGate.ValidateConfig` are the shared validators.
 - **RadarDefinition:** constructor gains optional trailing `FrontEndConfig? frontEnd = null,
   CcmConfig? ccm = null`; effective values default to the canonical legacy configs and are
   validated. New immutable properties `FrontEnd` and `Ccm`; the existing four-argument constructor
