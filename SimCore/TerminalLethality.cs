@@ -254,23 +254,38 @@ public static class TerminalLethality
     /// </summary>
     internal static void ApplyDatalinkTrackNoise(ref Vec3d trackPosM, double sigmaM, ref Xoroshiro128Plus rng)
     {
-        if (sigmaM <= 0.0)
-        {
-            return;
-        }
-
-        const double unit = 1.0 / 9007199254740992.0;
-        double scale = Math.Sqrt(3.0) * sigmaM;
-        double nx = ((2.0 * ((rng.NextUInt64() >> 11) * unit)) - 1.0) * scale;
-        double ny = ((2.0 * ((rng.NextUInt64() >> 11) * unit)) - 1.0) * scale;
-        double nz = ((2.0 * ((rng.NextUInt64() >> 11) * unit)) - 1.0) * scale;
-        trackPosM = new Vec3d(trackPosM.X + nx, trackPosM.Y + ny, trackPosM.Z + nz);
+        AddWhiteTrackNoise(ref trackPosM, sigmaM, ref rng);
     }
 
     /// <summary>Same zero-mean per-axis white position-noise kernel applied to an active-seeker track.</summary>
     internal static void ApplySeekerTrackNoise(ref Vec3d trackPosM, double sigmaM, ref Xoroshiro128Plus rng)
     {
         ApplyDatalinkTrackNoise(ref trackPosM, sigmaM, ref rng);
+    }
+
+    /// <summary>
+    /// Adds the same deterministic zero-mean, per-axis uniform(-sqrt(3)*sigma, +sqrt(3)*sigma) white
+    /// kernel to a datalink/INS cue track velocity (variance sigma^2 per axis), consuming three RNG draws.
+    /// Zero sigma is an exact no-op and does not advance the RNG.
+    /// </summary>
+    internal static void ApplyDatalinkTrackVelocityNoise(ref Vec3d trackVelMps, double sigmaMps, ref Xoroshiro128Plus rng)
+    {
+        AddWhiteTrackNoise(ref trackVelMps, sigmaMps, ref rng);
+    }
+
+    private static void AddWhiteTrackNoise(ref Vec3d value, double sigma, ref Xoroshiro128Plus rng)
+    {
+        if (sigma <= 0.0)
+        {
+            return;
+        }
+
+        const double unit = 1.0 / 9007199254740992.0;
+        double scale = Math.Sqrt(3.0) * sigma;
+        double nx = ((2.0 * ((rng.NextUInt64() >> 11) * unit)) - 1.0) * scale;
+        double ny = ((2.0 * ((rng.NextUInt64() >> 11) * unit)) - 1.0) * scale;
+        double nz = ((2.0 * ((rng.NextUInt64() >> 11) * unit)) - 1.0) * scale;
+        value = new Vec3d(value.X + nx, value.Y + ny, value.Z + nz);
     }
 
     /// <summary>Adds a constant world-frame position bias vector to a datalink/INS cue track (no RNG use).</summary>
@@ -349,7 +364,8 @@ public static class TerminalLethality
         Vec3d datalinkTrackBiasRateMps = default,
         Vec3d seekerTrackBiasM = default,
         Vec3d datalinkTrackVelocityBiasMps = default,
-        Vec3d seekerTrackVelocityBiasMps = default)
+        Vec3d seekerTrackVelocityBiasMps = default,
+        double datalinkTrackVelocityNoiseMps = 0.0)
     {
         ArgumentNullException.ThrowIfNull(world);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxSteps);
@@ -404,6 +420,11 @@ public static class TerminalLethality
             throw new ArgumentOutOfRangeException(nameof(seekerTrackVelocityBiasMps), "Seeker track velocity bias components must be finite.");
         }
 
+        if (!double.IsFinite(datalinkTrackVelocityNoiseMps) || datalinkTrackVelocityNoiseMps < 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(datalinkTrackVelocityNoiseMps), "Datalink track velocity noise sigma must be finite and nonnegative.");
+        }
+
         double dt = world.Dt;
         double seekerLockElapsedS = 0.0;
         LethalityOutcome bestOutcome = default;
@@ -448,6 +469,7 @@ public static class TerminalLethality
                     ApplyDatalinkTrackBiasDrift(ref trackPos, datalinkTrackBiasRateMps, Math.Max(0.0, weaponBefore.FlightTimeS));
                     ApplyDatalinkTrackNoise(ref trackPos, datalinkTrackNoiseM, ref rng);
                     ApplyDatalinkTrackVelocityBias(ref trackVel, datalinkTrackVelocityBiasMps);
+                    ApplyDatalinkTrackVelocityNoise(ref trackVel, datalinkTrackVelocityNoiseMps, ref rng);
                     world.SetOrdnanceTrack(new OrdnanceTrackEstimate(true, trackPos, trackVel, targetAccel));
                 }
             }

@@ -626,6 +626,51 @@ public sealed class DlzTests
             Assert.True(seekerVelBiasHeadOn.RMaxM != legacyHeadOn.RMaxM || seekerVelBiasHeadOn.RNeM != legacyHeadOn.RNeM,
                 "Expected active-seeker track velocity bias inside a finite acquisition gate to change the DLZ envelope.");
 
+            // Datalink cue velocity noise: zero sigma is an exact no-op that does not advance the RNG;
+            // positive sigma adds deterministic bounded per-axis white noise to cue velocity only.
+            Assert.Equal(0.0, legacyGrid.DatalinkTrackVelocityNoiseMps);
+            var velNoiseRngZero = Xoroshiro128Plus.FromSeed(888UL);
+            var velNoiseRngReference = Xoroshiro128Plus.FromSeed(888UL);
+            var cleanCueVel = new Vec3d(210.0, 40.0, 0.0);
+            Vec3d zeroNoiseCueVel = cleanCueVel;
+            TerminalLethality.ApplyDatalinkTrackVelocityNoise(ref zeroNoiseCueVel, 0.0, ref velNoiseRngZero);
+            Assert.Equal(cleanCueVel, zeroNoiseCueVel);
+            Assert.Equal(velNoiseRngReference.NextUInt64(), velNoiseRngZero.NextUInt64());
+            var velNoiseRngA = Xoroshiro128Plus.FromSeed(888UL);
+            var velNoiseRngB = Xoroshiro128Plus.FromSeed(888UL);
+            var velNoiseRngThree = Xoroshiro128Plus.FromSeed(888UL);
+            Vec3d noisyCueVelA = cleanCueVel;
+            Vec3d noisyCueVelB = cleanCueVel;
+            TerminalLethality.ApplyDatalinkTrackVelocityNoise(ref noisyCueVelA, 25.0, ref velNoiseRngA);
+            TerminalLethality.ApplyDatalinkTrackVelocityNoise(ref noisyCueVelB, 25.0, ref velNoiseRngB);
+            Assert.Equal(noisyCueVelA, noisyCueVelB);
+            Assert.NotEqual(cleanCueVel, noisyCueVelA);
+            double velNoiseBoundMps = Math.Sqrt(3.0) * 25.0 + 1e-9;
+            Assert.True(Math.Abs(noisyCueVelA.X - cleanCueVel.X) <= velNoiseBoundMps);
+            Assert.True(Math.Abs(noisyCueVelA.Y - cleanCueVel.Y) <= velNoiseBoundMps);
+            Assert.True(Math.Abs(noisyCueVelA.Z - cleanCueVel.Z) <= velNoiseBoundMps);
+            velNoiseRngThree.NextUInt64();
+            velNoiseRngThree.NextUInt64();
+            velNoiseRngThree.NextUInt64();
+            Assert.Equal(velNoiseRngThree.NextUInt64(), velNoiseRngA.NextUInt64());
+
+            DlzGridConfig zeroVelNoiseGrid = DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_velocity_noise_mps: 0.0\n");
+            Assert.Equal(0.0, zeroVelNoiseGrid.DatalinkTrackVelocityNoiseMps);
+            byte[] zeroVelNoisePack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", zeroVelNoiseGrid, parallel: false);
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), zeroVelNoisePack);
+            DlzRangeBracket zeroVelNoiseHeadOn = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"].Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            Assert.Equal(legacyHeadOn.RMaxM, zeroVelNoiseHeadOn.RMaxM);
+            Assert.Equal(legacyHeadOn.RNeM, zeroVelNoiseHeadOn.RNeM);
+            DlzGridConfig velNoiseGrid = DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_velocity_noise_mps: 25.0\n");
+            Assert.Equal(25.0, velNoiseGrid.DatalinkTrackVelocityNoiseMps, 12);
+            byte[] velNoisePackA = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", velNoiseGrid, parallel: false);
+            byte[] velNoisePackB = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", velNoiseGrid, parallel: false);
+            Assert.True(velNoisePackA.AsSpan().SequenceEqual(velNoisePackB), "Velocity-noisy DLZ bake should be deterministic for fixed cell seeds.");
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), velNoisePackA);
+            DlzRangeBracket velNoiseHeadOn = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"].Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            Assert.True(velNoiseHeadOn.RMaxM != legacyHeadOn.RMaxM || velNoiseHeadOn.RNeM != legacyHeadOn.RNeM,
+                "Expected datalink cue velocity noise to change the DLZ envelope versus the noiseless cue velocity.");
+
             // A huge lethal-energy threshold makes proximity detonations non-lethal for the airframe:
             // legacy detonation-only DLZ still reports hits, while require_lethal_kill suppresses all cells.
             string nonLethalYaml = CoarseGridYaml.Replace("lethal_energy_threshold_j: 50000.0", "lethal_energy_threshold_j: 1.0e15");
@@ -676,6 +721,8 @@ public sealed class DlzTests
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_velocity_bias_mps: [Infinity, 0.0, 0.0]\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_velocity_bias_mps: [1.0, 2.0]\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_velocity_bias_mps: [0.0, Infinity, 0.0]\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_velocity_noise_mps: -1.0\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_velocity_noise_mps: Infinity\n"));
         }
         finally
         {
