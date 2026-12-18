@@ -1,9 +1,9 @@
 # R2-D-5 RWR/ESM Elevation Coverage and Azimuth-Only Capability Note
 
-Status: implemented as a further RWR/ESM physical-intercept slice in Phase 3E batch B22. Audit
-#12/#24 remain **Partial**: noisy IFM/PDW frequency/bandwidth/PRI measurements and identity-free EW
-cell latching remain open; B22 closes the explicit elevation blind-cone and azimuth-only
-quadrant-flag requirements.
+Status: **verified partial slice** as a further RWR/ESM physical-intercept slice in Phase 3E batch
+B22 (review #682 approved `284bc89`, findings none). Audit #12/#24 remain **Partial**: noisy
+IFM/PDW frequency/bandwidth/PRI measurements and identity-free EW cell latching remain open; B22
+closes the explicit elevation blind-cone and azimuth-only quadrant-flag requirements.
 
 ## Problem
 
