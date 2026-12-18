@@ -14,10 +14,12 @@ optional active-seeker track position noise (`seeker_track_noise_m`, candidate p
 Audit #29 remains **Partial**: DLZ
 baking's seeker lock time is a deterministic continuous in-basket dwell gate only (no acquisition
 probability/track-quality/angle-error model); white per-tick datalink position noise is modeled
-through `datalink_track_noise_m` (no bias/correlation/colored drift/loss/dropout/velocity noise or
-full cue-accuracy model); and there is no INS error propagation. Battery/lethal/latency/acquisition-
-range/lock-time/track-noise are optional authored scalar switches rather than a full
-seeker/datalink/battery simulation. Lethality/EVA still evaluate the true target. B44 models cue
+through `datalink_track_noise_m` and white per-tick active-seeker position noise is modeled
+through `seeker_track_noise_m` (candidate pending review) — no bias/correlation/colored
+drift/loss/dropout/velocity noise, seeker angle/measurement bias or full cue-accuracy model;
+and there is no INS error propagation. Battery/lethal/latency/acquisition-range/lock-time/track-
+noise are optional authored scalar switches rather than a full seeker/datalink/battery
+simulation. Lethality/EVA still evaluate the true target. B44 models cue
 age only; datalink cue latency is no longer an unmodeled item.
 
 ## Model
