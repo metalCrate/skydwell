@@ -40,6 +40,11 @@ are unchanged (no schema/layout change). Zero values now have explicit physical 
   the existing proximity/direct-hit path and the B13 fragment energy/belt model unchanged. World
   `SimWorld` fuzing, Pk, reference configs and DLZ grids use positive values, so Pk digest/config
   hash are unchanged.
+- **World spawn:** `SimWorld.SpawnOrdnance(..., hasWarhead: true)` validation is aligned with
+  `TerminalLethality`: negative `ProximityRadiusM`/`FragMassKg` are rejected and zero values are
+  accepted, so contact-fuzed and kinetic warheads can be spawned and resolved by multi-body
+  `ResolveMultiBodyFuzesAndLethality` (kinetic direct hit consumes the weapon and applies
+  `AirframeDestroyed` to the target airframe).
 
 ## Deferred under #7 / R3-C
 
@@ -47,6 +52,9 @@ are unchanged (no schema/layout change). Zero values now have explicit physical 
 - Forward-canted RF/optical fuze beam trigger and fuze delay.
 - Moving `TargetRadiusM` and aspect-dependent projected area/subsystem vulnerability masks onto a
   per-target `TargetVulnerabilityProfile` (drones/fighters/bombers/missiles distinct).
+- DLZ grid YAML authoring (`DlzBaker.ValidateGrid`) still requires positive
+  `proximity_radius_m` and `frag_mass_kg`; zero-valued warheads are supported by the
+  `TerminalLethality` API and multi-body `SimWorld.SpawnOrdnance`, not yet by `bake-dlz` grids.
 - Blast overpressure and aspect-dependent sphere/vulnerability (#39 R3-C remainder).
 
 ## Verification
@@ -59,6 +67,11 @@ are unchanged (no schema/layout change). Zero values now have explicit physical 
   and `AirframeDestroyed` only; 5 m proximity miss gives no detonation/kills; pre-arm direct hit
   gives no detonation; negative `FragMassKg` throws.
 - All 13 prior TerminalLethality tests (including B13 V_frag/belt tests) pass unchanged.
-- Full standard 484/480/0/4; `SIM_INVARIANTS` 486/482/0/4; format/build/config/Pk/analyzers pass;
+- `MultiBodySoaTests.KineticHitToKillSpawnsAndDestroysTargetInMultiBody`: kinetic warhead
+  (`Prox=0,Frag=0,delay0`) spawned through `SimWorld.SpawnOrdnance` against a co-located target
+  consumes the weapon on the first tick and applies `AirframeDestroyed` to the target airframe.
+  `InvalidWarheadRejectedAtSpawn` now asserts negative proximity/fragment mass are rejected
+  (zero values accepted; D2-logged old→new expectation).
+- Full standard 485/481/0/4; `SIM_INVARIANTS` 487/483/0/4; format/build/config/Pk/analyzers pass;
   Pk digest baseline `0xae489b757e6733c4` unchanged; config hash `0xf2e7be50c99d562e` unchanged;
   timing 825.1 ms PASS; allocation PASS.

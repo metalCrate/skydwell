@@ -204,9 +204,9 @@ public sealed partial class SimWorld
         if (hasWarhead)
         {
             if (!double.IsFinite(warhead.ArmingDelayS) || warhead.ArmingDelayS < 0.0 ||
-                !double.IsFinite(warhead.ProximityRadiusM) || warhead.ProximityRadiusM <= 0.0 ||
+                !double.IsFinite(warhead.ProximityRadiusM) || warhead.ProximityRadiusM < 0.0 ||
                 !double.IsFinite(warhead.FragConeHalfAngleRad) || warhead.FragConeHalfAngleRad <= 0.0 || warhead.FragConeHalfAngleRad > Math.PI * 0.5 ||
-                !double.IsFinite(warhead.FragMassKg) || warhead.FragMassKg <= 0.0 ||
+                !double.IsFinite(warhead.FragMassKg) || warhead.FragMassKg < 0.0 ||
                 !double.IsFinite(warhead.LethalEnergyThresholdJ) || warhead.LethalEnergyThresholdJ <= 0.0 ||
                 !double.IsFinite(warhead.TargetRadiusM) || warhead.TargetRadiusM <= 0.0)
             {

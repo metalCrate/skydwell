@@ -73,6 +73,13 @@ public sealed class TerminalLethalityTests
         Assert.True(miss.Armed);
         Assert.False(miss.Detonated);
         Assert.Equal(SubsystemKills.None, miss.Kills);
+
+        WarheadParameters negativeProximity = contactFrag with { ProximityRadiusM = -0.1 };
+        var rngNegative = Xoroshiro128Plus.FromSeed(51);
+        Assert.Throws<ArgumentOutOfRangeException>(() => TerminalLethality.Evaluate(
+            in negativeProximity, new Vec3d(-10, 1.5, 5000), new Vec3d(10, 1.5, 5000), new Vec3d(1, 0, 0),
+            new Vec3d(0, 0, 5000), new Vec3d(0, 0, 5000),
+            flightTimeStartS: 1.0, dt: 1.0 / 120.0, closingSpeedMps: 1000.0, ref rngNegative));
     }
 
     [Fact]

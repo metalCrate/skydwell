@@ -336,7 +336,7 @@ public sealed class MultiBodySoaTests
                 warhead: new WarheadParameters(-0.1, 10.0, 0.5, 1.0, 100.0, 1.0), hasWarhead: true));
         Assert.Throws<ArgumentOutOfRangeException>(() =>
             world.SpawnOrdnance(assets, "ord.simdef", "air.simdef", in init,
-                warhead: new WarheadParameters(0.1, 0.0, 0.5, 1.0, 100.0, 1.0), hasWarhead: true));
+                warhead: new WarheadParameters(0.1, -0.1, 0.5, 1.0, 100.0, 1.0), hasWarhead: true));
         Assert.Throws<ArgumentOutOfRangeException>(() =>
             world.SpawnOrdnance(assets, "ord.simdef", "air.simdef", in init,
                 warhead: new WarheadParameters(0.1, 10.0, 0.0, 1.0, 100.0, 1.0), hasWarhead: true));
@@ -345,13 +345,40 @@ public sealed class MultiBodySoaTests
                 warhead: new WarheadParameters(0.1, 10.0, Math.PI * 0.6, 1.0, 100.0, 1.0), hasWarhead: true));
         Assert.Throws<ArgumentOutOfRangeException>(() =>
             world.SpawnOrdnance(assets, "ord.simdef", "air.simdef", in init,
-                warhead: new WarheadParameters(0.1, 10.0, 0.5, 0.0, 100.0, 1.0), hasWarhead: true));
+                warhead: new WarheadParameters(0.1, 10.0, 0.5, -0.1, 100.0, 1.0), hasWarhead: true));
         Assert.Throws<ArgumentOutOfRangeException>(() =>
             world.SpawnOrdnance(assets, "ord.simdef", "air.simdef", in init,
                 warhead: new WarheadParameters(0.1, 10.0, 0.5, 1.0, 0.0, 1.0), hasWarhead: true));
         Assert.Throws<ArgumentOutOfRangeException>(() =>
             world.SpawnOrdnance(assets, "ord.simdef", "air.simdef", in init,
                 warhead: new WarheadParameters(0.1, 10.0, 0.5, 1.0, 100.0, 0.0), hasWarhead: true));
+    }
+
+    [Fact]
+    public void KineticHitToKillSpawnsAndDestroysTargetInMultiBody()
+    {
+        SimDefSet assets = LoadMultiBodyAssets();
+        SimWorld world = SimWorld.CreateMultiBody(Dt, 15UL, 8, 16, assets.ConfigSetHash);
+        EntityHandle shooter = world.SpawnAirframe(assets, "plane.simdef", "air.simdef", null,
+            new FlightState(new Vec3d(-1000, 0, 5000), new Vec3d(200, 0, 0), new Quatd(0, 0, 0, 1), default), faction: 1);
+        // Target co-located with the weapon at spawn: swept CPA on the first tick is a direct impact.
+        EntityHandle target = world.SpawnAirframe(assets, "plane.simdef", "air.simdef", null,
+            new FlightState(new Vec3d(50, 0, 5000), new Vec3d(200, 0, 0), new Quatd(0, 0, 0, 1), default), faction: 2);
+        var kinetic = new WarheadParameters(0.0, 0.0, 0.6, 0.0, 100.0, 2.0);
+        EntityHandle missile = world.SpawnOrdnance(assets, "ord.simdef", "air.simdef",
+            new OrdnanceState(new Vec3d(50, 0, 5000), new Vec3d(500, 0, 0), new Quatd(0, 0, 0, 1), default, 0.0),
+            owner: shooter, warhead: in kinetic, hasWarhead: true, faction: 1);
+        SimWorld.AdvanceSteps(ref world, default, 1, Dt);
+        Assert.False(world.Entities.IsAlive(missile), "Kinetic direct hit should consume the weapon.");
+        bool targetAlive = world.Entities.IsAlive(target);
+        SubsystemKills targetKills = SubsystemKills.None;
+        if (targetAlive)
+        {
+            Assert.True(world.TryGetAirframeState(target, out _, out targetKills));
+        }
+
+        Assert.True(!targetAlive || targetKills.HasFlag(SubsystemKills.AirframeDestroyed),
+            "Kinetic direct hit should destroy the target airframe.");
     }
 
     [Fact]
