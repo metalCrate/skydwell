@@ -51,6 +51,12 @@ public sealed partial class SimWorld
     private uint[]? ordnanceTrackIds;
     private uint[]? ordnanceSeekerTrackIds;
     private bool[]? ordnanceUseActiveSeeker;
+    private Vec3d[]? ordnanceSeekerCuePositions;
+    private Vec3d[]? ordnanceSeekerCueVelocities;
+    private double[]? ordnanceSeekerCueTimes;
+    private double[]? ordnanceSeekerCueMaxRanges;
+    private double[]? ordnanceSeekerCueMaxAngles;
+    private bool[]? ordnanceSeekerCueValid;
 
     private ITerrainService? rfTerrain;
     private string? rfTerrainPath;
@@ -109,6 +115,12 @@ public sealed partial class SimWorld
         ordnanceTrackIds = new uint[entityCapacity];
         ordnanceSeekerTrackIds = new uint[entityCapacity];
         ordnanceUseActiveSeeker = new bool[entityCapacity];
+        ordnanceSeekerCuePositions = new Vec3d[entityCapacity];
+        ordnanceSeekerCueVelocities = new Vec3d[entityCapacity];
+        ordnanceSeekerCueTimes = new double[entityCapacity];
+        ordnanceSeekerCueMaxRanges = new double[entityCapacity];
+        ordnanceSeekerCueMaxAngles = new double[entityCapacity];
+        ordnanceSeekerCueValid = new bool[entityCapacity];
 
         rfTerrain = new PlanarTerrainService(
             new TerrainBounds(-1e9, -1e9, 1e9, 1e9), 0.0, 0.0, 0.0, SurfaceMaterialId.SoilDryFlat, 0.0);
@@ -260,6 +272,59 @@ public sealed partial class SimWorld
 
         ordnanceUseActiveSeeker![ordnanceHandle.Index] = active;
         ordnanceSeekerTrackIds![ordnanceHandle.Index] = active ? seekerTrackId : 0u;
+        ordnanceSeekerCueValid![ordnanceHandle.Index] = false;
+    }
+
+    /// <summary>
+    /// Installs an optional INS/datalink-cued acquisition basket on a live guided ordnance with an
+    /// onboard radar. When the active seeker has no explicit track id, the Firm track closest in
+    /// angle to the sensor-to-cue line of sight inside the range/angle basket is selected instead
+    /// of the legacy first Firm slot. The cue is timestamped at the current tick and propagated
+    /// linearly with its velocity. Calling <see cref="SetOrdnanceActiveSeeker"/> clears the basket.
+    /// </summary>
+    public void SetOrdnanceActiveSeekerBasket(
+        EntityHandle ordnanceHandle,
+        Vec3d cuePositionM,
+        Vec3d cueVelocityMps,
+        double maxRangeM,
+        double maxAngleRad)
+    {
+        EnsureMultiBody();
+        if (!Entities.IsAlive(ordnanceHandle) || slotKind![ordnanceHandle.Index] != SimEntityKind.Ordnance ||
+            ordnanceSetups![ordnanceHandle.Index]?.Definition.Guidance is null ||
+            slotRadars![ordnanceHandle.Index] is null)
+        {
+            throw new ArgumentException("Handle does not reference a live guided ordnance with an onboard radar.", nameof(ordnanceHandle));
+        }
+
+        var basket = new SeekerAcquisitionBasket(cuePositionM, cueVelocityMps, maxRangeM, maxAngleRad, Tick * Dt);
+        if (!double.IsFinite(basket.CuePositionM.X) || !double.IsFinite(basket.CuePositionM.Y) || !double.IsFinite(basket.CuePositionM.Z) ||
+            !double.IsFinite(basket.CueVelocityMps.X) || !double.IsFinite(basket.CueVelocityMps.Y) || !double.IsFinite(basket.CueVelocityMps.Z) ||
+            !double.IsFinite(basket.MaxRangeM) || basket.MaxRangeM <= 0.0 ||
+            !double.IsFinite(basket.MaxAngleRad) || basket.MaxAngleRad <= 0.0 || basket.MaxAngleRad > Math.PI + 1e-12)
+        {
+            throw new ArgumentOutOfRangeException(nameof(maxRangeM), "Seeker acquisition basket requires finite cue geometry, positive range and angle in (0, pi].");
+        }
+
+        int idx = (int)ordnanceHandle.Index;
+        ordnanceSeekerCuePositions![idx] = cuePositionM;
+        ordnanceSeekerCueVelocities![idx] = cueVelocityMps;
+        ordnanceSeekerCueTimes![idx] = basket.CueTimeS;
+        ordnanceSeekerCueMaxRanges![idx] = maxRangeM;
+        ordnanceSeekerCueMaxAngles![idx] = maxAngleRad;
+        ordnanceSeekerCueValid![idx] = true;
+    }
+
+    /// <summary>Clears any installed active-seeker acquisition basket for the ordnance.</summary>
+    public void ClearOrdnanceActiveSeekerBasket(EntityHandle ordnanceHandle)
+    {
+        EnsureMultiBody();
+        if (!Entities.IsAlive(ordnanceHandle) || slotKind![ordnanceHandle.Index] != SimEntityKind.Ordnance)
+        {
+            throw new ArgumentException("Handle does not reference a live ordnance.", nameof(ordnanceHandle));
+        }
+
+        ordnanceSeekerCueValid![ordnanceHandle.Index] = false;
     }
 
     public bool TryGetJammerState(EntityHandle handle, out EwJammerState stateOut)
@@ -912,12 +977,32 @@ public sealed partial class SimWorld
 
             int trackBase = (int)sourceOwner.Index * MaxTracksPerSlot;
             uint trackId;
+            TrackerConfig sourceTracker = sourceRadar.Tracker;
             if (activeSeeker)
             {
                 trackId = ordnanceSeekerTrackIds![w] != 0
                     ? ordnanceSeekerTrackIds[w]
                     : slotRadarCommands![w].DesignatedTrackId;
-                if (trackId == 0)
+                if (trackId == 0 && ordnanceSeekerCueValid![w])
+                {
+                    if (TryGetSlotKinematics((int)sourceOwner.Index, out Vec3d seekerBodyPosM, out _, out Quatd seekerBodyToWorld))
+                    {
+                        ComputeSensorPose(seekerBodyPosM, seekerBodyToWorld, in slotRadarMounts![sourceOwner.Index], out Vec3d seekerSensorPosM, out _);
+                        var basket = new SeekerAcquisitionBasket(
+                            ordnanceSeekerCuePositions![w],
+                            ordnanceSeekerCueVelocities![w],
+                            ordnanceSeekerCueMaxRanges![w],
+                            ordnanceSeekerCueMaxAngles![w],
+                            ordnanceSeekerCueTimes![w]);
+                        trackId = TrackerAndFusion.SelectBasketTrack(
+                            slotTracks.AsSpan(trackBase, MaxTracksPerSlot),
+                            simTimeS,
+                            seekerSensorPosM,
+                            in basket,
+                            in sourceTracker);
+                    }
+                }
+                else if (trackId == 0)
                 {
                     for (int t = 0; t < MaxTracksPerSlot; t++)
                     {
@@ -941,7 +1026,6 @@ public sealed partial class SimWorld
                 continue;
             }
 
-            TrackerConfig sourceTracker = sourceRadar.Tracker;
             ordnanceTracks![w] = TrackerAndFusion.QueryOrdnanceTrackEstimate(
                 slotTracks.AsSpan(trackBase, MaxTracksPerSlot),
                 trackId,
@@ -1285,6 +1369,12 @@ public sealed partial class SimWorld
         ordnanceTrackIds![idx] = 0;
         ordnanceSeekerTrackIds![idx] = 0;
         ordnanceUseActiveSeeker![idx] = false;
+        ordnanceSeekerCuePositions![idx] = default;
+        ordnanceSeekerCueVelocities![idx] = default;
+        ordnanceSeekerCueTimes![idx] = 0.0;
+        ordnanceSeekerCueMaxRanges![idx] = 0.0;
+        ordnanceSeekerCueMaxAngles![idx] = 0.0;
+        ordnanceSeekerCueValid![idx] = false;
     }
 
     private void CopyRfTo(SimWorld destination)
@@ -1306,6 +1396,12 @@ public sealed partial class SimWorld
         ordnanceTrackIds!.CopyTo(destination.ordnanceTrackIds!, 0);
         ordnanceSeekerTrackIds!.CopyTo(destination.ordnanceSeekerTrackIds!, 0);
         ordnanceUseActiveSeeker!.CopyTo(destination.ordnanceUseActiveSeeker!, 0);
+        ordnanceSeekerCuePositions!.CopyTo(destination.ordnanceSeekerCuePositions!, 0);
+        ordnanceSeekerCueVelocities!.CopyTo(destination.ordnanceSeekerCueVelocities!, 0);
+        ordnanceSeekerCueTimes!.CopyTo(destination.ordnanceSeekerCueTimes!, 0);
+        ordnanceSeekerCueMaxRanges!.CopyTo(destination.ordnanceSeekerCueMaxRanges!, 0);
+        ordnanceSeekerCueMaxAngles!.CopyTo(destination.ordnanceSeekerCueMaxAngles!, 0);
+        ordnanceSeekerCueValid!.CopyTo(destination.ordnanceSeekerCueValid!, 0);
 
         destination.rfTerrain = rfTerrain;
         destination.rfTerrainPath = rfTerrainPath;
@@ -1404,6 +1500,15 @@ public sealed partial class SimWorld
             writer.Write(world.ordnanceTrackIds![slot]);
             writer.Write(world.ordnanceSeekerTrackIds![slot]);
             writer.Write(world.ordnanceUseActiveSeeker![slot]);
+            writer.Write(world.ordnanceSeekerCueValid![slot]);
+            if (world.ordnanceSeekerCueValid[slot])
+            {
+                WriteVector(writer, world.ordnanceSeekerCuePositions![slot]);
+                WriteVector(writer, world.ordnanceSeekerCueVelocities![slot]);
+                writer.Write(world.ordnanceSeekerCueTimes![slot]);
+                writer.Write(world.ordnanceSeekerCueMaxRanges![slot]);
+                writer.Write(world.ordnanceSeekerCueMaxAngles![slot]);
+            }
         }
     }
 

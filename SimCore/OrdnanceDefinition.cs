@@ -25,6 +25,19 @@ public readonly record struct OrdnanceTrackEstimate(
     Vec3d VelocityMps,
     Vec3d AccelerationMps2);
 
+/// <summary>
+/// Optional INS/datalink-cued acquisition basket for an active ARH seeker (R3-X / audit #8 partial).
+/// The cue position/velocity is propagated linearly from <see cref="CueTimeS"/> to the query time;
+/// Firm tracks must lie within MaxRangeM of the seeker sensor and within MaxAngleRad of the
+/// sensor-to-cue line of sight.
+/// </summary>
+public readonly record struct SeekerAcquisitionBasket(
+    Vec3d CuePositionM,
+    Vec3d CueVelocityMps,
+    double MaxRangeM,
+    double MaxAngleRad,
+    double CueTimeS);
+
 public readonly record struct OrdnanceGuidanceState(
     double FinPitchRad,
     double FinYawRad,

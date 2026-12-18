@@ -1,0 +1,79 @@
+# ARH Active-Seeker INS-Cued Acquisition Basket Note
+
+Status: implemented as a partial slice of audit #8 / R3-X ARH basket work in Phase 3E batch B34.
+Audit #8 remains **Partial**: the active ARH seeker now has an optional INS/datalink-cued
+acquisition basket that replaces the first-Firm fallback when installed, but it still uses the
+full radar `TrackSlot`/IMM tracks owned by the missile's onboard radar and has no dedicated
+lightweight active-seeker tracker, no authored basket/datalink coupling in YAML, and no INS error
+model; cue installation is an explicit runtime API.
+
+## Problem
+
+An active-radar (ARH) missile with `SetOrdnanceActiveSeeker(handle, true)` and no explicit
+`seekerTrackId` took the designated radar track id or, when that was zero, the **first Firm track
+slot** of its own onboard radar regardless of where the INS/datalink cue predicted the target.
+Any Firm track elsewhere in the scan volume could capture the seeker.
+
+## Model
+
+- `SeekerAcquisitionBasket(Vec3d CuePositionM, Vec3d CueVelocityMps, double MaxRangeM,
+  double MaxAngleRad, double CueTimeS)` is a public value record. The cue position is propagated
+  linearly with the cue velocity to the query time: `cueNow = CuePositionM + CueVelocityMps *
+  (queryTimeS - CueTimeS)`.
+- `TrackerAndFusion.SelectBasketTrack(ReadOnlySpan<TrackSlot> tracks, double queryTimeS,
+  Vec3d sensorPosM, in SeekerAcquisitionBasket basket, in TrackerConfig config)` returns the
+  `TrackId` of the **Firm** track with the smallest angle between the sensor-to-track vector and
+  the sensor-to-propagated-cue line of sight, subject to track slant range `<= MaxRangeM` and
+  angle `<= MaxAngleRad` (with a `1e-12` rad tolerance). Exact angle ties keep the lowest track
+  index. Tentative/Coasting tracks are excluded. When no track qualifies (or the cue lies at the
+  sensor), it returns zero. Invalid geometry, non-positive range, angle outside `(0, pi]`,
+  non-finite inputs or `queryTimeS < CueTimeS` throw `ArgumentOutOfRangeException`; track
+  estimates use the existing `QueryOrdnanceTrackEstimate` extrapolation and drop thresholds.
+- Runtime API on `SimWorld`:
+  - `SetOrdnanceActiveSeekerBasket(EntityHandle ordnance, Vec3d cuePositionM, Vec3d
+    cueVelocityMps, double maxRangeM, double maxAngleRad)` validates a live guided ordnance with
+    an onboard radar and finite geometry/bounds, timestamps the cue at the current `Tick * Dt`,
+    and stores it for that ordnance.
+  - `ClearOrdnanceActiveSeekerBasket(EntityHandle ordnance)` removes it.
+  - `SetOrdnanceActiveSeeker(...)` always clears any installed basket (install the basket after
+    enabling the active seeker).
+- World selection in `SimWorld.Rf` barrier 5: when the active seeker has no explicit
+  `seekerTrackId`/designated id and a basket is installed, the selector runs against the
+  missile's own radar tracks with the missile radar's actual sensor pose
+  (`ComputeSensorPose` of the onboard radar mount) and `TrackerConfig`; a zero result leaves the
+  ordnance track invalid for that tick instead of falling back to another Firm track. With no
+  basket installed, the legacy designated/first-Firm fallback is unchanged.
+- **State/snapshot schema 15:** the six basket arrays (cue position, cue velocity, cue time,
+  max range, max angle, valid flag) are allocated per entity slot, cloned in `CloneForScratch`,
+  copied by `CopyRfTo`, cleared in `ClearSoaSlot`, and written in `WriteRfHash` (valid flag always,
+  geometry only when valid). `MultiBodySchemaVersion` moved `14 -> 15`; the SARH snapshot test
+  assertion was updated `14 -> 15` (D2 layout change). Old snapshots are rejected by the schema
+  check. Reference assets, config hash, Pk digest and all non-basket run behavior are unchanged.
+- **Still open (#8 Partial):** dedicated lightweight active-seeker tracker option (ARH still uses
+  the onboard radar's full `TrackerAndFusion` tracks/IMM), authoring/automatic INS cue from
+  datalink/launcher track or INS error injection, and basket behavior for coasting tracks or
+  multi-target cue ambiguity beyond nearest-angle selection.
+
+## Verification
+
+- `SeekerBasketTests.BasketSelectsClosestFirmTrackInsideAngleAndRangeAroundPropagatedCue`:
+  sensor at origin, cue `(1000,0,0)` moving `+100 m/s` Y from t=1 to t=2; among Firm tracks at
+  `(1000,260,0)`, `(1000,80,0)`, Tentative `(1000,100,0)`, `(1000,500,0)` and
+  `(2000,100,0)`, selects track 2 (~0.02 rad) rather than track 1 (~0.159 rad) or tentative
+  track 3; a 0.01 rad cone rejects track 2 (about 0.02 rad), while a 0.18 rad cone accepts
+  track 1 when it is the only track; cue propagation selects track 7 at t=2 (cue at Y=100,
+  angle ~0.095 rad inside 0.1) but not at t=1 (cue at Y=0, angle ~0.192 rad); range exactly at
+  1500 m passes while 1499 m rejects; equal-angle tracks choose the lower index; invalid
+  range/angle/query-before-cue throw.
+- `MultiBodyRfCombatTests.ActiveOnboardSeekerTracksTargetWithoutLauncherBinding` extended: after
+  normal active-seeker acquisition, a basket far from the only Firm track suppresses acquisition
+  (`Valid=false`), a basket around the predicted target position/velocity restores it, snapshot
+  schema 15 restores into scratch with identical state hash, clearing the basket restores the
+  legacy first-Firm fallback, and a zero-range basket throws.
+- Lead gate on B34 candidate: format pass; Release 0w/0e; SeekerBasketTests 1/1 and active-seeker
+  world test pass; full standard 513/509/0/4; SIM_INVARIANTS 515/511/0/4; config hash
+  `0xf2e7be50c99d562e` unchanged; Pk 19 rows digest `0xae489b757e6733c4` unchanged,
+  allocation/timing PASS 844.8 ms; analyzer fixtures pass; benchmark n=130 radars on mean
+  1.091 ms, p50 1.024, p99 1.828, max 8.168, allocation 17,008 B; off mean 0.133, p50 0.128,
+  p99 0.223, allocation 3,712 B, gen0=0 (alloc counters vary between runs as previously noted;
+  Pk zero-allocation gate is authoritative).

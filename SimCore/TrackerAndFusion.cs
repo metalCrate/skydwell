@@ -270,6 +270,89 @@ public static class TrackerAndFusion
         return default;
     }
 
+    /// <summary>
+    /// Selects the active-seeker acquisition track inside an optional INS/datalink-cued basket
+    /// (R3-X / audit #8 partial): the Firm track with the smallest angular error from the
+    /// sensor-to-propagated-cue line of sight among tracks within MaxRangeM and MaxAngleRad.
+    /// Returns zero when no track qualifies; lowest index wins exact angle ties.
+    /// </summary>
+    public static uint SelectBasketTrack(
+        ReadOnlySpan<TrackSlot> tracks,
+        double queryTimeS,
+        Vec3d sensorPosM,
+        in SeekerAcquisitionBasket basket,
+        in TrackerConfig config)
+    {
+        if (tracks.Length > MaxTracks)
+        {
+            throw new ArgumentOutOfRangeException(nameof(tracks));
+        }
+
+        if (!double.IsFinite(queryTimeS) ||
+            !double.IsFinite(sensorPosM.X) || !double.IsFinite(sensorPosM.Y) || !double.IsFinite(sensorPosM.Z))
+        {
+            throw new ArgumentOutOfRangeException(nameof(queryTimeS), "Basket query time and sensor position must be finite.");
+        }
+
+        if (!double.IsFinite(basket.CuePositionM.X) || !double.IsFinite(basket.CuePositionM.Y) || !double.IsFinite(basket.CuePositionM.Z) ||
+            !double.IsFinite(basket.CueVelocityMps.X) || !double.IsFinite(basket.CueVelocityMps.Y) || !double.IsFinite(basket.CueVelocityMps.Z) ||
+            !double.IsFinite(basket.MaxRangeM) || basket.MaxRangeM <= 0.0 ||
+            !double.IsFinite(basket.MaxAngleRad) || basket.MaxAngleRad <= 0.0 || basket.MaxAngleRad > Math.PI + 1e-12 ||
+            !double.IsFinite(basket.CueTimeS))
+        {
+            throw new ArgumentOutOfRangeException(nameof(basket), "Seeker acquisition basket has invalid geometry or bounds.");
+        }
+
+        double ageS = queryTimeS - basket.CueTimeS;
+        if (ageS < 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(queryTimeS), "Basket query time precedes the cue time.");
+        }
+
+        Vec3d cueNow = VecAdd(basket.CuePositionM, VecScale(basket.CueVelocityMps, ageS));
+        Vec3d cueLos = VecSub(cueNow, sensorPosM);
+        double cueLenSq = VecLengthSq(cueLos);
+        if (!(cueLenSq > 1e-18))
+        {
+            return 0;
+        }
+
+        double cueLen = Math.Sqrt(cueLenSq);
+        uint bestTrackId = 0;
+        double bestAngle = double.PositiveInfinity;
+        for (int i = 0; i < tracks.Length; i++)
+        {
+            ref readonly TrackSlot trk = ref tracks[i];
+            if (trk.State != TrackLifecycleState.Firm || trk.TrackId == 0)
+            {
+                continue;
+            }
+
+            OrdnanceTrackEstimate estimate = QueryOrdnanceTrackEstimate(tracks, trk.TrackId, queryTimeS, in config);
+            if (!estimate.Valid)
+            {
+                continue;
+            }
+
+            Vec3d offset = VecSub(estimate.PositionM, sensorPosM);
+            double rangeSq = VecLengthSq(offset);
+            if (!(rangeSq > 0.0) || rangeSq > basket.MaxRangeM * basket.MaxRangeM)
+            {
+                continue;
+            }
+
+            double cosAngle = Math.Clamp(VecDot(offset, cueLos) / (Math.Sqrt(rangeSq) * cueLen), -1.0, 1.0);
+            double angle = Math.Acos(cosAngle);
+            if (angle <= basket.MaxAngleRad + 1e-12 && angle < bestAngle)
+            {
+                bestAngle = angle;
+                bestTrackId = trk.TrackId;
+            }
+        }
+
+        return bestTrackId;
+    }
+
     private static void InitializeTrack(
         ref TrackSlot trk,
         in RfDetection det,

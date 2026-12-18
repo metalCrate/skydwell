@@ -4,7 +4,7 @@ Status: **verified partial slice** as a further RWR/ESM observable slice in Phas
 (review #689 approved `44065b8`, findings none). With this slice, audit #12's beam/boresight/
 elevation/azimuth-only items are verified complete (B20–B23). Identity-free EW threat-cell latching
 and `LatchedEmitter` removal from EW state/snapshot schema are implemented in B24 (see
-`Docs/design/R2D7_IDENTITY_FREE_EW_LATCHING.md`, snapshot schema 14). Named receiver-era
+`Docs/design/R2D7_IDENTITY_FREE_EW_LATCHING.md`, snapshot schema 14 at B24 / current 15 since B34). Named receiver-era
 calibration profiles beyond authored Gaussian sigmas remain a modeling extension, not required for
 the EW observable path.
 

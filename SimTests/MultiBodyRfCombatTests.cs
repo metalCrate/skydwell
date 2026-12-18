@@ -834,6 +834,35 @@ public sealed class MultiBodyRfCombatTests
 
         SimWorld.AdvanceSteps(ref world, default, 20, Dt);
         Assert.True(world.GetOrdnanceTrackForTest(missile).Valid);
+
+        // INS/datalink-cued acquisition basket (R3-X / #8 partial): a basket far from the only
+        // Firm track suppresses acquisition, while a basket around the predicted cue selects it.
+        world.SetOrdnanceActiveSeeker(missile, true);
+        world.SetOrdnanceActiveSeekerBasket(missile, new Vec3d(2000, 5000, 0), default, 500.0, 0.1);
+        SimWorld.AdvanceSteps(ref world, default, 1, Dt);
+        Assert.False(world.GetOrdnanceTrackForTest(missile).Valid);
+        world.SetOrdnanceActiveSeekerBasket(missile, new Vec3d(2000, 0, 5000), new Vec3d(-150, 0, 0), 5000.0, 0.3);
+        SimWorld.AdvanceSteps(ref world, default, 1, Dt);
+        Assert.True(world.GetOrdnanceTrackForTest(missile).Valid);
+
+        // Basket state is covered by snapshot schema 15, hash and restore.
+        SimSnapshot snapshot = SimWorld.CaptureSnapshot(in world);
+        Assert.Equal(15u, snapshot.Header.SchemaVersion);
+        SimWorld scratchWorld = SimWorld.CreateMultiBody(Dt, 0UL, 8, 32, world.ConfigSetHash);
+        SimWorld.CloneForScratch(in world, ref scratchWorld);
+        Assert.True(SimWorld.TryRestoreSnapshot(in snapshot, ref scratchWorld));
+        Span<byte> hashWorld = stackalloc byte[32];
+        Span<byte> hashScratch = stackalloc byte[32];
+        SimWorld.ComputeStateHash(in world, hashWorld);
+        SimWorld.ComputeStateHash(in scratchWorld, hashScratch);
+        Assert.Equal(hashWorld.ToArray(), hashScratch.ToArray());
+
+        // Clearing the basket restores the legacy first-Firm fallback.
+        world.ClearOrdnanceActiveSeekerBasket(missile);
+        SimWorld.AdvanceSteps(ref world, default, 1, Dt);
+        Assert.True(world.GetOrdnanceTrackForTest(missile).Valid);
+        Assert.Throws<ArgumentOutOfRangeException>(() => world.SetOrdnanceActiveSeekerBasket(
+            missile, new Vec3d(2000, 0, 5000), default, 0.0, 0.3));
     }
 
     [Fact]
