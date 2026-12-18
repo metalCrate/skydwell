@@ -1,17 +1,20 @@
 # ARH Active-Seeker INS-Cued Acquisition Basket Note
 
-Status: **verified partial slice** of audit #8 / R3-X ARH basket work in Phase 3E batch B34
-(review #760 approved `818deba`, findings none), extended by B35 basket hardening (Coasting-track
-eligibility, passive-SARH API rejection, precise exception parameter names and precedence tests;
-review #764 approved `49cd6bd`, findings none).
-Audit #8 remains **Partial**: the active ARH seeker now has an optional INS/datalink-cued
-acquisition basket that replaces the first-Firm fallback when installed, but it still uses the
-full radar `TrackSlot`/IMM tracks owned by the missile's onboard radar and has no dedicated
-lightweight active-seeker tracker, no authored basket/datalink coupling in YAML, and no INS error
-model; cue installation is an explicit runtime API. B35 hardens the implemented basket: Firm
-**or Coasting** tracks are eligible (using the same extrapolation/drop checks), passive SARH
-ordnance is rejected at basket installation with `InvalidOperationException`, and invalid basket
-arguments report their own parameter name.
+Status: **Closed (v1-complete) for audit #8 / R3-X ARH basket work** under the scoped decision in
+[PHASE_3E_B1_B77_EVALUATION.md](../Reports/PHASE_3E_B1_B77_EVALUATION.md). Retained verified
+work: Phase 3E batch B34 added the optional INS/datalink-cued acquisition basket
+(review #760 approved `818deba`, findings none), extended by B35 basket hardening
+(Coasting-track eligibility, passive-SARH API rejection, precise exception parameter names and
+precedence tests; review #764 approved `49cd6bd`, findings none). The active ARH seeker now has an
+optional acquisition basket that replaces the first-Firm fallback when installed; Firm **or
+Coasting** tracks are eligible using the same extrapolation/drop checks, passive SARH ordnance is
+rejected at basket installation with `InvalidOperationException`, and invalid basket arguments
+report their own parameter name. This satisfies the accepted v1 capability. The seeker still uses
+the full radar `TrackSlot`/IMM tracks owned by the missile's onboard radar rather than a dedicated
+lightweight active-seeker tracker, has no authored basket/datalink coupling or INS error model in
+YAML, and adds no multi-target cue ambiguity beyond nearest-angle selection; cue installation is
+an explicit runtime API. Those limitations are explicitly deferred post-v1 refinements, not
+implemented by this closure.
 
 ## Problem
 
