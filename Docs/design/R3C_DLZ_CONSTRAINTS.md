@@ -24,7 +24,7 @@ none). B53 adds optional constant world-frame active-seeker track velocity bias
 B54 adds optional white per-tick datalink cue velocity noise (`datalink_track_velocity_noise_mps`,
 code/docs `3192e1f`; review #897 approved `3192e1f`, findings none).
 B55 adds optional white per-tick active-seeker track velocity noise
-(`seeker_track_velocity_noise_mps`, candidate pending independent review).
+(`seeker_track_velocity_noise_mps`, code/docs `b98daf2`; review #901 approved `b98daf2`, findings none).
 Audit #29 remains **Partial**: DLZ
 baking's seeker lock time is a deterministic continuous in-basket dwell gate only (no acquisition
 probability/track-quality/angle-error model); white per-tick datalink position noise is modeled
@@ -38,7 +38,7 @@ constant active-seeker track position bias through `seeker_track_bias_m` (verifi
 active-seeker track velocity bias through `seeker_track_velocity_bias_mps` (verified review #893)
 and B54 adds white per-tick datalink cue velocity noise through `datalink_track_velocity_noise_mps`
 (verified review #897), and B55 adds white per-tick active-seeker track velocity noise through
-`seeker_track_velocity_noise_mps` (candidate pending review) — no higher-order or
+`seeker_track_velocity_noise_mps` (verified review #901) — no higher-order or
 stochastic/colored drift, correlation/loss/dropout, time-varying/scale
 velocity error, direction-dependent seeker angle/measurement bias or full cue-accuracy model;
 and there is no INS error propagation. Battery/lethal/latency/acquisition-range/lock-time/track-
@@ -447,7 +447,8 @@ omit them and are byte/output identical):
   518/514/0/4; SIM_INVARIANTS 520/516/0/4; config hash `0xf2e7be50c99d562e` unchanged; Pk
   digest `0xae489b757e6733c4` unchanged alloc/timing PASS 829.8 ms; benchmark on mean 1.041 ms,
   p50 0.998, p99 1.365, max 8.603, alloc 15,144 B; off 0.135/0.128/0.214, max 0.691, alloc
-  4,640 B, gen0=0.
+  4,640 B, gen0=0. Review #901 APPROVED, findings none (report `1d9c87b`, outcome902/res903);
+  B55 closed as verified partial slice for #29.
 
 ## Still open (#29 Partial)
 
