@@ -598,7 +598,14 @@ public sealed class FrontEndEccmTests
         int nHoj = FrontEndReceiver.EvaluateRadarTargets(maskedTgt, [soj], in tx, in hojRx, in fe, new Vec3d(0, 0, 5000), default, new Vec3d(1, 0, 0), 0.0, RfRadarMode.Stt, ref rng, dets);
         Assert.Equal(1, nHoj);
         Assert.Equal(RfMeasurementKind.AngleOnlyStrobe, dets[0].Kind);
-        Assert.Equal(sojId, dets[0].Target);
+        Assert.Equal(default(EntityHandle), dets[0].Target);
+        Assert.Equal(hojRx.Antenna.HalfBeamwidthRad, dets[0].AngleSigmaRad, 12);
+        double trueHojAz = Math.Atan2(10_000.0, 30_000.0);
+        double sixSigma = 6.0 * hojRx.Antenna.HalfBeamwidthRad;
+        Assert.True(Math.Abs(dets[0].AzRad - trueHojAz) > 1e-6 || Math.Abs(dets[0].ElRad) > 1e-6,
+            "HOJ bearing must be noisy rather than the exact ground-truth jammer direction.");
+        Assert.InRange(dets[0].AzRad, trueHojAz - sixSigma, trueHojAz + sixSigma);
+        Assert.InRange(dets[0].ElRad, -sixSigma, sixSigma);
 
         // F5: Off-boresight target skin power uses SidelobeGainLin rather than MainlobeGainLin.
         RfTargetDescriptor[] offBoresightTgt = [MakeTarget(new Vec3d(0, 20_000, 5000), new Vec3d(0, -250, 0))];
@@ -644,7 +651,10 @@ public sealed class FrontEndEccmTests
         RfTargetDescriptor[] lookDownZero = [MakeTarget(new Vec3d(20_000, 0, 1000), new Vec3d(-300, 0, 0))];
         RfEmission nonCohTx = tx with { Coherence = RfCoherenceMode.NonCoherent, WaveformKind = RfWaveformKind.NonCoherentPulse };
         RfReceiverSpec nonCohRx = MakeRadarRx(coherence: RfCoherenceMode.NonCoherent);
-        Assert.Equal(1, FrontEndReceiver.EvaluateRadarTargets(lookDownZero, [], in nonCohTx, in nonCohRx, in zeroClutterFe, new Vec3d(0, 0, 5000), default, new Vec3d(1, 0, -0.2), 0.0, RfRadarMode.Rws, ref rng, onDet));
+        // Independent subcheck uses its own RNG so HOJ's extra Gaussian bearing draws in F4 do not
+        // shift this detection draw.
+        var clutterRng = Xoroshiro128Plus.FromSeed(6);
+        Assert.Equal(1, FrontEndReceiver.EvaluateRadarTargets(lookDownZero, [], in nonCohTx, in nonCohRx, in zeroClutterFe, new Vec3d(0, 0, 5000), default, new Vec3d(1, 0, -0.2), 0.0, RfRadarMode.Rws, ref clutterRng, onDet));
 
         // F8: Out-of-interval emitter sharing RfBand.X is ignored by both jammer loop and RWR/ESM.
         RfEmission outOfInterval = soj with { CenterFrequencyHz = 8.2e9, BandwidthHz = 1.0e6 };

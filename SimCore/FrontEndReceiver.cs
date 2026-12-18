@@ -587,13 +587,17 @@ public static class FrontEndReceiver
                 throw new ArgumentException("Detections span is too small.", nameof(detections));
             }
 
-            double jAz = Math.Atan2(strongestJammerDir.Y, strongestJammerDir.X);
-            double jEl = Math.Atan2(strongestJammerDir.Z, Math.Sqrt((strongestJammerDir.X * strongestJammerDir.X) + (strongestJammerDir.Y * strongestJammerDir.Y)));
+            double jAzTrue = Math.Atan2(strongestJammerDir.Y, strongestJammerDir.X);
+            double jElTrue = Math.Atan2(strongestJammerDir.Z, Math.Sqrt((strongestJammerDir.X * strongestJammerDir.X) + (strongestJammerDir.Y * strongestJammerDir.Y)));
+            double hojAngleSigmaRad = radarRx.Antenna.HalfBeamwidthRad;
+            double jAz = jAzTrue + (NextGaussian(ref rng) * hojAngleSigmaRad);
+            double jEl = jElTrue + (NextGaussian(ref rng) * hojAngleSigmaRad);
             double strongestJsRatio = strongestJamPowerW / thermalNoiseW;
             detections[outCount++] = new RfDetection
             {
                 Source = radarTx.Emitter,
-                Target = strongestJammer,
+                // Home-on-jam gives a noisy bearing to an unresolved emitter, not a tracked entity identity.
+                Target = default,
                 Kind = RfMeasurementKind.AngleOnlyStrobe,
                 Nctr = NctrKind.None,
                 Mask = MeasurementMask.Azimuth | MeasurementMask.Elevation,
@@ -604,7 +608,7 @@ public static class FrontEndReceiver
                 PrfHz = radarTx.PrfHz,
                 AzRad = jAz,
                 ElRad = jEl,
-                AngleSigmaRad = radarRx.Antenna.HalfBeamwidthRad,
+                AngleSigmaRad = hojAngleSigmaRad,
                 SinrLin = 0.0,
                 SnrLin = 0.0,
                 JsRatioLin = strongestJsRatio,
