@@ -49,7 +49,8 @@ B65 adds optional perfectly correlated (constant per shot/flyout) random active-
 position bias (`seeker_track_correlated_bias_sigma_m`, code/docs `db8c7b7`; review #936 approved
 `db8c7b7`, findings none).
 B66 adds an optional configurable evading-target reaction delay before the cold turn in `R_ne`
-flyouts (`evasion_reaction_delay_s`, candidate pending independent review).
+flyouts (`evasion_reaction_delay_s`, code/docs `76e432f`; review #939 approved `76e432f`,
+findings none).
 Audit #29 remains **Partial**: DLZ
 baking's seeker lock time is a deterministic continuous in-basket dwell gate only (no acquisition
 probability/track-quality/angle-error model); white per-tick datalink position noise is modeled
@@ -963,7 +964,13 @@ omit them and are byte/output identical):
   pass (1/1, 47.952 s); full standard 518/514/0/4; SIM_INVARIANTS 520/516/0/4; config hash
   `0xf2e7be50c99d562e` unchanged; Pk digest `0xae489b757e6733c4` unchanged alloc/timing PASS
   915.0 ms; benchmark on mean 1.116 ms, p50 1.034, p99 1.866, max 8.214, alloc 15,144 B; off
-  0.135/0.127/0.201, max 0.569, alloc 4,640 B, gen0=0.
+  0.135/0.127/0.201, max 0.569, alloc 4,640 B, gen0=0. Review #939 APPROVED, findings none
+  (report `72eb30e`, outcome940/res941); reviewer independently reproduced Release build 0w/0e,
+  focused test 1/1 (~47 s) and DlzTests 7/7 (~54 s), inspected helper boundary/tolerance/wrap/
+  clamp, zero-delay legacy equality, 0.5 s deterministic RNe increase/RMax unchanged and
+  docs/log; non-blocking note: the 1000 s bake asserts RNe(1000) >= RNe(0.5) and <= RMax without
+  directly asserting the target never turns, covered by helper branch tests and code inspection;
+  B66 closed as verified partial slice for #29.
 
 ## Still open (#29 Partial)
 
@@ -995,12 +1002,13 @@ omit them and are byte/output identical):
   colored datalink position noise only, and B64's `seeker_track_colored_noise_sigma_m`/`_tau_s`
   model first-order autoregressive colored active-seeker track position noise only, and B65's
   `seeker_track_correlated_bias_sigma_m` models a perfectly correlated constant-per-shot random
-  active-seeker track position bias only. Seeker acquisition probability/track-quality and
+  active-seeker track position bias only, and B66's `evasion_reaction_delay_s` models a
+  deterministic pre-turn reaction delay only before the legacy constant-speed lateral cold turn
+  resumes. Seeker acquisition probability/track-quality and
   direction-dependent angle/measurement-bias models, other colored/temporal stochastic processes
   (higher-order or non-exponential correlation, velocity-colored noise),
   loss/dropout, datalink/seeker cubic or higher-order scale terms, decaying/oscillatory
-  velocity-error models, evader induced-drag energy bleed/speed loss and diving or 3D evasion
-  (B66's `evasion_reaction_delay_s` models a deterministic pre-turn reaction delay only),
+  velocity-error models, evader induced-drag energy bleed/speed loss and diving or 3D evasion,
   INS error propagation into the
   flyout, and battery-dependent guidance quality are not modeled in DLZ baking. Lethality/EVA
   still use true target/EVA; the finite-lag evading back-extrapolation is approximate for long
