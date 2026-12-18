@@ -2,7 +2,8 @@
 
 Status: verified partial slice of audit #34 / R2-E: B27 (review #717 approved `09c43d6`) added SARH
 seeker collocated DRFM observable extraction and `CounterCountermeasureGate` processing; B28 adds
-per-seeker `seeker.ccm:` authoring/section13 (pending review). Audit #34 remains Partial pending
+per-seeker `seeker.ccm:` authoring/section13 (review #724 approved `eda27a9`, findings none).
+Audit #34 remains Partial pending
 bistatic chaff cell/channel coding (#14) and seeker-side HOJ/SLC gate fallback:
 - bistatic chaff resolution cell/channel coding (`R2-E` item 3 / #14) is not implemented in this
   batch, and
