@@ -41,7 +41,7 @@ B62 adds optional perfectly correlated (constant per shot/flyout) random datalin
 bias (`datalink_track_correlated_bias_sigma_m`, code/docs `47d905e`; review #923 approved `47d905e`, findings none).
 B63 adds optional colored (variance-stationary first-order autoregressive) datalink cue position
 noise (`datalink_track_colored_noise_sigma_m` and `datalink_track_colored_noise_tau_s`,
-candidate pending independent review).
+code/docs `dad3a28`; review #926 approved `dad3a28`, findings none).
 Audit #29 remains **Partial**: DLZ
 baking's seeker lock time is a deterministic continuous in-basket dwell gate only (no acquisition
 probability/track-quality/angle-error model); white per-tick datalink position noise is modeled
@@ -812,7 +812,8 @@ omit them and are byte/output identical):
   518/514/0/4; SIM_INVARIANTS 520/516/0/4; config hash `0xf2e7be50c99d562e` unchanged; Pk digest
   `0xae489b757e6733c4` unchanged alloc/timing PASS 839.1 ms; benchmark on mean 1.107 ms, p50
   1.045, p99 1.806, max 8.142, alloc 17,008 B; off 0.131/0.127/0.198, max 0.236, alloc 3,712 B,
-  gen0=0.
+  gen0=0. Review #926 APPROVED, findings none (report `8a1bc5c`, outcome927/res928); B63 closed
+  as verified partial slice for #29.
 
 ## Still open (#29 Partial)
 
