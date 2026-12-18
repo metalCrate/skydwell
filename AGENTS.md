@@ -4,6 +4,16 @@
 - Record durable decisions, constraints, and non-obvious findings as `proposed` or `observed`
   via `moldarium knowledge put` (with `files` listed) or a `## Knowledge to record` section
   in handoffs (`moldarium knowledge promote <HANDOFF> --apply`).
+- Do not write a knowledge record per slice or batch. A slice's semantics (rules, defaults,
+  precedence, units, math) belong in its `Docs/design/*.md` doc and in `Docs/CONTRACTS.md` or
+  the schema docs, updated in the same commit as the code. Batch status, commits, review IDs
+  and test results belong in the checklist, `PHASE_3E_LOG.md` and Git. Record only a decision,
+  invariant, finding or failed attempt a later slice might revisit, citing the doc in `files`.
+- Before starting a checklist item or slice, run one Moldarium `knowledge_search` (MCP) or
+  `moldarium knowledge search` for earlier decisions, findings and failed attempts on it.
+  One search per slice is enough; skip it for pure bookkeeping.
+- Use `rg`/`Select-String` for exact lookups: a known identifier, a table row, a line in a
+  known file. Moldarium search is for "was this decided or tried before?", not for grep.
 
 ## Skydwell review rule — no self-approval
 
