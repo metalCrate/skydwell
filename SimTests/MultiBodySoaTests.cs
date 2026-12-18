@@ -355,7 +355,7 @@ public sealed class MultiBodySoaTests
     }
 
     [Fact]
-    public void ProximityFuzeIgnoresFactionButProtectsOwnerDuringSeparation()
+    public void ProximityFuzeIgnoresFactionButProtectsOwnerHandle()
     {
         SimDefSet assets = LoadMultiBodyAssets();
         SimWorld world = SimWorld.CreateMultiBody(Dt, 13UL, 8, 16, assets.ConfigSetHash);
@@ -394,11 +394,12 @@ public sealed class MultiBodySoaTests
         Assert.True(wingmanDestroyed || wingmanKills != SubsystemKills.None,
             "Expected the same-faction wingman to be destroyed or damaged by the proximity fuze.");
 
-        // Owner safety remains: a freshly launched weapon inside its own proximity envelope
-        // must not detonate on the aircraft that owns it during separation.
+        // Owner handle protection remains: place the owner abeam of the weapon at 10 m so it is
+        // inside the 20 m proximity radius AND inside the forward frag belt geometrically. Without
+        // the owning-handle skip this weapon would detonate on the owner immediately.
         SimWorld ownerWorld = SimWorld.CreateMultiBody(Dt, 14UL, 8, 16, assets.ConfigSetHash);
         EntityHandle owner = ownerWorld.SpawnAirframe(assets, "plane.simdef", "air.simdef", null,
-            new FlightState(new Vec3d(0, 0, 5000), new Vec3d(200, 0, 0), new Quatd(0, 0, 0, 1), default), faction: 1);
+            new FlightState(new Vec3d(5, 10, 5000), new Vec3d(200, 0, 0), new Quatd(0, 0, 0, 1), default), faction: 1);
         EntityHandle ownedMissile = ownerWorld.SpawnOrdnance(assets, "ord.simdef", "air.simdef",
             new OrdnanceState(new Vec3d(5, 0, 5000), new Vec3d(500, 0, 0), new Quatd(0, 0, 0, 1), default, 0.0),
             owner: owner, warhead: in wh, hasWarhead: true, faction: 1);
@@ -413,7 +414,7 @@ public sealed class MultiBodySoaTests
             SimWorld.AdvanceSteps(ref ownerWorld, default, 1, Dt);
         }
 
-        Assert.True(ownerWorld.Entities.IsAlive(ownedMissile), "Owner safety must prevent detonation on the launching aircraft during separation.");
+        Assert.True(ownerWorld.Entities.IsAlive(ownedMissile), "Owner handle protection must prevent detonation on the owning aircraft.");
         Assert.True(ownerWorld.Entities.IsAlive(owner));
         Assert.True(ownerWorld.TryGetAirframeState(owner, out _, out SubsystemKills ownerKills));
         Assert.Equal(SubsystemKills.None, ownerKills);
