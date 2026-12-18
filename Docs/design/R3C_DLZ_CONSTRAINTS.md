@@ -71,7 +71,8 @@ datalink bias, B63/B64 first-order autoregressive colored datalink/seeker positi
 B65's constant-per-shot random active-seeker track position bias, and B66 adds a configurable
 evader reaction delay for `R_ne` cold-turn flyouts, and B67 candidate adds manoeuvre-induced drag
 speed bleed during that turn (effective excess drag proportional to squared lateral load factor,
-explicitly integrated with a zero speed floor only), no further
+explicit per-tick update clamped at zero, with a low-speed turn guard that can freeze a residual
+speed in `(0, 1]`), no further
 stochastic/colored temporal drift, loss/dropout, cubic/higher-order scale terms,
 decaying/oscillatory velocity-error models, direction-dependent seeker angle/measurement bias
 or full cue-accuracy model; diving or 3D evasion, speed-dependent drag polar/thrust, stall,
@@ -639,8 +640,12 @@ omit them and are byte/output identical):
   guard); at sustained full lateral command `a_lat = evasion_accel_g * g0` the deceleration is
   `k * evasion_accel_g^2`. As speed falls, `turnRateMax` rises to keep the lateral acceleration
   capped at the authored `evasion_accel_g`; the heading clamp and `1e-12 s` reaction-delay
-  tolerance are unchanged. The speed floors at zero (the next tick's guard then gives no turn
-  and no further bleed), with no stall, altitude loss, dive or energy recovery modeled.
+  tolerance are unchanged. The helper clamps at zero when a bleed decrement reaches or crosses
+  zero. Otherwise, because `turnRateMax` is zero at `speed <= 1 m/s`, a bleed step from above
+  `1 m/s` that lands in `(0, 1]` leaves a residual speed: on the next tick `deltaH == 0`, so
+  turning and further bleed stop and the evader coasts straight at that residual speed (it need
+  not reach zero). At exact zero it remains zero. No stall, altitude loss, dive or energy
+  recovery is modeled.
   Non-evading `RunShot`, `RMax`/`RMin`, the guidance/lethality/EVA models, RNG draw order and
   counts, pack layout and all other DLZ fields are unchanged (the evader's changed kinematics
   still feed the existing cue/guidance/lethality inputs as usual). Root key
@@ -1031,7 +1036,10 @@ omit them and are byte/output identical):
   `0xf2e7be50c99d562e` unchanged (`airframes=3`); Pk digest `0xae489b757e6733c4` unchanged,
   alloc/timing PASS 811.2 ms; analyzer fixtures pass; benchmark n=130 on mean 1.187 ms,
   p50 1.121, p99 2.246, max 8.347, alloc 15,144 B; off mean 0.134, p50 0.128, p99 0.196,
-  max 0.489, alloc 4,640 B, gen0=0. Independent review pending.
+  max 0.489, alloc 4,640 B, gen0=0. First-pass review #943 on `2c9bb1c` requested changes for
+  `B67-F1` (Low, required, docs-only: corrupted live checklist `Next action` item 2) and noted
+  `B67-F2` (Low, non-blocking docs-only: speed-floor wording versus the `<= 1 m/s` residual
+  speed freeze). Both docs-only corrections are in the follow-up commit; recheck pending.
 
 ## Still open (#29 Partial)
 
@@ -1067,7 +1075,8 @@ omit them and are byte/output identical):
   deterministic pre-turn reaction delay only before the lateral cold turn resumes, and B67
   candidate's `evasion_induced_drag_bleed_mps2_per_g2` models only a deterministic
   manoeuvre-induced excess-drag speed bleed of the 2D level evader while it turns (proportional
-  to squared achieved lateral load factor, explicit speed update floored at zero, no drag
+  to squared achieved lateral load factor, explicit speed update with helper floor at zero and
+  a `<= 1 m/s` turn guard that can leave a residual coasting speed, no drag
   polar/thrust/stall/altitude loss/energy recovery). Seeker acquisition probability/track-quality and
   direction-dependent angle/measurement-bias models, other colored/temporal stochastic processes
   (higher-order or non-exponential correlation, velocity-colored noise),
