@@ -56,8 +56,8 @@ B67 adds an optional manoeuvre-induced drag speed bleed for the `R_ne` evading t
 `99052ed`; review #946 approved `99052ed` over functional candidate `2c9bb1c`, findings none;
 first-pass #943 requested docs-only changes B67-F1/B67-F2, both resolved `99052ed`).
 B68 adds optional perfectly correlated (constant per shot/flyout) random datalink cue velocity
-bias (`datalink_track_velocity_correlated_bias_sigma_mps`, code/tests/docs this commit;
-independent review pending).
+bias (`datalink_track_velocity_correlated_bias_sigma_mps`, code/tests/docs `7de5647`; review #957
+approved `7de5647`, findings none; reviewer report `13ae41e`, outcome958/res959).
 Audit #29 remains **Partial**: DLZ
 baking's seeker lock time is a deterministic continuous in-basket dwell gate only (no acquisition
 probability/track-quality/angle-error model); white per-tick datalink position noise is modeled
@@ -1100,7 +1100,14 @@ omit them and are byte/output identical):
   `0xae489b757e6733c4` unchanged, alloc/timing PASS 848.5 ms; analyzer fixtures pass (PS7-only
   `#Requires` copy ran under Windows PowerShell 5.1 because pwsh 7 is absent); benchmark n=130
   on mean 1.042 ms, p50 0.988, p99 1.748, max 8.367, alloc 15,144 B; off mean 0.150, p50 0.141,
-  p99 0.231, max 0.358, alloc 4,640 B, gen0=0. Independent review pending.
+  p99 0.231, max 0.358, alloc 4,640 B, gen0=0. Review #957 on `7de5647`: APPROVED, findings none
+  (outcome958/res959; report `13ae41e` ->
+  `Docs/Handoffs/review-957-125075dfedb8405ea8b9a2894458fbf9.md`, sha256
+  `732d47e4222ae9e4705dac467e0e5e85d627e9de07a8fdb0379f28fcea15f887`). The tool-enabled
+  reviewer inspected the candidate statically and disclosed that its export could not execute
+  `dotnet build`/tests (missing `project.assets.json`; NuGet restore path error); the complete
+  lead gate above on the exact reviewed candidate is therefore the verification basis for builds,
+  tests, config/Pk gates, analyzers and benchmark. B68 closed as a verified partial slice for #29.
 
 ## Still open (#29 Partial)
 
