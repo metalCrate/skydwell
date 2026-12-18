@@ -109,7 +109,7 @@ seeking.
   15,144 B; off mean 0.144, p50 0.128, p99 0.235, allocation 4,640 B, gen0=0. No production
   code changed in B38.
 
-## B39 SARH seeker differential outcome verification (test/docs only)
+## B39 SARH seeker differential outcome verification (test/docs only; verified review #801)
 
 - `SarhSeekerTests.OwnShipSensorErrorSuppressesSarhSeekerLockVersusNoErrorControl`: two identical
   deterministic SARH worlds (`CreateSarhWorld(606UL)`); the error world installs a 500 km own-ship
