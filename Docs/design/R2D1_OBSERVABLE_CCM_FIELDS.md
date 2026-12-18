@@ -1,8 +1,8 @@
 # R2-D-1 Measured Deception Observables for CCM Note
 
-Status: B18 observable decoupling verified (review #654 on `a2ad985`). B19 adds the remaining
-per-detection SLB auxiliary-guard power and expected-track range-rate fields/overload plus world/Pk
-wiring (candidate awaiting independent review). Audit #26 is complete once B19 is approved.
+Status: **verified complete for audit #26.** B18 observable decoupling verified (review #654 on
+`a2ad985`); B19 per-detection SLB auxiliary-guard power and expected-track range-rate
+fields/overload plus world/Pk wiring verified (review #661 on `70fba42`, findings none).
 
 ## Problem
 
