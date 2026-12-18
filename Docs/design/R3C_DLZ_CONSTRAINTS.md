@@ -102,8 +102,8 @@ B65's constant-per-shot random active-seeker track position bias, and B66 adds a
   velocity noise (same stationary first-two-moment process, active-seeker ticks only, reset on
   non-seeker ticks), and B72 extends deterministic velocity scale-error polynomials to a cubic
   term `cubic_per_s3 * elapsed^3` for datalink and active-seeker tracks, no further
-  stochastic/colored temporal drift, loss/dropout, cubic/higher-order scale terms,
-decaying/oscillatory velocity-error models, direction-dependent seeker angle/measurement bias
+  stochastic/colored temporal drift, loss/dropout, quartic/higher-order velocity scale-error
+  terms beyond B72's verified cubic growth, decaying/oscillatory velocity-error models, direction-dependent seeker angle/measurement bias
 or full cue-accuracy model; diving or 3D evasion, speed-dependent drag polar/thrust, stall,
 altitude loss or energy recovery are not modeled; and there is no INS error propagation. Battery/lethal/latency/acquisition-range/lock-time/track-
 noise are optional authored scalar switches rather than a full seeker/datalink/battery
