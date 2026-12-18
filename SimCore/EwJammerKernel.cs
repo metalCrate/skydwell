@@ -34,7 +34,8 @@ public static class EwJammerKernel
         if (enforceFov)
         {
             boresight = SimMath.SafeNormalize(podBoresightWorld);
-            if ((boresight.X * boresight.X) + (boresight.Y * boresight.Y) + (boresight.Z * boresight.Z) <= 0.5)
+            double boresightLenSq = (boresight.X * boresight.X) + (boresight.Y * boresight.Y) + (boresight.Z * boresight.Z);
+            if (!double.IsFinite(boresightLenSq) || boresightLenSq <= 0.5)
             {
                 throw new ArgumentOutOfRangeException(nameof(podBoresightWorld), "An EW pod with a restricted angular field of view requires a finite nonzero pod boresight.");
             }

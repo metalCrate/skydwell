@@ -1994,6 +1994,16 @@ public sealed class FrontEndEccmTests
             var missingBoresight = new EwJammerState();
             EwJammerKernel.Step(in restricted, [inFov], default, 1.0 / 120.0, ref missingBoresight);
         });
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+        {
+            var nanBoresight = new EwJammerState();
+            EwJammerKernel.Step(in restricted, [inFov], default, 1.0 / 120.0, ref nanBoresight, new Vec3d(double.NaN, 0, 0));
+        });
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+        {
+            var infiniteBoresight = new EwJammerState();
+            EwJammerKernel.Step(in restricted, [inFov], default, 1.0 / 120.0, ref infiniteBoresight, new Vec3d(double.PositiveInfinity, 0, 0));
+        });
 
         // No look-through: while emitting (Capture/WalkOff) the pod cannot refresh its latch.
         RfDetection updatedIntercept = inFov with { CenterFrequencyHz = 10.2e9, SinrLin = 20.0 };
