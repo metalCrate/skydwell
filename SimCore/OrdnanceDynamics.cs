@@ -145,32 +145,56 @@ internal static class OrdnanceDynamics
         bool hobsLatched = guidanceState.HobsLatched;
         double elapsed = guidanceState.GuidanceElapsedS + dt;
 
+        if (track.Kind is not (OrdnanceTrackKind.Cartesian3D or OrdnanceTrackKind.AngleRateOnly))
+        {
+            throw new InvalidOperationException("Unknown ordnance track kind.");
+        }
+
+        bool angleRateOnly = track.Kind == OrdnanceTrackKind.AngleRateOnly;
         double tGo = double.PositiveInfinity;
         Vec3d los = default;
         double range = 0;
         Vec3d relVel = default;
         double closingSpeed = 0;
+        Vec3d losDir = default;
         if (track.Valid)
         {
-            los = Subtract(track.PositionM, state.PositionM);
-            range = Length(los);
-            if (range > 1e-6)
+            if (angleRateOnly)
             {
-                relVel = Subtract(track.VelocityMps, state.VelocityMps);
-                closingSpeed = -Dot(los, relVel) / range;
-                if (closingSpeed > 1.0)
+                // Range-free guidance consumes only the seeker's angle/rate fields.
+                // It must not reconstruct range, relative velocity, or t_go from own state.
+                losDir = track.LosDirWorld;
+                closingSpeed = track.ClosingSpeedMps;
+            }
+            else
+            {
+                los = Subtract(track.PositionM, state.PositionM);
+                range = Length(los);
+                if (range > 1e-6)
                 {
-                    tGo = range / closingSpeed;
+                    relVel = Subtract(track.VelocityMps, state.VelocityMps);
+                    closingSpeed = -Dot(los, relVel) / range;
+                    if (closingSpeed > 1.0)
+                    {
+                        tGo = range / closingSpeed;
+                    }
                 }
             }
         }
 
-        double activeHz = tGo < 2.0 ? guidance.TerminalHz : guidance.MidcourseHz;
-        double periodS = 1.0 / activeHz;
+        double activeHz = guidance.GuidanceLaw == OrdnanceGuidanceLaw.PurePursuit || angleRateOnly
+            ? guidance.TerminalHz
+            : tGo < 2.0 ? guidance.TerminalHz : guidance.MidcourseHz;
+        bool continuousClock = activeHz == 0.0;
+        double periodS = continuousClock ? 0.0 : 1.0 / activeHz;
 
-        if (!guidanceState.GuidanceInitialized || elapsed + 1e-12 >= periodS)
+        if (!guidanceState.GuidanceInitialized || continuousClock || elapsed + 1e-12 >= periodS)
         {
-            if (guidanceState.GuidanceInitialized)
+            if (continuousClock)
+            {
+                elapsed = 0.0;
+            }
+            else if (guidanceState.GuidanceInitialized)
             {
                 double periods = Math.Floor((elapsed + 1e-12) / periodS);
                 elapsed = Math.Max(0.0, elapsed - periods * periodS);
@@ -180,23 +204,73 @@ internal static class OrdnanceDynamics
                 elapsed = 0.0;
             }
 
-            if (!track.Valid || range <= 1e-6)
+            if (!track.Valid || (!angleRateOnly && range <= 1e-6))
             {
                 cmdRatePitch = 0;
                 cmdRateYaw = 0;
             }
             else
             {
-                Vec3d losDir = Scale(los, 1.0 / range);
+                if (!angleRateOnly)
+                {
+                    losDir = Scale(los, 1.0 / range);
+                }
+
                 Vec3d forwardWorld = FrameRotation.Rotate(state.BodyToWorld, new Vec3d(1, 0, 0));
                 double cosObs = Math.Clamp(Dot(forwardWorld, losDir), -1.0, 1.0);
                 double thetaObs = Math.Acos(cosObs);
 
-                double handoffAngle = Math.Min(guidance.HandoffConeRad, guidance.MaxAoaRad);
-                double minClosureForHandoff = speed > 1.0 ? speed * Math.Cos(handoffAngle) : 0.0;
-                hobsLatched = hobsLatched || (thetaObs <= guidance.HandoffConeRad && closingSpeed > minClosureForHandoff);
+                bool runGuidanceLaw = false;
+                if (guidance.HandoffMode == OrdnanceHandoffMode.LoblFovOnly)
+                {
+                    if (thetaObs > guidance.HandoffConeRad)
+                    {
+                        cmdRatePitch = 0;
+                        cmdRateYaw = 0;
+                    }
+                    else
+                    {
+                        runGuidanceLaw = true;
+                    }
+                }
+                else
+                {
+                    double closingForHandoff = closingSpeed;
+                    if (angleRateOnly)
+                    {
+                        closingForHandoff = track.ClosingSpeedMps > 0.0
+                            ? track.ClosingSpeedMps
+                            : guidance.NominalClosingSpeedMps;
+                    }
+                    else if (guidance.GuidanceLaw == OrdnanceGuidanceLaw.AngleOnlyPn && closingSpeed <= 0.0)
+                    {
+                        closingForHandoff = guidance.NominalClosingSpeedMps;
+                    }
 
-                if (!hobsLatched)
+                    double handoffAngle = Math.Min(guidance.HandoffConeRad, guidance.MaxAoaRad);
+                    double minClosureForHandoff = speed > 1.0 ? speed * Math.Cos(handoffAngle) : 0.0;
+                    hobsLatched = hobsLatched ||
+                        (thetaObs <= guidance.HandoffConeRad && closingForHandoff > minClosureForHandoff);
+
+                    if (!hobsLatched)
+                    {
+                        Vec3d turnAxisWorld = Cross(forwardWorld, losDir);
+                        double axisLen = Length(turnAxisWorld);
+                        Vec3d turnAxisBody = axisLen > 1e-6
+                            ? FrameRotation.Rotate(FrameRotation.Inverse(state.BodyToWorld), Scale(turnAxisWorld, 1.0 / axisLen))
+                            : new Vec3d(0, 0, 1);
+
+                        double turnRate = Math.Min(guidance.MaxRateRadps, guidance.AoaKp * thetaObs);
+                        cmdRatePitch = Math.Clamp(turnAxisBody.Y * turnRate, -guidance.MaxRateRadps, guidance.MaxRateRadps);
+                        cmdRateYaw = Math.Clamp(turnAxisBody.Z * turnRate, -guidance.MaxRateRadps, guidance.MaxRateRadps);
+                    }
+                    else
+                    {
+                        runGuidanceLaw = true;
+                    }
+                }
+
+                if (runGuidanceLaw && guidance.GuidanceLaw == OrdnanceGuidanceLaw.PurePursuit)
                 {
                     Vec3d turnAxisWorld = Cross(forwardWorld, losDir);
                     double axisLen = Length(turnAxisWorld);
@@ -208,42 +282,98 @@ internal static class OrdnanceDynamics
                     cmdRatePitch = Math.Clamp(turnAxisBody.Y * turnRate, -guidance.MaxRateRadps, guidance.MaxRateRadps);
                     cmdRateYaw = Math.Clamp(turnAxisBody.Z * turnRate, -guidance.MaxRateRadps, guidance.MaxRateRadps);
                 }
-                else if (closingSpeed <= 0.0)
+                else if (runGuidanceLaw)
                 {
-                    // Post-CPA: disable PN/APN and gravity compensation so missed ordnance coasts ballistically.
-                    cmdRatePitch = 0;
-                    cmdRateYaw = 0;
-                }
-                else
-                {
-                    Vec3d omegaLos = Scale(Cross(los, relVel), 1.0 / (range * range));
-                    Vec3d accelPn = Scale(Cross(omegaLos, losDir), guidance.PnGain * closingSpeed);
-                    Vec3d targetAccelPerp = Subtract(track.AccelerationMps2, Scale(losDir, Dot(track.AccelerationMps2, losDir)));
-                    Vec3d accelCmdWorld = Add(
-                        Add(accelPn, Scale(targetAccelPerp, guidance.ApnGain)),
-                        new Vec3d(0, 0, GravityMps2));
-
-                    Vec3d accelCmdBody = FrameRotation.Rotate(FrameRotation.Inverse(state.BodyToWorld), accelCmdWorld);
-                    double latMag = Math.Sqrt(accelCmdBody.Y * accelCmdBody.Y + accelCmdBody.Z * accelCmdBody.Z);
-                    double accelY = accelCmdBody.Y;
-                    double accelZ = accelCmdBody.Z;
-                    if (latMag > guidance.MaxAccelMps2)
+                    bool hasAccelerationCommand = true;
+                    Vec3d accelCmdWorld;
+                    if (guidance.GuidanceLaw == OrdnanceGuidanceLaw.PnApn && !angleRateOnly)
                     {
-                        double scale = guidance.MaxAccelMps2 / latMag;
-                        accelY *= scale;
-                        accelZ *= scale;
+                        if (closingSpeed <= 0.0)
+                        {
+                            // Post-CPA: disable PN/APN and gravity compensation so missed ordnance coasts ballistically.
+                            cmdRatePitch = 0;
+                            cmdRateYaw = 0;
+                            hasAccelerationCommand = false;
+                            accelCmdWorld = default;
+                        }
+                        else
+                        {
+                            Vec3d omegaLos = Scale(Cross(los, relVel), 1.0 / (range * range));
+                            Vec3d accelPn = Scale(Cross(omegaLos, losDir), guidance.PnGain * closingSpeed);
+                            Vec3d targetAccelPerp = Subtract(
+                                track.AccelerationMps2,
+                                Scale(losDir, Dot(track.AccelerationMps2, losDir)));
+                            accelCmdWorld = Add(accelPn, Scale(targetAccelPerp, guidance.ApnGain));
+                            if (guidance.NavigationSuite != OrdnanceNavigationSuite.None)
+                            {
+                                accelCmdWorld = Add(accelCmdWorld, new Vec3d(0, 0, GravityMps2));
+                            }
+                        }
+                    }
+                    else
+                    {
+                        double pnClosingSpeed = angleRateOnly
+                            ? (track.ClosingSpeedMps > 0.0 ? track.ClosingSpeedMps : guidance.NominalClosingSpeedMps)
+                            : (closingSpeed > 0.0 ? closingSpeed : guidance.NominalClosingSpeedMps);
+                        if (pnClosingSpeed <= 0.0)
+                        {
+                            if (angleRateOnly)
+                            {
+                                throw new InvalidOperationException(
+                                    "Angle-only PN guidance requires a positive measured or nominal closing speed.");
+                            }
+
+                            cmdRatePitch = 0;
+                            cmdRateYaw = 0;
+                            hasAccelerationCommand = false;
+                            accelCmdWorld = default;
+                        }
+                        else
+                        {
+                            Vec3d omegaLos = angleRateOnly
+                                ? track.LosRateRadpsWorld
+                                : Scale(Cross(los, relVel), 1.0 / (range * range));
+                            Vec3d accelPn = Scale(Cross(omegaLos, losDir), guidance.PnGain * pnClosingSpeed);
+                            accelCmdWorld = guidance.NavigationSuite == OrdnanceNavigationSuite.None
+                                ? accelPn
+                                : Add(accelPn, new Vec3d(0, 0, GravityMps2));
+                        }
                     }
 
-                    double accelPerRad = Math.Max((qBar * definition.ReferenceAreaM2 * guidance.CnAlphaPerRad + thrustN) / massKg, 1.0);
-                    double alphaZCmd = Math.Clamp(-accelZ / accelPerRad, -guidance.MaxAoaRad, guidance.MaxAoaRad);
-                    double alphaYCmd = Math.Clamp(-accelY / accelPerRad, -guidance.MaxAoaRad, guidance.MaxAoaRad);
+                    if (hasAccelerationCommand)
+                    {
+                        Vec3d accelCmdBody = FrameRotation.Rotate(
+                            FrameRotation.Inverse(state.BodyToWorld),
+                            accelCmdWorld);
+                        double latMag = Math.Sqrt((accelCmdBody.Y * accelCmdBody.Y) + (accelCmdBody.Z * accelCmdBody.Z));
+                        double accelY = accelCmdBody.Y;
+                        double accelZ = accelCmdBody.Z;
+                        if (latMag > guidance.MaxAccelMps2)
+                        {
+                            double scale = guidance.MaxAccelMps2 / latMag;
+                            accelY *= scale;
+                            accelZ *= scale;
+                        }
 
-                    double uRef = Math.Max(Math.Abs(velRelBody.X), 1.0);
-                    double alphaZ = speed > 1e-3 ? Math.Atan2(velRelBody.Z, uRef) : 0.0;
-                    double alphaY = speed > 1e-3 ? Math.Atan2(velRelBody.Y, uRef) : 0.0;
+                        double accelPerRad = Math.Max(
+                            ((qBar * definition.ReferenceAreaM2 * guidance.CnAlphaPerRad) + thrustN) / massKg,
+                            1.0);
+                        double alphaZCmd = Math.Clamp(-accelZ / accelPerRad, -guidance.MaxAoaRad, guidance.MaxAoaRad);
+                        double alphaYCmd = Math.Clamp(-accelY / accelPerRad, -guidance.MaxAoaRad, guidance.MaxAoaRad);
 
-                    cmdRatePitch = Math.Clamp(guidance.AoaKp * (alphaZCmd - alphaZ), -guidance.MaxRateRadps, guidance.MaxRateRadps);
-                    cmdRateYaw = Math.Clamp(-guidance.AoaKp * (alphaYCmd - alphaY), -guidance.MaxRateRadps, guidance.MaxRateRadps);
+                        double uRef = Math.Max(Math.Abs(velRelBody.X), 1.0);
+                        double alphaZ = speed > 1e-3 ? Math.Atan2(velRelBody.Z, uRef) : 0.0;
+                        double alphaY = speed > 1e-3 ? Math.Atan2(velRelBody.Y, uRef) : 0.0;
+
+                        cmdRatePitch = Math.Clamp(
+                            guidance.AoaKp * (alphaZCmd - alphaZ),
+                            -guidance.MaxRateRadps,
+                            guidance.MaxRateRadps);
+                        cmdRateYaw = Math.Clamp(
+                            -guidance.AoaKp * (alphaYCmd - alphaY),
+                            -guidance.MaxRateRadps,
+                            guidance.MaxRateRadps);
+                    }
                 }
             }
         }
@@ -393,6 +523,62 @@ internal static class OrdnanceDynamics
         }
 
         return next;
+    }
+
+    internal static void ValidateTrackInput(
+        in OrdnanceTrackEstimate track,
+        OrdnanceGuidanceDefinition? guidance = null)
+    {
+        if (track.Kind is not (OrdnanceTrackKind.Cartesian3D or OrdnanceTrackKind.AngleRateOnly))
+        {
+            throw new ArgumentOutOfRangeException(nameof(track), "Unknown ordnance track kind.");
+        }
+
+        if (!track.Valid)
+        {
+            return;
+        }
+
+        if (track.Kind == OrdnanceTrackKind.Cartesian3D)
+        {
+            if (!IsFinite(track.PositionM) || !IsFinite(track.VelocityMps) || !IsFinite(track.AccelerationMps2))
+            {
+                throw new ArgumentOutOfRangeException(nameof(track), "Valid ordnance track estimates must be finite.");
+            }
+
+            return;
+        }
+
+        if (!IsFinite(track.LosDirWorld) || !IsFinite(track.LosRateRadpsWorld) ||
+            !double.IsFinite(track.ClosingSpeedMps))
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(track),
+                "Valid angle-rate ordnance track estimates must be finite.");
+        }
+
+        double normSq = (track.LosDirWorld.X * track.LosDirWorld.X) +
+            (track.LosDirWorld.Y * track.LosDirWorld.Y) +
+            (track.LosDirWorld.Z * track.LosDirWorld.Z);
+        if (!double.IsFinite(normSq) || Math.Abs(normSq - 1.0) > 1e-6)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(track),
+                "Valid angle-rate ordnance track LOS direction must be a unit vector.");
+        }
+
+        if (guidance is not null && guidance.GuidanceLaw != OrdnanceGuidanceLaw.PurePursuit)
+        {
+            double effectiveClosing = track.ClosingSpeedMps > 0.0
+                ? track.ClosingSpeedMps
+                : guidance.NominalClosingSpeedMps;
+            if (effectiveClosing <= 0.0)
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(track),
+                    "Angle-rate PN guidance requires a positive measured or nominal closing speed.");
+            }
+        }
     }
 
     private static double Slew(double current, double target, double maxStep, double limit)

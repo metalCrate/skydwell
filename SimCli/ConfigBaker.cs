@@ -115,6 +115,7 @@ public static class ConfigBaker
         FrontEndConfig? rwrFrontEnd = null;
         FrontEndConfig? ewPodFrontEnd = null;
         FrontEndConfig? seekerFrontEnd = null;
+        OrdnanceGuidanceDefinition? ordnanceGuidance = null;
         switch (role)
         {
             case "atmosphere":
@@ -135,7 +136,14 @@ public static class ConfigBaker
             case "ordnance":
                 rcsFields = fields.OptionalMapping("rcs");
                 mountSeq = fields.OptionalSequence("sensor_mounts");
-                schema = WriteOrdnance(encoding, fields, out seekerSpec, out unguidedCnAlpha, out seekerCcm, out seekerFrontEnd);
+                schema = WriteOrdnance(
+                    encoding,
+                    fields,
+                    out seekerSpec,
+                    out unguidedCnAlpha,
+                    out seekerCcm,
+                    out seekerFrontEnd,
+                    out ordnanceGuidance);
                 break;
             case "ballistic":
                 rcsFields = fields.OptionalMapping("rcs");
@@ -465,6 +473,28 @@ public static class ConfigBaker
             encoding.Write(checked((uint)pack.Length) - SimDef.HeaderSize);
         }
 
+        if (role == "ordnance" && ordnanceGuidance is { HasNonDefaultCapabilities: true } guidanceWithCapabilities)
+        {
+            // Optional role-local ordnance section 17 (flags=0, version=1):
+            // three capability enum bytes, one strict zero reserved byte, and nominal closing speed f64.
+            // Omitted for legacy defaults so existing guided packs remain byte-identical.
+            pack.Position = pack.Length;
+            encoding.Write((ushort)17);
+            encoding.Write((ushort)0);
+            encoding.Write((ushort)1);
+            encoding.Write((ushort)0);
+            encoding.Write((uint)(4 + sizeof(double)));
+            encoding.Write((byte)guidanceWithCapabilities.NavigationSuite);
+            encoding.Write((byte)guidanceWithCapabilities.GuidanceLaw);
+            encoding.Write((byte)guidanceWithCapabilities.HandoffMode);
+            encoding.Write((byte)0);
+            encoding.Write(guidanceWithCapabilities.NominalClosingSpeedMps);
+            sectionCount++;
+            pack.Position = 14;
+            encoding.Write(sectionCount);
+            encoding.Write(checked((uint)pack.Length) - SimDef.HeaderSize);
+        }
+
         if (radarFrontEnd is not null || radarCcm is not null)
         {
             // Optional role-local radar section 14 (flags=0): per-radar front-end + CCM overrides.
@@ -657,13 +687,15 @@ public static class ConfigBaker
         }
     }
 
-    private static ushort WriteOrdnance(BinaryWriter writer, Fields fields, out SarhSeekerSpec? seekerSpec, out double? unguidedCnAlpha, out CcmConfig? seekerCcm,
-        out FrontEndConfig? seekerFrontEnd)
+    private static ushort WriteOrdnance(BinaryWriter writer, Fields fields, out SarhSeekerSpec? seekerSpec,
+        out double? unguidedCnAlpha, out CcmConfig? seekerCcm, out FrontEndConfig? seekerFrontEnd,
+        out OrdnanceGuidanceDefinition? guidanceOut)
     {
         seekerSpec = null;
         unguidedCnAlpha = null;
         seekerCcm = null;
         seekerFrontEnd = null;
+        guidanceOut = null;
         double launchMass = fields.Number("launch_mass_kg");
         double[] inertia = fields.Numbers("inertia_kgm2");
         if (inertia.Length != 2)
@@ -757,19 +789,51 @@ public static class ConfigBaker
             double handoffConeRad = guidanceFields.Number("handoff_cone_rad");
             double rateKp = guidanceFields.Number("rate_kp");
             double aoaKp = guidanceFields.Number("aoa_kp");
+            string navigationSuiteText = guidanceFields.OptionalText("navigation_suite") ?? "ins_gnss";
+            string guidanceLawText = guidanceFields.OptionalText("guidance_law") ?? "pn_apn";
+            string handoffModeText = guidanceFields.OptionalText("handoff_mode") ?? "omniscient_hobs";
+            double nominalClosingSpeedMps = guidanceFields.OptionalNumber("nominal_closing_speed_mps") ?? 0.0;
             guidanceFields.Finish();
+
+            OrdnanceNavigationSuite navigationSuite = navigationSuiteText switch
+            {
+                "none" => OrdnanceNavigationSuite.None,
+                "vertical_gyro" => OrdnanceNavigationSuite.VerticalGyro,
+                "ins" => OrdnanceNavigationSuite.Ins,
+                "ins_gnss" => OrdnanceNavigationSuite.InsGnss,
+                _ => throw new InvalidDataException(
+                    "Unsupported guidance.navigation_suite; expected none, vertical_gyro, ins, or ins_gnss."),
+            };
+            OrdnanceGuidanceLaw guidanceLaw = guidanceLawText switch
+            {
+                "pn_apn" => OrdnanceGuidanceLaw.PnApn,
+                "angle_only_pn" => OrdnanceGuidanceLaw.AngleOnlyPn,
+                "pure_pursuit" => OrdnanceGuidanceLaw.PurePursuit,
+                _ => throw new InvalidDataException(
+                    "Unsupported guidance.guidance_law; expected pn_apn, angle_only_pn, or pure_pursuit."),
+            };
+            OrdnanceHandoffMode handoffMode = handoffModeText switch
+            {
+                "omniscient_hobs" => OrdnanceHandoffMode.OmniscientHobs,
+                "lobl_fov_only" => OrdnanceHandoffMode.LoblFovOnly,
+                _ => throw new InvalidDataException(
+                    "Unsupported guidance.handoff_mode; expected omniscient_hobs or lobl_fov_only."),
+            };
 
             try
             {
                 guidance = new OrdnanceGuidanceDefinition(
                     midcourseHz, terminalHz, pnGain, apnGain, cnAlpha, cnMax, inducedDragK,
                     finCnPerRad, finArmM, finMaxRad, finRateRadps, tvcMaxRad, tvcRateRadps, tvcArmM,
-                    maxAccelMps2, maxAoaRad, maxRateRadps, handoffConeRad, rateKp, aoaKp);
+                    maxAccelMps2, maxAoaRad, maxRateRadps, handoffConeRad, rateKp, aoaKp,
+                    navigationSuite, guidanceLaw, handoffMode, nominalClosingSpeedMps);
             }
             catch (ArgumentException error)
             {
                 throw new InvalidDataException(error.Message, error);
             }
+
+            guidanceOut = guidance;
         }
 
         Fields? seekerFields = fields.OptionalMapping("seeker");

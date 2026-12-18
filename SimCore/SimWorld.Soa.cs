@@ -488,14 +488,7 @@ public sealed partial class SimWorld
             throw new InvalidOperationException("A passive SARH ordnance derives its track from its seeker and does not accept injected tracks.");
         }
 
-        if (track.Valid && (
-            !double.IsFinite(track.PositionM.X) || !double.IsFinite(track.PositionM.Y) || !double.IsFinite(track.PositionM.Z) ||
-            !double.IsFinite(track.VelocityMps.X) || !double.IsFinite(track.VelocityMps.Y) || !double.IsFinite(track.VelocityMps.Z) ||
-            !double.IsFinite(track.AccelerationMps2.X) || !double.IsFinite(track.AccelerationMps2.Y) || !double.IsFinite(track.AccelerationMps2.Z)))
-        {
-            throw new ArgumentOutOfRangeException(nameof(track), "Valid ordnance track estimates must be finite.");
-        }
-
+        OrdnanceDynamics.ValidateTrackInput(in track, ordnanceSetups[handle.Index]!.Definition.Guidance);
         ordnanceTracks![handle.Index] = track;
     }
 
@@ -860,6 +853,8 @@ public sealed partial class SimWorld
                         {
                             throw new InvalidOperationException("Nonfinite SoA ordnance guidance state.");
                         }
+
+                        RequireValidOrdnanceTrack(in ordnanceTracks![i]);
                     }
 
                     if (ordnanceSetups[i]!.Definition.SarhSeeker is not null)
@@ -1063,10 +1058,7 @@ public sealed partial class SimWorld
                             writer.Write(gs.GuidanceInitialized);
                             writer.Write(gs.HobsLatched);
                             OrdnanceTrackEstimate trk = world.ordnanceTracks![i];
-                            writer.Write(trk.Valid);
-                            WriteVector(writer, trk.PositionM);
-                            WriteVector(writer, trk.VelocityMps);
-                            WriteVector(writer, trk.AccelerationMps2);
+                            WriteOrdnanceTrackHash(writer, in trk);
                         }
 
                         if (setup.Definition.SarhSeeker is not null)
@@ -1150,6 +1142,11 @@ public sealed partial class SimWorld
     }
 
     internal ulong GetRng1HashForTest() => TerminalLethality.ComputeRngHash(in random[1]);
+
+#if SIM_INVARIANTS
+    internal void SetOrdnanceTrackForTest(EntityHandle handle, in OrdnanceTrackEstimate track) =>
+        ordnanceTracks![handle.Index] = track;
+#endif
 
     private static void ValidateFinitePlayerInput(in PlayerInput input)
     {

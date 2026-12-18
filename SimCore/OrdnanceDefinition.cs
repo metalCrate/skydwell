@@ -19,11 +19,104 @@ public readonly record struct OrdnanceState(
     Vec3d BodyRatesRadps,
     double FlightTimeS);
 
-public readonly record struct OrdnanceTrackEstimate(
-    bool Valid,
-    Vec3d PositionM,
-    Vec3d VelocityMps,
-    Vec3d AccelerationMps2);
+public enum OrdnanceTrackKind : byte
+{
+    Cartesian3D = 0,
+    AngleRateOnly = 1,
+}
+
+public readonly record struct OrdnanceTrackEstimate
+{
+    public OrdnanceTrackEstimate(
+        bool Valid,
+        Vec3d PositionM,
+        Vec3d VelocityMps,
+        Vec3d AccelerationMps2)
+        : this(Valid, PositionM, VelocityMps, AccelerationMps2,
+            OrdnanceTrackKind.Cartesian3D, default, default, 0.0)
+    {
+    }
+
+    public OrdnanceTrackEstimate(
+        bool Valid,
+        Vec3d PositionM,
+        Vec3d VelocityMps,
+        Vec3d AccelerationMps2,
+        OrdnanceTrackKind Kind,
+        Vec3d LosDirWorld,
+        Vec3d LosRateRadpsWorld,
+        double ClosingSpeedMps)
+    {
+        this.Valid = Valid;
+        this.PositionM = PositionM;
+        this.VelocityMps = VelocityMps;
+        this.AccelerationMps2 = AccelerationMps2;
+        this.Kind = Kind;
+        this.LosDirWorld = LosDirWorld;
+        this.LosRateRadpsWorld = LosRateRadpsWorld;
+        this.ClosingSpeedMps = ClosingSpeedMps;
+    }
+
+    public bool Valid { get; init; }
+    public Vec3d PositionM { get; init; }
+    public Vec3d VelocityMps { get; init; }
+    public Vec3d AccelerationMps2 { get; init; }
+    public OrdnanceTrackKind Kind { get; init; }
+    public Vec3d LosDirWorld { get; init; }
+    public Vec3d LosRateRadpsWorld { get; init; }
+    public double ClosingSpeedMps { get; init; }
+
+    public void Deconstruct(
+        out bool valid,
+        out Vec3d positionM,
+        out Vec3d velocityMps,
+        out Vec3d accelerationMps2)
+    {
+        valid = Valid;
+        positionM = PositionM;
+        velocityMps = VelocityMps;
+        accelerationMps2 = AccelerationMps2;
+    }
+
+    public static OrdnanceTrackEstimate FromAngleRate(
+        Vec3d losDirWorld,
+        Vec3d losRateRadpsWorld,
+        double closingSpeedMps = 0.0)
+    {
+        if (!double.IsFinite(losDirWorld.X) || !double.IsFinite(losDirWorld.Y) || !double.IsFinite(losDirWorld.Z))
+        {
+            throw new ArgumentOutOfRangeException(nameof(losDirWorld), "LOS direction must be finite.");
+        }
+
+        double normSq = (losDirWorld.X * losDirWorld.X) + (losDirWorld.Y * losDirWorld.Y) +
+            (losDirWorld.Z * losDirWorld.Z);
+        if (!double.IsFinite(normSq) || Math.Abs(normSq - 1.0) > 1e-6)
+        {
+            throw new ArgumentOutOfRangeException(nameof(losDirWorld), "LOS direction must be a finite unit vector.");
+        }
+
+        if (!double.IsFinite(losRateRadpsWorld.X) || !double.IsFinite(losRateRadpsWorld.Y) ||
+            !double.IsFinite(losRateRadpsWorld.Z))
+        {
+            throw new ArgumentOutOfRangeException(nameof(losRateRadpsWorld), "LOS rate must be finite.");
+        }
+
+        if (!double.IsFinite(closingSpeedMps))
+        {
+            throw new ArgumentOutOfRangeException(nameof(closingSpeedMps), "Closing speed must be finite.");
+        }
+
+        return new OrdnanceTrackEstimate(
+            true,
+            default,
+            default,
+            default,
+            OrdnanceTrackKind.AngleRateOnly,
+            losDirWorld,
+            losRateRadpsWorld,
+            closingSpeedMps);
+    }
+}
 
 /// <summary>
 /// Optional INS/datalink-cued acquisition basket for an active ARH seeker (R3-X / audit #8 partial).
@@ -49,6 +142,27 @@ public readonly record struct OrdnanceGuidanceState(
     bool GuidanceInitialized,
     bool HobsLatched);
 
+public enum OrdnanceNavigationSuite : byte
+{
+    None = 0,
+    VerticalGyro = 1,
+    Ins = 2,
+    InsGnss = 3,
+}
+
+public enum OrdnanceGuidanceLaw : byte
+{
+    PnApn = 0,
+    AngleOnlyPn = 1,
+    PurePursuit = 2,
+}
+
+public enum OrdnanceHandoffMode : byte
+{
+    OmniscientHobs = 0,
+    LoblFovOnly = 1,
+}
+
 public sealed class OrdnanceGuidanceDefinition
 {
     public OrdnanceGuidanceDefinition(
@@ -72,18 +186,96 @@ public sealed class OrdnanceGuidanceDefinition
         double handoffConeRad,
         double rateKp,
         double aoaKp)
+        : this(
+            midcourseHz,
+            terminalHz,
+            pnGain,
+            apnGain,
+            cnAlphaPerRad,
+            cnMax,
+            inducedDragK,
+            finCnPerRad,
+            finArmM,
+            finMaxRad,
+            finRateRadps,
+            tvcMaxRad,
+            tvcRateRadps,
+            tvcArmM,
+            maxAccelMps2,
+            maxAoaRad,
+            maxRateRadps,
+            handoffConeRad,
+            rateKp,
+            aoaKp,
+            OrdnanceNavigationSuite.InsGnss,
+            OrdnanceGuidanceLaw.PnApn,
+            OrdnanceHandoffMode.OmniscientHobs,
+            0.0)
     {
-        if (!double.IsFinite(midcourseHz) || midcourseHz < 20.0 || midcourseHz > 30.0)
+    }
+
+    public OrdnanceGuidanceDefinition(
+        double midcourseHz,
+        double terminalHz,
+        double pnGain,
+        double apnGain,
+        double cnAlphaPerRad,
+        double cnMax,
+        double inducedDragK,
+        double finCnPerRad,
+        double finArmM,
+        double finMaxRad,
+        double finRateRadps,
+        double tvcMaxRad,
+        double tvcRateRadps,
+        double tvcArmM,
+        double maxAccelMps2,
+        double maxAoaRad,
+        double maxRateRadps,
+        double handoffConeRad,
+        double rateKp,
+        double aoaKp,
+        OrdnanceNavigationSuite navigationSuite = OrdnanceNavigationSuite.InsGnss,
+        OrdnanceGuidanceLaw guidanceLaw = OrdnanceGuidanceLaw.PnApn,
+        OrdnanceHandoffMode handoffMode = OrdnanceHandoffMode.OmniscientHobs,
+        double nominalClosingSpeedMps = 0.0)
+    {
+        if (navigationSuite is not (OrdnanceNavigationSuite.None or OrdnanceNavigationSuite.VerticalGyro or
+            OrdnanceNavigationSuite.Ins or OrdnanceNavigationSuite.InsGnss))
+        {
+            throw new ArgumentOutOfRangeException(nameof(navigationSuite));
+        }
+
+        if (guidanceLaw is not (OrdnanceGuidanceLaw.PnApn or OrdnanceGuidanceLaw.AngleOnlyPn or
+            OrdnanceGuidanceLaw.PurePursuit))
+        {
+            throw new ArgumentOutOfRangeException(nameof(guidanceLaw));
+        }
+
+        if (handoffMode is not (OrdnanceHandoffMode.OmniscientHobs or OrdnanceHandoffMode.LoblFovOnly))
+        {
+            throw new ArgumentOutOfRangeException(nameof(handoffMode));
+        }
+
+        if (!double.IsFinite(midcourseHz) || midcourseHz < 0.0 || midcourseHz > 240.0)
         {
             throw new ArgumentOutOfRangeException(nameof(midcourseHz));
         }
 
-        if (!double.IsFinite(terminalHz) || terminalHz < 50.0 || terminalHz > 100.0)
+        if (!double.IsFinite(terminalHz) || terminalHz < 0.0 || terminalHz > 240.0)
         {
             throw new ArgumentOutOfRangeException(nameof(terminalHz));
         }
 
-        RequirePositive(pnGain, nameof(pnGain));
+        if (guidanceLaw == OrdnanceGuidanceLaw.PurePursuit)
+        {
+            RequireNonNegative(pnGain, nameof(pnGain));
+        }
+        else
+        {
+            RequirePositive(pnGain, nameof(pnGain));
+        }
+
         RequireNonNegative(apnGain, nameof(apnGain));
         RequirePositive(cnAlphaPerRad, nameof(cnAlphaPerRad));
         RequirePositive(cnMax, nameof(cnMax));
@@ -105,6 +297,7 @@ public sealed class OrdnanceGuidanceDefinition
 
         RequirePositive(rateKp, nameof(rateKp));
         RequirePositive(aoaKp, nameof(aoaKp));
+        RequireNonNegative(nominalClosingSpeedMps, nameof(nominalClosingSpeedMps));
 
         MidcourseHz = midcourseHz;
         TerminalHz = terminalHz;
@@ -126,6 +319,10 @@ public sealed class OrdnanceGuidanceDefinition
         HandoffConeRad = handoffConeRad;
         RateKp = rateKp;
         AoaKp = aoaKp;
+        NavigationSuite = navigationSuite;
+        GuidanceLaw = guidanceLaw;
+        HandoffMode = handoffMode;
+        NominalClosingSpeedMps = nominalClosingSpeedMps;
     }
 
     public double MidcourseHz { get; }
@@ -148,6 +345,15 @@ public sealed class OrdnanceGuidanceDefinition
     public double HandoffConeRad { get; }
     public double RateKp { get; }
     public double AoaKp { get; }
+    public OrdnanceNavigationSuite NavigationSuite { get; }
+    public OrdnanceGuidanceLaw GuidanceLaw { get; }
+    public OrdnanceHandoffMode HandoffMode { get; }
+    public double NominalClosingSpeedMps { get; }
+    internal bool HasNonDefaultCapabilities =>
+        NavigationSuite != OrdnanceNavigationSuite.InsGnss ||
+        GuidanceLaw != OrdnanceGuidanceLaw.PnApn ||
+        HandoffMode != OrdnanceHandoffMode.OmniscientHobs ||
+        NominalClosingSpeedMps != 0.0;
 
     private static void RequirePositive(double value, string name)
     {
@@ -399,7 +605,7 @@ public sealed class OrdnanceDefinition
     public double CxK { get; }
     public double DistFromCmToStabM { get; }
     public Vec3d WdK { get; }
-    public OrdnanceGuidanceDefinition? Guidance { get; }
+    public OrdnanceGuidanceDefinition? Guidance { get; private set; }
     /// <summary>Optional linear normal-force slope Cn_alpha (per rad) for unguided body aerodynamics; 0 means legacy drag-only.</summary>
     public double UnguidedCnAlphaPerRad { get; private set; }
     public ReadOnlySpan<OrdnanceDragPoint> DragCurve => dragCurve;

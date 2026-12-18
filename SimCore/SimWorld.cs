@@ -144,14 +144,7 @@ public sealed partial class SimWorld
             throw new InvalidOperationException("The world has no configured guided ordnance.");
         }
 
-        if (track.Valid && (
-            !double.IsFinite(track.PositionM.X) || !double.IsFinite(track.PositionM.Y) || !double.IsFinite(track.PositionM.Z) ||
-            !double.IsFinite(track.VelocityMps.X) || !double.IsFinite(track.VelocityMps.Y) || !double.IsFinite(track.VelocityMps.Z) ||
-            !double.IsFinite(track.AccelerationMps2.X) || !double.IsFinite(track.AccelerationMps2.Y) || !double.IsFinite(track.AccelerationMps2.Z)))
-        {
-            throw new ArgumentOutOfRangeException(nameof(track), "Valid ordnance track estimates must be finite.");
-        }
-
+        OrdnanceDynamics.ValidateTrackInput(in track, ordnance.Definition.Guidance);
         ordnanceTrack = track;
     }
 
@@ -380,6 +373,11 @@ public sealed partial class SimWorld
             {
                 throw new InvalidOperationException("Nonfinite ordnance guidance state.");
             }
+
+            if (ordnance.Definition.Guidance is not null)
+            {
+                RequireValidOrdnanceTrack(in ordnanceTrack);
+            }
         }
 
         if (ballistic is not null)
@@ -399,7 +397,37 @@ public sealed partial class SimWorld
 
 #if SIM_INVARIANTS
     internal void SetFlightStateForTest(in FlightState next) => state = next;
+    internal void SetOrdnanceTrackForTest(in OrdnanceTrackEstimate next) => ordnanceTrack = next;
     internal void FlushLifecycleAndLogForTest() => FlushLifecycleAndLog();
+
+    private static void RequireValidOrdnanceTrack(in OrdnanceTrackEstimate track)
+    {
+        if (track.Kind is not (OrdnanceTrackKind.Cartesian3D or OrdnanceTrackKind.AngleRateOnly))
+        {
+            throw new InvalidOperationException("Invalid ordnance track kind.");
+        }
+
+        if (!track.Valid || track.Kind != OrdnanceTrackKind.AngleRateOnly)
+        {
+            return;
+        }
+
+        if (!double.IsFinite(track.LosDirWorld.X) || !double.IsFinite(track.LosDirWorld.Y) ||
+            !double.IsFinite(track.LosDirWorld.Z) || !double.IsFinite(track.LosRateRadpsWorld.X) ||
+            !double.IsFinite(track.LosRateRadpsWorld.Y) || !double.IsFinite(track.LosRateRadpsWorld.Z) ||
+            !double.IsFinite(track.ClosingSpeedMps))
+        {
+            throw new InvalidOperationException("Nonfinite ordnance angle-rate track.");
+        }
+
+        double normSq = (track.LosDirWorld.X * track.LosDirWorld.X) +
+            (track.LosDirWorld.Y * track.LosDirWorld.Y) +
+            (track.LosDirWorld.Z * track.LosDirWorld.Z);
+        if (!double.IsFinite(normSq) || Math.Abs(normSq - 1.0) > 1e-6)
+        {
+            throw new InvalidOperationException("Invalid ordnance angle-rate track LOS direction.");
+        }
+    }
 
     private static void RequireFiniteVec3(Vec3d v, string message)
     {
@@ -646,10 +674,7 @@ public sealed partial class SimWorld
                 writer.Write(world.ordnanceGuidanceState.CmdRateYawRadps);
                 writer.Write(world.ordnanceGuidanceState.GuidanceInitialized);
                 writer.Write(world.ordnanceGuidanceState.HobsLatched);
-                writer.Write(world.ordnanceTrack.Valid);
-                WriteVector(writer, world.ordnanceTrack.PositionM);
-                WriteVector(writer, world.ordnanceTrack.VelocityMps);
-                WriteVector(writer, world.ordnanceTrack.AccelerationMps2);
+                WriteOrdnanceTrackHash(writer, in world.ordnanceTrack);
             }
         }
         else if (world.ballistic is not null)
@@ -676,6 +701,24 @@ public sealed partial class SimWorld
     {
         writer.Write(tail.Initialized);
         writer.Write(tail.IncidenceRad);
+    }
+
+    private static void WriteOrdnanceTrackHash(BinaryWriter writer, in OrdnanceTrackEstimate track)
+    {
+        writer.Write(track.Valid);
+        WriteVector(writer, track.PositionM);
+        WriteVector(writer, track.VelocityMps);
+        WriteVector(writer, track.AccelerationMps2);
+        if (track.Kind != OrdnanceTrackKind.Cartesian3D ||
+            track.LosDirWorld.X != 0.0 || track.LosDirWorld.Y != 0.0 || track.LosDirWorld.Z != 0.0 ||
+            track.LosRateRadpsWorld.X != 0.0 || track.LosRateRadpsWorld.Y != 0.0 ||
+            track.LosRateRadpsWorld.Z != 0.0 || track.ClosingSpeedMps != 0.0)
+        {
+            writer.Write((byte)track.Kind);
+            WriteVector(writer, track.LosDirWorld);
+            WriteVector(writer, track.LosRateRadpsWorld);
+            writer.Write(track.ClosingSpeedMps);
+        }
     }
 
     private static void WriteVector(BinaryWriter writer, Vec3d value)

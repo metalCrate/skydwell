@@ -206,7 +206,8 @@ public static class SimDef
                 out ReadOnlySpan<byte> unguidedAeroSection, out ReadOnlySpan<byte> rwrCoverageSection,
                 out ReadOnlySpan<byte> rwrQualitySection, out ReadOnlySpan<byte> airframePropulsionSection,
                 out ReadOnlySpan<byte> ewPodLimitsSection, out ReadOnlySpan<byte> seekerCcmSection,
-                out ReadOnlySpan<byte> radarStageSection, out ReadOnlySpan<byte> frontEndSection);
+                out ReadOnlySpan<byte> radarStageSection, out ReadOnlySpan<byte> frontEndSection,
+                out ReadOnlySpan<byte> guidanceCapabilitySection);
             try
             {
                 switch (role)
@@ -256,7 +257,12 @@ public static class SimDef
                         airframes.Add(pack.Key, airframe);
                         break;
                     case SimDefRole.Ordnance:
-                        OrdnanceDefinition ordnance = ReadOrdnance(payload, schema);
+                        OrdnanceDefinition ordnance = ReadOrdnance(payload, schema, guidanceCapabilitySection);
+                        if (!guidanceCapabilitySection.IsEmpty && ordnance.Guidance is null)
+                        {
+                            throw new InvalidDataException("Guidance capability section requires guided ordnance.");
+                        }
+
                         if (!rcsSection.IsEmpty)
                         {
                             ordnance = ordnance.WithRcs(ReadRcsProfile(ref rcsSection));
@@ -600,7 +606,8 @@ public static class SimDef
         out ReadOnlySpan<byte> unguidedAeroSection, out ReadOnlySpan<byte> rwrCoverageSection,
         out ReadOnlySpan<byte> rwrQualitySection, out ReadOnlySpan<byte> airframePropulsionSection,
         out ReadOnlySpan<byte> ewPodLimitsSection, out ReadOnlySpan<byte> seekerCcmSection,
-        out ReadOnlySpan<byte> radarStageSection, out ReadOnlySpan<byte> frontEndSection)
+        out ReadOnlySpan<byte> radarStageSection, out ReadOnlySpan<byte> frontEndSection,
+        out ReadOnlySpan<byte> guidanceCapabilitySection)
     {
         gear = default;
         groundEffect = default;
@@ -617,6 +624,7 @@ public static class SimDef
         seekerCcmSection = default;
         radarStageSection = default;
         frontEndSection = default;
+        guidanceCapabilitySection = default;
         if (pack.Length < HeaderSize || pack.Length > MaxPackBytes || !pack[..8].SequenceEqual(Magic) ||
             BinaryPrimitives.ReadUInt16LittleEndian(pack[8..]) != 1 ||
             BinaryPrimitives.ReadUInt32LittleEndian(pack[16..]) != pack.Length - HeaderSize)
@@ -827,6 +835,16 @@ public static class SimDef
 
                 frontEndSection = payload;
             }
+            else if (id == 17 && role == SimDefRole.Ordnance)
+            {
+                // Optional role-local ordnance section 17 (flags=0): modular guidance capabilities.
+                if (flags != 0 || version != 1 || payload.Length != 4 + sizeof(double))
+                {
+                    throw new InvalidDataException("Incompatible ordnance guidance capability section.");
+                }
+
+                guidanceCapabilitySection = payload;
+            }
             else if (flags == 1)
             {
                 throw new InvalidDataException("Unknown required section.");
@@ -844,7 +862,10 @@ public static class SimDef
         return definition;
     }
 
-    private static OrdnanceDefinition ReadOrdnance(ReadOnlySpan<byte> payload, ushort schema)
+    private static OrdnanceDefinition ReadOrdnance(
+        ReadOnlySpan<byte> payload,
+        ushort schema,
+        ReadOnlySpan<byte> guidanceCapabilitySection)
     {
         if (schema is not (1 or 2))
         {
@@ -899,31 +920,95 @@ public static class SimDef
         OrdnanceGuidanceDefinition? guidance = null;
         if (schema == 2)
         {
+            double midcourseHz = ReadDouble(ref payload);
+            double terminalHz = ReadDouble(ref payload);
+            double pnGain = ReadDouble(ref payload);
+            double apnGain = ReadDouble(ref payload);
+            double cnAlphaPerRad = ReadDouble(ref payload);
+            double cnMax = ReadDouble(ref payload);
+            double inducedDragK = ReadDouble(ref payload);
+            double finCnPerRad = ReadDouble(ref payload);
+            double finArmM = ReadDouble(ref payload);
+            double finMaxRad = ReadDouble(ref payload);
+            double finRateRadps = ReadDouble(ref payload);
+            double tvcMaxRad = ReadDouble(ref payload);
+            double tvcRateRadps = ReadDouble(ref payload);
+            double tvcArmM = ReadDouble(ref payload);
+            double maxAccelMps2 = ReadDouble(ref payload);
+            double maxAoaRad = ReadDouble(ref payload);
+            double maxRateRadps = ReadDouble(ref payload);
+            double handoffConeRad = ReadDouble(ref payload);
+            double rateKp = ReadDouble(ref payload);
+            double aoaKp = ReadDouble(ref payload);
+
+            OrdnanceNavigationSuite navigationSuite = OrdnanceNavigationSuite.InsGnss;
+            OrdnanceGuidanceLaw guidanceLaw = OrdnanceGuidanceLaw.PnApn;
+            OrdnanceHandoffMode handoffMode = OrdnanceHandoffMode.OmniscientHobs;
+            double nominalClosingSpeedMps = 0.0;
+            if (!guidanceCapabilitySection.IsEmpty)
+            {
+                ReadGuidanceCapabilities(
+                    guidanceCapabilitySection,
+                    out navigationSuite,
+                    out guidanceLaw,
+                    out handoffMode,
+                    out nominalClosingSpeedMps);
+            }
+
             guidance = new OrdnanceGuidanceDefinition(
-                ReadDouble(ref payload),
-                ReadDouble(ref payload),
-                ReadDouble(ref payload),
-                ReadDouble(ref payload),
-                ReadDouble(ref payload),
-                ReadDouble(ref payload),
-                ReadDouble(ref payload),
-                ReadDouble(ref payload),
-                ReadDouble(ref payload),
-                ReadDouble(ref payload),
-                ReadDouble(ref payload),
-                ReadDouble(ref payload),
-                ReadDouble(ref payload),
-                ReadDouble(ref payload),
-                ReadDouble(ref payload),
-                ReadDouble(ref payload),
-                ReadDouble(ref payload),
-                ReadDouble(ref payload),
-                ReadDouble(ref payload),
-                ReadDouble(ref payload));
+                midcourseHz,
+                terminalHz,
+                pnGain,
+                apnGain,
+                cnAlphaPerRad,
+                cnMax,
+                inducedDragK,
+                finCnPerRad,
+                finArmM,
+                finMaxRad,
+                finRateRadps,
+                tvcMaxRad,
+                tvcRateRadps,
+                tvcArmM,
+                maxAccelMps2,
+                maxAoaRad,
+                maxRateRadps,
+                handoffConeRad,
+                rateKp,
+                aoaKp,
+                navigationSuite,
+                guidanceLaw,
+                handoffMode,
+                nominalClosingSpeedMps);
         }
 
         return new OrdnanceDefinition(launchMass, axialInertia, transverseInertia, area, length,
             cxK, distFromCmToStab, wdK, dragCurve, stages, guidance);
+    }
+
+    private static void ReadGuidanceCapabilities(
+        ReadOnlySpan<byte> payload,
+        out OrdnanceNavigationSuite navigationSuite,
+        out OrdnanceGuidanceLaw guidanceLaw,
+        out OrdnanceHandoffMode handoffMode,
+        out double nominalClosingSpeedMps)
+    {
+        byte navigationRaw = payload[0];
+        byte lawRaw = payload[1];
+        byte handoffRaw = payload[2];
+        if (navigationRaw > (byte)OrdnanceNavigationSuite.InsGnss ||
+            lawRaw > (byte)OrdnanceGuidanceLaw.PurePursuit ||
+            handoffRaw > (byte)OrdnanceHandoffMode.LoblFovOnly ||
+            payload[3] != 0)
+        {
+            throw new InvalidDataException("Invalid ordnance guidance capability enum or reserved byte.");
+        }
+
+        ReadOnlySpan<byte> remaining = payload[4..];
+        nominalClosingSpeedMps = ReadDouble(ref remaining);
+        navigationSuite = (OrdnanceNavigationSuite)navigationRaw;
+        guidanceLaw = (OrdnanceGuidanceLaw)lawRaw;
+        handoffMode = (OrdnanceHandoffMode)handoffRaw;
     }
 
     private static SarhSeekerSpec ReadSarhSeeker(ReadOnlySpan<byte> payload)

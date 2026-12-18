@@ -89,13 +89,24 @@ guidance:
   handoff_cone_rad: 1.0471975511965976
   rate_kp: 0.35
   aoa_kp: 4.0
+  # Optional modular guidance capabilities; omitted keys keep legacy defaults:
+  # navigation_suite: ins_gnss       # none | vertical_gyro | ins | ins_gnss
+  # guidance_law: pn_apn             # pn_apn | angle_only_pn | pure_pursuit
+  # handoff_mode: omniscient_hobs    # omniscient_hobs | lobl_fov_only
+  # nominal_closing_speed_mps: 0.0   # finite, >= 0; used only when measured closing is unavailable
 ```
 
-- `midcourse_hz`: finite frequency in `[20.0, 30.0]` Hz.
-- `terminal_hz`: finite frequency in `[50.0, 100.0]` Hz (active when estimated $t_{\text{go}} < 2.0\text{ s}$).
-- `pn_gain`, `cn_alpha_per_rad`, `cn_max`, `fin_rate_radps`, `tvc_rate_radps`, `max_accel_mps2`, `max_aoa_rad`, `max_rate_radps`, `rate_kp`, `aoa_kp`: positive finite values.
+- `midcourse_hz` and `terminal_hz`: finite frequencies in `[0.0, 240.0]` Hz. `0.0` is a continuous analog seeker updated every physics substep; a positive rate retains the canonical accumulated-elapsed schedule. Cartesian PN/APN switches from `midcourse_hz` to `terminal_hz` when estimated $t_{\text{go}} < 2.0\text{ s}$; range-free tracks and pure pursuit use `terminal_hz` directly. Legacy assets retain their prior narrower rates.
+- `pn_gain`: finite and positive for `pn_apn` and `angle_only_pn`; finite and `>= 0` for `pure_pursuit`.
+- `cn_alpha_per_rad`, `cn_max`, `fin_rate_radps`, `tvc_rate_radps`, `max_accel_mps2`, `max_aoa_rad`, `max_rate_radps`, `rate_kp`, `aoa_kp`: positive finite values.
 - `apn_gain`, `induced_drag_k`, `fin_cn_per_rad`, `fin_arm_m`, `fin_max_rad`, `tvc_max_rad`, `tvc_arm_m`: nonnegative finite values.
 - `handoff_cone_rad`: finite angle in `(0, pi]`.
+- `navigation_suite`: optional enum, default `ins_gnss`. `none` removes gravity compensation (physical `-g` still acts, so the missile droops); `vertical_gyro`, `ins`, and `ins_gnss` provide the same vertical-reference gravity compensation for PN-like laws. No navigation error dynamics are modeled here.
+- `guidance_law`: optional enum, default `pn_apn`. `pn_apn` is the legacy PN/APN law for Cartesian tracks, reduced to angle-only PN with zero APN for angle-rate tracks. `angle_only_pn` is pure LOS-rate PN `N * Vc * (omega x u)` with zero APN, using measured positive closing speed or `nominal_closing_speed_mps`. `pure_pursuit` steers the nose directly at the LOS with `min(max_rate_radps, aoa_kp * theta_obs)` and needs no range, `t_go`, or closing speed.
+- `handoff_mode`: optional enum, default `omniscient_hobs`. Legacy mode turns HOBS toward any target before the permanent anti-loop latch. `lobl_fov_only` commands zero pitch/yaw rate outside `handoff_cone_rad`, never latches `HobsLatched`, and guides immediately with the configured law once the target is inside the cone.
+- `nominal_closing_speed_mps`: optional finite number `>= 0`, default `0.0`. Used by angle-only PN when measured closing speed is not positive. A valid angle-rate PN track with neither positive measured closing nor positive nominal closure is rejected; it is never reconstructed from own-ship state.
+
+The four capability keys are optional and default to legacy behavior. When all four are default, baking emits no new section and legacy packs are byte-identical. When any is non-default, baking appends optional role-local **section 17** after the other ordnance sections: header `id = 17`, `flags = 0`, `version = 1`, `reserved = 0`, `length = 12` (little-endian header as for other ordnance sections), followed by `navigation_suite u8`, `guidance_law u8`, `handoff_mode u8`, `reserved u8` (must be zero), and `f64 nominal_closing_speed_mps` (little-endian). The base payload schema remains `2`. Load rejects wrong flags/version/length, unknown enum bytes, nonzero reserved byte, invalid nominal closure, and section 17 on unguided ordnance. See [the Slice 1 guidance contract](design/R3C_MISSILE_GUIDANCE_CONTRACT.md) for the track, clock, and hashing rules.
 
 ## Optional passive SARH seeker block (ordnance section 7)
 

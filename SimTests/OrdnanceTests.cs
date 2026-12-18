@@ -101,6 +101,51 @@ public sealed class OrdnanceTests
     }
 
     [Fact]
+    public void TrackEstimateLegacyConstructorAndAngleRateFactoryEnforceContract()
+    {
+        var position = new Vec3d(3000, 400, 5000);
+        var velocity = new Vec3d(0, 50, 0);
+        var acceleration = new Vec3d(0, 2, 0);
+        var legacy = new OrdnanceTrackEstimate(true, position, velocity, acceleration);
+        Assert.True(legacy.Valid);
+        Assert.Equal(position, legacy.PositionM);
+        Assert.Equal(velocity, legacy.VelocityMps);
+        Assert.Equal(acceleration, legacy.AccelerationMps2);
+        Assert.Equal(OrdnanceTrackKind.Cartesian3D, legacy.Kind);
+        Assert.Equal(default, legacy.LosDirWorld);
+        Assert.Equal(default, legacy.LosRateRadpsWorld);
+        Assert.Equal(0.0, legacy.ClosingSpeedMps);
+
+        var losDir = new Vec3d(1, 0, 0);
+        var losRate = new Vec3d(0, 0.025, -0.01);
+        OrdnanceTrackEstimate angleOnly = OrdnanceTrackEstimate.FromAngleRate(losDir, losRate, 420.5);
+        Assert.True(angleOnly.Valid);
+        Assert.Equal(OrdnanceTrackKind.AngleRateOnly, angleOnly.Kind);
+        Assert.Equal(default, angleOnly.PositionM);
+        Assert.Equal(default, angleOnly.VelocityMps);
+        Assert.Equal(default, angleOnly.AccelerationMps2);
+        Assert.Equal(losDir, angleOnly.LosDirWorld);
+        Assert.Equal(losRate, angleOnly.LosRateRadpsWorld);
+        Assert.Equal(420.5, angleOnly.ClosingSpeedMps);
+
+        OrdnanceTrackEstimate unmeasured = OrdnanceTrackEstimate.FromAngleRate(losDir, losRate);
+        Assert.Equal(0.0, unmeasured.ClosingSpeedMps);
+        OrdnanceTrackEstimate receding = OrdnanceTrackEstimate.FromAngleRate(losDir, losRate, -25.0);
+        Assert.Equal(-25.0, receding.ClosingSpeedMps);
+
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            OrdnanceTrackEstimate.FromAngleRate(new Vec3d(0, 0, 0), losRate));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            OrdnanceTrackEstimate.FromAngleRate(new Vec3d(2, 0, 0), losRate));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            OrdnanceTrackEstimate.FromAngleRate(new Vec3d(double.NaN, 0, 0), losRate));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            OrdnanceTrackEstimate.FromAngleRate(losDir, new Vec3d(0, double.PositiveInfinity, 0)));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            OrdnanceTrackEstimate.FromAngleRate(losDir, losRate, double.NaN));
+    }
+
+    [Fact]
     public void WeathercockStabilityRestoresNoseAndDampingReducesRate()
     {
         SimDefSet assets = LoadSyntheticAssets(distFromCmToStabM: 0.35, hasMotor: false);

@@ -1,7 +1,9 @@
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Security.Cryptography;
 using SimCli;
 using SimCore;
 using SimCore.Contracts;
@@ -40,15 +42,15 @@ public sealed class GuidedOrdnanceTests
             Assert.Equal(80.0, def.Guidance.TerminalHz, 6);
             Assert.Equal(4.0, def.Guidance.PnGain, 6);
 
-            // Invalid midcourse_hz outside [20, 30] and BakeDirectory includes file path.
+            // Invalid midcourse_hz outside the relaxed [0, 240] range and BakeDirectory includes file path.
             string badDir = Path.Combine(tempDir, "bad");
             Directory.CreateDirectory(badDir);
-            File.WriteAllText(Path.Combine(badDir, "bad-missile.yaml"), BuildGuidedYaml(midcourseHz: 15.0));
+            File.WriteAllText(Path.Combine(badDir, "bad-missile.yaml"), BuildGuidedYaml(midcourseHz: -1.0));
             var ex = Assert.Throws<InvalidDataException>(() => ConfigBaker.BakeDirectory(badDir));
             Assert.Contains("bad-missile.yaml", ex.Message, StringComparison.Ordinal);
 
             Assert.Throws<ArgumentOutOfRangeException>(() => new OrdnanceGuidanceDefinition(
-                25.0, 45.0, 4.0, 0.5, 12.0, 4.5, 0.12, 2.5, 1.1, 0.35, 6.0, 0.2, 8.0, 1.3, 350.0, 0.45, 6.0, 1.0, 12.0, 4.0));
+                25.0, -1.0, 4.0, 0.5, 12.0, 4.5, 0.12, 2.5, 1.1, 0.35, 6.0, 0.2, 8.0, 1.3, 350.0, 0.45, 6.0, 1.0, 12.0, 4.0));
         }
         finally
         {
@@ -429,7 +431,15 @@ public sealed class GuidedOrdnanceTests
         double maxAccelMps2 = 400.0,
         double maxAoaRad = 0.45,
         double finCnPerRad = 6.0,
-        double tvcArmM = 1.3)
+        double tvcArmM = 1.3,
+        double midcourseHz = 25.0,
+        double terminalHz = 80.0,
+        double pnGain = 4.0,
+        string? navigationSuite = null,
+        string? guidanceLaw = null,
+        string? handoffMode = null,
+        double? nominalClosingSpeedMps = null,
+        double aoaKp = 5.0)
     {
         string tempDir = Path.Combine(Path.GetTempPath(), $"skydwell-guided-assets-{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempDir);
@@ -447,7 +457,15 @@ public sealed class GuidedOrdnanceTests
                 maxAccelMps2: maxAccelMps2,
                 maxAoaRad: maxAoaRad,
                 finCnPerRad: finCnPerRad,
-                tvcArmM: tvcArmM));
+                tvcArmM: tvcArmM,
+                midcourseHz: midcourseHz,
+                terminalHz: terminalHz,
+                pnGain: pnGain,
+                navigationSuite: navigationSuite,
+                guidanceLaw: guidanceLaw,
+                handoffMode: handoffMode,
+                nominalClosingSpeedMps: nominalClosingSpeedMps,
+                aoaKp: aoaKp));
 
             File.WriteAllBytes(Path.Combine(tempDir, "air.simdef"), ConfigBaker.Bake(File.ReadAllText(airYaml)));
             File.WriteAllBytes(Path.Combine(tempDir, "ord.simdef"), ConfigBaker.Bake(File.ReadAllText(ordYaml)));
@@ -470,7 +488,14 @@ public sealed class GuidedOrdnanceTests
         double maxAccelMps2 = 400.0,
         double maxAoaRad = 0.45,
         double finCnPerRad = 6.0,
-        double tvcArmM = 1.3)
+        double tvcArmM = 1.3,
+        double terminalHz = 80.0,
+        double pnGain = 4.0,
+        string? navigationSuite = null,
+        string? guidanceLaw = null,
+        string? handoffMode = null,
+        double? nominalClosingSpeedMps = null,
+        double aoaKp = 5.0)
     {
         string motorBlock = hasMotor
             ? $"""
@@ -484,7 +509,7 @@ public sealed class GuidedOrdnanceTests
               """
             : string.Empty;
 
-        return $"""
+        string yaml = $"""
             role: ordnance
             launch_mass_kg: 85.0
             inertia_kgm2: [0.25, 42.0]
@@ -503,8 +528,8 @@ public sealed class GuidedOrdnanceTests
             {motorBlock}
             guidance:
               midcourse_hz: {midcourseHz.ToString(CultureInfo.InvariantCulture)}
-              terminal_hz: 80.0
-              pn_gain: 4.0
+              terminal_hz: {terminalHz.ToString(CultureInfo.InvariantCulture)}
+              pn_gain: {pnGain.ToString(CultureInfo.InvariantCulture)}
               apn_gain: 2.0
               cn_alpha_per_rad: 24.0
               cn_max: 10.0
@@ -521,8 +546,31 @@ public sealed class GuidedOrdnanceTests
               max_rate_radps: 6.0
               handoff_cone_rad: 1.0471975511965976
               rate_kp: 12.0
-              aoa_kp: 5.0
+              aoa_kp: {aoaKp.ToString(CultureInfo.InvariantCulture)}
             """;
+        var capabilities = new List<string>();
+        if (navigationSuite is not null)
+        {
+            capabilities.Add($"  navigation_suite: {navigationSuite}");
+        }
+
+        if (guidanceLaw is not null)
+        {
+            capabilities.Add($"  guidance_law: {guidanceLaw}");
+        }
+
+        if (handoffMode is not null)
+        {
+            capabilities.Add($"  handoff_mode: {handoffMode}");
+        }
+
+        if (nominalClosingSpeedMps is { } nominalClosing)
+        {
+            capabilities.Add(
+                $"  nominal_closing_speed_mps: {nominalClosing.ToString(CultureInfo.InvariantCulture)}");
+        }
+
+        return capabilities.Count == 0 ? yaml : yaml + "\n" + string.Join("\n", capabilities);
     }
 
     [Fact]
@@ -542,5 +590,926 @@ public sealed class GuidedOrdnanceTests
             double mag = Math.Sqrt(g.TvcPitchRad * g.TvcPitchRad + g.TvcYawRad * g.TvcYawRad);
             Assert.True(mag <= tvcMax + 1e-12, $"TVC magnitude {mag:F6} exceeded TvcMaxRad={tvcMax:F6} at step {step}.");
         }
+    }
+
+    [Fact]
+    public void AngleOnlyPnAngleRateTracksInterceptCrossingTargetWithMeasuredAndNominalClosingSpeed()
+    {
+        foreach (bool measured in new[] { true, false })
+        {
+            double nominal = measured ? 0.0 : 500.0;
+            SimDefSet assets = LoadGuidedAssets(
+                hasMotor: true,
+                terminalHz: 120.0,
+                guidanceLaw: "angle_only_pn",
+                handoffMode: "lobl_fov_only",
+                nominalClosingSpeedMps: nominal);
+            var initial = new OrdnanceState(
+                new Vec3d(0, 0, 5000),
+                new Vec3d(300, 0, 0),
+                new Quatd(0, 0, 0, 1),
+                default,
+                0.0);
+            SimWorld world = SimWorld.CreateOrdnance(Dt, 1, 4, 8, assets, "ord.simdef", "air.simdef", in initial);
+            double minMiss = MeasureAngleRateMissDistance(
+                ref world,
+                new Vec3d(4000, 0, 5000),
+                new Vec3d(0, 120, 0),
+                feedMeasuredClosing: measured,
+                stopWhenClosingNonPositive: measured,
+                maxSteps: 1200);
+            Assert.True(world.OrdnanceGuidanceState.GuidanceInitialized);
+            Assert.False(world.OrdnanceGuidanceState.HobsLatched);
+            Assert.True(minMiss < 2.0, $"Expected angle-only PN miss < 2 m (measured={measured}), got {minMiss:F3} m.");
+        }
+    }
+
+    [Fact]
+    public void AngleOnlyPnAlsoInterceptsFromCartesianTracksWithoutApn()
+    {
+        SimDefSet assets = LoadGuidedAssets(
+            hasMotor: true,
+            terminalHz: 120.0,
+            guidanceLaw: "angle_only_pn",
+            handoffMode: "lobl_fov_only");
+        var initial = new OrdnanceState(
+            new Vec3d(0, 0, 5000),
+            new Vec3d(300, 0, 0),
+            new Quatd(0, 0, 0, 1),
+            default,
+            0.0);
+        SimWorld world = SimWorld.CreateOrdnance(Dt, 2, 4, 8, assets, "ord.simdef", "air.simdef", in initial);
+        double minMiss = MeasureMinimumMissDistance(
+            ref world,
+            new Vec3d(4000, 0, 5000),
+            new Vec3d(0, 120, 0),
+            default,
+            maxSteps: 1200);
+        Assert.True(world.OrdnanceGuidanceState.GuidanceInitialized);
+        Assert.False(world.OrdnanceGuidanceState.HobsLatched);
+        Assert.True(minMiss < 1.0, $"Expected Cartesian AngleOnlyPn miss < 1 m, got {minMiss:F3} m.");
+    }
+
+    [Fact]
+    public void PnApnOnAngleRateTrackFallsBackToIdenticalAngleOnlyPnWithZeroApn()
+    {
+        SimDefSet pnApnAssets = LoadGuidedAssets(
+            hasMotor: true,
+            terminalHz: 120.0,
+            handoffMode: "lobl_fov_only",
+            nominalClosingSpeedMps: 500.0);
+        SimDefSet angleOnlyAssets = LoadGuidedAssets(
+            hasMotor: true,
+            terminalHz: 120.0,
+            guidanceLaw: "angle_only_pn",
+            handoffMode: "lobl_fov_only",
+            nominalClosingSpeedMps: 500.0);
+        var initial = new OrdnanceState(
+            new Vec3d(0, 0, 5000),
+            new Vec3d(300, 0, 0),
+            new Quatd(0, 0, 0, 1),
+            default,
+            0.0);
+        SimWorld pnWorld = SimWorld.CreateOrdnance(Dt, 3, 4, 8, pnApnAssets, "ord.simdef", "air.simdef", in initial);
+        SimWorld angleWorld = SimWorld.CreateOrdnance(Dt, 3, 4, 8, angleOnlyAssets, "ord.simdef", "air.simdef", in initial);
+        OrdnanceTrackEstimate track = OrdnanceTrackEstimate.FromAngleRate(
+            new Vec3d(1, 0, 0),
+            new Vec3d(0, 0.05, 0),
+            0.0);
+        for (int step = 0; step < 60; step++)
+        {
+            pnWorld.SetOrdnanceTrack(track);
+            angleWorld.SetOrdnanceTrack(track);
+            SimWorld.AdvanceSteps(ref pnWorld, default, 1, Dt);
+            SimWorld.AdvanceSteps(ref angleWorld, default, 1, Dt);
+        }
+
+        Assert.Equal(angleWorld.OrdnanceState, pnWorld.OrdnanceState);
+        Assert.Equal(angleWorld.OrdnanceGuidanceState, pnWorld.OrdnanceGuidanceState);
+    }
+
+    [Fact]
+    public void AngleRatePnTrackValidationRequiresPositiveClosingAndValidUnitAngleFields()
+    {
+        var initial = new OrdnanceState(
+            new Vec3d(0, 0, 5000),
+            new Vec3d(500, 0, 0),
+            new Quatd(0, 0, 0, 1),
+            default,
+            0.0);
+        var losDir = new Vec3d(1, 0, 0);
+        foreach (string law in new[] { "pn_apn", "angle_only_pn" })
+        {
+            SimDefSet noFallbackAssets = LoadGuidedAssets(
+                hasMotor: false,
+                terminalHz: 120.0,
+                guidanceLaw: law == "pn_apn" ? null : law,
+                handoffMode: "lobl_fov_only");
+            SimWorld world = SimWorld.CreateOrdnance(Dt, 4, 4, 8, noFallbackAssets, "ord.simdef", "air.simdef", in initial);
+            Assert.Throws<ArgumentOutOfRangeException>(() =>
+                world.SetOrdnanceTrack(OrdnanceTrackEstimate.FromAngleRate(losDir, default, 0.0)));
+            Assert.Throws<ArgumentOutOfRangeException>(() =>
+                world.SetOrdnanceTrack(OrdnanceTrackEstimate.FromAngleRate(losDir, default, -1.0)));
+            world.SetOrdnanceTrack(OrdnanceTrackEstimate.FromAngleRate(losDir, default, 25.0));
+            Assert.Throws<ArgumentOutOfRangeException>(() => world.SetOrdnanceTrack(
+                new OrdnanceTrackEstimate(
+                    true,
+                    default,
+                    default,
+                    default,
+                    OrdnanceTrackKind.AngleRateOnly,
+                    new Vec3d(2, 0, 0),
+                    default,
+                    25.0)));
+            Assert.Throws<ArgumentOutOfRangeException>(() => world.SetOrdnanceTrack(
+                new OrdnanceTrackEstimate(
+                    true,
+                    default,
+                    default,
+                    default,
+                    (OrdnanceTrackKind)9,
+                    losDir,
+                    default,
+                    25.0)));
+        }
+
+        SimDefSet nominalFallbackAssets = LoadGuidedAssets(
+            hasMotor: false,
+            terminalHz: 120.0,
+            guidanceLaw: "angle_only_pn",
+            handoffMode: "lobl_fov_only",
+            nominalClosingSpeedMps: 500.0);
+        SimWorld fallback = SimWorld.CreateOrdnance(Dt, 4, 4, 8, nominalFallbackAssets, "ord.simdef", "air.simdef", in initial);
+        fallback.SetOrdnanceTrack(OrdnanceTrackEstimate.FromAngleRate(losDir, default, 0.0));
+        SimWorld.AdvanceSteps(ref fallback, default, 1, Dt);
+        Assert.True(fallback.OrdnanceGuidanceState.GuidanceInitialized);
+    }
+
+    [Fact]
+    public void PurePursuitTailChaseUsesOnlyLosDirectionWithZeroRangeClosingAndPnGain()
+    {
+        SimDefSet assets = LoadGuidedAssets(
+            hasMotor: true,
+            tvcMaxRad: 0.25,
+            areaM2: 0.025,
+            maxAccelMps2: 600.0,
+            maxAoaRad: 0.60,
+            terminalHz: 120.0,
+            pnGain: 0.0,
+            guidanceLaw: "pure_pursuit",
+            handoffMode: "lobl_fov_only",
+            aoaKp: 10.0);
+        Assert.NotNull(assets.Ordnances["ord.simdef"].Guidance);
+        Assert.Equal(0.0, assets.Ordnances["ord.simdef"].Guidance!.PnGain);
+        var initial = new OrdnanceState(
+            new Vec3d(0, 0, 5000),
+            new Vec3d(300, 0, 0),
+            new Quatd(0, 0, 0, 1),
+            default,
+            0.0);
+        SimWorld world = SimWorld.CreateOrdnance(Dt, 9, 4, 8, assets, "ord.simdef", "air.simdef", in initial);
+        double minMiss = MeasurePurePursuitMissDistance(
+            ref world,
+            new Vec3d(1200, 150, 5000),
+            new Vec3d(100, 0, 0),
+            maxSteps: 1500,
+            out bool sawSteering,
+            out Vec3d missVector);
+        Assert.True(sawSteering, "Expected off-axis pure-pursuit tail chase to command a turn.");
+        Assert.True(world.OrdnanceGuidanceState.GuidanceInitialized);
+        Assert.False(world.OrdnanceGuidanceState.HobsLatched);
+        // Pure pursuit steers the nose at the instantaneous LOS without lead or gravity compensation;
+        // finite airframe/actuator lag leaves a bounded first-pass offset at this high closing speed.
+        Assert.True(minMiss < 10.0,
+            $"Expected pure-pursuit miss < 10 m, got {minMiss:F3} m at offset ({missVector.X:F3}, {missVector.Y:F3}, {missVector.Z:F3}).");
+    }
+
+    [Fact]
+    public void NavigationSuiteGatesGravityCompensationOnZeroLosRateLevelFlight()
+    {
+        var initial = new OrdnanceState(
+            new Vec3d(0, 0, 5000),
+            new Vec3d(500, 0, 0),
+            new Quatd(0, 0, 0, 1),
+            default,
+            0.0);
+        OrdnanceTrackEstimate levelTrack = OrdnanceTrackEstimate.FromAngleRate(
+            new Vec3d(1, 0, 0),
+            default,
+            500.0);
+
+        SimDefSet noSuiteAssets = LoadGuidedAssets(
+            hasMotor: false,
+            terminalHz: 120.0,
+            guidanceLaw: "angle_only_pn",
+            handoffMode: "lobl_fov_only",
+            nominalClosingSpeedMps: 500.0,
+            navigationSuite: "none");
+        SimWorld noSuite = SimWorld.CreateOrdnance(Dt, 1, 4, 8, noSuiteAssets, "ord.simdef", "air.simdef", in initial);
+        noSuite.SetOrdnanceTrack(levelTrack);
+        SimWorld.AdvanceSteps(ref noSuite, default, 1, Dt);
+        Assert.True(noSuite.OrdnanceGuidanceState.GuidanceInitialized);
+        Assert.Equal(0.0, noSuite.OrdnanceGuidanceState.CmdRatePitchRadps, 12);
+        Assert.Equal(0.0, noSuite.OrdnanceGuidanceState.CmdRateYawRadps, 12);
+
+        SimDefSet verticalAssets = LoadGuidedAssets(
+            hasMotor: false,
+            terminalHz: 120.0,
+            guidanceLaw: "angle_only_pn",
+            handoffMode: "lobl_fov_only",
+            nominalClosingSpeedMps: 500.0,
+            navigationSuite: "vertical_gyro");
+        SimWorld vertical = SimWorld.CreateOrdnance(Dt, 1, 4, 8, verticalAssets, "ord.simdef", "air.simdef", in initial);
+        vertical.SetOrdnanceTrack(levelTrack);
+        SimWorld.AdvanceSteps(ref vertical, default, 1, Dt);
+        Assert.True(vertical.OrdnanceGuidanceState.GuidanceInitialized);
+        Assert.True(
+            vertical.OrdnanceGuidanceState.CmdRatePitchRadps < -1e-3,
+            $"Expected upward 1 g compensation to command negative pitch rate, got {vertical.OrdnanceGuidanceState.CmdRatePitchRadps:F6}.");
+        Assert.Equal(0.0, vertical.OrdnanceGuidanceState.CmdRateYawRadps, 12);
+
+        SimWorld.AdvanceSteps(ref noSuite, default, 12, Dt);
+        SimWorld.AdvanceSteps(ref vertical, default, 12, Dt);
+        Assert.True(noSuite.OrdnanceState.VelocityMps.Z < -0.5,
+            $"Expected NavigationSuite.None to droop under gravity, got vz={noSuite.OrdnanceState.VelocityMps.Z:F4}.");
+        Assert.True(noSuite.OrdnanceState.PositionM.Z < 5000.0 - 0.01,
+            $"Expected physical altitude loss without gravity compensation, got z={noSuite.OrdnanceState.PositionM.Z:F4}.");
+        Assert.True(vertical.OrdnanceState.VelocityMps.Z > noSuite.OrdnanceState.VelocityMps.Z,
+            "Expected VerticalGyro gravity compensation to reduce downward velocity relative to None.");
+    }
+
+    [Fact]
+    public void LoblFovOnlyRejectsOutsideConeTurnInWhileOmniscientHobsStillIntercepts()
+    {
+        const double tvcMax = 0.25;
+        const double areaM2 = 0.025;
+        const double maxAccel = 600.0;
+        const double maxAoa = 0.60;
+        var initial = new OrdnanceState(
+            new Vec3d(0, 0, 1000),
+            new Vec3d(150, 0, 0),
+            new Quatd(0, 0, 0, 1),
+            default,
+            0.0);
+        var targetPos = new Vec3d(-1500, 2598.08, 1000);
+
+        SimDefSet loblAssets = LoadGuidedAssets(
+            hasMotor: true,
+            tvcMaxRad: tvcMax,
+            areaM2: areaM2,
+            maxAccelMps2: maxAccel,
+            maxAoaRad: maxAoa,
+            handoffMode: "lobl_fov_only");
+        SimWorld lobl = SimWorld.CreateOrdnance(Dt, 1, 4, 8, loblAssets, "ord.simdef", "air.simdef", in initial);
+        double initialDistance = Length(new Vec3d(
+            targetPos.X - initial.PositionM.X,
+            targetPos.Y - initial.PositionM.Y,
+            targetPos.Z - initial.PositionM.Z));
+        double minRange = double.PositiveInfinity;
+        for (int step = 0; step < 120; step++)
+        {
+            lobl.SetOrdnanceTrack(new OrdnanceTrackEstimate(true, targetPos, default, default));
+            SimWorld.AdvanceSteps(ref lobl, default, 1, Dt);
+            Assert.Equal(0.0, lobl.OrdnanceGuidanceState.CmdRatePitchRadps, 12);
+            Assert.Equal(0.0, lobl.OrdnanceGuidanceState.CmdRateYawRadps, 12);
+            Assert.False(lobl.OrdnanceGuidanceState.HobsLatched);
+            Vec3d w = lobl.OrdnanceState.PositionM;
+            double distance = Length(new Vec3d(targetPos.X - w.X, targetPos.Y - w.Y, targetPos.Z - w.Z));
+            minRange = Math.Min(minRange, distance);
+            OrdnanceState loblState = lobl.OrdnanceState;
+            Assert.True(OffBoresightRad(in loblState, targetPos) > loblAssets.Ordnances["ord.simdef"].Guidance!.HandoffConeRad);
+        }
+
+        Assert.True(minRange > initialDistance - 1.0,
+            $"Expected LoblFovOnly outside-cone no-turn miss to stay near/beyond initial range {initialDistance:F1} m, got {minRange:F1} m.");
+
+        SimDefSet hobsAssets = LoadGuidedAssets(
+            hasMotor: true,
+            tvcMaxRad: tvcMax,
+            areaM2: areaM2,
+            maxAccelMps2: maxAccel,
+            maxAoaRad: maxAoa);
+        SimWorld hobs = SimWorld.CreateOrdnance(Dt, 1, 4, 8, hobsAssets, "ord.simdef", "air.simdef", in initial);
+        double minMiss = MeasureMinimumMissDistance(ref hobs, targetPos, default, default, maxSteps: 2400);
+        Assert.True(hobs.OrdnanceGuidanceState.HobsLatched);
+        Assert.True(minMiss < 0.13,
+            $"Expected OmniscientHobs 120-degree swept CPA miss < 0.13 m, got {minMiss:F4} m.");
+    }
+
+    [Fact]
+    public void ContinuousAnalogClockUpdatesEverySubstepAndStepsDeterministically()
+    {
+        SimDefSet assets = LoadGuidedAssets(
+            hasMotor: false,
+            terminalHz: 0.0,
+            guidanceLaw: "angle_only_pn",
+            handoffMode: "lobl_fov_only",
+            nominalClosingSpeedMps: 500.0);
+        OrdnanceGuidanceDefinition guidance = assets.Ordnances["ord.simdef"].Guidance!;
+        Assert.Equal(0.0, guidance.TerminalHz);
+        Assert.Equal(25.0, guidance.MidcourseHz);
+
+        var initial = new OrdnanceState(
+            new Vec3d(0, 0, 5000),
+            new Vec3d(500, 0, 0),
+            new Quatd(0, 0, 0, 1),
+            default,
+            0.0);
+        SimWorld a = SimWorld.CreateOrdnance(Dt, 21, 4, 8, assets, "ord.simdef", "air.simdef", in initial);
+        SimWorld b = SimWorld.CreateOrdnance(Dt, 21, 4, 8, assets, "ord.simdef", "air.simdef", in initial);
+        var losDir = new Vec3d(1, 0, 0);
+        for (int step = 0; step < 24; step++)
+        {
+            double omegaY = step % 2 == 0 ? 0.05 : -0.05;
+            OrdnanceTrackEstimate track = OrdnanceTrackEstimate.FromAngleRate(
+                losDir,
+                new Vec3d(0, omegaY, 0),
+                500.0);
+            a.SetOrdnanceTrack(track);
+            b.SetOrdnanceTrack(track);
+            SimWorld.AdvanceSteps(ref a, default, 1, Dt);
+            SimWorld.AdvanceSteps(ref b, default, 1, Dt);
+            Assert.True(a.OrdnanceGuidanceState.GuidanceInitialized);
+            Assert.Equal(0.0, a.OrdnanceGuidanceState.GuidanceElapsedS, 12);
+            Assert.Equal(0.0, b.OrdnanceGuidanceState.GuidanceElapsedS, 12);
+            double pitch = a.OrdnanceGuidanceState.CmdRatePitchRadps;
+            Assert.True(Math.Abs(pitch) > 0.1,
+                $"Expected continuous analog command response at step {step}, got pitch rate {pitch:F6}.");
+            Assert.Equal(step % 2 == 0, pitch > 0.0);
+        }
+
+        byte[] hashA = new byte[32];
+        byte[] hashB = new byte[32];
+        SimWorld.ComputeStateHash(in a, hashA);
+        SimWorld.ComputeStateHash(in b, hashB);
+        Assert.Equal(hashA, hashB);
+        Assert.Equal(a.OrdnanceState, b.OrdnanceState);
+        Assert.Equal(a.OrdnanceGuidanceState, b.OrdnanceGuidanceState);
+    }
+
+    [Fact]
+    public void LowRateMidcourseClockValidatesRoundTripsAndStepsDeterministically()
+    {
+        byte[] firstPack = ConfigBaker.Bake(BuildGuidedYaml(midcourseHz: 2.0));
+        byte[] secondPack = ConfigBaker.Bake(BuildGuidedYaml(midcourseHz: 2.0));
+        Assert.Equal(firstPack, secondPack);
+        SimDefSet assets = LoadGuidedAssets(midcourseHz: 2.0);
+        Assert.Equal(2.0, assets.Ordnances["ord.simdef"].Guidance!.MidcourseHz);
+        Assert.Equal(80.0, assets.Ordnances["ord.simdef"].Guidance!.TerminalHz);
+
+        var initial = new OrdnanceState(
+            new Vec3d(0, 0, 5000),
+            new Vec3d(500, 0, 0),
+            new Quatd(0, 0, 0, 1),
+            default,
+            0.0);
+        SimWorld a = SimWorld.CreateOrdnance(Dt, 22, 4, 8, assets, "ord.simdef", "air.simdef", in initial);
+        SimWorld b = SimWorld.CreateOrdnance(Dt, 22, 4, 8, assets, "ord.simdef", "air.simdef", in initial);
+        var track = new OrdnanceTrackEstimate(true, new Vec3d(5000, 0, 5000), default, default);
+        for (int step = 0; step < 30; step++)
+        {
+            a.SetOrdnanceTrack(track);
+            b.SetOrdnanceTrack(track);
+            SimWorld.AdvanceSteps(ref a, default, 1, Dt);
+            SimWorld.AdvanceSteps(ref b, default, 1, Dt);
+        }
+
+        double expectedElapsed = 29.0 * Dt;
+        Assert.InRange(a.OrdnanceGuidanceState.GuidanceElapsedS, expectedElapsed - 1e-9, expectedElapsed + 1e-9);
+        Assert.Equal(a.OrdnanceGuidanceState.GuidanceElapsedS, b.OrdnanceGuidanceState.GuidanceElapsedS);
+        for (int step = 30; step < 120; step++)
+        {
+            a.SetOrdnanceTrack(track);
+            b.SetOrdnanceTrack(track);
+            SimWorld.AdvanceSteps(ref a, default, 1, Dt);
+            SimWorld.AdvanceSteps(ref b, default, 1, Dt);
+        }
+
+        byte[] hashA = new byte[32];
+        byte[] hashB = new byte[32];
+        SimWorld.ComputeStateHash(in a, hashA);
+        SimWorld.ComputeStateHash(in b, hashB);
+        Assert.Equal(hashA, hashB);
+        Assert.Equal(a.OrdnanceState, b.OrdnanceState);
+        Assert.Equal(a.OrdnanceGuidanceState, b.OrdnanceGuidanceState);
+    }
+
+    [Theory]
+    [InlineData(-0.001, 80.0)]
+    [InlineData(240.001, 80.0)]
+    [InlineData(25.0, -0.001)]
+    [InlineData(25.0, 240.001)]
+    public void GuidanceClocksRejectNegativeAndAbove240Hz(double midcourseHz, double terminalHz)
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => new OrdnanceGuidanceDefinition(
+            midcourseHz, terminalHz, 4.0, 2.0, 24.0, 10.0, 0.03, 6.0, 1.1, 0.35, 8.0, 0.2, 8.0, 1.3,
+            400.0, 0.45, 6.0, 1.0471975511965976, 12.0, 5.0));
+        Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(BuildGuidedYaml(
+            midcourseHz: midcourseHz,
+            terminalHz: terminalHz)));
+    }
+
+    [Fact]
+    public void GuidanceClockBoundariesAndPnGainRulesValidateForDirectAndYamlInputs()
+    {
+        var maxClock = new OrdnanceGuidanceDefinition(
+            240.0, 240.0, 4.0, 2.0, 24.0, 10.0, 0.03, 6.0, 1.1, 0.35, 8.0, 0.2, 8.0, 1.3,
+            400.0, 0.45, 6.0, 1.0471975511965976, 12.0, 5.0);
+        Assert.Equal(240.0, maxClock.MidcourseHz);
+        Assert.Equal(240.0, maxClock.TerminalHz);
+        SimDefSet boundaries = LoadGuidedAssets(midcourseHz: 0.0, terminalHz: 240.0);
+        Assert.Equal(0.0, boundaries.Ordnances["ord.simdef"].Guidance!.MidcourseHz);
+        Assert.Equal(240.0, boundaries.Ordnances["ord.simdef"].Guidance!.TerminalHz);
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => new OrdnanceGuidanceDefinition(
+            25.0, 80.0, 0.0, 2.0, 24.0, 10.0, 0.03, 6.0, 1.1, 0.35, 8.0, 0.2, 8.0, 1.3,
+            400.0, 0.45, 6.0, 1.0471975511965976, 12.0, 5.0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new OrdnanceGuidanceDefinition(
+            25.0, 80.0, 0.0, 2.0, 24.0, 10.0, 0.03, 6.0, 1.1, 0.35, 8.0, 0.2, 8.0, 1.3,
+            400.0, 0.45, 6.0, 1.0471975511965976, 12.0, 5.0, guidanceLaw: OrdnanceGuidanceLaw.AngleOnlyPn));
+        Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(BuildGuidedYaml(pnGain: 0.0)));
+        Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(BuildGuidedYaml(
+            pnGain: 0.0,
+            guidanceLaw: "angle_only_pn")));
+    }
+
+    [Fact]
+    public void ModularGuidanceCapabilitiesRoundTripAndRejectUnknownOrTamperedData()
+    {
+        string yaml = BuildGuidedYaml(
+            midcourseHz: 2.0,
+            terminalHz: 240.0,
+            navigationSuite: "vertical_gyro",
+            guidanceLaw: "angle_only_pn",
+            handoffMode: "lobl_fov_only",
+            nominalClosingSpeedMps: 321.5);
+        byte[] pack = ConfigBaker.Bake(yaml);
+        Assert.Equal(pack, ConfigBaker.Bake(yaml));
+        SimDefSet loaded = SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>>
+        {
+            ["ordnance.simdef"] = pack,
+        });
+        OrdnanceGuidanceDefinition guidance = loaded.Ordnances["ordnance.simdef"].Guidance!;
+        Assert.Equal(2.0, guidance.MidcourseHz);
+        Assert.Equal(240.0, guidance.TerminalHz);
+        Assert.Equal(OrdnanceNavigationSuite.VerticalGyro, guidance.NavigationSuite);
+        Assert.Equal(OrdnanceGuidanceLaw.AngleOnlyPn, guidance.GuidanceLaw);
+        Assert.Equal(OrdnanceHandoffMode.LoblFovOnly, guidance.HandoffMode);
+        Assert.Equal(321.5, guidance.NominalClosingSpeedMps);
+
+        int extensionOffset = FindSectionPayloadOffset(pack, 17);
+        Assert.True(extensionOffset > 0, "Expected optional ordnance guidance capability section 17.");
+        Assert.Equal(12u, BinaryPrimitives.ReadUInt32LittleEndian(pack.AsSpan(extensionOffset - 4, 4)));
+        Assert.Equal((byte)OrdnanceNavigationSuite.VerticalGyro, pack[extensionOffset]);
+        Assert.Equal((byte)OrdnanceGuidanceLaw.AngleOnlyPn, pack[extensionOffset + 1]);
+        Assert.Equal((byte)OrdnanceHandoffMode.LoblFovOnly, pack[extensionOffset + 2]);
+        Assert.Equal(0, pack[extensionOffset + 3]);
+        Assert.Equal(321.5, BinaryPrimitives.ReadDoubleLittleEndian(pack.AsSpan(extensionOffset + 4, 8)));
+
+        foreach ((int offset, byte value) in new[] { (0, (byte)4), (1, (byte)3), (2, (byte)2), (3, (byte)1) })
+        {
+            byte[] tampered = (byte[])pack.Clone();
+            tampered[extensionOffset + offset] = value;
+            Assert.Throws<InvalidDataException>(() => SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>>
+            {
+                ["ordnance.simdef"] = tampered,
+            }));
+        }
+
+        foreach (double badNominal in new[] { double.NaN, -1.0 })
+        {
+            byte[] tampered = (byte[])pack.Clone();
+            BinaryPrimitives.WriteDoubleLittleEndian(tampered.AsSpan(extensionOffset + 4, 8), badNominal);
+            Assert.Throws<InvalidDataException>(() => SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>>
+            {
+                ["ordnance.simdef"] = tampered,
+            }));
+        }
+
+        Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(
+            BuildGuidedYaml(guidanceLaw: "not_a_guidance_law")));
+        Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(
+            BuildGuidedYaml(navigationSuite: "not_a_navigation_suite")));
+        Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(
+            BuildGuidedYaml(handoffMode: "not_a_handoff_mode")));
+        Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(
+            BuildGuidedYaml(nominalClosingSpeedMps: -1.0)));
+        Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(
+            BuildGuidedYaml() + "\n  unknown_guidance_key: 1"));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new OrdnanceGuidanceDefinition(
+            25.0, 80.0, 4.0, 2.0, 24.0, 10.0, 0.03, 6.0, 1.1, 0.35, 8.0, 0.2, 8.0, 1.3,
+            400.0, 0.45, 6.0, 1.0471975511965976, 12.0, 5.0,
+            navigationSuite: (OrdnanceNavigationSuite)4));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new OrdnanceGuidanceDefinition(
+            25.0, 80.0, 4.0, 2.0, 24.0, 10.0, 0.03, 6.0, 1.1, 0.35, 8.0, 0.2, 8.0, 1.3,
+            400.0, 0.45, 6.0, 1.0471975511965976, 12.0, 5.0,
+            guidanceLaw: (OrdnanceGuidanceLaw)3));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new OrdnanceGuidanceDefinition(
+            25.0, 80.0, 4.0, 2.0, 24.0, 10.0, 0.03, 6.0, 1.1, 0.35, 8.0, 0.2, 8.0, 1.3,
+            400.0, 0.45, 6.0, 1.0471975511965976, 12.0, 5.0,
+            handoffMode: (OrdnanceHandoffMode)2));
+
+        byte[] unguided = ConfigBaker.Bake(File.ReadAllText(
+            Path.Combine(AppContext.BaseDirectory, "OrdnanceFixtures", "synthetic-ordnance.yaml")));
+        Assert.Equal(-1, FindSectionPayloadOffset(unguided, 17));
+        byte[] withOrphan = AppendGuidanceCapabilitiesSection(unguided);
+        Assert.Throws<InvalidDataException>(() => SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>>
+        {
+            ["ordnance.simdef"] = withOrphan,
+        }));
+    }
+
+    [Fact]
+    public void LegacyGuidancePackAndStateHashRemainByteIdentical()
+    {
+        byte[] legacyPack = ConfigBaker.Bake(BuildGuidedYaml());
+        Assert.Equal(
+            "72D7C8D6D64722BA114DA67939E669541862A3324B96E332F28EF276DCDFEED5",
+            Convert.ToHexString(SHA256.HashData(legacyPack)));
+        Assert.Equal(-1, FindSectionPayloadOffset(legacyPack, 17));
+
+        SimDefSet assets = LoadGuidedAssets(hasMotor: true);
+        var initial = new OrdnanceState(
+            new Vec3d(0, 0, 5000),
+            new Vec3d(300, 0, 0),
+            new Quatd(0, 0, 0, 1),
+            default,
+            0.0);
+        SimWorld world = SimWorld.CreateOrdnance(Dt, 42, 4, 8, assets, "ord.simdef", "air.simdef", in initial);
+        for (int i = 0; i < 120; i++)
+        {
+            world.SetOrdnanceTrack(new OrdnanceTrackEstimate(
+                true,
+                new Vec3d(3000 - (4 * i), 400 + (0.4 * i), 5000),
+                new Vec3d(0, 50, 0),
+                default));
+            SimWorld.AdvanceSteps(ref world, default, 1, Dt);
+        }
+
+        byte[] digest = new byte[32];
+        SimWorld.ComputeStateHash(in world, digest);
+        Assert.Equal("48863ADA653988C4C6A02D867B98D9CC009EA5AC0C7601BFE52DAC9CC4514291", Convert.ToHexString(digest));
+        Assert.Equal(
+            new Vec3d(374.0649188946568, 14.041567413747586, 4998.340599998359),
+            world.OrdnanceState.PositionM);
+    }
+
+    [Fact]
+    public void AngleRateTrackCopySnapshotCloneAndHashIncludeAllNewFields()
+    {
+        SimDefSet assets = LoadGuidedAssets(
+            hasMotor: false,
+            terminalHz: 120.0,
+            guidanceLaw: "angle_only_pn",
+            handoffMode: "lobl_fov_only",
+            nominalClosingSpeedMps: 500.0);
+        var initial = new OrdnanceState(
+            new Vec3d(0, 0, 5000),
+            new Vec3d(500, 0, 0),
+            new Quatd(0, 0, 0, 1),
+            default,
+            0.0);
+        SimWorld world = SimWorld.CreateOrdnance(Dt, 31, 4, 8, assets, "ord.simdef", "air.simdef", in initial);
+        var losDir = new Vec3d(0.6, 0.8, 0);
+        var losRate = new Vec3d(0, 0.01, -0.02);
+        OrdnanceTrackEstimate track = OrdnanceTrackEstimate.FromAngleRate(losDir, losRate, 350.0);
+        world.SetOrdnanceTrack(track);
+        SimWorld scratch = SimWorld.CreateOrdnance(Dt, 0, 4, 8, assets, "ord.simdef", "air.simdef", in initial);
+        SimWorld.CloneForScratch(in world, ref scratch);
+        Assert.Equal(track, scratch.OrdnanceTrack);
+        byte[] beforeLive = new byte[32];
+        byte[] beforeScratch = new byte[32];
+        SimWorld.ComputeStateHash(in world, beforeLive);
+        SimWorld.ComputeStateHash(in scratch, beforeScratch);
+        Assert.Equal(beforeLive, beforeScratch);
+
+        SimSnapshot snapshot = SimWorld.CaptureSnapshot(in world);
+        SimWorld.AdvanceSteps(ref scratch, default, 30, Dt);
+        byte[] afterScratch = new byte[32];
+        SimWorld.ComputeStateHash(in world, afterScratch);
+        Assert.Equal(beforeLive, afterScratch);
+        Assert.True(SimWorld.TryRestoreSnapshot(in snapshot, ref scratch));
+        Assert.Equal(track, scratch.OrdnanceTrack);
+        SimWorld.AdvanceSteps(ref world, default, 30, Dt);
+        SimWorld.AdvanceSteps(ref scratch, default, 30, Dt);
+        byte[] finalLive = new byte[32];
+        byte[] finalScratch = new byte[32];
+        SimWorld.ComputeStateHash(in world, finalLive);
+        SimWorld.ComputeStateHash(in scratch, finalScratch);
+        Assert.Equal(finalLive, finalScratch);
+
+        OrdnanceTrackEstimate[] variants =
+        [
+            new OrdnanceTrackEstimate(true, default, default, default, OrdnanceTrackKind.Cartesian3D, losDir, losRate, 350.0),
+            track with { LosDirWorld = new Vec3d(0.8, 0.6, 0) },
+            track with { LosRateRadpsWorld = new Vec3d(0, 0.03, -0.02) },
+            track with { ClosingSpeedMps = 450.0 },
+        ];
+        string[] fields = ["Kind", "LosDirWorld", "LosRateRadpsWorld", "ClosingSpeedMps"];
+        for (int i = 0; i < variants.Length; i++)
+        {
+            world.SetOrdnanceTrack(variants[i]);
+            byte[] variantHash = new byte[32];
+            SimWorld.ComputeStateHash(in world, variantHash);
+            Assert.False(finalLive.AsSpan().SequenceEqual(variantHash),
+                $"Expected {fields[i]} to contribute to ComputeStateHash.");
+        }
+    }
+
+    [Fact]
+    public void MultiBodyAngleRateTrackCopyCloneAndHashParity()
+    {
+        SimDefSet assets = LoadGuidedAssets(
+            hasMotor: false,
+            terminalHz: 120.0,
+            guidanceLaw: "angle_only_pn",
+            handoffMode: "lobl_fov_only",
+            nominalClosingSpeedMps: 500.0);
+        SimWorld world = SimWorld.CreateMultiBody(Dt, 32UL, 8, 32, assets.ConfigSetHash);
+        var initial = new OrdnanceState(
+            new Vec3d(0, 0, 5000),
+            new Vec3d(500, 0, 0),
+            new Quatd(0, 0, 0, 1),
+            default,
+            0.0);
+        EntityHandle missile = world.SpawnOrdnance(assets, "ord.simdef", "air.simdef", in initial);
+        OrdnanceTrackEstimate track = OrdnanceTrackEstimate.FromAngleRate(
+            new Vec3d(0.6, 0.8, 0),
+            new Vec3d(0, 0.01, -0.02),
+            350.0);
+        world.SetOrdnanceTrack(missile, track);
+        SimWorld scratch = SimWorld.CreateMultiBody(Dt, 0UL, 8, 32, assets.ConfigSetHash);
+        SimWorld.CloneForScratch(in world, ref scratch);
+        Assert.Equal(track, scratch.GetOrdnanceTrackForTest(missile));
+        byte[] beforeLive = new byte[32];
+        byte[] beforeScratch = new byte[32];
+        SimWorld.ComputeStateHash(in world, beforeLive);
+        SimWorld.ComputeStateHash(in scratch, beforeScratch);
+        Assert.Equal(beforeLive, beforeScratch);
+        SimWorld.AdvanceSteps(ref scratch, default, 12, Dt);
+        byte[] afterScratch = new byte[32];
+        SimWorld.ComputeStateHash(in world, afterScratch);
+        Assert.Equal(beforeLive, afterScratch);
+        SimWorld.AdvanceSteps(ref world, default, 12, Dt);
+        byte[] afterLive = new byte[32];
+        SimWorld.ComputeStateHash(in scratch, afterScratch);
+        SimWorld.ComputeStateHash(in world, afterLive);
+        Assert.Equal(afterLive, afterScratch);
+    }
+
+    [Fact]
+    public void AngleRateGuidanceWarmedSteppingHasZeroAllocationAndZeroGen0()
+    {
+        SimDefSet assets = LoadGuidedAssets(
+            hasMotor: false,
+            terminalHz: 0.0,
+            guidanceLaw: "angle_only_pn",
+            handoffMode: "lobl_fov_only",
+            nominalClosingSpeedMps: 500.0);
+        var initial = new OrdnanceState(
+            new Vec3d(0, 0, 5000),
+            new Vec3d(500, 0, 0),
+            new Quatd(0, 0, 0, 1),
+            default,
+            0.0);
+        SimWorld world = SimWorld.CreateOrdnance(Dt, 33, 4, 8, assets, "ord.simdef", "air.simdef", in initial);
+        world.SetOrdnanceTrack(OrdnanceTrackEstimate.FromAngleRate(
+            new Vec3d(1, 0, 0),
+            new Vec3d(0, 0.02, 0),
+            500.0));
+        SimWorld.AdvanceSteps(ref world, default, 20, Dt);
+        int gen0Before = GC.CollectionCount(0);
+        long allocBefore = GC.GetAllocatedBytesForCurrentThread();
+        SimWorld.AdvanceSteps(ref world, default, 120, Dt);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - allocBefore;
+        int gen0After = GC.CollectionCount(0);
+        Assert.Equal(0L, allocated);
+        Assert.Equal(gen0Before, gen0After);
+    }
+
+#if SIM_INVARIANTS
+    [Fact]
+    public void InvariantSweepRejectsNonfiniteOrNonUnitAngleRateTrackFields()
+    {
+        SimDefSet assets = LoadGuidedAssets(
+            hasMotor: false,
+            terminalHz: 0.0,
+            guidanceLaw: "angle_only_pn",
+            handoffMode: "lobl_fov_only",
+            nominalClosingSpeedMps: 500.0);
+        var initial = new OrdnanceState(
+            new Vec3d(0, 0, 5000),
+            new Vec3d(500, 0, 0),
+            new Quatd(0, 0, 0, 1),
+            default,
+            0.0);
+        SimWorld world = SimWorld.CreateOrdnance(Dt, 34, 4, 8, assets, "ord.simdef", "air.simdef", in initial);
+        OrdnanceTrackEstimate valid = OrdnanceTrackEstimate.FromAngleRate(
+            new Vec3d(1, 0, 0),
+            new Vec3d(0, 0.02, 0),
+            500.0);
+        world.SetOrdnanceTrack(valid);
+        SimWorld.AdvanceSteps(ref world, default, 1, Dt);
+
+        OrdnanceTrackEstimate[] invalid =
+        [
+            valid with { LosDirWorld = new Vec3d(double.NaN, 0, 0) },
+            valid with { LosDirWorld = new Vec3d(2, 0, 0) },
+            valid with { LosRateRadpsWorld = new Vec3d(0, double.PositiveInfinity, 0) },
+            valid with { ClosingSpeedMps = double.NaN },
+            valid with { ClosingSpeedMps = double.NegativeInfinity },
+            valid with { Kind = (OrdnanceTrackKind)7 },
+        ];
+        for (int i = 0; i < invalid.Length; i++)
+        {
+            world.SetOrdnanceTrackForTest(invalid[i]);
+            Assert.Throws<InvalidOperationException>(() => world.FlushLifecycleAndLogForTest());
+        }
+    }
+
+    [Fact]
+    public void MultiBodyInvariantSweepRejectsNonfiniteOrNonUnitAngleRateTrackFields()
+    {
+        SimDefSet assets = LoadGuidedAssets(
+            hasMotor: false,
+            terminalHz: 0.0,
+            guidanceLaw: "angle_only_pn",
+            handoffMode: "lobl_fov_only",
+            nominalClosingSpeedMps: 500.0);
+        SimWorld world = SimWorld.CreateMultiBody(Dt, 35UL, 8, 32, assets.ConfigSetHash);
+        var initial = new OrdnanceState(
+            new Vec3d(0, 0, 5000),
+            new Vec3d(500, 0, 0),
+            new Quatd(0, 0, 0, 1),
+            default,
+            0.0);
+        EntityHandle missile = world.SpawnOrdnance(assets, "ord.simdef", "air.simdef", in initial);
+        OrdnanceTrackEstimate valid = OrdnanceTrackEstimate.FromAngleRate(
+            new Vec3d(1, 0, 0),
+            new Vec3d(0, 0.02, 0),
+            500.0);
+        world.SetOrdnanceTrack(missile, valid);
+        SimWorld.AdvanceSteps(ref world, default, 1, Dt);
+
+        OrdnanceTrackEstimate[] invalid =
+        [
+            valid with { LosDirWorld = new Vec3d(double.PositiveInfinity, 0, 0) },
+            valid with { LosDirWorld = new Vec3d(0, 2, 0) },
+            valid with { LosRateRadpsWorld = new Vec3d(double.NaN, 0, 0) },
+            valid with { ClosingSpeedMps = double.PositiveInfinity },
+            valid with { Kind = (OrdnanceTrackKind)7 },
+        ];
+        for (int i = 0; i < invalid.Length; i++)
+        {
+            world.SetOrdnanceTrackForTest(missile, invalid[i]);
+            Assert.Throws<InvalidOperationException>(() => world.FlushLifecycleAndLogForTest());
+        }
+    }
+#endif
+
+    private static double MeasureAngleRateMissDistance(
+        ref SimWorld world,
+        Vec3d targetPos,
+        Vec3d targetVel,
+        bool feedMeasuredClosing,
+        bool stopWhenClosingNonPositive,
+        int maxSteps)
+    {
+        double minMiss = double.PositiveInfinity;
+        for (int i = 0; i < maxSteps; i++)
+        {
+            OrdnanceState missile = world.OrdnanceState;
+            Vec3d relativePosition = SubtractVec(targetPos, missile.PositionM);
+            double range = Length(relativePosition);
+            Vec3d relativeVelocity = SubtractVec(targetVel, missile.VelocityMps);
+            Vec3d losDir = range > 1e-9 ? ScaleVec(relativePosition, 1.0 / range) : new Vec3d(1, 0, 0);
+            Vec3d losRate = range > 1e-9
+                ? ScaleVec(CrossVec(relativePosition, relativeVelocity), 1.0 / (range * range))
+                : default;
+            double closing = range > 1e-9 ? -DotVec(losDir, relativeVelocity) : 0.0;
+            if (stopWhenClosingNonPositive && closing <= 0.0)
+            {
+                break;
+            }
+
+            world.SetOrdnanceTrack(OrdnanceTrackEstimate.FromAngleRate(
+                losDir,
+                losRate,
+                feedMeasuredClosing ? closing : 0.0));
+            Vec3d w0 = missile.PositionM;
+            Vec3d t0 = targetPos;
+            double tStart = missile.FlightTimeS;
+            SimWorld.AdvanceSteps(ref world, default, 1, Dt);
+            Vec3d w1 = world.OrdnanceState.PositionM;
+            targetPos = new Vec3d(
+                targetPos.X + (targetVel.X * Dt),
+                targetPos.Y + (targetVel.Y * Dt),
+                targetPos.Z + (targetVel.Z * Dt));
+            SweptCpaResult cpa = TerminalLethality.ComputeSweptCpa(w0, w1, t0, targetPos, tStart, Dt);
+            if (cpa.MissDistanceM < minMiss)
+            {
+                minMiss = cpa.MissDistanceM;
+            }
+        }
+
+        return minMiss;
+    }
+
+    private static double MeasurePurePursuitMissDistance(
+        ref SimWorld world,
+        Vec3d targetPos,
+        Vec3d targetVel,
+        int maxSteps,
+        out bool sawSteering,
+        out Vec3d missVector)
+    {
+        double minMiss = double.PositiveInfinity;
+        sawSteering = false;
+        missVector = default;
+        for (int i = 0; i < maxSteps; i++)
+        {
+            OrdnanceState missile = world.OrdnanceState;
+            Vec3d relativePosition = SubtractVec(targetPos, missile.PositionM);
+            double range = Length(relativePosition);
+            Vec3d losDir = range > 1e-9 ? ScaleVec(relativePosition, 1.0 / range) : new Vec3d(1, 0, 0);
+            world.SetOrdnanceTrack(OrdnanceTrackEstimate.FromAngleRate(losDir, default, 0.0));
+            Vec3d w0 = missile.PositionM;
+            Vec3d t0 = targetPos;
+            double tStart = missile.FlightTimeS;
+            SimWorld.AdvanceSteps(ref world, default, 1, Dt);
+            OrdnanceGuidanceState guidance = world.OrdnanceGuidanceState;
+            if (Math.Abs(guidance.CmdRatePitchRadps) > 1e-4 || Math.Abs(guidance.CmdRateYawRadps) > 1e-4)
+            {
+                sawSteering = true;
+            }
+
+            Vec3d w1 = world.OrdnanceState.PositionM;
+            targetPos = new Vec3d(
+                targetPos.X + (targetVel.X * Dt),
+                targetPos.Y + (targetVel.Y * Dt),
+                targetPos.Z + (targetVel.Z * Dt));
+            SweptCpaResult cpa = TerminalLethality.ComputeSweptCpa(w0, w1, t0, targetPos, tStart, Dt);
+            if (cpa.MissDistanceM < minMiss)
+            {
+                minMiss = cpa.MissDistanceM;
+                missVector = SubtractVec(cpa.TargetCpaM, cpa.WeaponCpaM);
+            }
+        }
+
+        return minMiss;
+    }
+
+    private static Vec3d CrossVec(Vec3d a, Vec3d b) => new(
+        (a.Y * b.Z) - (a.Z * b.Y),
+        (a.Z * b.X) - (a.X * b.Z),
+        (a.X * b.Y) - (a.Y * b.X));
+
+    private static double DotVec(Vec3d a, Vec3d b) => (a.X * b.X) + (a.Y * b.Y) + (a.Z * b.Z);
+
+    private static Vec3d SubtractVec(Vec3d a, Vec3d b) => new(a.X - b.X, a.Y - b.Y, a.Z - b.Z);
+
+    private static Vec3d ScaleVec(Vec3d v, double scale) => new(v.X * scale, v.Y * scale, v.Z * scale);
+
+    private static int FindSectionPayloadOffset(byte[] pack, ushort sectionId)
+    {
+        ushort count = BinaryPrimitives.ReadUInt16LittleEndian(pack.AsSpan(14, 2));
+        int offset = SimDef.HeaderSize;
+        for (int i = 0; i < count; i++)
+        {
+            ushort id = BinaryPrimitives.ReadUInt16LittleEndian(pack.AsSpan(offset, 2));
+            uint length = BinaryPrimitives.ReadUInt32LittleEndian(pack.AsSpan(offset + 8, 4));
+            if (id == sectionId)
+            {
+                return offset + SimDef.SectionHeaderSize;
+            }
+
+            offset += SimDef.SectionHeaderSize + checked((int)length);
+        }
+
+        return -1;
+    }
+
+    private static byte[] AppendGuidanceCapabilitiesSection(byte[] pack)
+    {
+        const int SectionBytes = SimDef.SectionHeaderSize + 4 + sizeof(double);
+        byte[] result = new byte[pack.Length + SectionBytes];
+        pack.CopyTo(result, 0);
+        int offset = pack.Length;
+        BinaryPrimitives.WriteUInt16LittleEndian(result.AsSpan(offset, 2), 17);
+        BinaryPrimitives.WriteUInt16LittleEndian(result.AsSpan(offset + 2, 2), 0);
+        BinaryPrimitives.WriteUInt16LittleEndian(result.AsSpan(offset + 4, 2), 1);
+        BinaryPrimitives.WriteUInt16LittleEndian(result.AsSpan(offset + 6, 2), 0);
+        BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(offset + 8, 4), 12);
+        result[offset + SimDef.SectionHeaderSize] = (byte)OrdnanceNavigationSuite.VerticalGyro;
+        result[offset + SimDef.SectionHeaderSize + 1] = (byte)OrdnanceGuidanceLaw.AngleOnlyPn;
+        result[offset + SimDef.SectionHeaderSize + 2] = (byte)OrdnanceHandoffMode.LoblFovOnly;
+        result[offset + SimDef.SectionHeaderSize + 3] = 0;
+        BinaryPrimitives.WriteDoubleLittleEndian(result.AsSpan(offset + SimDef.SectionHeaderSize + 4, 8), 300.0);
+        ushort count = BinaryPrimitives.ReadUInt16LittleEndian(pack.AsSpan(14, 2));
+        BinaryPrimitives.WriteUInt16LittleEndian(result.AsSpan(14, 2), (ushort)(count + 1));
+        BinaryPrimitives.WriteUInt32LittleEndian(
+            result.AsSpan(16, 4),
+            checked((uint)(result.Length - SimDef.HeaderSize)));
+        return result;
     }
 }
