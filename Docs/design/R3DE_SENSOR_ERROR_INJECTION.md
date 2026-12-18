@@ -128,7 +128,7 @@ seeking.
   allocation 17,008 B; off mean 0.146, p50 0.141, p99 0.218, allocation 3,712 B, gen0=0
   (allocation counters vary between runs as previously noted; Pk zero-allocation gate authoritative).
 
-## B42 Late own-ship error on the emitting EW pod removes RGPO seduction (test/docs only; review #819 fixes pending recheck)
+## B42 Late own-ship error on the emitting EW pod removes RGPO seduction (test/docs only; verified review #828)
 
 - `MultiBodyRfCombatTests.LateOwnShipSensorErrorOnEmittingEwPodRemovesRgpoSeductionVersusNoErrorControl`:
   two identical non-ECCM worlds (`seed 202`, same shooter/target/chaff spawns, shooter radar Stt on)
