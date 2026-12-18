@@ -86,7 +86,9 @@ docs-only B73-F1 correction, resolved `2fadf36`; reviewer reports `2fadf36`/clos
 outcome979/resolved980 and outcome982/res983).
 B74 adds optional exponential decay rates for the deterministic additive datalink/active-seeker
 track velocity biases (`datalink_track_velocity_bias_decay_per_s`,
-`seeker_track_velocity_bias_decay_per_s`, code/tests/docs this commit; independent review pending).
+`seeker_track_velocity_bias_decay_per_s`, functional code/tests/docs `96252ab`; independent
+review #984 approved `96252ab` on first pass, findings none; report included closure commit,
+outcome985/resolved986).
 Audit #29 remains **Partial**: DLZ
 baking's seeker lock time is a deterministic continuous in-basket dwell gate only (no acquisition
 probability/track-quality/angle-error model); white per-tick datalink position noise is modeled
@@ -1512,7 +1514,23 @@ omit them and are byte/output identical):
   `0xae489b757e6733c4` unchanged, alloc/timing PASS 864.3 ms; analyzer fixtures all eight
   expected (PS5.1 wrapper); benchmark n=130 on mean 1.097 ms, p50 1.053, p99 1.816, max 2.295,
   alloc 15,144 B; off mean 0.128, p50 0.120, p99 0.194, max 0.250, alloc 4,640 B, gen0=0.
-  Independent review pending.
+  Independent first-pass review #984 on `96252ab` (run
+  `b7528612c7c44d399ef5e992cb8b6977`, 53.3 s): APPROVED findings none, no concrete functional,
+  validation, parity, or documentation defects. Reviewer verified decay math
+  `exp(-decay*max(0,elapsed))` affects only deterministic world-frame bias with underlying
+  velocity unscaled/unrotated; zero decay delegates exactly to constant helper, zero
+  bias/underflow unchanged, no RNG; RunShot trailing optional decay validation/ordering and
+  branch application; evading TryHit parity with correlated/colored terms retaining constant
+  handling; config/RootKeys 52 total=12 required+40 optional, defaults/validation/forwarding
+  and count accurate; tests cover helper examples, zero-decay exact packs, positive-decay
+  envelope changes, no-gate seeker legacy and invalid rejection; docs/schema/contracts/
+  checklist/open scope consistently scoped to deterministic additive velocity-bias exponential
+  decay with oscillatory/stochastic decay/gating open. Report
+  `Docs/Handoffs/review-984-b7528612c7c44d399ef5e992cb8b6977.md` @ closure commit, sha256
+  `e691f93b3c0b3c327fe3dfb0160eced77e7b05abc238ba654cc02e2b2dce5ca5`; outcome985/resolved986.
+  Tool-enabled review was static because disposable export could not restore packages; lead
+  full gate on exact functional candidate `96252ab` is execution basis. B74 closed as verified
+  partial slice for #29.
 
 ## Still open (#29 Partial)
 
