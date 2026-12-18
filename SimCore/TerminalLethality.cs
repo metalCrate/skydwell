@@ -502,10 +502,10 @@ public static class TerminalLethality
         trackVelMps = new Vec3d(trackVelMps.X + biasMps.X, trackVelMps.Y + biasMps.Y, trackVelMps.Z + biasMps.Z);
     }
 
-    /// <summary>Adds a world-frame velocity bias vector exponentially attenuated by exp(-decayPerS * max(0, elapsedS)) to a datalink/INS cue track velocity (no RNG use; zero decay delegates to the constant-bias helper exactly).</summary>
-    internal static void ApplyDatalinkTrackVelocityBiasWithDecay(ref Vec3d trackVelMps, Vec3d biasMps, double decayPerS, double elapsedS)
+    /// <summary>Adds a world-frame velocity bias vector modulated by exp(-decayPerS * max(0, elapsedS)) * cos(oscillationRadPerS * max(0, elapsedS)) to a datalink/INS cue track velocity (no RNG use; zero decay and zero angular frequency delegate exactly to the constant-bias helper).</summary>
+    internal static void ApplyDatalinkTrackVelocityBiasWithDecay(ref Vec3d trackVelMps, Vec3d biasMps, double decayPerS, double elapsedS, double oscillationRadPerS = 0.0)
     {
-        if (decayPerS == 0.0)
+        if (decayPerS == 0.0 && oscillationRadPerS == 0.0)
         {
             ApplyDatalinkTrackVelocityBias(ref trackVelMps, biasMps);
             return;
@@ -517,14 +517,14 @@ public static class TerminalLethality
         }
 
         double elapsed = elapsedS > 0.0 ? elapsedS : 0.0;
-        double attenuation = Math.Exp(-decayPerS * elapsed);
+        double attenuation = Math.Exp(-decayPerS * elapsed) * Math.Cos(oscillationRadPerS * elapsed);
         ApplyDatalinkTrackVelocityBias(ref trackVelMps, new Vec3d(biasMps.X * attenuation, biasMps.Y * attenuation, biasMps.Z * attenuation));
     }
 
-    /// <summary>Adds a world-frame velocity bias vector exponentially attenuated by exp(-decayPerS * max(0, elapsedS)) to an active-seeker track velocity (no RNG use; zero decay delegates to the constant-bias helper exactly).</summary>
-    internal static void ApplySeekerTrackVelocityBiasWithDecay(ref Vec3d trackVelMps, Vec3d biasMps, double decayPerS, double elapsedS)
+    /// <summary>Adds a world-frame velocity bias vector modulated by exp(-decayPerS * max(0, elapsedS)) * cos(oscillationRadPerS * max(0, elapsedS)) to an active-seeker track velocity (no RNG use; zero decay and zero angular frequency delegate exactly to the constant-bias helper).</summary>
+    internal static void ApplySeekerTrackVelocityBiasWithDecay(ref Vec3d trackVelMps, Vec3d biasMps, double decayPerS, double elapsedS, double oscillationRadPerS = 0.0)
     {
-        ApplyDatalinkTrackVelocityBiasWithDecay(ref trackVelMps, biasMps, decayPerS, elapsedS);
+        ApplyDatalinkTrackVelocityBiasWithDecay(ref trackVelMps, biasMps, decayPerS, elapsedS, oscillationRadPerS);
     }
 
     public static LethalityOutcome RunShot(
@@ -571,7 +571,9 @@ public static class TerminalLethality
         double datalinkTrackVelocityScaleErrorQuarticPerS4 = 0.0,
         double seekerTrackVelocityScaleErrorQuarticPerS4 = 0.0,
         double datalinkTrackVelocityBiasDecayPerS = 0.0,
-        double seekerTrackVelocityBiasDecayPerS = 0.0)
+        double seekerTrackVelocityBiasDecayPerS = 0.0,
+        double datalinkTrackVelocityBiasOscillationRadPerS = 0.0,
+        double seekerTrackVelocityBiasOscillationRadPerS = 0.0)
     {
         ArgumentNullException.ThrowIfNull(world);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxSteps);
@@ -756,6 +758,16 @@ public static class TerminalLethality
             throw new ArgumentOutOfRangeException(nameof(seekerTrackVelocityBiasDecayPerS), "Seeker track velocity bias decay rate must be finite and nonnegative.");
         }
 
+        if (!double.IsFinite(datalinkTrackVelocityBiasOscillationRadPerS) || datalinkTrackVelocityBiasOscillationRadPerS < 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(datalinkTrackVelocityBiasOscillationRadPerS), "Datalink track velocity bias oscillation angular frequency must be finite and nonnegative.");
+        }
+
+        if (!double.IsFinite(seekerTrackVelocityBiasOscillationRadPerS) || seekerTrackVelocityBiasOscillationRadPerS < 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(seekerTrackVelocityBiasOscillationRadPerS), "Seeker track velocity bias oscillation angular frequency must be finite and nonnegative.");
+        }
+
         // Perfectly correlated (constant per shot) random datalink cue position bias drawn once
         // before the flyout; zero sigma consumes no RNG and yields the exact legacy zero vector.
         Vec3d datalinkCorrelatedBiasM = DrawDatalinkTrackCorrelatedBias(datalinkTrackCorrelatedBiasSigmaM, ref rng);
@@ -870,7 +882,7 @@ public static class TerminalLethality
                         seekerTrackVelocityScaleErrorCubicPerS3,
                         seekerTrackVelocityScaleErrorQuarticPerS4);
                     ApplySeekerTrackVelocityBiasWithDecay(
-                        ref seekerVel, seekerTrackVelocityBiasMps, seekerTrackVelocityBiasDecayPerS, Math.Max(0.0, weaponBefore.FlightTimeS));
+                        ref seekerVel, seekerTrackVelocityBiasMps, seekerTrackVelocityBiasDecayPerS, Math.Max(0.0, weaponBefore.FlightTimeS), seekerTrackVelocityBiasOscillationRadPerS);
                     if (seekerTrackVelocityCorrelatedBiasSigmaMps > 0.0)
                     {
                         if (!seekerCorrelatedVelocityDrawn)
@@ -925,7 +937,7 @@ public static class TerminalLethality
                     ApplyDatalinkTrackBias(ref trackPos, datalinkColoredNoiseM);
                     ApplyDatalinkTrackNoise(ref trackPos, datalinkTrackNoiseM, ref rng);
                     ApplyDatalinkTrackVelocityBiasWithDecay(
-                        ref trackVel, datalinkTrackVelocityBiasMps, datalinkTrackVelocityBiasDecayPerS, Math.Max(0.0, weaponBefore.FlightTimeS));
+                        ref trackVel, datalinkTrackVelocityBiasMps, datalinkTrackVelocityBiasDecayPerS, Math.Max(0.0, weaponBefore.FlightTimeS), datalinkTrackVelocityBiasOscillationRadPerS);
                     ApplyDatalinkTrackVelocityBias(ref trackVel, datalinkCorrelatedVelocityBiasMps);
                     ApplyDatalinkTrackVelocityBias(ref trackVel, datalinkVelocityColoredNoiseMps);
                     ApplyDatalinkTrackVelocityNoise(ref trackVel, datalinkTrackVelocityNoiseMps, ref rng);

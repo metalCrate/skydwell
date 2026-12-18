@@ -1141,6 +1141,76 @@ public sealed class DlzTests
             Assert.True(seekerVelBiasDecayHeadOn.RMaxM != seekerVelBiasHeadOn.RMaxM || seekerVelBiasDecayHeadOn.RNeM != seekerVelBiasHeadOn.RNeM,
                 "Expected exponentially decaying active-seeker velocity bias inside a finite acquisition gate to change the DLZ envelope versus the equal-amplitude constant bias.");
 
+            // B75: the same deterministic additive velocity bias can be modulated by
+            // cos(oscillationRadPerS * t), optionally damped by the B74 exponential factor.
+            // This alternates sign/magnitude along the fixed world-frame bias vector; it does
+            // not rotate the vector or modulate stochastic/correlated terms.
+            Assert.Equal(0.0, legacyGrid.DatalinkTrackVelocityBiasOscillationRadPerS);
+            Assert.Equal(0.0, legacyGrid.SeekerTrackVelocityBiasOscillationRadPerS);
+            Vec3d flippedOscVel = decayCleanVel;
+            TerminalLethality.ApplyDatalinkTrackVelocityBiasWithDecay(ref flippedOscVel, decayBiasVel, 0.0, 1.0, Math.PI);
+            Assert.Equal(new Vec3d(70.0, 30.0, 0.0), flippedOscVel);
+            Vec3d fullPeriodOscVel = decayCleanVel;
+            TerminalLethality.ApplyDatalinkTrackVelocityBiasWithDecay(ref fullPeriodOscVel, decayBiasVel, 0.0, 2.0, Math.PI);
+            Assert.Equal(new Vec3d(130.0, 10.0, 10.0), fullPeriodOscVel);
+            Vec3d twoPiOscVel = decayCleanVel;
+            TerminalLethality.ApplyDatalinkTrackVelocityBiasWithDecay(ref twoPiOscVel, decayBiasVel, 0.0, 1.0, 2.0 * Math.PI);
+            Assert.Equal(new Vec3d(130.0, 10.0, 10.0), twoPiOscVel);
+            Vec3d dampedFlippedOscVel = decayCleanVel;
+            TerminalLethality.ApplyDatalinkTrackVelocityBiasWithDecay(ref dampedFlippedOscVel, decayBiasVel, Math.Log(2.0), 1.0, Math.PI);
+            Assert.Equal(new Vec3d(85.0, 25.0, 2.5), dampedFlippedOscVel);
+            Vec3d zeroElapsedOscVel = decayCleanVel;
+            TerminalLethality.ApplyDatalinkTrackVelocityBiasWithDecay(ref zeroElapsedOscVel, decayBiasVel, 0.0, 0.0, Math.PI);
+            Assert.Equal(new Vec3d(130.0, 10.0, 10.0), zeroElapsedOscVel);
+            Vec3d negativeElapsedOscVel = decayCleanVel;
+            TerminalLethality.ApplyDatalinkTrackVelocityBiasWithDecay(ref negativeElapsedOscVel, decayBiasVel, 0.0, -1.0, Math.PI);
+            Assert.Equal(new Vec3d(130.0, 10.0, 10.0), negativeElapsedOscVel);
+            Vec3d zeroBiasOscVel = decayCleanVel;
+            TerminalLethality.ApplyDatalinkTrackVelocityBiasWithDecay(ref zeroBiasOscVel, default, 0.0, 1.0, Math.PI);
+            Assert.Equal(decayCleanVel, zeroBiasOscVel);
+            Vec3d flippedSeekerOscVel = decayCleanVel;
+            TerminalLethality.ApplySeekerTrackVelocityBiasWithDecay(ref flippedSeekerOscVel, decayBiasVel, 0.0, 1.0, Math.PI);
+            Assert.Equal(new Vec3d(70.0, 30.0, 0.0), flippedSeekerOscVel);
+            Vec3d dampedSeekerOscVel = decayCleanVel;
+            TerminalLethality.ApplySeekerTrackVelocityBiasWithDecay(ref dampedSeekerOscVel, decayBiasVel, Math.Log(2.0), 1.0, Math.PI);
+            Assert.Equal(new Vec3d(85.0, 25.0, 2.5), dampedSeekerOscVel);
+
+            DlzGridConfig zeroVelBiasOscGrid = DlzBaker.ParseGrid(
+                CoarseGridYaml + "\ndatalink_track_velocity_bias_mps: [30.0, -10.0, 5.0]\ndatalink_track_velocity_bias_oscillation_rad_per_s: 0.0\n");
+            Assert.Equal(0.0, zeroVelBiasOscGrid.DatalinkTrackVelocityBiasOscillationRadPerS);
+            byte[] zeroVelBiasOscPack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", zeroVelBiasOscGrid, parallel: false);
+            Assert.True(zeroVelBiasOscPack.AsSpan().SequenceEqual(velBiasPack),
+                "Zero datalink velocity bias oscillation angular frequency should reproduce the constant-bias DLZ pack bytes exactly.");
+            DlzGridConfig velBiasOscGrid = DlzBaker.ParseGrid(
+                CoarseGridYaml + "\ndatalink_track_velocity_bias_mps: [30.0, -10.0, 5.0]\ndatalink_track_velocity_bias_oscillation_rad_per_s: 3.141592653589793\n");
+            Assert.Equal(Math.PI, velBiasOscGrid.DatalinkTrackVelocityBiasOscillationRadPerS, 12);
+            byte[] velBiasOscPack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", velBiasOscGrid, parallel: false);
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), velBiasOscPack);
+            DlzRangeBracket velBiasOscHeadOn = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"].Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            Assert.True(velBiasOscHeadOn.RMaxM != velBiasHeadOn.RMaxM || velBiasOscHeadOn.RNeM != velBiasHeadOn.RNeM,
+                "Expected cosinusoidally modulated datalink cue velocity bias to change the DLZ envelope versus the equal-amplitude constant bias.");
+
+            DlzGridConfig zeroSeekerVelBiasOscGrid = DlzBaker.ParseGrid(
+                CoarseGridYaml + "\nseeker_acquisition_range_m: 1500.0\nseeker_track_velocity_bias_mps: [20.0, -8.0, 2.0]\nseeker_track_velocity_bias_oscillation_rad_per_s: 0.0\n");
+            Assert.Equal(0.0, zeroSeekerVelBiasOscGrid.SeekerTrackVelocityBiasOscillationRadPerS);
+            byte[] zeroSeekerVelBiasOscPack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", zeroSeekerVelBiasOscGrid, parallel: false);
+            Assert.True(zeroSeekerVelBiasOscPack.AsSpan().SequenceEqual(seekerVelBiasPack),
+                "Zero seeker velocity bias oscillation angular frequency should reproduce the constant-bias DLZ pack bytes exactly.");
+            DlzGridConfig seekerVelBiasOscNoGateGrid = DlzBaker.ParseGrid(
+                CoarseGridYaml + "\nseeker_track_velocity_bias_mps: [20.0, -8.0, 2.0]\nseeker_track_velocity_bias_oscillation_rad_per_s: 3.141592653589793\n");
+            Assert.Equal(Math.PI, seekerVelBiasOscNoGateGrid.SeekerTrackVelocityBiasOscillationRadPerS, 12);
+            byte[] seekerVelBiasOscNoGatePack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", seekerVelBiasOscNoGateGrid, parallel: false);
+            Assert.True(seekerVelBiasOscNoGatePack.AsSpan().SequenceEqual(legacyPack),
+                "Positive seeker velocity bias oscillation without a finite acquisition gate should reproduce legacy pack bytes exactly (seeker never activates).");
+            DlzGridConfig seekerVelBiasOscGrid = DlzBaker.ParseGrid(
+                CoarseGridYaml + "\nseeker_acquisition_range_m: 1500.0\nseeker_track_velocity_bias_mps: [20.0, -8.0, 2.0]\nseeker_track_velocity_bias_oscillation_rad_per_s: 3.141592653589793\n");
+            Assert.Equal(Math.PI, seekerVelBiasOscGrid.SeekerTrackVelocityBiasOscillationRadPerS, 12);
+            byte[] seekerVelBiasOscPack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", seekerVelBiasOscGrid, parallel: false);
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), seekerVelBiasOscPack);
+            DlzRangeBracket seekerVelBiasOscHeadOn = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"].Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            Assert.True(seekerVelBiasOscHeadOn.RMaxM != seekerVelBiasHeadOn.RMaxM || seekerVelBiasOscHeadOn.RNeM != seekerVelBiasHeadOn.RNeM,
+                "Expected cosinusoidally modulated active-seeker velocity bias inside a finite acquisition gate to change the DLZ envelope versus the equal-amplitude constant bias.");
+
             // Shot-correlated datalink cue position bias: one random world-frame bias draw per
             // shot/flyout held constant on every non-seeker tick (perfectly correlated over time).
             // Zero sigma is an exact no-op with no RNG advance; positive sigma uses three draws.
@@ -1870,6 +1940,10 @@ public sealed class DlzTests
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_velocity_bias_decay_per_s: Infinity\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_velocity_bias_decay_per_s: -0.01\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_velocity_bias_decay_per_s: Infinity\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_velocity_bias_oscillation_rad_per_s: -0.01\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_velocity_bias_oscillation_rad_per_s: Infinity\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_velocity_bias_oscillation_rad_per_s: -0.01\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_velocity_bias_oscillation_rad_per_s: Infinity\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_correlated_bias_sigma_m: -1.0\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_correlated_bias_sigma_m: Infinity\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_colored_noise_sigma_m: -1.0\n"));
