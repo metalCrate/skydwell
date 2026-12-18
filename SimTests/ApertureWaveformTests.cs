@@ -1031,6 +1031,68 @@ public sealed class ApertureWaveformTests
         Assert.Equal(plain.CenterFrequencyHz, nominal.CenterFrequencyHz, 6);
         Assert.Equal(plain.BandwidthHz, nominal.BandwidthHz, 6);
         Assert.Equal(plain.PrfHz, nominal.PrfHz, 6);
+
+        // Emitted processing gain follows the actual hop channel, while the config-only
+        // helper remains the nominal (full-band) gain for callers without a scheduled dwell.
+        WaveformConfig lpi = MakeWaveformConfig() with
+        {
+            WaveformKind = RfWaveformKind.LpiAgile,
+            EccmFlags = RfEccmCapabilities.FrequencyAgility,
+            HopSetSize = 8,
+            BandwidthHz = 80.0e6,
+        };
+        ScheduledDwell gainDwell = dwell with { ScheduleStep = 2u };
+        double emittedGain = WaveformEmitter.ComputeEmittedProcessingGainLin(in lpi, in gainDwell);
+        Assert.Equal(0.8 * 80.0e6 / 8 * 0.005, emittedGain, 6);
+        Assert.Equal(80.0e6 * 0.005, WaveformEmitter.ComputeProcessingGainLin(in lpi, 0.005), 6);
+    }
+
+    [Fact]
+    public void WaveformEmitterRejectsNonpositiveHopPlacementAndJitterDutyOverflow()
+    {
+        ApertureConfig aperture = MakeEsaConfig();
+        var dwell = new ScheduledDwell
+        {
+            Target = EntityHandle.Create(1, 1),
+            Mode = RfRadarMode.Stt,
+            BeamDirectionWorld = new Vec3d(1, 0, 0),
+            DwellS = 0.005,
+            AllocatedTrFraction = 1.0,
+            EffectiveGainLin = aperture.Antenna.MainlobeGainLin,
+            ScheduleStep = 0,
+            BeamwidthScale = 1.0,
+        };
+        // Lowest hop centre = 10 MHz - 3.5*10 MHz = -25 MHz (nonpositive channel).
+        WaveformConfig negativeHop = MakeWaveformConfig() with
+        {
+            EccmFlags = RfEccmCapabilities.FrequencyAgility,
+            HopSetSize = 8,
+            CenterFrequencyHz = 10.0e6,
+            BandwidthHz = 80.0e6,
+        };
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            WaveformEmitter.Emit(in aperture, in negativeHop, in dwell, EntityHandle.Create(2, 1), default, default, out _));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            WaveformEmitter.ComputeEmittedProcessingGainLin(in negativeHop, in dwell));
+
+        // Nominal duty = 1.0 would overflow the +8% jitter peak to 1.08.
+        WaveformConfig dutyOverflow = MakeWaveformConfig() with
+        {
+            EccmFlags = RfEccmCapabilities.PriJitter,
+            PrfHz = 10_000.0,
+            PulseWidthS = 100e-6,
+        };
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            WaveformEmitter.Emit(in aperture, in dutyOverflow, in dwell, EntityHandle.Create(2, 1), default, default, out _));
+
+        // With a worst-case-safe nominal duty, +8% emitted duty stays at/below 1.
+        WaveformConfig safeDuty = dutyOverflow with { PulseWidthS = 90e-6 };
+        ScheduledDwell peakDwell = dwell with { ScheduleStep = 7u };
+        WaveformEmitter.Emit(in aperture, in safeDuty, in peakDwell,
+            EntityHandle.Create(2, 1), default, default, out RfEmission peakJitter);
+        Assert.Equal(10_800.0, peakJitter.PrfHz, 6);
+        Assert.InRange(peakJitter.DutyCycleLin, 0.0, 1.0);
+        Assert.Equal(0.972, peakJitter.DutyCycleLin, 12);
     }
 
     [Fact]
@@ -1067,5 +1129,109 @@ public sealed class ApertureWaveformTests
         Assert.Equal(1.0, dwells[0].BeamwidthScale, 12);
         WaveformEmitter.Emit(in esa, in waveform, in dwells[0], EntityHandle.Create(9, 1), default, default, out RfEmission fullAperture);
         Assert.Equal(esa.Antenna.HalfBeamwidthRad, fullAperture.Antenna.HalfBeamwidthRad, 12);
+    }
+
+    [Fact]
+    public void SchedulerEmissionSequenceCyclesAllAgileHopsAndJitterOffsetsAcrossCadences()
+    {
+        ApertureConfig esa = MakeEsaConfig() with
+        {
+            TotalTrModules = 100,
+            DwellBudgetSPerSec = 1.0,
+            SearchRateHz = 15.0,
+            TrackRateHz = 30.0,
+            TerminalSttRateHz = 60.0,
+        };
+        WaveformConfig agile = MakeWaveformConfig() with
+        {
+            EccmFlags = RfEccmCapabilities.FrequencyAgility | RfEccmCapabilities.PriJitter,
+            HopSetSize = 8,
+            BandwidthHz = 80.0e6,
+            PrfHz = 15_000.0,
+        };
+        var identity = new Quatd(0, 0, 0, 1);
+        var dts = 1.0 / 120.0;
+        double spacing = agile.BandwidthHz / agile.HopSetSize;
+        double[] jitter = [-0.08, 0.03, -0.02, 0.06, -0.05, 0.02, -0.07, 0.08];
+        ScheduledDwell[] dwells = new ScheduledDwell[4];
+
+        (int Emitted, int Hops, int Jitters) RunCadence(RfRadarMode mode, double rateHz, int ticks)
+        {
+            var state = new ApertureState();
+            DwellRequest[] requests = mode == RfRadarMode.Rws
+                ? []
+                : [
+                    new DwellRequest
+                    {
+                        Target = EntityHandle.Create(7, 1),
+                        TargetPosM = new Vec3d(10_000, 0, 0),
+                        RequestedMode = mode,
+                        Priority = 10,
+                        DesiredRateHz = rateHz,
+                    },
+                ];
+            bool[] seenHop = new bool[agile.HopSetSize];
+            bool[] seenJitter = new bool[8];
+            int emitted = 0;
+            for (int tick = 0; tick < ticks; tick++)
+            {
+                int n = ApertureScheduler.Step(in esa, ref state, requests, default, identity, dts, dwells);
+                for (int j = 0; j < n; j++)
+                {
+                    WaveformEmitter.Emit(in esa, in agile, in dwells[j], EntityHandle.Create(9, 1), default, default, out RfEmission em);
+                    int hop = (int)Math.Round(((em.CenterFrequencyHz - agile.CenterFrequencyHz) / spacing) + (0.5 * (agile.HopSetSize - 1)));
+                    Assert.InRange(hop, 0, agile.HopSetSize - 1);
+                    seenHop[hop] = true;
+                    int jitterIdx = -1;
+                    for (int k = 0; k < jitter.Length; k++)
+                    {
+                        if (Math.Abs((em.PrfHz / agile.PrfHz) - (1.0 + jitter[k])) < 1e-12)
+                        {
+                            jitterIdx = k;
+                            break;
+                        }
+                    }
+
+                    Assert.InRange(jitterIdx, 0, 7);
+                    seenJitter[jitterIdx] = true;
+                    emitted++;
+                }
+            }
+
+            int hopsSeen = 0;
+            for (int k = 0; k < seenHop.Length; k++)
+            {
+                if (seenHop[k])
+                {
+                    hopsSeen++;
+                }
+            }
+
+            int jittersSeen = 0;
+            for (int k = 0; k < seenJitter.Length; k++)
+            {
+                if (seenJitter[k])
+                {
+                    jittersSeen++;
+                }
+            }
+
+            return (emitted, hopsSeen, jittersSeen);
+        }
+
+        // 120 Hz world tick: 15 Hz search emits every 8 ticks, 30 Hz track every 4, 60 Hz STT every 2.
+        // A tick-indexed sequence aliases these cadences; a dwell-emission sequence must visit every hop/jitter offset.
+        (int searchEmitted, int searchHops, int searchJitters) = RunCadence(RfRadarMode.Rws, 15.0, 240);
+        (int trackEmitted, int trackHops, int trackJitters) = RunCadence(RfRadarMode.Tws, 30.0, 120);
+        (int sttEmitted, int sttHops, int sttJitters) = RunCadence(RfRadarMode.Stt, 60.0, 120);
+        Assert.True(searchEmitted >= 24, $"Expected ~30 search dwells in 2 s at 15 Hz, got {searchEmitted}.");
+        Assert.True(trackEmitted >= 24, $"Expected ~30 track dwells in 1 s at 30 Hz, got {trackEmitted}.");
+        Assert.True(sttEmitted >= 50, $"Expected ~60 STT dwells in 1 s at 60 Hz, got {sttEmitted}.");
+        Assert.Equal(8, searchHops);
+        Assert.Equal(8, searchJitters);
+        Assert.Equal(8, trackHops);
+        Assert.Equal(8, trackJitters);
+        Assert.Equal(8, sttHops);
+        Assert.Equal(8, sttJitters);
     }
 }

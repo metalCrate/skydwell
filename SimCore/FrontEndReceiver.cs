@@ -280,6 +280,41 @@ public static class FrontEndReceiver
             detections);
     }
 
+    /// <summary>
+    /// Effective receiver for one emitted dwell: retunes to an actively frequency-agile
+    /// transmitter's channel and applies the transient sub-array beamwidth/gain scale
+    /// (gain scales with 1/BeamwidthScale^2 = trFraction for partitioned ESA dwells).
+    /// Shared by FrontEndReceiver and SimWorld culling/chaff/CCM wiring.
+    /// </summary>
+    public static RfReceiverSpec ComputeEffectiveReceiver(in RfReceiverSpec configuredReceiver, in RfEmission radarTx)
+    {
+        RfReceiverSpec rxEffective = configuredReceiver;
+        if (WaveformEmitter.IsFrequencyAgilityActive(in radarTx))
+        {
+            rxEffective = rxEffective with
+            {
+                CenterFrequencyHz = radarTx.CenterFrequencyHz,
+                BandwidthHz = radarTx.BandwidthHz,
+            };
+        }
+
+        if (radarTx.BeamwidthScale > 1.0 && double.IsFinite(radarTx.BeamwidthScale))
+        {
+            double gainFactor = 1.0 / (radarTx.BeamwidthScale * radarTx.BeamwidthScale);
+            rxEffective = rxEffective with
+            {
+                Antenna = new RfAntennaPattern
+                {
+                    MainlobeGainLin = rxEffective.Antenna.MainlobeGainLin * gainFactor,
+                    HalfBeamwidthRad = Math.Min(Math.PI, rxEffective.Antenna.HalfBeamwidthRad * radarTx.BeamwidthScale),
+                    SidelobeGainLin = rxEffective.Antenna.SidelobeGainLin * gainFactor,
+                },
+            };
+        }
+
+        return rxEffective;
+    }
+
     private static int EvaluateRadarTargetsCore(
         ReadOnlySpan<RfTargetDescriptor> targets,
         ReadOnlySpan<RfEmission> busEmissions,
@@ -297,27 +332,7 @@ public static class FrontEndReceiver
         ref Xoroshiro128Plus rng,
         Span<RfDetection> detections)
     {
-        RfReceiverSpec rxEffective = radarRx;
-        if ((radarTx.EccmFlags & RfEccmCapabilities.FrequencyAgility) != 0)
-        {
-            rxEffective = radarRx with
-            {
-                CenterFrequencyHz = radarTx.CenterFrequencyHz,
-                BandwidthHz = radarTx.BandwidthHz,
-            };
-        }
-        if (radarTx.BeamwidthScale > 1.0 && double.IsFinite(radarTx.BeamwidthScale))
-        {
-            // Sub-array partitioning widens both transmit and receive beams by the
-            // same broadcast factor; apply the transient factor to the receiver pattern.
-            rxEffective = rxEffective with
-            {
-                Antenna = rxEffective.Antenna with
-                {
-                    HalfBeamwidthRad = Math.Min(Math.PI, rxEffective.Antenna.HalfBeamwidthRad * radarTx.BeamwidthScale),
-                },
-            };
-        }
+        RfReceiverSpec rxEffective = ComputeEffectiveReceiver(in radarRx, in radarTx);
 
         if (!HasFrequencyOverlap(in radarTx, in rxEffective))
         {

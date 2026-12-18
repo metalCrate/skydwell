@@ -759,6 +759,65 @@ public sealed class RfCullingTests
         Assert.Equal(0, nDetC);
     }
 
+    [Fact]
+    public void EffectiveReceiverWidensAndScalesPartitionedEsaForCulling()
+    {
+        double sqrt2 = Math.Sqrt(2.0);
+        var rx = new RfReceiverSpec
+        {
+            Role = RfReceiverRole.TwoWayRadar,
+            Passband = RfBand.X,
+            Coherence = RfCoherenceMode.CoherentPulseDoppler,
+            AngleTracker = RfAngleTrackerKind.Monopulse,
+            Steering = RfSteeringKind.Esa,
+            CenterFrequencyHz = 10.0e9,
+            BandwidthHz = 80.0e6,
+            NoiseFigureLin = 2.5,
+            MinDetectableSignalW = 1.0e-11,
+            SystemLossLin = 2.0,
+            Antenna = new RfAntennaPattern { MainlobeGainLin = 2000.0, HalfBeamwidthRad = 0.05, SidelobeGainLin = 2.0 },
+        };
+        var tx = new RfEmission
+        {
+            Emitter = EntityHandle.Create(1, 1),
+            Band = RfBand.X,
+            WaveformKind = RfWaveformKind.PulseDopplerMprf,
+            Coherence = RfCoherenceMode.CoherentPulseDoppler,
+            PrfRegime = RfPrfRegime.Mprf,
+            AngleTracker = RfAngleTrackerKind.Monopulse,
+            Steering = RfSteeringKind.Esa,
+            EccmFlags = RfEccmCapabilities.FrequencyAgility,
+            PositionM = new Vec3d(0, 0, 5000),
+            BeamDirection = new Vec3d(1, 0, 0),
+            CenterFrequencyHz = 9.985e9,
+            BandwidthHz = 8.0e6,
+            PrfHz = 20_000.0,
+            PulseWidthS = 2e-6,
+            DwellS = 0.005,
+            DutyCycleLin = 0.04,
+            HopSetSize = 8,
+            PeakPowerW = 100_000.0,
+            Antenna = new RfAntennaPattern { MainlobeGainLin = 1000.0, HalfBeamwidthRad = 0.05 * sqrt2, SidelobeGainLin = 2.0 },
+            BeamwidthScale = sqrt2,
+            SystemLossLin = 1.5,
+        };
+        var radarPos = new Vec3d(0, 0, 5000);
+        var boresight = new Vec3d(1, 0, 0);
+        var terrain = new CountingTerrainService();
+        int[] indices = new int[1];
+        // Target at ~0.0699 rad: outside the configured full-aperture 0.05 rad reduce beam,
+        // inside the half-aperture sqrt(2)-widened 0.0707 rad receiver beam. Only the effective
+        // receiver (agile centre/BW and scaled gain/widened beam) passes the MDS/aperture cull.
+        RfTargetDescriptor target = MakeRadarTarget(new Vec3d(5000, 350, 5000), new Quatd(0, 0, 1, 0));
+        int configuredCount = RfCulling.FilterTargets([target], in tx, in rx, radarPos, boresight, terrain, indices, out RfCullStats configuredStats);
+        RfReceiverSpec effectiveRx = FrontEndReceiver.ComputeEffectiveReceiver(in rx, in tx);
+        int effectiveCount = RfCulling.FilterTargets([target], in tx, in effectiveRx, radarPos, boresight, terrain, indices, out RfCullStats effectiveStats);
+        Assert.Equal(0, configuredCount);
+        Assert.Equal(1, effectiveCount);
+        Assert.True(effectiveStats.Survived == 1);
+        Assert.True(configuredStats.CulledByAperture + configuredStats.CulledByRangeHorizonMds == 1);
+    }
+
     private static RfTargetDescriptor MakeRadarTarget(Vec3d positionM, Quatd bodyToWorld) => new()
     {
         PositionM = positionM,

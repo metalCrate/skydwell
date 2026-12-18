@@ -29,6 +29,20 @@ public readonly struct WaveformConfig
 /// </summary>
 public static class WaveformEmitter
 {
+    /// <summary>True when FrequencyAgility actually selects a hopped channel for this waveform/emission.</summary>
+    public static bool IsFrequencyAgilityActive(in WaveformConfig waveform) =>
+        (waveform.EccmFlags & RfEccmCapabilities.FrequencyAgility) != 0 &&
+        waveform.HopSetSize > 1 && double.IsFinite(waveform.BandwidthHz) && waveform.BandwidthHz > 0.0;
+
+    public static bool IsFrequencyAgilityActive(in RfEmission emission) =>
+        (emission.EccmFlags & RfEccmCapabilities.FrequencyAgility) != 0 &&
+        emission.HopSetSize > 1 && double.IsFinite(emission.BandwidthHz) && emission.BandwidthHz > 0.0;
+
+    /// <summary>True when PriJitter actually staggers this waveform's non-CW positive PRF.</summary>
+    public static bool IsPriJitterActive(in WaveformConfig waveform) =>
+        (waveform.EccmFlags & RfEccmCapabilities.PriJitter) != 0 &&
+        waveform.PrfRegime != RfPrfRegime.Cw && double.IsFinite(waveform.PrfHz) && waveform.PrfHz > 0.0;
+
     /// <summary>
     /// Computes coherent / pulse-compression processing gain G_p = max(1, B * tau_pulse) * N_pulses
     /// for pulsed waveforms, or B * dwell for coherent CW/LPI integration. Non-coherent waveforms get 1.
@@ -109,40 +123,8 @@ public static class WaveformEmitter
             throw new ArgumentOutOfRangeException(nameof(dwell));
         }
 
-        double centerFrequencyHz = waveform.CenterFrequencyHz;
-        double emittedBandwidthHz = waveform.BandwidthHz;
-        if ((waveform.EccmFlags & RfEccmCapabilities.FrequencyAgility) != 0 &&
-            waveform.HopSetSize > 1 && waveform.BandwidthHz > 0.0)
-        {
-            // FrequencyAgility: HopSetSize guard-spaced channels spanning waveform.BandwidthHz.
-            // Each dwell uses one 80%-duty channel; the hop index is deterministic from the
-            // aperture schedule step so a reactive jammer latched to the previous channel is
-            // out of band on later hops while the receiver retunes to the emitted channel.
-            int hops = waveform.HopSetSize;
-            double spacing = waveform.BandwidthHz / hops;
-            double hopIndex = dwell.ScheduleStep % hops;
-            centerFrequencyHz = waveform.CenterFrequencyHz + ((hopIndex - (0.5 * (hops - 1))) * spacing);
-            emittedBandwidthHz = Math.Max(1.0, 0.8 * spacing);
-        }
-
-        double emittedPrfHz = waveform.PrfHz;
-        if ((waveform.EccmFlags & RfEccmCapabilities.PriJitter) != 0 &&
-            waveform.PrfRegime != RfPrfRegime.Cw && waveform.PrfHz > 0.0)
-        {
-            // PriJitter: deterministic stagger sequence around nominal PRI (PRF +/-8%).
-            double jitter = (dwell.ScheduleStep & 7u) switch
-            {
-                0u => -0.08,
-                1u => 0.03,
-                2u => -0.02,
-                3u => 0.06,
-                4u => -0.05,
-                5u => 0.02,
-                6u => -0.07,
-                _ => 0.08,
-            };
-            emittedPrfHz = waveform.PrfHz * (1.0 + jitter);
-        }
+        ComputeEmittedCarrier(in waveform, dwell.ScheduleStep,
+            out double centerFrequencyHz, out double emittedBandwidthHz, out double emittedPrfHz);
 
         double dutyCycle = waveform.PrfRegime == RfPrfRegime.Cw
             ? 1.0
@@ -222,6 +204,71 @@ public static class WaveformEmitter
         }
     }
 
+    /// <summary>
+    /// Processing gain of the waveform as actually emitted for a scheduled dwell, including
+    /// FrequencyAgility channel bandwidth and PriJitter PRF stagger. The config-only
+    /// <see cref="ComputeProcessingGainLin(in WaveformConfig, double)"/> overload remains the
+    /// nominal waveform helper for callers that do not have a scheduled dwell.
+    /// </summary>
+    public static double ComputeEmittedProcessingGainLin(in WaveformConfig waveform, in ScheduledDwell dwell)
+    {
+        ValidateWaveform(in waveform);
+        if (!double.IsFinite(dwell.DwellS) || dwell.DwellS <= 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(dwell));
+        }
+
+        ComputeEmittedCarrier(in waveform, dwell.ScheduleStep,
+            out _, out double emittedBandwidthHz, out double emittedPrfHz);
+        return ComputeProcessingGainLin(
+            waveform.Coherence,
+            waveform.WaveformKind,
+            waveform.PrfRegime,
+            emittedBandwidthHz,
+            emittedPrfHz,
+            waveform.PulseWidthS,
+            dwell.DwellS);
+    }
+
+    private static void ComputeEmittedCarrier(
+        in WaveformConfig waveform,
+        uint scheduleStep,
+        out double centerFrequencyHz,
+        out double emittedBandwidthHz,
+        out double emittedPrfHz)
+    {
+        centerFrequencyHz = waveform.CenterFrequencyHz;
+        emittedBandwidthHz = waveform.BandwidthHz;
+        emittedPrfHz = waveform.PrfHz;
+        if ((waveform.EccmFlags & RfEccmCapabilities.FrequencyAgility) != 0 &&
+            waveform.HopSetSize > 1 && waveform.BandwidthHz > 0.0)
+        {
+            // HopSetSize guard-spaced channels spanning waveform.BandwidthHz.
+            int hops = waveform.HopSetSize;
+            double spacing = waveform.BandwidthHz / hops;
+            double hopIndex = scheduleStep % hops;
+            centerFrequencyHz = waveform.CenterFrequencyHz + ((hopIndex - (0.5 * (hops - 1))) * spacing);
+            emittedBandwidthHz = Math.Max(1.0, 0.8 * spacing);
+        }
+
+        if ((waveform.EccmFlags & RfEccmCapabilities.PriJitter) != 0 &&
+            waveform.PrfRegime != RfPrfRegime.Cw && waveform.PrfHz > 0.0)
+        {
+            double jitter = (scheduleStep & 7u) switch
+            {
+                0u => -0.08,
+                1u => 0.03,
+                2u => -0.02,
+                3u => 0.06,
+                4u => -0.05,
+                5u => 0.02,
+                6u => -0.07,
+                _ => 0.08,
+            };
+            emittedPrfHz = waveform.PrfHz * (1.0 + jitter);
+        }
+    }
+
     internal static void ValidateWaveform(in WaveformConfig w)
     {
         const RfBand ValidBandsMask =
@@ -244,6 +291,9 @@ public static class WaveformEmitter
             !double.IsFinite(w.PrfHz) || w.PrfHz < 0.0 ||
             !double.IsFinite(w.PulseWidthS) || w.PulseWidthS < 0.0 ||
             (w.PrfRegime != RfPrfRegime.Cw && w.PrfHz > 0.0 && (w.PulseWidthS * w.PrfHz) > 1.0 + 1e-12) ||
+            (IsPriJitterActive(in w) && (w.PulseWidthS * w.PrfHz * 1.08) > 1.0 + 1e-12) ||
+            (IsFrequencyAgilityActive(in w) &&
+             (w.CenterFrequencyHz - (0.5 * (w.HopSetSize - 1) * (w.BandwidthHz / w.HopSetSize))) <= 0.0) ||
             !double.IsFinite(w.PeakPowerW) || w.PeakPowerW < 0.0 ||
             !double.IsFinite(w.SystemLossLin) || w.SystemLossLin <= 0.0 ||
             !double.IsFinite(w.Deception.RangeOffsetM) ||

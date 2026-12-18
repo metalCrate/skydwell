@@ -755,8 +755,9 @@ public sealed partial class SimWorld
                     EntityHandle selfHandle = EntityHandle.Create((uint)i, Entities.Generations[i]);
                     ref readonly ScheduledDwell dwell = ref rfEmittingDwells![r];
                     ref readonly RfEmission radarTx = ref rfBusEmissions![rfEmittingBusIndices![r]];
+                    RfReceiverSpec dwellRx = FrontEndReceiver.ComputeEffectiveReceiver(in radarRx, in radarTx);
 
-                    int targetCount = BuildRadarTargetDescriptors(i, selfHandle, rfTargetPool!, radarPosM, in radarTx, in radarRx, in dwell);
+                    int targetCount = BuildRadarTargetDescriptors(i, selfHandle, rfTargetPool!, radarPosM, in radarTx, in dwellRx, in dwell);
                     if (targetCount > 0)
                     {
                         RfCulling.ValidateTargetList(rfTargetPool!.AsSpan(0, targetCount));
@@ -765,7 +766,7 @@ public sealed partial class SimWorld
                     int survTargetCount = RfCulling.FilterTargetsPrevalidated(
                         rfTargetPool.AsSpan(0, targetCount),
                         in radarTx,
-                        in radarRx,
+                        in dwellRx,
                         radarPosM,
                         dwell.BeamDirectionWorld,
                         rfTerrain!,
@@ -782,7 +783,7 @@ public sealed partial class SimWorld
                     int otherEmissionCount = CopyOtherEmissions(busSpan, selfHandle, radarRx.Role, rfFilteredEmissions!);
                     int survEmissionCount = RfCulling.FilterEmissionsPrevalidated(
                         rfFilteredEmissions.AsSpan(0, otherEmissionCount),
-                        in radarRx,
+                        in dwellRx,
                         radarPosM,
                         dwell.BeamDirectionWorld,
                         rfTerrain!,
@@ -820,7 +821,7 @@ public sealed partial class SimWorld
                     double expectedRangeRate = ResolveExpectedTrackRangeRate(tracks, slotRadarCommands![i].DesignatedTrackId, radarPosM, velMps, simTimeS, in trackerCfg);
                     int outCount = CounterCountermeasureGate.Evaluate(
                         rfDetectionScratch.AsSpan(0, detCount),
-                        in radarRx,
+                        in dwellRx,
                         in DefaultCcmConfig,
                         expectedRangeRate,
                         0.0,
@@ -832,7 +833,7 @@ public sealed partial class SimWorld
                         simTimeS,
                         radarPosM,
                         velMps,
-                        radarRx.CenterFrequencyHz,
+                        dwellRx.CenterFrequencyHz,
                         in trackerCfg,
                         ref slotNextTrackId![i]);
                 }

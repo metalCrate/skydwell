@@ -1104,6 +1104,7 @@ public sealed class FrontEndEccmTests
         {
             CenterFrequencyHz = 9.985e9, // hop index 2 of 8 across 80 MHz: 10 GHz + (2-3.5)*10 MHz
             BandwidthHz = 8.0e6,        // 80% of 10 MHz channel spacing
+            HopSetSize = 8,
             EccmFlags = RfEccmCapabilities.FrequencyAgility,
         };
         FrontEndConfig fe = MakeFeConfig() with { LookDownClutterSigma0Lin = 0.0, BypassCfarThreshold = true };
@@ -1238,5 +1239,66 @@ public sealed class FrontEndEccmTests
         Assert.Equal(1, nWide);
         Assert.True(det[0].SinrLin > narrowSinr * 100.0,
             $"Widened receive beamwidth should place the target in the mainlobe instead of the sidelobe (wide SINR {det[0].SinrLin:E3}, narrow {narrowSinr:E3}).");
+    }
+
+    [Fact]
+    public void EffectiveReceiverAppliesAgileTuningAndPartitionGainScale()
+    {
+        RfReceiverSpec rx = MakeRadarRx() with { CenterFrequencyHz = 10.0e9, BandwidthHz = 80.0e6 };
+        double sqrt2 = Math.Sqrt(2.0);
+        RfEmission partitioned = MakeRadarTx(bwHz: 80.0e6) with
+        {
+            CenterFrequencyHz = 9.985e9,
+            BandwidthHz = 8.0e6,
+            HopSetSize = 8,
+            EccmFlags = RfEccmCapabilities.FrequencyAgility,
+            BeamwidthScale = sqrt2,
+        };
+        RfReceiverSpec effective = FrontEndReceiver.ComputeEffectiveReceiver(in rx, in partitioned);
+        Assert.Equal(9.985e9, effective.CenterFrequencyHz);
+        Assert.Equal(8.0e6, effective.BandwidthHz);
+        Assert.Equal(rx.Antenna.HalfBeamwidthRad * sqrt2, effective.Antenna.HalfBeamwidthRad, 12);
+        Assert.Equal(rx.Antenna.MainlobeGainLin * 0.5, effective.Antenna.MainlobeGainLin, 9);
+        Assert.Equal(rx.Antenna.SidelobeGainLin * 0.5, effective.Antenna.SidelobeGainLin, 9);
+
+        // Agility flag but inactive hop configuration (HopSetSize<=1) must not retune; a
+        // non-partitioned emission keeps the configured pattern.
+        RfEmission notAgile = partitioned with { HopSetSize = 1, BeamwidthScale = 0.0 };
+        RfReceiverSpec unchanged = FrontEndReceiver.ComputeEffectiveReceiver(in rx, in notAgile);
+        Assert.Equal(rx.CenterFrequencyHz, unchanged.CenterFrequencyHz);
+        Assert.Equal(rx.BandwidthHz, unchanged.BandwidthHz);
+        Assert.Equal(rx.Antenna.MainlobeGainLin, unchanged.Antenna.MainlobeGainLin);
+        Assert.Equal(rx.Antenna.HalfBeamwidthRad, unchanged.Antenna.HalfBeamwidthRad);
+    }
+
+    [Fact]
+    public void EsaPartitionedDwellScalesTwoWayPowerByFractionCubed()
+    {
+        RfReceiverSpec rx = MakeRadarRx();
+        RfEmission full = MakeRadarTx();
+        const double fraction = 0.5;
+        RfEmission half = full with
+        {
+            PeakPowerW = full.PeakPowerW * fraction,
+            Antenna = new RfAntennaPattern
+            {
+                MainlobeGainLin = full.Antenna.MainlobeGainLin * fraction,
+                HalfBeamwidthRad = full.Antenna.HalfBeamwidthRad * Math.Sqrt(2.0),
+                SidelobeGainLin = full.Antenna.SidelobeGainLin,
+            },
+            BeamwidthScale = Math.Sqrt(2.0),
+        };
+        FrontEndConfig fe = MakeFeConfig() with { LookDownClutterSigma0Lin = 0.0, BypassCfarThreshold = true };
+        RfTargetDescriptor target = MakeTarget(new Vec3d(20_000, 0, 5000), new Vec3d(-250, 0, 0));
+        Span<RfDetection> det = stackalloc RfDetection[1];
+        var rngFull = Xoroshiro128Plus.FromSeed(96);
+        Assert.Equal(1, FrontEndReceiver.EvaluateRadarTargets([target], [], in full, in rx, in fe,
+            new Vec3d(0, 0, 5000), default, new Vec3d(1, 0, 0), 0.0, RfRadarMode.Stt, ref rngFull, det));
+        double fullSinr = det[0].SinrLin;
+        var rngHalf = Xoroshiro128Plus.FromSeed(96);
+        Assert.Equal(1, FrontEndReceiver.EvaluateRadarTargets([target], [], in half, in rx, in fe,
+            new Vec3d(0, 0, 5000), default, new Vec3d(1, 0, 0), 0.0, RfRadarMode.Stt, ref rngHalf, det));
+        double ratio = det[0].SinrLin / fullSinr;
+        Assert.Equal(fraction * fraction * fraction, ratio, 9);
     }
 }

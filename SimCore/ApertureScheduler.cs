@@ -116,7 +116,12 @@ public static class ApertureScheduler
             count = StepEsa(in config, ref state, requests, platformPosM, platformBodyToWorld, dt, outputDwells);
         }
 
-        state.PrfScheduleStep++;
+        if (count > 0)
+        {
+            // Dwell-emission sequence: consecutive emitted dwells receive consecutive
+            // indices, independent of how many scheduler ticks elapsed between them.
+            state.PrfScheduleStep += (uint)count;
+        }
         return count;
     }
 
@@ -382,8 +387,9 @@ public static class ApertureScheduler
 
             double trFraction = (double)allocTr / config.TotalTrModules;
             double gainLin = config.Antenna.MainlobeGainLin * trFraction;
+            uint dwellSequence = state.PrfScheduleStep + (uint)count;
             EmitDwell(outputDwells, count++, req.Target, req.RequestedMode, worldDir, az, el, dwellS, trFraction, gainLin,
-                state.PrfScheduleStep, 1.0 / Math.Sqrt(trFraction));
+                dwellSequence, 1.0 / Math.Sqrt(trFraction));
         }
 
         // Emit background ESA search beam on search cadence if no explicit search request was scheduled and budget allows.
