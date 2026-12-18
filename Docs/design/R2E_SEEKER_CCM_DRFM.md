@@ -3,13 +3,16 @@
 Status: verified partial slice of audit #34 / R2-E: B27 (review #717 approved `09c43d6`) added SARH
 seeker collocated DRFM observable extraction and `CounterCountermeasureGate` processing; B28 adds
 per-seeker `seeker.ccm:` authoring/section13 (pending review). Audit #34 remains Partial pending
-bistatic chaff cell/channel coding (#14).
-Audit #34 remains **Partial**:
-- rear/direct reference reception still ignores noise jamming (and its own noise power),
+bistatic chaff cell/channel coding (#14) and seeker-side HOJ/SLC gate fallback:
 - bistatic chaff resolution cell/channel coding (`R2-E` item 3 / #14) is not implemented in this
   batch, and
-- seeker gate thresholds default to `SarhSeekerKernel.DefaultCcmConfig` and may be overridden per
-  seeker via `seeker.ccm:` (B28); other remaining scope is listed below.
+- seeker-side HOJ/SLC gate fallback is not enabled (noise-power Js fields are zero on the seeker
+  gate input; noise continues to act through the physical SINR denominator).
+Rear/direct-reference noise handling is **not** an open item here: R1-E3 already constrains noise
+jammers on the rear pattern by horizon/terrain/atmosphere/chaff and requires rear-reference
+`SINR >= 1` against thermal noise plus that jamming (`EvaluateRearReference`). Seeker CCM
+thresholds default to `SarhSeekerKernel.DefaultCcmConfig` and may be overridden per seeker via
+`seeker.ccm:` (B28).
 
 ## Problem
 
@@ -43,8 +46,8 @@ measurements, and monopulse/conical-scan tracker vulnerability was not applied o
   rejection yet), so RGPO/VGPO decisions here use the capability gates and measured Doppler shift
   only. `RfDetection.Deception` is left default; the gate reads only measured fields.
 - **CCM gate:** the constructed detection is passed through the shared
-  `CounterCountermeasureGate.Evaluate(detections, receiver, DefaultCcmConfig, outcomes)` per-detection
-  overload with `spec.CcmConfig`, which defaults to `SarhSeekerKernel.DefaultCcmConfig` (`SlbGuardRatioLin=4`,
+  `CounterCountermeasureGate.Evaluate(detections, receiver, spec.CcmConfig, outcomes)` per-detection
+  overload; `spec.CcmConfig` defaults to `SarhSeekerKernel.DefaultCcmConfig` (`SlbGuardRatioLin=4`,
   `SlcNullDepthLin=0.01`, `LeadingEdgeRangeGateM=75`, `RangeRateConsistencyTolMps=40`,
   `ConicalScanAmSensitivityRad=0.1`, `CrossEyeAngleScaleRad=0.05`, `CrossEyePhaseAnomalyTolRad=0.3`,
   `BypassCcmGates=false`). No heaps: detection/outcome buffers are `stackalloc` length 1.
