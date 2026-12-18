@@ -47,7 +47,7 @@ receiver:
   angle_tracker: monopulse
   steering: esa
   polarization: horizontal
-  eccm_flags: [slb, slc]        # optional
+  eccm_flags: [slb, slc]        # optional; nctr_hrr / nctr_jem enable gated NCTR (R2-D-8)
   center_frequency_hz: 10000000000.0
   bandwidth_hz: 1000000.0
   noise_figure_lin: 2.5
@@ -73,6 +73,17 @@ tracker:
     initial_vel_sigma_mps: 30.0
     initial_accel_sigma_mps2: 15.0
 ```
+
+**Gated NCTR (R2-D-8, audit #10):** add `nctr_hrr` and/or `nctr_jem` to `receiver.eccm_flags` and
+classify the target. `nctr_hrr` reports `HighRangeResolution` only for a coherent pulse-Doppler
+receiver with effective bandwidth >= 100 MHz against Jet or PistonPropeller targets; `nctr_jem`
+reports `JetEngineModulation` only for a coherent receiver against a Jet target at nose/tail aspect.
+Unknown/missile/chaff/None targets never receive JEM, and non-aircraft classes never receive HRR.
+Airframes may optionally author `propulsion_kind: unknown|piston_propeller|jet|none` (alias
+`piston`; encoded as optional role-local section id 11 for Airframe, flags=0 version=1 one byte);
+absent means `Unknown` (no NCTR). Ordnance/ballistic/chaff world targets are classified
+Missile/None/Chaff automatically. Shipped reference assets omit the NCTR flags and
+`propulsion_kind`; see `Docs/design/R2D8_GATED_NCTR.md`.
 
 ## `role: rwr`
 

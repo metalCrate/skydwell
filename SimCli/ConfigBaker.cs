@@ -107,6 +107,7 @@ public static class ConfigBaker
         ChaffObscurationParameters? chaffObscuration = null;
         RwrCoverage? rwrCoverage = null;
         RwrMeasurementQuality? rwrQuality = null;
+        RfTargetPropulsionKind? propulsionKind = null;
         switch (role)
         {
             case "atmosphere":
@@ -121,6 +122,7 @@ public static class ConfigBaker
                 gear = fields.OptionalMapping("landing_gear");
                 rcsFields = fields.OptionalMapping("rcs");
                 mountSeq = fields.OptionalSequence("sensor_mounts");
+                propulsionKind = ReadOptionalAirframePropulsionKind(fields);
                 schema = WriteAirframe(encoding, fields);
                 break;
             case "ordnance":
@@ -353,6 +355,22 @@ public static class ConfigBaker
             encoding.Write(quality.FrequencySigmaHz);
             encoding.Write(quality.BandwidthRelativeSigma);
             encoding.Write(quality.PriRelativeSigma);
+            sectionCount++;
+            pack.Position = 14;
+            encoding.Write(sectionCount);
+            encoding.Write(checked((uint)pack.Length) - SimDef.HeaderSize);
+        }
+
+        if (propulsionKind is { } kind)
+        {
+            // Optional airframe radar-signature section 11 (flags=0): target propulsion kind.
+            pack.Position = pack.Length;
+            encoding.Write((ushort)11);
+            encoding.Write((ushort)0);
+            encoding.Write((ushort)1);
+            encoding.Write((ushort)0);
+            encoding.Write((uint)sizeof(byte));
+            encoding.Write((byte)kind);
             sectionCount++;
             pack.Position = 14;
             encoding.Write(sectionCount);
@@ -1446,6 +1464,24 @@ public static class ConfigBaker
         return quality;
     }
 
+    private static RfTargetPropulsionKind? ReadOptionalAirframePropulsionKind(Fields fields)
+    {
+        string? text = fields.OptionalText("propulsion_kind");
+        if (text is null)
+        {
+            return null;
+        }
+
+        return text switch
+        {
+            "unknown" => RfTargetPropulsionKind.Unknown,
+            "piston_propeller" or "piston" => RfTargetPropulsionKind.PistonPropeller,
+            "jet" => RfTargetPropulsionKind.Jet,
+            "none" => RfTargetPropulsionKind.None,
+            _ => throw new InvalidDataException($"Unknown airframe propulsion_kind '{text}'."),
+        };
+    }
+
     private static void WriteEwPod(BinaryWriter writer, Fields fields)
     {
         WriteReceiverSpec(writer, fields.Mapping("receiver"));
@@ -1847,6 +1883,8 @@ public static class ConfigBaker
                 "lpi_waveform" => RfEccmCapabilities.LpiWaveform,
                 "pri_jitter" => RfEccmCapabilities.PriJitter,
                 "hoj" or "home_on_jam" => RfEccmCapabilities.HomeOnJam,
+                "nctr_hrr" or "nctr_high_range_resolution" => RfEccmCapabilities.NctrHighRangeResolution,
+                "nctr_jem" or "nctr_jet_engine_modulation" => RfEccmCapabilities.NctrJetEngineModulation,
                 _ => throw new InvalidDataException($"Unknown ECCM flag '{scalar.Value}'."),
             };
         }

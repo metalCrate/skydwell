@@ -204,7 +204,7 @@ public static class SimDef
                 out ReadOnlySpan<byte> rcsSection, out ReadOnlySpan<byte> mountsSection, out ReadOnlySpan<byte> peakRcsSection,
                 out ReadOnlySpan<byte> seekerSection, out ReadOnlySpan<byte> chaffObscurationSection,
                 out ReadOnlySpan<byte> unguidedAeroSection, out ReadOnlySpan<byte> rwrCoverageSection,
-                out ReadOnlySpan<byte> rwrQualitySection);
+                out ReadOnlySpan<byte> rwrQualitySection, out ReadOnlySpan<byte> airframePropulsionSection);
             try
             {
                 switch (role)
@@ -238,6 +238,17 @@ public static class SimDef
                         if (!mountsSection.IsEmpty)
                         {
                             airframe = airframe.WithSensorMounts(ReadSensorMounts(mountsSection));
+                        }
+
+                        if (!airframePropulsionSection.IsEmpty)
+                        {
+                            byte propulsionRaw = airframePropulsionSection[0];
+                            if (propulsionRaw > (byte)Contracts.RfTargetPropulsionKind.None)
+                            {
+                                throw new InvalidDataException("Invalid airframe radar propulsion kind.");
+                            }
+
+                            airframe = airframe.WithPropulsionKind((Contracts.RfTargetPropulsionKind)propulsionRaw);
                         }
 
                         airframes.Add(pack.Key, airframe);
@@ -424,7 +435,7 @@ public static class SimDef
         out ReadOnlySpan<byte> rcsSection, out ReadOnlySpan<byte> mountsSection, out ReadOnlySpan<byte> peakRcsSection,
         out ReadOnlySpan<byte> seekerSection, out ReadOnlySpan<byte> chaffObscurationSection,
         out ReadOnlySpan<byte> unguidedAeroSection, out ReadOnlySpan<byte> rwrCoverageSection,
-        out ReadOnlySpan<byte> rwrQualitySection)
+        out ReadOnlySpan<byte> rwrQualitySection, out ReadOnlySpan<byte> airframePropulsionSection)
     {
         gear = default;
         groundEffect = default;
@@ -436,6 +447,7 @@ public static class SimDef
         unguidedAeroSection = default;
         rwrCoverageSection = default;
         rwrQualitySection = default;
+        airframePropulsionSection = default;
         if (pack.Length < HeaderSize || pack.Length > MaxPackBytes || !pack[..8].SequenceEqual(Magic) ||
             BinaryPrimitives.ReadUInt16LittleEndian(pack[8..]) != 1 ||
             BinaryPrimitives.ReadUInt32LittleEndian(pack[16..]) != pack.Length - HeaderSize)
@@ -581,6 +593,16 @@ public static class SimDef
                 }
 
                 rwrQualitySection = payload;
+            }
+            else if (id == 11 && role == SimDefRole.Airframe)
+            {
+                // Optional airframe radar-signature metadata section (flags=0): target propulsion kind.
+                if (flags != 0 || version != 1 || payload.Length != 1)
+                {
+                    throw new InvalidDataException("Incompatible airframe radar signature section.");
+                }
+
+                airframePropulsionSection = payload;
             }
             else if (flags == 1)
             {
@@ -1412,7 +1434,7 @@ public static class SimDef
     private static Contracts.RfEccmCapabilities ReadEccmFlags(ref ReadOnlySpan<byte> bytes)
     {
         uint raw = ReadUInt32(ref bytes);
-        if ((raw & ~0x1FFu) != 0u)
+        if ((raw & ~0x7FFu) != 0u)
         {
             throw new InvalidDataException("Unknown ECCM capability bits.");
         }

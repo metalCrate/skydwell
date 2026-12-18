@@ -118,6 +118,19 @@ public sealed class AirframeDefinition
 
     public RcsProfile? Rcs { get; private set; }
     public System.Collections.Generic.IReadOnlyList<SensorMountSpec> SensorMounts { get; private set; } = Array.Empty<SensorMountSpec>();
+    public RfTargetPropulsionKind PropulsionKind { get; private set; }
+
+    internal AirframeDefinition WithPropulsionKind(RfTargetPropulsionKind propulsionKind)
+    {
+        if (!Enum.IsDefined(propulsionKind))
+        {
+            throw new ArgumentOutOfRangeException(nameof(propulsionKind));
+        }
+
+        var copy = (AirframeDefinition)MemberwiseClone();
+        copy.PropulsionKind = propulsionKind;
+        return copy;
+    }
 
     internal AirframeDefinition WithRcs(in RcsProfile rcs)
     {
@@ -152,6 +165,7 @@ public sealed class AirframeDefinition
             Gear = Gear,
             Rcs = Rcs,
             SensorMounts = SensorMounts,
+            PropulsionKind = PropulsionKind,
         };
     }
 
@@ -240,6 +254,7 @@ public sealed class AirframeDefinition
             Gear = Gear,
             Rcs = Rcs,
             SensorMounts = SensorMounts,
+            PropulsionKind = PropulsionKind,
         };
 
     private AirframeDefinition With(double massKg, AeroStation horizontalTail, ControlSystem? control) =>
@@ -251,6 +266,7 @@ public sealed class AirframeDefinition
             Gear = Gear,
             Rcs = Rcs,
             SensorMounts = SensorMounts,
+            PropulsionKind = PropulsionKind,
         };
 
     private static bool ValidProduct(Vec3d inertia, double product) =>

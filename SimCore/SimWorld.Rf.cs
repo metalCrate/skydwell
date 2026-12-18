@@ -989,6 +989,7 @@ public sealed partial class SimWorld
                         Rcs = afDef.Rcs ?? new RcsProfile { NoseRcsM2 = 1.0, BeamRcsM2 = 5.0, TailRcsM2 = 2.0 },
                         PhysicalLengthM = 15.0,
                         SwerlingCase = 1,
+                        PropulsionKind = afDef.PropulsionKind,
                     };
                     break;
 
@@ -1006,6 +1007,7 @@ public sealed partial class SimWorld
                             Rcs = ordRcs,
                             PhysicalLengthM = ordDef.ReferenceLengthM,
                             SwerlingCase = 1,
+                            PropulsionKind = RfTargetPropulsionKind.Missile,
                         };
                     }
 
@@ -1025,6 +1027,7 @@ public sealed partial class SimWorld
                             Rcs = balRcs,
                             PhysicalLengthM = balDef.CaliberM,
                             SwerlingCase = 1,
+                            PropulsionKind = RfTargetPropulsionKind.None,
                         };
                     }
 
@@ -1087,6 +1090,7 @@ public sealed partial class SimWorld
                     Rcs = new RcsProfile { NoseRcsM2 = rcs, BeamRcsM2 = rcs, TailRcsM2 = rcs },
                     PhysicalLengthM = ballisticSetups![(int)cloud.Cloud.Index]!.Definition.CaliberM,
                     SwerlingCase = 1,
+                    PropulsionKind = RfTargetPropulsionKind.Chaff,
                 };
             }
         }

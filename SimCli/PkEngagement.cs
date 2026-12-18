@@ -279,6 +279,7 @@ internal sealed class PkEngagement
             Rcs = TargetRcs,
             PhysicalLengthM = TargetLengthM,
             SwerlingCase = 1,
+            PropulsionKind = RfTargetPropulsionKind.Jet,
         };
 
         chaffDefinition = PkChaff.CreateDefinition();

@@ -771,15 +771,20 @@ public static class FrontEndReceiver
                 mask |= MeasurementMask.Doppler;
             }
 
-            // Lightweight aspect/SNR-gated NCTR hook
+            // R2-D-8 gated NCTR: explicit receiver capability + coherent pulse-Doppler +
+            // physical target class. Unknown/unclassified targets, missiles, chaff and
+            // non-emitting bodies never receive JEM/HRR classification.
             NctrKind nctr = NctrKind.None;
-            if (draw < pd && snrLin >= 10.0)
+            bool nctrCoherent = rxEffective.Coherence == RfCoherenceMode.CoherentPulseDoppler;
+            bool targetAircraft = t.PropulsionKind is RfTargetPropulsionKind.Jet or RfTargetPropulsionKind.PistonPropeller;
+            if (draw < pd && snrLin >= 10.0 && nctrCoherent && targetAircraft)
             {
-                if (effBwHz >= 100e6)
+                if ((rxEffective.EccmFlags & RfEccmCapabilities.NctrHighRangeResolution) != 0 && effBwHz >= 100e6)
                 {
                     nctr = NctrKind.HighRangeResolution;
                 }
-                else if (Math.Abs(tgtToRadarLocal.X) >= 0.7)
+                else if ((rxEffective.EccmFlags & RfEccmCapabilities.NctrJetEngineModulation) != 0 &&
+                    t.PropulsionKind == RfTargetPropulsionKind.Jet && Math.Abs(tgtToRadarLocal.X) >= 0.7)
                 {
                     nctr = NctrKind.JetEngineModulation;
                 }
@@ -1362,6 +1367,7 @@ public static class FrontEndReceiver
             !double.IsFinite(t.Rcs.TailRcsM2) || t.Rcs.TailRcsM2 <= 0.0 ||
             !double.IsFinite(t.PhysicalLengthM) || t.PhysicalLengthM < 0.0 ||
             t.SwerlingCase > 4 ||
+            !Enum.IsDefined(t.PropulsionKind) ||
             !double.IsFinite(t.InCellChaffRcsM2) || t.InCellChaffRcsM2 < 0.0)
         {
             throw new ArgumentOutOfRangeException(nameof(t));

@@ -167,7 +167,7 @@ internal static class RfDefinitionValidation
     private const RfBand AllBands = RfBand.Vhf | RfBand.Uhf | RfBand.L | RfBand.S | RfBand.C |
         RfBand.X | RfBand.Ku | RfBand.K | RfBand.Ka | RfBand.W;
 
-    private const RfEccmCapabilities AllEccmFlags = (RfEccmCapabilities)0x1FFu;
+    private const RfEccmCapabilities AllEccmFlags = (RfEccmCapabilities)0x7FFu;
 
     public static void ValidateReceiverSpec(in RfReceiverSpec rx)
     {

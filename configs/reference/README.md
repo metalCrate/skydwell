@@ -107,7 +107,11 @@ receiver are the engine's existing `role: rwr` / `role: ew_pod` standalone asset
   wideband `lpi_agile` waveform with `hop_set_size: 32`, and the full ECCM flag set
   (SLB, SLC, leading edge, range-Doppler consistency, phase anomaly, frequency
   agility, LPI waveform, PRI jitter, home-on-jam). The wide bandwidth, hop count,
-  power and aperture numbers are illustrative.
+  power and aperture numbers are illustrative. The optional explicit NCTR
+  capability flags (`nctr_hrr`/`nctr_jem`) are intentionally omitted from this
+  reference asset, and `aesa-fighter.yaml` omits `propulsion_kind` (targets default
+  Unknown), so the shipped reference engagement reports no NCTR classification;
+  authors opt in by adding the flags and target propulsion kind.
 - **RWR/ESM:** one `role: rwr` asset models both warning and ESM with a wide
   multi-band passband and a full-sphere antenna. The schema now supports an
   optional `elevation_coverage` mapping (local min/max elevation blind cones and

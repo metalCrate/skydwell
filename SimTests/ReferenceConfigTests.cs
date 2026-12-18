@@ -683,4 +683,23 @@ public sealed class ReferenceConfigTests
         Assert.Equal(legacyPod.Receiver.CenterFrequencyHz, extendedPod.Receiver.CenterFrequencyHz);
         Assert.Equal(legacyPod.Waveform.WaveformKind, extendedPod.Waveform.WaveformKind);
     }
+
+    [Fact]
+    public void AirframePropulsionKindOptionalSectionBakesAndLoadsLegacyUnknown()
+    {
+        string root = RepoConfigRoot();
+        string baseYaml = File.ReadAllText(Path.Combine(root, "reference", "modern", "aesa-fighter.yaml"));
+        byte[] legacyPack = ConfigBaker.Bake(baseYaml);
+        byte[] extendedPack = ConfigBaker.Bake(baseYaml + "\npropulsion_kind: jet\n");
+        SimDefSet legacySet = SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>> { ["airframe.simdef"] = legacyPack });
+        SimDefSet extendedSet = SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>> { ["airframe.simdef"] = extendedPack });
+        AirframeDefinition legacyAirframe = legacySet.Airframes["airframe.simdef"];
+        AirframeDefinition extendedAirframe = extendedSet.Airframes["airframe.simdef"];
+        Assert.Equal(RfTargetPropulsionKind.Unknown, legacyAirframe.PropulsionKind);
+        Assert.Equal(RfTargetPropulsionKind.Jet, extendedAirframe.PropulsionKind);
+        Assert.Equal(legacyAirframe.MassKg, extendedAirframe.MassKg);
+        Assert.Equal(legacyAirframe.SensorMounts.Count, extendedAirframe.SensorMounts.Count);
+        Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(baseYaml + "\npropulsion_kind: missile\n"));
+        Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(baseYaml + "\npropulsion_kind: warp\n"));
+    }
 }

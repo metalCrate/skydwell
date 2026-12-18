@@ -885,6 +885,7 @@ public static class RfCulling
             !double.IsFinite(t.Rcs.TailRcsM2) || t.Rcs.TailRcsM2 <= 0.0 ||
             !double.IsFinite(t.PhysicalLengthM) || t.PhysicalLengthM < 0.0 ||
             t.SwerlingCase > 4 ||
+            !Enum.IsDefined(t.PropulsionKind) ||
             !double.IsFinite(t.InCellChaffRcsM2) || t.InCellChaffRcsM2 < 0.0)
         {
             throw new ArgumentOutOfRangeException(nameof(t));

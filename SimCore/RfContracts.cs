@@ -82,6 +82,8 @@ public enum RfEccmCapabilities : uint
     LpiWaveform = 1 << 6,
     PriJitter = 1 << 7,
     HomeOnJam = 1 << 8,
+    NctrHighRangeResolution = 1 << 9,
+    NctrJetEngineModulation = 1 << 10,
 }
 
 public enum RfReceiverRole : byte
@@ -294,6 +296,7 @@ public readonly struct RfTargetDescriptor
     public RcsProfile Rcs { get; init; }
     public double PhysicalLengthM { get; init; }
     public byte SwerlingCase { get; init; }
+    public RfTargetPropulsionKind PropulsionKind { get; init; }
 
     /// <summary>
     /// Same-cell chaff RCS (m^2) produced by the dwell's resolution-cell partitioning: weighted by dipole
@@ -371,6 +374,20 @@ public enum NctrKind : byte
     None = 0,
     JetEngineModulation = 1,
     HighRangeResolution = 2,
+}
+
+/// <summary>
+/// Physical target propulsion/class for NCTR gating (R2-D-8, audit #10). Unknown is the safe
+/// default: no JEM/HRR is reported for unclassified targets, missiles, chaff, or non-emitting bodies.
+/// </summary>
+public enum RfTargetPropulsionKind : byte
+{
+    Unknown = 0,
+    PistonPropeller = 1,
+    Jet = 2,
+    Missile = 3,
+    Chaff = 4,
+    None = 5,
 }
 
 public readonly struct RfDeceptionParams

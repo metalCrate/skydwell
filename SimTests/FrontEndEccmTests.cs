@@ -74,6 +74,7 @@ public sealed class FrontEndEccmTests
         Rcs = new RcsProfile { NoseRcsM2 = 5.0, BeamRcsM2 = 15.0, TailRcsM2 = 8.0 },
         PhysicalLengthM = lengthM,
         SwerlingCase = swerling,
+        PropulsionKind = RfTargetPropulsionKind.Jet,
     };
 
     private static RfDetection EvaluateSingleTargetWithJammer(
@@ -121,7 +122,7 @@ public sealed class FrontEndEccmTests
     [Fact]
     public void ReceiverModelsBurnThroughClutterNotchEclipsingBlindSpeedCfarAndGlint()
     {
-        RfReceiverSpec rx = MakeRadarRx();
+        RfReceiverSpec rx = MakeRadarRx(eccm: RfEccmCapabilities.NctrJetEngineModulation);
         RfEmission tx = MakeRadarTx();
         FrontEndConfig fe = MakeFeConfig();
         var rng = Xoroshiro128Plus.FromSeed(42);
@@ -1866,5 +1867,56 @@ public sealed class FrontEndEccmTests
         Assert.Equal(Math.Cos(0.2) * Math.Cos(-0.1), dir.X, 9);
         Assert.Equal(Math.Sin(0.2) * Math.Cos(-0.1), dir.Y, 9);
         Assert.Equal(Math.Sin(-0.1), dir.Z, 9);
+    }
+
+    [Fact]
+    public void NctrRequiresExplicitCapabilityCoherenceAndTargetClass()
+    {
+        FrontEndConfig fe = MakeFeConfig() with { LookDownClutterSigma0Lin = 0.0, BypassCfarThreshold = true };
+        RfEmission narrowTx = MakeRadarTx();
+        RfEmission wideTx = MakeRadarTx(peakPowerW: 100_000.0, bwHz: 200e6);
+        RfEmission nonCohNarrowTx = narrowTx with { Coherence = RfCoherenceMode.NonCoherent, WaveformKind = RfWaveformKind.NonCoherentPulse };
+        RfEmission nonCohWideTx = wideTx with { Coherence = RfCoherenceMode.NonCoherent, WaveformKind = RfWaveformKind.NonCoherentPulse };
+        RfReceiverSpec rxJem = MakeRadarRx(eccm: RfEccmCapabilities.NctrJetEngineModulation);
+        RfReceiverSpec rxHrr = MakeRadarRx(eccm: RfEccmCapabilities.NctrHighRangeResolution) with { BandwidthHz = 200e6 };
+        RfReceiverSpec rxNone = MakeRadarRx();
+        RfReceiverSpec rxWideNone = MakeRadarRx() with { BandwidthHz = 200e6 };
+        RfTargetDescriptor target = MakeTarget(new Vec3d(20_000, 0, 5000), new Vec3d(-300, 0, 0));
+
+        NctrKind Eval(RfReceiverSpec receiver, RfEmission emission, RfTargetPropulsionKind kind, int seed)
+        {
+            RfTargetDescriptor classified = target with { PropulsionKind = kind };
+            var rng = Xoroshiro128Plus.FromSeed((ulong)seed);
+            Span<RfDetection> det = stackalloc RfDetection[1];
+            int count = FrontEndReceiver.EvaluateRadarTargets([classified], [], in emission, in receiver, in fe,
+                new Vec3d(0, 0, 5000), new Vec3d(200, 0, 0), new Vec3d(1, 0, 0), 0.0, RfRadarMode.Tws, ref rng, det);
+            Assert.Equal(1, count);
+            return det[0].Nctr;
+        }
+
+        // JEM: capability + coherent pulse-Doppler + jet target + nose/tail aspect.
+        Assert.Equal(NctrKind.JetEngineModulation, Eval(rxJem, narrowTx, RfTargetPropulsionKind.Jet, 201));
+        Assert.Equal(NctrKind.None, Eval(rxNone, narrowTx, RfTargetPropulsionKind.Jet, 201));
+        RfReceiverSpec rxJemNonCoh = rxJem with { Coherence = RfCoherenceMode.NonCoherent };
+        Assert.Equal(NctrKind.None, Eval(rxJemNonCoh, nonCohNarrowTx, RfTargetPropulsionKind.Jet, 201));
+        Assert.Equal(NctrKind.None, Eval(rxJem, narrowTx, RfTargetPropulsionKind.PistonPropeller, 201));
+        Assert.Equal(NctrKind.None, Eval(rxJem, narrowTx, RfTargetPropulsionKind.Missile, 201));
+        Assert.Equal(NctrKind.None, Eval(rxJem, narrowTx, RfTargetPropulsionKind.Chaff, 201));
+        Assert.Equal(NctrKind.None, Eval(rxJem, narrowTx, RfTargetPropulsionKind.None, 201));
+        Assert.Equal(NctrKind.None, Eval(rxJem, narrowTx, RfTargetPropulsionKind.Unknown, 201));
+
+        // HRR: capability + coherent + >=100 MHz bandwidth + propelled aircraft target.
+        Assert.Equal(NctrKind.HighRangeResolution, Eval(rxHrr, wideTx, RfTargetPropulsionKind.Jet, 202));
+        Assert.Equal(NctrKind.HighRangeResolution, Eval(rxHrr, wideTx, RfTargetPropulsionKind.PistonPropeller, 202));
+        Assert.Equal(NctrKind.None, Eval(rxHrr, wideTx, RfTargetPropulsionKind.Missile, 202));
+        Assert.Equal(NctrKind.None, Eval(rxHrr, wideTx, RfTargetPropulsionKind.Chaff, 202));
+        Assert.Equal(NctrKind.None, Eval(rxHrr, wideTx, RfTargetPropulsionKind.None, 202));
+        Assert.Equal(NctrKind.None, Eval(rxHrr, wideTx, RfTargetPropulsionKind.Unknown, 202));
+        Assert.Equal(NctrKind.None, Eval(rxWideNone, wideTx, RfTargetPropulsionKind.Jet, 202));
+        RfReceiverSpec rxHrrNonCoh = rxHrr with { Coherence = RfCoherenceMode.NonCoherent };
+        Assert.Equal(NctrKind.None, Eval(rxHrrNonCoh, nonCohWideTx, RfTargetPropulsionKind.Jet, 202));
+        // Narrowband sets never yield HRR even with the HRR capability.
+        RfReceiverSpec rxHrrNarrow = rxHrr with { BandwidthHz = 2.0e6 };
+        Assert.Equal(NctrKind.None, Eval(rxHrrNarrow, narrowTx, RfTargetPropulsionKind.Jet, 202));
     }
 }

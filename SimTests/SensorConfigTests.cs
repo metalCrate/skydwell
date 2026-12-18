@@ -321,9 +321,9 @@ public sealed class SensorConfigTests
         System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(badBandRwr.AsSpan(SimDef.HeaderSize + SimDef.SectionHeaderSize + 1), 0x00010020u);
         Assert.Throws<InvalidDataException>(() => SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>> { ["rwr.simdef"] = badBandRwr }));
 
-        // Unknown ECCM bit (0x0200) in RWR receiver EccmFlags (offset 33 + 4 + 4 = 41)
+        // Unknown ECCM bit (0x1000; 0x0200/0x0400 are now the explicit NCTR capability bits) in RWR receiver EccmFlags
         byte[] badEccmRwr = ConfigBaker.Bake(ValidRwrYaml);
-        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(badEccmRwr.AsSpan(SimDef.HeaderSize + SimDef.SectionHeaderSize + 9), 0x0200u);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(badEccmRwr.AsSpan(SimDef.HeaderSize + SimDef.SectionHeaderSize + 9), 0x1000u);
         Assert.Throws<InvalidDataException>(() => SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>> { ["rwr.simdef"] = badEccmRwr }));
 
         // Zero-length section 5 on an airframe pack must be rejected
