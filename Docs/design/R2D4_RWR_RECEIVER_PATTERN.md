@@ -1,11 +1,10 @@
 # R2-D-4 RWR/ESM Receiver Beam Pattern and Boresight Note
 
 Status: **verified partial slice** as a further RWR/ESM physical-intercept slice in Phase 3E batch
-B21 (review #675 approved `7640faf`, findings none). Audit #12/#24 remain **Partial**: explicit
-elevation-coverage limits (`MinElevationRad`/`MaxElevationRad` dorsal/ventral blind zones),
-azimuth-only 4-quadrant flag, noisy IFM/PDW frequency/bandwidth/PRI measurements, and
-identity-free EW latching remain open. Reference RWR/ESM and EW-pod assets still author
-full-sphere patterns (`HalfBeamwidthRad = pi`).
+B21 (review #675 approved `7640faf`, findings none). This B21 slice covers only the directional
+receiver pattern and boresight; explicit elevation blind zones/azimuth-only were added in B22
+(R2-D-5), noisy IFM/PDW measurement quality in B23 (R2-D-6), and identity-free EW latching in B24
+(R2-D-7). Reference RWR/ESM and EW-pod assets still author full-sphere patterns (`HalfBeamwidthRad = pi`).
 
 ## Problem
 
@@ -40,9 +39,9 @@ used for culling but not for received power.
   their actual pointing.
 - **Full-sphere assets:** reference RWR/ESM and EW-pod receivers have `HalfBeamwidthRad = pi`, so
   behavior/digests are unchanged for shipped assets. Authored directional RWR assets (any
-  `half_beamwidth_rad < pi`) now receive mainlobe gain only inside their cone. Explicit elevation
-  masks and azimuth-only quadrants are still not represented by the single-cone receiver pattern;
-  those and PDW measurement noise/EW identity latch remain open under #12/#24.
+  `half_beamwidth_rad < pi`) now receive mainlobe gain only inside their cone. This B21 slice did not yet
+  represent explicit elevation masks or azimuth-only quadrants; those were added by R2-D-5 (B22),
+  PDW measurement quality by R2-D-6 (B23), and identity-free EW latching by R2-D-7 (B24).
 
 ## Verification
 

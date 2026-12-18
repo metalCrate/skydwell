@@ -1,9 +1,10 @@
 # R2-D-3 One-Way Emitter Beam Pattern Note
 
 Status: **verified partial slice** as the first RWR/ESM physical-intercept slice in Phase 3E batch
-B20 (review #668 approved `8eee96c`, findings none). Audit #12 and #24 remain **Partial**: RWR
-receiver boresight/attitude and elevation blind cones, 4-quadrant azimuth-only flag, noisy
-IFM/PDW frequency/bandwidth/PRI measurements and identity-free EW cell latching remain open.
+B20 (review #668 approved `8eee96c`, findings none). This B20 slice covered only the one-way
+emitter beam pattern; later batches completed receiver pattern/boresight (B21), elevation blind
+cones and azimuth-only (B22), noisy IFM/PDW measurement quality (B23) and identity-free EW
+latching (B24). Audit #12 is fully verified at B23; #24 is pending B24 approval.
 
 ## Problem
 
@@ -40,10 +41,10 @@ different direction was therefore intercepted at full mainlobe strength, elimina
 - **Shared jammer pattern:** the two-way radar noise-jammer path now calls the same helper for
   jammer transmit gain toward the victim radar, replacing the duplicated local aiming code with
   identical semantics. Its existing B10 tests remain green.
-- **Not yet modeled:** RWR receiver pointing/attitude/elevation coverage masks, azimuth-only
-  quadrant flags, noisy IFM/PDW measurements, and EW threat latching by measured RF/bearing cell
-  rather than identity. RWR receiver patterns remain full-sphere (`HalfBeamwidthRad = pi`) in
-  reference assets; #12/#24 stay Partial.
+- **Completed in later batches:** RWR receiver pointing/boresight and directional pattern (B21),
+  elevation blind cones and azimuth-only flag (B22), noisy IFM/PDW measurement quality (B23), and
+  identity-free EW latching by measured RF/bearing with `LatchedEmitter` removed (B24). Reference
+  assets remain full-sphere/ideal by choice.
 
 ## Verification
 

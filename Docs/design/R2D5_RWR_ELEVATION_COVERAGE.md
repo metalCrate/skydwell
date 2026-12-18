@@ -1,9 +1,10 @@
 # R2-D-5 RWR/ESM Elevation Coverage and Azimuth-Only Capability Note
 
 Status: **verified partial slice** as a further RWR/ESM physical-intercept slice in Phase 3E batch
-B22 (review #682 approved `284bc89`, findings none). Audit #12/#24 remain **Partial**: noisy
-IFM/PDW frequency/bandwidth/PRI measurements and identity-free EW cell latching remain open; B22
-closes the explicit elevation blind-cone and azimuth-only quadrant-flag requirements.
+B22 (review #682 approved `284bc89`, findings none). At B22 review, noisy IFM/PDW
+frequency/bandwidth/PRI measurements and identity-free EW cell latching were still open; those
+were completed by B23 (R2-D-6) and B24 (R2-D-7). B22 closes the explicit elevation blind-cone and
+azimuth-only quadrant-flag requirements.
 
 ## Problem
 
@@ -39,13 +40,13 @@ detections always reported both azimuth and elevation.
 - **World:** `SimWorld.Rf` computes `rwrUp = Rotate(rwrToWorld,(0,0,1))` and passes
   `rwrDef.Coverage`/`rwrUp` to the RWR kernel; EW pods (no authored coverage section) use
   `FullSphere` and `ewUp`. RWR events still emit `RwrDetected` with `Target = detection.Source`
-  until identity-free EW latching is addressed under #24.
+  as world telemetry; EW intercept detections are masked to default before `EwJammerKernel.Step` (B24 identity-free latching).
 - **Reference assets:** all shipped RWR/EW assets omit `elevation_coverage`, so config hash and Pk
   digest are unchanged. Authored assets may add the mapping to express blind cones/azimuth-only
   operation; `configs/reference/README.md`/schema docs note the optional section.
-- **Still open (#12/#24 Partial):** noisy IFM/PDW frequency/bandwidth/PRI measurements
-  (receiver era/quality) and identity-free EW cell latching; PDW observable design PF-07 remains
-  future.
+- **Completed later:** noisy IFM/PDW measurement quality in B23 (R2-D-6) and identity-free EW
+  latching in B24 (R2-D-7). PDW struct population or named era-calibrated quality profiles remain
+  optional modeling extensions.
 
 ## Verification
 

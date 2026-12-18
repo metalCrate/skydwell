@@ -46,8 +46,8 @@ RF parameters.
   only for non-zero configured sigmas. Ideal quality consumes **no** extra RNG draws and reports
   exact truth values, so all legacy/reference/Pk behavior and digests are unchanged. Detection
   `Band` remains the emission band; `Mode` remains derived from the emission PRF regime (not
-  re-inferred from noisy PRF); `Source`/`Target` handle fields remain world event identity until
-  identity-free EW latching is implemented under #24.
+  re-inferred from noisy PRF); `Source`/`Target` handle fields remain world telemetry identity only; EW
+  intercept detections are masked to default before latching in B24.
 - **World:** RWR and EW pod are independent one-way receivers. `SimWorld.Rf` passes
   `rwrDef.Quality` to the RWR prevalidated kernel (producing noisy RWR detections and
   `RwrDetected` events) and passes `ewDef.Quality` to the EW pod's own prevalidated intercept
@@ -57,10 +57,10 @@ RF parameters.
   centre/bandwidth differ from radar truth; authoring it only on the RWR asset affects RWR
   detections/events but not the separate EW pod receiver. Reference RWR/EW assets omit
   `measurement_quality` and stay ideal/full-sphere.
-- **Still open (#24 Partial):** EW jammer state still records `LatchedEmitter` identity and the
-  snapshot writes it; latching by measured RF/bearing cell without emitter identity, plus removing
-  identity from the EW state/snapshot contract, remains open. PDW struct population/receiver-era
-  calibration beyond these Gaussian sigmas is not added.
+- **Completed in B24:** identity-free EW latching and `LatchedEmitter` removal from EW
+  state/snapshot schema are implemented in B24/R2-D-7 (schema 14). Remaining optional extension:
+  PDW struct population or named receiver-era calibration profiles beyond authored Gaussian
+  sigmas (not required for the EW observable path).
 
 ## Verification
 

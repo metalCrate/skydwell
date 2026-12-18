@@ -24,8 +24,10 @@ measured RF/bearing observables, the EW latch still recorded emitter identity.
 - **Kernel:** `EwJammerKernel.LatchThreat` / `UpdateThreatDirection` never read `det.Source` or
   `det.Target`; they latch measured `Band`, `CenterFrequencyHz`, `BandwidthHz`, `AzRad`/`ElRad`
   direction and use the pod's own quality-measured detections (B23). Threat selection is by
-  in-band measured RF/overlap + highest SINR, then measured bearing cell; no identity comparison,
-  no handle storage. `TryBuildEmission` aims at the measured latched bearing and emits the latched
+  highest-SINR detection whose measured band/frequency overlaps the pod's receiver passband (there
+  is no persistent bearing-cell comparison or tolerance, so another emitter in the beam can replace
+  the latched threat); measured `AzRad`/`ElRad` is stored as the threat direction. No identity
+  comparison or handle storage occurs. `TryBuildEmission` aims at the measured latched bearing and emits the latched
   measured centre/bandwidth (B23).
 - **World:** the EW-pod branch of `SimWorld.Rf` builds its own prevalidated intercepts (with
   `ewDef.Quality`), then masks `Source = default, Target = default` on every detection before
