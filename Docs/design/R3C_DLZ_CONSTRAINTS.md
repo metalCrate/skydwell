@@ -9,7 +9,8 @@ battery-lifetime and lethal-kill constraints. B44 adds the optional datalink/tra
 `c00f174`, findings none). B46 adds the optional active-seeker lock-time dwell
 (`seeker_lock_time_s`, code `0254559` + docs `68e3e9b`; review #859 approved `68e3e9b`,
 findings none). B47 adds optional datalink track position noise (`datalink_track_noise_m`,
-candidate pending review). Audit #29 remains **Partial**: DLZ
+code `6f76eb4` + docs `5d1f857`; review #866 approved `5d1f857`, findings none). Audit #29
+remains **Partial**: DLZ
 baking's seeker lock time is a deterministic continuous in-basket dwell gate only (no acquisition
 probability/track-quality/angle-error model); white per-tick datalink position noise is modeled
 through `datalink_track_noise_m` (no bias/correlation/colored drift/loss/dropout/velocity noise or
