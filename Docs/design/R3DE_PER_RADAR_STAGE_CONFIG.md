@@ -57,9 +57,10 @@ stages.
   `FrontEndConfig.LegacyRadarDefault` unless the optional B33 sections 15/16 are authored
   (below). Pk synthetic calibration is unchanged. Reference radar assets omit both mappings, so
   config hash and Pk digest are unchanged.
-- **Still open (#14 Partial):** actual era-appropriate reference profiles are not authored (all
-  reference assets omit overrides and inherit legacy defaults); reference config tuning will
-  change config hash/expected outputs when done as a separate reviewed batch.
+- **Deferred later calibration (not implemented by this v1 closure):** actual era-appropriate
+  reference profiles are not authored (all reference assets omit overrides and inherit legacy
+  defaults); reference config tuning will change config hash/expected outputs when done as a
+  separate reviewed batch.
 
 ## B33 extension: RWR, EW-pod and SARH-seeker front-end configs
 

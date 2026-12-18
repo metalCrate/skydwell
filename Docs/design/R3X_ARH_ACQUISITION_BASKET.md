@@ -62,10 +62,11 @@ Any Firm track elsewhere in the scan volume could capture the seeker.
   geometry only when valid). `MultiBodySchemaVersion` moved `14 -> 15`; the SARH snapshot test
   assertion was updated `14 -> 15` (D2 layout change). Old snapshots are rejected by the schema
   check. Reference assets, config hash, Pk digest and all non-basket run behavior are unchanged.
-- **Still open (#8 Partial):** dedicated lightweight active-seeker tracker option (ARH still uses
-  the onboard radar's full `TrackerAndFusion` tracks/IMM), authoring/automatic INS cue from
-  datalink/launcher track or INS error injection, and multi-target cue ambiguity beyond
-  nearest-angle selection (Coasting tracks are now included in basket selection by B35).
+- **Deferred post-v1 refinements (not implemented by this v1 closure):** dedicated lightweight
+  active-seeker tracker option (ARH still uses the onboard radar's full `TrackerAndFusion`
+  tracks/IMM), authoring/automatic INS cue from datalink/launcher track or INS error injection,
+  and multi-target cue ambiguity beyond nearest-angle selection (Coasting tracks are included in
+  basket selection by B35).
 
 ## Verification
 
