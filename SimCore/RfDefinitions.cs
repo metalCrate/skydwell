@@ -93,6 +93,12 @@ public readonly record struct RwrMeasurementQuality(double FrequencySigmaHz, dou
         {
             throw new ArgumentOutOfRangeException(nameof(FrequencySigmaHz), "RWR measurement quality sigmas must be finite and non-negative.");
         }
+
+        if (FrequencySigmaHz > 1.0e12 ||
+            BandwidthRelativeSigma >= 1.0 || PriRelativeSigma >= 1.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(FrequencySigmaHz), "RWR measurement quality requires frequency sigma <= 1 THz and relative sigmas < 1.");
+        }
     }
 }
 
@@ -128,7 +134,7 @@ public sealed class RwrDefinition
 
 public sealed class EwPodDefinition
 {
-    public EwPodDefinition(in RfReceiverSpec receiver, in WaveformConfig waveform, in EwJammerParams jammer)
+    public EwPodDefinition(in RfReceiverSpec receiver, in WaveformConfig waveform, in EwJammerParams jammer, RwrMeasurementQuality quality)
     {
         RfDefinitionValidation.ValidateReceiverSpec(in receiver);
         if (receiver.Role != RfReceiverRole.OneWayIntercept)
@@ -138,14 +144,22 @@ public sealed class EwPodDefinition
 
         WaveformEmitter.ValidateWaveform(in waveform);
         RfDefinitionValidation.ValidateJammerParams(in jammer);
+        quality.Validate();
         Receiver = receiver;
         Waveform = waveform;
         Jammer = jammer;
+        Quality = quality;
+    }
+
+    public EwPodDefinition(in RfReceiverSpec receiver, in WaveformConfig waveform, in EwJammerParams jammer)
+        : this(in receiver, in waveform, in jammer, RwrMeasurementQuality.Ideal)
+    {
     }
 
     public RfReceiverSpec Receiver { get; }
     public WaveformConfig Waveform { get; }
     public EwJammerParams Jammer { get; }
+    public RwrMeasurementQuality Quality { get; }
 }
 
 internal static class RfDefinitionValidation

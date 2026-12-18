@@ -1111,7 +1111,7 @@ public static class FrontEndReceiver
             {
                 if (quality.FrequencySigmaHz > 0.0)
                 {
-                    measuredCenterFrequencyHz += NextGaussian(ref rng) * quality.FrequencySigmaHz;
+                    measuredCenterFrequencyHz = Math.Max(1.0, measuredCenterFrequencyHz + (NextGaussian(ref rng) * quality.FrequencySigmaHz));
                 }
 
                 if (quality.BandwidthRelativeSigma > 0.0)
@@ -1122,6 +1122,21 @@ public static class FrontEndReceiver
                 if (quality.PriRelativeSigma > 0.0 && e.PrfHz > 0.0)
                 {
                     measuredPrfHz = Math.Max(1.0, e.PrfHz * (1.0 + (NextGaussian(ref rng) * quality.PriRelativeSigma)));
+                }
+
+                if (!double.IsFinite(measuredCenterFrequencyHz))
+                {
+                    measuredCenterFrequencyHz = e.CenterFrequencyHz;
+                }
+
+                if (!double.IsFinite(measuredBandwidthHz))
+                {
+                    measuredBandwidthHz = e.BandwidthHz;
+                }
+
+                if (!double.IsFinite(measuredPrfHz))
+                {
+                    measuredPrfHz = e.PrfHz;
                 }
             }
 

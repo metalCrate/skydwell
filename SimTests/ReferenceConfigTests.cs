@@ -663,4 +663,25 @@ public sealed class ReferenceConfigTests
         Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(baseYaml +
             "\nmeasurement_quality:\n  frequency_sigma_hz: -1.0\n  bandwidth_relative_sigma: 0.0\n  pri_relative_sigma: 0.0\n"));
     }
+
+    [Fact]
+    public void EwPodMeasurementQualityOptionalSectionBakesAndLoadsLegacyIdeal()
+    {
+        string root = RepoConfigRoot();
+        string baseYaml = File.ReadAllText(Path.Combine(root, "reference", "modern", "drfm-pod.yaml"));
+        byte[] legacyPack = ConfigBaker.Bake(baseYaml);
+        string extendedYaml = baseYaml +
+            "\nmeasurement_quality:\n  frequency_sigma_hz: 1500000.0\n  bandwidth_relative_sigma: 0.04\n  pri_relative_sigma: 0.015\n";
+        byte[] extendedPack = ConfigBaker.Bake(extendedYaml);
+        SimDefSet legacySet = SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>> { ["ew.simdef"] = legacyPack });
+        SimDefSet extendedSet = SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>> { ["ew.simdef"] = extendedPack });
+        EwPodDefinition legacyPod = legacySet.EwPods["ew.simdef"];
+        Assert.Equal(RwrMeasurementQuality.Ideal, legacyPod.Quality);
+        EwPodDefinition extendedPod = extendedSet.EwPods["ew.simdef"];
+        Assert.Equal(1.5e6, extendedPod.Quality.FrequencySigmaHz, 6);
+        Assert.Equal(0.04, extendedPod.Quality.BandwidthRelativeSigma, 12);
+        Assert.Equal(0.015, extendedPod.Quality.PriRelativeSigma, 12);
+        Assert.Equal(legacyPod.Receiver.CenterFrequencyHz, extendedPod.Receiver.CenterFrequencyHz);
+        Assert.Equal(legacyPod.Waveform.WaveformKind, extendedPod.Waveform.WaveformKind);
+    }
 }

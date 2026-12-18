@@ -94,7 +94,8 @@ emitter is above the local horizon). The optional binary section id 9 (flags=0, 
 min, `f64` max, `u8` flag) is appended only when authored; see
 `Docs/design/R2D5_RWR_ELEVATION_COVERAGE.md`.
 
-Optional `measurement_quality` mapping (R2-D-6, audit #24; omitted = legacy ideal IFM/PDW):
+Optional `measurement_quality` mapping for `role: rwr` and `role: ew_pod` (R2-D-6, audit #24;
+omitted = legacy ideal IFM/PDW):
 
 ```yaml
 measurement_quality:
@@ -105,8 +106,10 @@ measurement_quality:
 
 Non-ideal quality adds seeded Gaussian errors to detection `CenterFrequencyHz`, `BandwidthHz` and
 `PrfHz`; ideal (all zero/absent) reports exact emission truth and consumes no extra RNG draws.
-Optional binary section id 10 for role Rwr (flags=0, version 1, 24 bytes: three `f64`) is appended
-only when authored; see `Docs/design/R2D6_RWR_MEASUREMENT_QUALITY.md`.
+Optional binary section id 10 for roles `Rwr` and `EwPod` (flags=0, version 1, 24 bytes: three
+`f64`) is appended only when authored. On an EW pod, the pod's own receiver uses this quality when
+intercepting and latching threat measurements; RWR quality on a separate RWR asset affects only
+RWR detections/events. See `Docs/design/R2D6_RWR_MEASUREMENT_QUALITY.md`.
 
 ## `role: ew_pod`
 

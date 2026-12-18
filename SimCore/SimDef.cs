@@ -343,7 +343,26 @@ public static class SimDef
                         rwrs.Add(pack.Key, rwr);
                         break;
                     case SimDefRole.EwPod:
-                        ewPods.Add(pack.Key, ReadEwPod(payload));
+                        EwPodDefinition ewPod = ReadEwPod(payload);
+                        if (!rwrQualitySection.IsEmpty)
+                        {
+                            if (rwrQualitySection.Length != 3 * sizeof(double))
+                            {
+                                throw new InvalidDataException("Incompatible EW pod measurement quality section.");
+                            }
+
+                            ReadOnlySpan<byte> ewQualityBytes = rwrQualitySection;
+                            var ewQuality = new RwrMeasurementQuality(
+                                ReadDouble(ref ewQualityBytes),
+                                ReadDouble(ref ewQualityBytes),
+                                ReadDouble(ref ewQualityBytes));
+                            Contracts.RfReceiverSpec ewReceiver = ewPod.Receiver;
+                            WaveformConfig ewWaveform = ewPod.Waveform;
+                            EwJammerParams ewJammer = ewPod.Jammer;
+                            ewPod = new EwPodDefinition(in ewReceiver, in ewWaveform, in ewJammer, ewQuality);
+                        }
+
+                        ewPods.Add(pack.Key, ewPod);
                         break;
                     default:
                         throw new InvalidDataException("Unsupported production pack role.");
@@ -553,7 +572,7 @@ public static class SimDef
 
                 rwrCoverageSection = payload;
             }
-            else if (id == 10 && role == SimDefRole.Rwr)
+            else if (id == 10 && role is (SimDefRole.Rwr or SimDefRole.EwPod))
             {
                 // Optional role-local RWR IFM/PDW measurement quality section (flags=0).
                 if (flags != 0 || version != 1 || payload.Length != 3 * sizeof(double))

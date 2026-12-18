@@ -680,7 +680,8 @@ public sealed partial class SimWorld
                     ref random[0],
                     rfDetectionScratch!,
                     coverage: RwrCoverage.FullSphere,
-                    rwrUpWorld: ewUp);
+                    rwrUpWorld: ewUp,
+                    quality: ewDef.Quality);
                 EwJammerKernel.Step(in ewDef, rfDetectionScratch.AsSpan(0, detCount), ewPosM, Dt, ref slotJammerStates![i]);
             }
 

@@ -143,6 +143,7 @@ public static class ConfigBaker
                 WriteRwr(encoding, fields);
                 break;
             case "ew_pod":
+                rwrQuality = ReadOptionalRwrQuality(fields);
                 WriteEwPod(encoding, fields);
                 break;
         }

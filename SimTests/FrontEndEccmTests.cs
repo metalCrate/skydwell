@@ -1724,5 +1724,75 @@ public sealed class FrontEndEccmTests
 
         Assert.Throws<ArgumentOutOfRangeException>(() => new RwrMeasurementQuality(-1.0, 0.0, 0.0).Validate());
         Assert.Throws<ArgumentOutOfRangeException>(() => new RwrMeasurementQuality(0.0, double.NaN, 0.0).Validate());
+        Assert.Throws<ArgumentOutOfRangeException>(() => new RwrMeasurementQuality(0.0, 1.0, 0.0).Validate());
+        Assert.Throws<ArgumentOutOfRangeException>(() => new RwrMeasurementQuality(0.0, 0.0, 1.0).Validate());
+        Assert.Throws<ArgumentOutOfRangeException>(() => new RwrMeasurementQuality(1.0e12 + 1.0, 0.0, 0.0).Validate());
+    }
+
+    [Fact]
+    public void RwrMeasurementQualityFlowsIntoEwJammerLatchAndReEmission()
+    {
+        RfReceiverSpec ewRx = MakeRadarRx() with
+        {
+            Role = RfReceiverRole.OneWayIntercept,
+            Passband = RfBand.X,
+            Coherence = RfCoherenceMode.NonCoherent,
+            CenterFrequencyHz = 10.0e9,
+            BandwidthHz = 2.0e9,
+            NoiseFigureLin = 4.0,
+            MinDetectableSignalW = 1e-20,
+            Antenna = new RfAntennaPattern { MainlobeGainLin = 4.0, HalfBeamwidthRad = Math.PI, SidelobeGainLin = 4.0 },
+        };
+        RfEmission threat = MakeRadarTx(peakPowerW: 1000.0) with
+        {
+            PositionM = new Vec3d(10_000, 0, 5000),
+            BeamDirection = new Vec3d(-1, 0, 0),
+        };
+        FrontEndConfig fe = MakeFeConfig();
+        var quality = new RwrMeasurementQuality(2.0e6, 0.05, 0.02);
+        Span<RfDetection> det = stackalloc RfDetection[1];
+        var rng = Xoroshiro128Plus.FromSeed(135);
+        Assert.Equal(1, FrontEndReceiver.EvaluateRwrEsm([threat], in ewRx, in fe, default, new Vec3d(1, 0, 0), new Vec3d(0, 0, 1),
+            RwrCoverage.FullSphere, quality, ref rng, det));
+        Assert.NotEqual(10.0e9, det[0].CenterFrequencyHz);
+        Assert.NotEqual(2.0e6, det[0].BandwidthHz);
+
+        var waveform = new WaveformConfig
+        {
+            Band = RfBand.X,
+            WaveformKind = RfWaveformKind.DrfmRepeater,
+            Coherence = RfCoherenceMode.CoherentPulseDoppler,
+            PrfRegime = RfPrfRegime.Mprf,
+            Polarization = RfPolarization.Horizontal,
+            CenterFrequencyHz = 10.0e9,
+            BandwidthHz = 2.0e6,
+            PrfHz = 15_000.0,
+            PulseWidthS = 2e-6,
+            PeakPowerW = 1000.0,
+            SystemLossLin = 1.2,
+            Deception = new RfDeceptionParams { AmModDepth = 0.25 },
+        };
+        var jammer = new EwJammerParams
+        {
+            CaptureTimeS = 0.1,
+            RangeWalkOffRateMps = 80.0,
+            VelocityWalkOffRateMps2 = 20.0,
+            MaxRangeOffsetM = 1500.0,
+            MaxVelocityOffsetMps = 250.0,
+            DumpDurationS = 0.2,
+        };
+        var pod = new EwPodDefinition(in ewRx, in waveform, in jammer, quality);
+        var state = new EwJammerState();
+        EwJammerKernel.Step(in pod, det, default, 1.0 / 120.0, ref state);
+        Assert.Equal(EwJammerPhase.Capture, state.Phase);
+        Assert.Equal(det[0].CenterFrequencyHz, state.LatchedCenterFreqHz, 9);
+        Assert.Equal(det[0].BandwidthHz, state.LatchedBandwidthHz, 9);
+        Assert.NotEqual(10.0e9, state.LatchedCenterFreqHz);
+        Assert.NotEqual(2.0e6, state.LatchedBandwidthHz);
+        Assert.True(EwJammerKernel.TryBuildEmission(in pod, in state, EntityHandle.Create(9, 1), default, default, 1.0 / 120.0, out RfEmission reEmitted));
+        Assert.Equal(state.LatchedCenterFreqHz, reEmitted.CenterFrequencyHz, 9);
+        Assert.Equal(state.LatchedBandwidthHz, reEmitted.BandwidthHz, 9);
+        Assert.NotEqual(10.0e9, reEmitted.CenterFrequencyHz);
+        Assert.NotEqual(2.0e6, reEmitted.BandwidthHz);
     }
 }
