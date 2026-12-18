@@ -1040,6 +1040,103 @@ public sealed class ChaffObscurationTests
     private static SimDefSet LoadSingle(byte[] pack) =>
         SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>> { ["chaff.simdef"] = pack });
 
+    [Fact]
+    public void BistaticPartitionUsesTwoLegRangeAndPathRateDoppler()
+    {
+        // Geometry 1: cloud 51 m downrange of the target toward the transmitter. Monostatic
+        // receiver-range difference is ~51 m (inside a 60 m cell), but bistatic R1+R2 differs
+        // by ~102 m and is resolved.
+        Vec3d txPos = new(0, 0, 0);
+        Vec3d rxPos = new(0, 500, 0);
+        Vec3d targetPos = new(20000, 0, 0);
+        Vec3d targetVel = new(-160, 0, 0);
+        RfTargetDescriptor target = Target(targetPos, targetVel, target: EntityHandle.Create(2, 1));
+        RfTargetDescriptor[] targets = [target];
+        ChaffCloudDescriptor[] coLocated = [Cloud(targetPos, targetVel, rcs: 30.0)];
+        ChaffCloudDescriptor[] towardTx = [Cloud(new Vec3d(20051, 0, 0), targetVel, rcs: 30.0)];
+        double[] inCell = new double[1];
+        int[] resolved = new int[1];
+
+        var bistaticRange = new ChaffBistaticCellSpec
+        {
+            TransmitterPosM = txPos,
+            TransmitterVelMps = new Vec3d(220, 0, 0),
+            ReceiverPosM = rxPos,
+            ReceiverVelMps = new Vec3d(520, 0, 0),
+            WavelengthM = C / 10.0e9,
+            RangeHalfWidthM = 60.0,
+            AngleHalfWidthRad = 0.05,
+            DopplerHalfWidthHz = 500.0,
+            HasDoppler = true,
+            Band = RfBand.X,
+        };
+        Assert.Equal(0, ChaffObscuration.PartitionInCellBistaticRcsM2(targets, coLocated, in bistaticRange, inCell, resolved));
+        Assert.Equal(30.0, inCell[0], 12);
+        Assert.Equal(1, ChaffObscuration.PartitionInCellBistaticRcsM2(targets, towardTx, in bistaticRange, inCell, resolved));
+        Assert.Equal(0.0, inCell[0]);
+        Assert.Equal(0, resolved[0]);
+        var monostaticRange = new ChaffCellSpec
+        {
+            RadarPosM = rxPos,
+            WavelengthM = C / 10.0e9,
+            RangeHalfWidthM = 60.0,
+            AngleHalfWidthRad = 0.05,
+            DopplerHalfWidthHz = 500.0,
+            HasDoppler = true,
+            Band = RfBand.X,
+        };
+        Assert.Equal(0, ChaffObscuration.PartitionInCellRcsM2(targets, towardTx, in monostaticRange, inCell, resolved));
+        Assert.Equal(30.0, inCell[0], 12);
+
+        // Geometry 2: transmitter and receiver separated by a large bistatic angle. A cloud whose
+        // velocity differs from the target only transversely to the receiver LOS has zero
+        // monostatic Doppler separation, but a non-zero bistatic path-rate separation via the
+        // transmitter leg (u1.y = 0, u2.y != 0), so it is resolved by the bistatic Doppler cell.
+        Vec3d rx2 = new(0, 10000, 0);
+        Vec3d vel = new(-160, 0, 0);
+        RfTargetDescriptor target2 = Target(targetPos, vel, target: EntityHandle.Create(3, 1));
+        RfTargetDescriptor[] targets2 = [target2];
+        double rxLen = Math.Sqrt((20000.0 * 20000.0) + (10000.0 * 10000.0));
+        double u2x = 20000.0 / rxLen;
+        double u2y = -10000.0 / rxLen;
+        // 60 m/s perpendicular to receiver LOS: delta = 60 * (0.4472135955, 0.8944271910, 0).
+        Vec3d deltaPerp = new(60.0 * 0.4472135954999579, 60.0 * 0.8944271909999159, 0);
+        Vec3d cloudVel = new(vel.X + deltaPerp.X, vel.Y + deltaPerp.Y, vel.Z + deltaPerp.Z);
+        ChaffCloudDescriptor[] transverse = [Cloud(targetPos, cloudVel, rcs: 30.0)];
+        var bistaticDoppler = new ChaffBistaticCellSpec
+        {
+            TransmitterPosM = txPos,
+            TransmitterVelMps = default,
+            ReceiverPosM = rx2,
+            ReceiverVelMps = default,
+            WavelengthM = 0.03,
+            RangeHalfWidthM = 50.0,
+            AngleHalfWidthRad = 0.05,
+            DopplerHalfWidthHz = 500.0,
+            HasDoppler = true,
+            Band = RfBand.X,
+        };
+        // Monostatic receiver cell: delta is perpendicular to u2 -> zero radial separation, in-cell.
+        var monostaticDoppler = new ChaffCellSpec
+        {
+            RadarPosM = rx2,
+            WavelengthM = 0.03,
+            RangeHalfWidthM = 50.0,
+            AngleHalfWidthRad = 0.05,
+            DopplerHalfWidthHz = 500.0,
+            HasDoppler = true,
+            Band = RfBand.X,
+        };
+        Assert.Equal(0, ChaffObscuration.PartitionInCellRcsM2(targets2, transverse, in monostaticDoppler, inCell, resolved));
+        Assert.Equal(30.0, inCell[0], 12);
+        // Bistatic path rate differs by delta.u1 + delta.u2 = 60*0.4472136 + 0 = 26.83 m/s,
+        // i.e. 894 Hz at 3 cm > 500 Hz gate -> resolved as an independent scatterer.
+        Assert.Equal(1, ChaffObscuration.PartitionInCellBistaticRcsM2(targets2, transverse, in bistaticDoppler, inCell, resolved));
+        Assert.Equal(0.0, inCell[0]);
+        Assert.Equal(0, resolved[0]);
+        Assert.True(Math.Abs(deltaPerp.X * u2x + deltaPerp.Y * u2y) < 1e-9);
+    }
+
     private static int FindSectionOffset(byte[] pack, ushort wantedId)
     {
         int count = BinaryPrimitives.ReadUInt16LittleEndian(pack.AsSpan(14));

@@ -959,7 +959,8 @@ public sealed partial class SimWorld
         Vec3d radarPosM,
         in RfEmission radarTx,
         in RfReceiverSpec radarRx,
-        in ScheduledDwell dwell)
+        in ScheduledDwell dwell,
+        ChaffBistaticCellSpec? bistaticCell = null)
     {
         int capacity = Entities.Generations.Length;
         int count = 0;
@@ -1041,24 +1042,39 @@ public sealed partial class SimWorld
         ReadOnlySpan<ChaffCloudDescriptor> clouds = rfChaffCloudScratch.AsSpan(0, rfChaffCloudCount);
         if (clouds.Length > 0)
         {
-            double wavelengthM = RfMath.SpeedOfLightMps / radarTx.CenterFrequencyHz;
-            double effectiveBandwidthHz = Math.Max(radarRx.BandwidthHz, radarTx.BandwidthHz);
-            double cpiTimeS = Math.Max(1e-6, dwell.DwellS > 0.0 ? dwell.DwellS : 1e-3);
-            var cell = new ChaffCellSpec
-            {
-                RadarPosM = radarPosM,
-                WavelengthM = wavelengthM,
-                RangeHalfWidthM = 0.25 * RfMath.SpeedOfLightMps / Math.Max(1.0, effectiveBandwidthHz),
-                AngleHalfWidthRad = radarTx.Antenna.HalfBeamwidthRad,
-                DopplerHalfWidthHz = 1.0 / cpiTimeS,
-                HasDoppler = radarRx.Coherence == RfCoherenceMode.CoherentPulseDoppler,
-                Band = radarTx.Band,
-                CoherentIntegrationTimeS = cpiTimeS,
-            };
             Span<double> inCellRcs = rfInCellChaffScratch.AsSpan(0, count);
             Span<int> resolvedIndices = rfResolvedChaffScratch.AsSpan(0, clouds.Length);
-            int resolvedCount = ChaffObscuration.PartitionInCellRcsM2(
-                dest.AsSpan(0, count), clouds, in cell, inCellRcs, resolvedIndices);
+            double wavelengthM;
+            RfBand chaffBand;
+            int resolvedCount;
+            if (bistaticCell is { } bistatic)
+            {
+                wavelengthM = bistatic.WavelengthM;
+                chaffBand = bistatic.Band;
+                resolvedCount = ChaffObscuration.PartitionInCellBistaticRcsM2(
+                    dest.AsSpan(0, count), clouds, in bistatic, inCellRcs, resolvedIndices);
+            }
+            else
+            {
+                wavelengthM = RfMath.SpeedOfLightMps / radarTx.CenterFrequencyHz;
+                chaffBand = radarTx.Band;
+                double effectiveBandwidthHz = Math.Max(radarRx.BandwidthHz, radarTx.BandwidthHz);
+                double cpiTimeS = Math.Max(1e-6, dwell.DwellS > 0.0 ? dwell.DwellS : 1e-3);
+                var cell = new ChaffCellSpec
+                {
+                    RadarPosM = radarPosM,
+                    WavelengthM = wavelengthM,
+                    RangeHalfWidthM = 0.25 * RfMath.SpeedOfLightMps / Math.Max(1.0, effectiveBandwidthHz),
+                    AngleHalfWidthRad = radarTx.Antenna.HalfBeamwidthRad,
+                    DopplerHalfWidthHz = 1.0 / cpiTimeS,
+                    HasDoppler = radarRx.Coherence == RfCoherenceMode.CoherentPulseDoppler,
+                    Band = radarTx.Band,
+                    CoherentIntegrationTimeS = cpiTimeS,
+                };
+                resolvedCount = ChaffObscuration.PartitionInCellRcsM2(
+                    dest.AsSpan(0, count), clouds, in cell, inCellRcs, resolvedIndices);
+            }
+
             for (int j = 0; j < count; j++)
             {
                 dest[j] = dest[j] with { InCellChaffRcsM2 = inCellRcs[j] };
@@ -1080,7 +1096,7 @@ public sealed partial class SimWorld
                     RfMath.SpeedOfLightMps / wavelengthM,
                     cloud.DesignFrequencyHz,
                     cloud.ResonanceHalfWidthHz);
-                double rcs = resolvedRcs / RfMath.BandResonanceMultiplier(radarTx.Band);
+                double rcs = resolvedRcs / RfMath.BandResonanceMultiplier(chaffBand);
                 dest[count++] = new RfTargetDescriptor
                 {
                     Target = cloud.Cloud,

@@ -124,6 +124,29 @@ public readonly struct ChaffCellSpec
 }
 
 /// <summary>
+/// Bistatic two-leg resolution-cell description for SARH chaff partitioning (R2-E item 3, #34/#14).
+/// In-cell attribution uses the bistatic path range <c>R1+R2</c> (transmitter-to-scatterer plus
+/// receiver-to-scatterer), receiver-referenced angular separation, and bistatic path-rate Doppler
+/// <c>(v_c-v_tx).u1 + (v_c-v_rx).u2</c>. Dipole resonance still uses the illumination carrier
+/// <c>SpeedOfLightMps / WavelengthM</c>; coherent chaff decorrelation still uses
+/// <see cref="CoherentIntegrationTimeS"/>.
+/// </summary>
+public readonly struct ChaffBistaticCellSpec
+{
+    public Vec3d TransmitterPosM { get; init; }
+    public Vec3d TransmitterVelMps { get; init; }
+    public Vec3d ReceiverPosM { get; init; }
+    public Vec3d ReceiverVelMps { get; init; }
+    public double WavelengthM { get; init; }
+    public double RangeHalfWidthM { get; init; }
+    public double AngleHalfWidthRad { get; init; }
+    public double DopplerHalfWidthHz { get; init; }
+    public bool HasDoppler { get; init; }
+    public RfBand Band { get; init; }
+    public double CoherentIntegrationTimeS { get; init; }
+}
+
+/// <summary>
 /// Pure, stateless, zero-allocation chaff physics kernels shared by <see cref="SimWorld"/> and the Pk harness:
 /// dipole resonance, ray-cloud segment-chord extinction and resolution-cell partitioning.
 /// </summary>
@@ -477,6 +500,193 @@ public static class ChaffObscuration
         return resolvedCount;
     }
 
+    /// <summary>
+    /// Bistatic counterpart of <see cref="PartitionInCellRcsM2"/> for SARH illumination/chaff cells.
+    /// A cloud is in-cell with a target when its bistatic path range <c>R1+R2</c> is within
+    /// <see cref="ChaffBistaticCellSpec.RangeHalfWidthM"/>, its direction from the receiver is inside
+    /// the receiver cone (when not full-angle), and (when <see cref="ChaffBistaticCellSpec.HasDoppler"/>)
+    /// the bistatic path-rate separation in Doppler Hz is within the cell plus dipole Doppler spread.
+    /// Single-owner nearest-metric partitioning, resonance coupling, coherent decorrelation and
+    /// resolved-cloud output mirror the monostatic kernel exactly; zero-RCS clouds are ignored here.
+    /// </summary>
+    public static int PartitionInCellBistaticRcsM2(
+        ReadOnlySpan<RfTargetDescriptor> nonChaffTargets,
+        ReadOnlySpan<ChaffCloudDescriptor> clouds,
+        in ChaffBistaticCellSpec cell,
+        Span<double> inCellRcsPerTarget,
+        Span<int> resolvedCloudIndices)
+    {
+        if (inCellRcsPerTarget.Length < nonChaffTargets.Length)
+        {
+            throw new ArgumentException("In-cell RCS buffer is smaller than the target list.", nameof(inCellRcsPerTarget));
+        }
+
+        if (resolvedCloudIndices.Length < clouds.Length)
+        {
+            throw new ArgumentException("Resolved-cloud buffer is smaller than the cloud list.", nameof(resolvedCloudIndices));
+        }
+
+        if (!IsFinite(cell.TransmitterPosM) || !IsFinite(cell.TransmitterVelMps) ||
+            !IsFinite(cell.ReceiverPosM) || !IsFinite(cell.ReceiverVelMps))
+        {
+            throw new ArgumentOutOfRangeException(nameof(cell), "Bistatic chaff cell endpoints and velocities must be finite.");
+        }
+
+        if (!double.IsFinite(cell.WavelengthM) || cell.WavelengthM <= 0.0 ||
+            !double.IsFinite(cell.RangeHalfWidthM) || cell.RangeHalfWidthM < 0.0 ||
+            !double.IsFinite(cell.AngleHalfWidthRad) || cell.AngleHalfWidthRad < 0.0 || cell.AngleHalfWidthRad > Math.PI ||
+            !double.IsFinite(cell.DopplerHalfWidthHz) || cell.DopplerHalfWidthHz < 0.0 ||
+            !double.IsFinite(cell.CoherentIntegrationTimeS) || cell.CoherentIntegrationTimeS < 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(cell), "Bistatic chaff cell geometry must be finite with positive wavelength and nonnegative half-widths.");
+        }
+
+        for (int j = 0; j < nonChaffTargets.Length; j++)
+        {
+            ref readonly RfTargetDescriptor target = ref nonChaffTargets[j];
+            if (!IsFinite(target.PositionM) || !IsFinite(target.VelocityMps))
+            {
+                throw new ArgumentOutOfRangeException(nameof(nonChaffTargets), "Target position and velocity must be finite.");
+            }
+        }
+
+        for (int j = 0; j < nonChaffTargets.Length; j++)
+        {
+            inCellRcsPerTarget[j] = 0.0;
+        }
+
+        if (clouds.Length == 0)
+        {
+            return 0;
+        }
+
+        Vec3d txPos = cell.TransmitterPosM;
+        Vec3d rxPos = cell.ReceiverPosM;
+        Vec3d txVel = cell.TransmitterVelMps;
+        Vec3d rxVel = cell.ReceiverVelMps;
+        double carrierFrequencyHz = RfMath.SpeedOfLightMps / cell.WavelengthM;
+        bool fullAngle = cell.AngleHalfWidthRad >= Math.PI - 1e-12;
+        double cosHalfAngle = fullAngle ? -1.0 : Math.Cos(cell.AngleHalfWidthRad);
+        double rangeHalfWidthM = cell.RangeHalfWidthM;
+        double angleHalfWidthRad = cell.AngleHalfWidthRad;
+        double dopplerHalfWidthHz = cell.DopplerHalfWidthHz;
+        double wavelengthM = cell.WavelengthM;
+        int resolvedCount = 0;
+
+        for (int i = 0; i < clouds.Length; i++)
+        {
+            ref readonly ChaffCloudDescriptor cloud = ref clouds[i];
+            ValidateCloud(in cloud);
+            double resonance = ResonanceLin(carrierFrequencyHz, cloud.DesignFrequencyHz, cloud.ResonanceHalfWidthHz);
+            double decorrelation = 1.0;
+            if (cell.HasDoppler && cloud.DopplerSpreadMps > 0.0 && cell.CoherentIntegrationTimeS > 0.0)
+            {
+                decorrelation = Math.Min(
+                    1.0,
+                    1.0 / (1.0 + ((2.0 * cloud.DopplerSpreadMps * cell.CoherentIntegrationTimeS) / wavelengthM)));
+            }
+
+            double contribution = cloud.EffectiveRcsM2 * resonance * decorrelation;
+            if (!(contribution > 0.0))
+            {
+                continue;
+            }
+
+            Vec3d cloudToTx = new(cloud.PositionM.X - txPos.X, cloud.PositionM.Y - txPos.Y, cloud.PositionM.Z - txPos.Z);
+            Vec3d cloudToRx = new(cloud.PositionM.X - rxPos.X, cloud.PositionM.Y - rxPos.Y, cloud.PositionM.Z - rxPos.Z);
+            double cloudR1 = Length(cloudToTx);
+            double cloudR2 = Length(cloudToRx);
+            double cloudRangeSumM = cloudR1 + cloudR2;
+            Vec3d cloudTxLos = SimMath.SafeNormalize(cloudToTx);
+            Vec3d cloudRxLos = SimMath.SafeNormalize(cloudToRx);
+            double cloudPathRateMps =
+                (((cloud.VelocityMps.X - txVel.X) * cloudTxLos.X) +
+                 ((cloud.VelocityMps.Y - txVel.Y) * cloudTxLos.Y) +
+                 ((cloud.VelocityMps.Z - txVel.Z) * cloudTxLos.Z)) +
+                (((cloud.VelocityMps.X - rxVel.X) * cloudRxLos.X) +
+                 ((cloud.VelocityMps.Y - rxVel.Y) * cloudRxLos.Y) +
+                 ((cloud.VelocityMps.Z - rxVel.Z) * cloudRxLos.Z));
+            int owner = -1;
+            double bestMetric = double.PositiveInfinity;
+
+            for (int j = 0; j < nonChaffTargets.Length; j++)
+            {
+                ref readonly RfTargetDescriptor target = ref nonChaffTargets[j];
+                Vec3d targetToTx = new(target.PositionM.X - txPos.X, target.PositionM.Y - txPos.Y, target.PositionM.Z - txPos.Z);
+                Vec3d targetToRx = new(target.PositionM.X - rxPos.X, target.PositionM.Y - rxPos.Y, target.PositionM.Z - rxPos.Z);
+                double targetR1 = Length(targetToTx);
+                double targetR2 = Length(targetToRx);
+                double rangeDiffM = Math.Abs(cloudRangeSumM - (targetR1 + targetR2));
+                if (rangeDiffM > rangeHalfWidthM)
+                {
+                    continue;
+                }
+
+                Vec3d targetRxLos = SimMath.SafeNormalize(targetToRx);
+                double rxDot = (cloudRxLos.X * targetRxLos.X) + (cloudRxLos.Y * targetRxLos.Y) + (cloudRxLos.Z * targetRxLos.Z);
+                double angleNorm = 0.0;
+                if (!fullAngle)
+                {
+                    if (rxDot < cosHalfAngle - 1e-12)
+                    {
+                        continue;
+                    }
+
+                    double clampedDot = rxDot > 1.0 ? 1.0 : (rxDot < -1.0 ? -1.0 : rxDot);
+                    double angleRad = Math.Acos(clampedDot);
+                    if (angleRad > angleHalfWidthRad + 1e-12)
+                    {
+                        continue;
+                    }
+
+                    angleNorm = angleHalfWidthRad > 0.0 ? angleRad / angleHalfWidthRad : 0.0;
+                }
+
+                double dopplerNorm = 0.0;
+                if (cell.HasDoppler)
+                {
+                    Vec3d targetTxLos = SimMath.SafeNormalize(targetToTx);
+                    double targetPathRateMps =
+                        (((target.VelocityMps.X - txVel.X) * targetTxLos.X) +
+                         ((target.VelocityMps.Y - txVel.Y) * targetTxLos.Y) +
+                         ((target.VelocityMps.Z - txVel.Z) * targetTxLos.Z)) +
+                        (((target.VelocityMps.X - rxVel.X) * targetRxLos.X) +
+                         ((target.VelocityMps.Y - rxVel.Y) * targetRxLos.Y) +
+                         ((target.VelocityMps.Z - rxVel.Z) * targetRxLos.Z));
+                    double separationHz = Math.Abs(cloudPathRateMps - targetPathRateMps) / wavelengthM;
+                    double limitHz = dopplerHalfWidthHz + ((2.0 * cloud.DopplerSpreadMps) / wavelengthM);
+                    if (separationHz > limitHz)
+                    {
+                        continue;
+                    }
+
+                    dopplerNorm = limitHz > 0.0 ? separationHz / limitHz : 0.0;
+                }
+
+                double rangeNorm = rangeHalfWidthM > 0.0 ? rangeDiffM / rangeHalfWidthM : 0.0;
+                double metric = (rangeNorm * rangeNorm) + (angleNorm * angleNorm) + (dopplerNorm * dopplerNorm);
+                if (metric < bestMetric)
+                {
+                    bestMetric = metric;
+                    owner = j;
+                }
+            }
+
+            if (owner >= 0)
+            {
+                inCellRcsPerTarget[owner] += contribution;
+            }
+            else
+            {
+                resolvedCloudIndices[resolvedCount++] = i;
+            }
+        }
+
+        return resolvedCount;
+    }
+
     private static bool IsFinite(Vec3d v) =>
         double.IsFinite(v.X) && double.IsFinite(v.Y) && double.IsFinite(v.Z);
+
+    private static double Length(Vec3d v) => Math.Sqrt((v.X * v.X) + (v.Y * v.Y) + (v.Z * v.Z));
 }

@@ -58,6 +58,24 @@ public sealed partial class SimWorld
                 AllocatedTrFraction = 1.0,
                 EffectiveGainLin = illumination.Antenna.MainlobeGainLin,
             };
+            // Bistatic chaff resolution cell: R1+R2 path range around transmitter and receiver,
+            // receiver-referenced angle, and bistatic path-rate Doppler for cloud/target velocities.
+            double cpiTimeS = Math.Max(1e-6, illumination.DwellS > 0.0 ? illumination.DwellS : 1e-3);
+            double effectiveBandwidthHz = Math.Max(seekerRx.BandwidthHz, illumination.BandwidthHz);
+            var bistaticCell = new ChaffBistaticCellSpec
+            {
+                TransmitterPosM = illumination.PositionM,
+                TransmitterVelMps = illumination.VelocityMps,
+                ReceiverPosM = ordnanceStates![w].PositionM,
+                ReceiverVelMps = ordnanceStates[w].VelocityMps,
+                WavelengthM = RfMath.SpeedOfLightMps / illumination.CenterFrequencyHz,
+                RangeHalfWidthM = 0.5 * RfMath.SpeedOfLightMps / Math.Max(1.0, effectiveBandwidthHz),
+                AngleHalfWidthRad = seekerRx.Antenna.HalfBeamwidthRad,
+                DopplerHalfWidthHz = 1.0 / cpiTimeS,
+                HasDoppler = seekerRx.Coherence == RfCoherenceMode.CoherentPulseDoppler,
+                Band = illumination.Band,
+                CoherentIntegrationTimeS = cpiTimeS,
+            };
             targetCount = BuildRadarTargetDescriptors(
                 w,
                 self,
@@ -65,7 +83,8 @@ public sealed partial class SimWorld
                 ordnanceStates![w].PositionM,
                 in cellTx,
                 in seekerRx,
-                in cellDwell);
+                in cellDwell,
+                bistaticCell);
         }
 
         _ = SarhSeekerKernel.EvaluateSarhSeeker(
