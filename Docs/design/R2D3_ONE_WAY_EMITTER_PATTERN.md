@@ -21,17 +21,21 @@ different direction was therefore intercepted at full mainlobe strength, elimina
   `dot >= cos(HalfBeamwidthRad)`, else the absolute `SidelobeGainLin` applies. Missing, zero or
   non-finite aiming vectors, or coincident positions, fall back to the sidelobe gain (never
   isotropic mainlobe ERP).
-- **RWR/ESM direct kernel:** `FrontEndReceiver.EvaluateRwrEsm` computes one-way received power as
-  `PeakPowerW * emitterGain * rwrRxGain * (lambda/(4*pi*R))^2 / (rwrLoss * L_atm * L_chaff *
-  emitter.SystemLossLin)`; the previous formula used `ErpW = PeakPowerW*MainGain/SystemLoss` with
-  unit transmit gain. A radar aimed at the RWR is received at mainlobe strength; an off-axis or
-  unaimed emission is attenuated by `SidelobeGainLin/MainlobeGainLin` (e.g. 1000/10 = 20 dB in the
-  regression).
+- **RWR/ESM direct kernel:** public `FrontEndReceiver.EvaluateRwrEsm` has no chaff parameter and
+  computes one-way received power as `PeakPowerW * emitterGain * rwrRxGain *
+  (lambda/(4*pi*R))^2 / (rwrLoss * L_atm * emitter.SystemLossLin)`; the previous direct formula
+  used `ErpW = PeakPowerW*MainGain/SystemLoss` with unit transmit gain. A radar aimed at the RWR is
+  received at mainlobe strength; an off-axis or unaimed emission is attenuated by
+  `SidelobeGainLin/MainlobeGainLin` (e.g. 1000/10 = 20 dB in the regression). `L_chaff` is not
+  applied by the direct kernel; it enters only the prevalidated world/jammer paths described below.
 - **Pre-validated world path:** `RfCulling.FilterEmissionsCore` computes the same actual emitter
   gain for its free-space/atmosphere/MDS checks and writes the resulting received power into the
   RWR precomputed cache consumed by `EvaluateRwrEsmPrevalidated`. Thus world RWR intercepts and
   direct kernel calls agree, and a beam aimed away whose true sidelobe link is below MDS is culled
-  at the MDS stage rather than surviving on mainlobe ERP. Existing full-sphere/isotropic test
+  at the MDS stage rather than surviving on mainlobe ERP. For the prevalidated RWR cache the
+  one-way power includes `rwrLoss * L_atm * L_chaff` (chaff extinction supplied by the world
+  `chaffClouds` span) and `emitter.SystemLossLin`; only the direct-public kernel omits chaff.
+  Existing full-sphere/isotropic test
   emitter patterns (`HalfBeamwidthRad = pi`) keep mainlobe gain everywhere.
 - **Shared jammer pattern:** the two-way radar noise-jammer path now calls the same helper for
   jammer transmit gain toward the victim radar, replacing the duplicated local aiming code with
