@@ -1,9 +1,8 @@
 # R2-D-1 Measured Deception Observables for CCM Note
 
-Status: implemented as the first R2-D observable slice in Phase 3E batch B18. Audit #26 remains
-**Partial**: per-detection SLB auxiliary-guard power and expected-track range-rate arrays (so one
-sidelobe trip cannot blank mainlobe targets in the same dwell) and VGPO per-detection guard
-plumbing remain open.
+Status: B18 observable decoupling verified (review #654 on `a2ad985`). B19 adds the remaining
+per-detection SLB auxiliary-guard power and expected-track range-rate fields/overload plus world/Pk
+wiring (candidate awaiting independent review). Audit #26 is complete once B19 is approved.
 
 ## Problem
 
@@ -41,10 +40,28 @@ measure, and it also required CCM validation to inspect emitter internals.
   gate, while `|Q_anom| = pi` is accepted as outside the tolerance. Upfront validation checks
   finite/non-negative measured observables rather than `Deception`.
 - RWR/ESM detections and HOJ strobes emit zero observables (no deception measurement).
-- **Still deferred (#26):** batch-scalar `auxGuardPowerRatioLin` and `expectedTrackRangeRateMps`
-  in `CounterCountermeasureGate.Evaluate` remain per-dwell arguments; per-detection SLB guard
-  ratios, VGPO expected-rate arrays and the corresponding world wiring are not yet implemented.
-  #26 is therefore Partial, not Verified.
+- **Per-detection guards (B19, R2-D-2):** `RfDetection` additionally carries
+  `AuxGuardPowerRatioLin` (finite non-negative, default 0 = no auxiliary guard trip),
+  `ExpectedTrackRangeRateMps` (finite) and `HasExpectedTrackRangeRate`. A new
+  `CounterCountermeasureGate.Evaluate(detections, receiver, config, outcomes)` overload reads
+  these per detection: SLB blanks only detections whose own `AuxGuardPowerRatioLin >
+  SlbGuardRatioLin`; VGPO range-rate consistency rejects only detections with
+  `HasExpectedTrackRangeRate=true` whose measured rate differs from their own
+  `ExpectedTrackRangeRateMps` by more than tolerance; detections without an expected rate skip
+  only that rejection while still receiving the VGPO Doppler shift and all other gates. Upfront
+  validation covers the new fields atomically.
+- **Legacy overload:** the previous
+  `Evaluate(detections, receiver, config, expectedTrackRangeRateMps, auxGuardPowerRatioLin,
+  outcomes)` overload is retained for backward compatibility and applies its batch scalars to
+  every detection as before; existing tests/docs call it "legacy batch-scalar". Production
+  `SimWorld.Rf` and `SimCli.PkEngagement` now call the per-detection overload.
+- **World wiring:** `SimWorld.Rf` computes the expected range rate from the designated track and
+  sets `HasExpectedTrackRangeRate=true` with that rate only on detections whose `Target` matches
+  `RadarCommand.DesignatedTargetHint`; other detections in the same dwell carry no expected rate
+  and skip range-rate consistency. `AuxGuardPowerRatioLin` defaults to 0 because no auxiliary
+  guard receiver is modeled in the world; SLB kernel behavior is exercised by tests. Pk sets the
+  expected rate (and `HasExpectedTrackRangeRate=true`) on its detection scratch as before, with
+  per-detection auxiliary guard default 0.
 
 ## Verification
 
@@ -65,3 +82,12 @@ measure, and it also required CCM validation to inspect emitter internals.
   measured observables (same expected outcomes; D2-logged test-only fixture update).
 - Full standard 486/482/0/4; SIM_INVARIANTS 488/484/0/4; Pk digest baseline
   `0xae489b757e6733c4`, config hash `0xf2e7be50c99d562e` unchanged.
+- B19 `FrontEndEccmTests.CcmPerDetectionGuardsDoNotBlankOrMisGateUnrelatedDetections`: in one
+  dwell, guard ratio 2.0 trips SLB (rejected SpectralRatioMismatch) while guard ratio 0.2 is
+  accepted; legacy batch overload with guard 2.0 blanks both. Identical measured range-rate
+  (-180 m/s with +120 m/s VGPO walk-off) is rejected for a detection expecting -300 m/s, but
+  accepted for another target whose own expected rate is -180 m/s (Doppler shifted by
+  `-2*120/lambda`), and accepted for a detection with `HasExpectedTrackRangeRate=false` (shift
+  still applied). Negative per-detection guard and NaN expected rate throw upfront before any
+  outcome mutation. Full standard 487/483/0/4; SIM_INVARIANTS 489/485/0/4; Pk digest and config
+  hash unchanged.

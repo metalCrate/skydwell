@@ -1453,4 +1453,80 @@ public sealed class FrontEndEccmTests
         Assert.True(outcomes[0].Accepted);
         Assert.True(outcomes[0].InducedAngleBiasRad > 0.0);
     }
+
+    [Fact]
+    public void CcmPerDetectionGuardsDoNotBlankOrMisGateUnrelatedDetections()
+    {
+        var ccm = new CcmConfig
+        {
+            SlbGuardRatioLin = 1.0,
+            SlcNullDepthLin = 0.01,
+            LeadingEdgeRangeGateM = 150.0,
+            RangeRateConsistencyTolMps = 40.0,
+            ConicalScanAmSensitivityRad = 0.2,
+            CrossEyeAngleScaleRad = 0.1,
+            CrossEyePhaseAnomalyTolRad = 0.1,
+        };
+        RfReceiverSpec rx = MakeRadarRx(eccm: RfEccmCapabilities.SidelobeBlanking | RfEccmCapabilities.RangeDopplerConsistency);
+        var clean = new RfDetection
+        {
+            Source = EntityHandle.Create(1, 1),
+            Kind = RfMeasurementKind.Full3D,
+            Mask = MeasurementMask.Range | MeasurementMask.Azimuth | MeasurementMask.Elevation | MeasurementMask.Doppler,
+            Band = RfBand.X,
+            Mode = RfRadarMode.Stt,
+            PrfHz = 15_000.0,
+            RangeM = 20_000.0,
+            DopplerHz = 20_000.0,
+            SinrLin = 50.0,
+            SnrLin = 50.0,
+        };
+
+        // SLB: only the detection whose own auxiliary guard ratio trips is blanked; the
+        // mainlobe target in the same dwell (guard ratio 0.2) remains accepted.
+        RfDetection trip = clean with { Target = EntityHandle.Create(2, 1), AuxGuardPowerRatioLin = 2.0 };
+        RfDetection main = clean with { Target = EntityHandle.Create(3, 1), AuxGuardPowerRatioLin = 0.2 };
+        RfDetection[] pair = [trip, main];
+        CcmOutcome[] outcomes = new CcmOutcome[2];
+        Assert.Equal(2, CounterCountermeasureGate.Evaluate(pair, in rx, in ccm, outcomes));
+        Assert.False(outcomes[0].Accepted);
+        Assert.Equal(ReasonCode.SpectralRatioMismatch, outcomes[0].RejectionReason);
+        Assert.True(outcomes[1].Accepted);
+        Assert.Equal(ReasonCode.None, outcomes[1].RejectionReason);
+
+        // Legacy batch-scalar overload still applies one guard ratio to every detection
+        // (both blanked here); it is retained only for backward compatibility.
+        Span<CcmOutcome> legacyOut = stackalloc CcmOutcome[2];
+        CounterCountermeasureGate.Evaluate(pair, in rx, in ccm, expectedTrackRangeRateMps: 0.0, auxGuardPowerRatioLin: 2.0, legacyOut);
+        Assert.False(legacyOut[0].Accepted);
+        Assert.False(legacyOut[1].Accepted);
+
+        // VGPO consistency: identical measured range-rate (-180 m/s with +120 m/s walk-off)
+        // is rejected for the detection expecting -300 m/s but accepted for another target
+        // whose own expected rate is -180 m/s; a detection without an expected rate skips
+        // the consistency rejection yet still gets the VGPO Doppler shift.
+        RfDetection walkOff = clean with { Target = EntityHandle.Create(4, 1), VelocityGateOffsetMps = 120.0 };
+        RfDetection expectsMismatch = walkOff with { ExpectedTrackRangeRateMps = -300.0, HasExpectedTrackRangeRate = true };
+        RfDetection expectsMatch = walkOff with { Target = EntityHandle.Create(5, 1), ExpectedTrackRangeRateMps = -180.0, HasExpectedTrackRangeRate = true };
+        RfDetection noExpectation = walkOff with { Target = EntityHandle.Create(6, 1), HasExpectedTrackRangeRate = false };
+        RfDetection[] three = [expectsMismatch, expectsMatch, noExpectation];
+        CcmOutcome[] threeOut = new CcmOutcome[3];
+        CounterCountermeasureGate.Evaluate(three, in rx, in ccm, threeOut);
+        Assert.False(threeOut[0].Accepted);
+        Assert.Equal(ReasonCode.KinematicGateMismatch, threeOut[0].RejectionReason);
+        Assert.True(threeOut[1].Accepted);
+        double expectedShiftHz = (-2.0 * 120.0) / (RfMath.SpeedOfLightMps / rx.CenterFrequencyHz);
+        Assert.Equal(20_000.0 + expectedShiftHz, threeOut[1].Detection.DopplerHz, 9);
+        Assert.True(threeOut[2].Accepted);
+        Assert.Equal(20_000.0 + expectedShiftHz, threeOut[2].Detection.DopplerHz, 9);
+
+        // Per-detection guard validation is upfront/atomic before any outcome mutation.
+        RfDetection badGuard = clean with { Target = EntityHandle.Create(7, 1), AuxGuardPowerRatioLin = -1.0 };
+        RfDetection[] badPair = [clean, badGuard];
+        CcmOutcome[] badOut = new CcmOutcome[2];
+        Assert.Throws<ArgumentOutOfRangeException>(() => CounterCountermeasureGate.Evaluate(badPair, in rx, in ccm, badOut));
+        Assert.Equal(default, badOut[0]);
+        RfDetection badRate = clean with { Target = EntityHandle.Create(8, 1), ExpectedTrackRangeRateMps = double.NaN, HasExpectedTrackRangeRate = true };
+        Assert.Throws<ArgumentOutOfRangeException>(() => CounterCountermeasureGate.Evaluate([badRate], in rx, in ccm, new CcmOutcome[1]));
+    }
 }

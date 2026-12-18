@@ -431,6 +431,12 @@ public readonly struct RfDetection
     public double CrossEyeGainRatio { get; init; }
     /// <summary>Monopulse quadrature phase anomaly Q_anom = wrap(CrossEyePhaseRad - pi).</summary>
     public double MonopulseQuadratureAnomalyRad { get; init; }
+    /// <summary>Per-detection auxiliary guard/mainlobe power ratio for SLB (0 = no guard trip; must be finite non-negative).</summary>
+    public double AuxGuardPowerRatioLin { get; init; }
+    /// <summary>Expected radial range-rate for this detection's associated track (m/s), used only when <see cref="HasExpectedTrackRangeRate"/> is true.</summary>
+    public double ExpectedTrackRangeRateMps { get; init; }
+    /// <summary>True when <see cref="ExpectedTrackRangeRateMps"/> is available for this detection (otherwise range-rate consistency is skipped).</summary>
+    public bool HasExpectedTrackRangeRate { get; init; }
     /// <summary>Legacy diagnostic copy of the emitter deception parameters; CCM gates must not read this.</summary>
     public RfDeceptionParams Deception { get; init; }
 }

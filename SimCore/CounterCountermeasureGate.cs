@@ -36,10 +36,46 @@ public static class CounterCountermeasureGate
         double auxGuardPowerRatioLin,
         Span<CcmOutcome> outcomes)
     {
+        // Legacy batch-scalar overload: applies the supplied expected track range-rate and
+        // auxiliary guard ratio to every detection, preserving existing callers. New code
+        // should use the per-detection overload below so one sidelobe trip or one track's
+        // expected rate cannot affect unrelated detections in the same dwell.
+        return EvaluateCore(detections, in receiver, in config, useBatchFallback: true,
+            expectedTrackRangeRateMps, auxGuardPowerRatioLin, outcomes);
+    }
+
+    /// <summary>
+    /// Per-detection CCM evaluation (R2-D-1/#26): each detection supplies its own
+    /// <see cref="RfDetection.AuxGuardPowerRatioLin"/> and, when
+    /// <see cref="RfDetection.HasExpectedTrackRangeRate"/> is set,
+    /// <see cref="RfDetection.ExpectedTrackRangeRateMps"/>. Detections without an expected
+    /// track rate skip only the range-rate consistency rejection while still receiving the
+    /// VGPO Doppler shift and all other gates.
+    /// </summary>
+    public static int Evaluate(
+        ReadOnlySpan<RfDetection> detections,
+        in RfReceiverSpec receiver,
+        in CcmConfig config,
+        Span<CcmOutcome> outcomes)
+    {
+        return EvaluateCore(detections, in receiver, in config, useBatchFallback: false,
+            0.0, 0.0, outcomes);
+    }
+
+    private static int EvaluateCore(
+        ReadOnlySpan<RfDetection> detections,
+        in RfReceiverSpec receiver,
+        in CcmConfig config,
+        bool useBatchFallback,
+        double expectedTrackRangeRateMps,
+        double auxGuardPowerRatioLin,
+        Span<CcmOutcome> outcomes)
+    {
         if (!Enum.IsDefined(receiver.AngleTracker) ||
             !double.IsFinite(receiver.CenterFrequencyHz) || receiver.CenterFrequencyHz <= 0.0 ||
-            !double.IsFinite(expectedTrackRangeRateMps) ||
-            !double.IsFinite(auxGuardPowerRatioLin) || auxGuardPowerRatioLin < 0.0)
+            (useBatchFallback &&
+             (!double.IsFinite(expectedTrackRangeRateMps) ||
+              !double.IsFinite(auxGuardPowerRatioLin) || auxGuardPowerRatioLin < 0.0)))
         {
             throw new ArgumentOutOfRangeException(nameof(receiver));
         }
@@ -78,7 +114,9 @@ public static class CounterCountermeasureGate
                 !double.IsFinite(chk.VelocityGateOffsetMps) ||
                 !double.IsFinite(chk.ConicalScanAmDepth) || chk.ConicalScanAmDepth < 0.0 ||
                 !double.IsFinite(chk.CrossEyeGainRatio) || chk.CrossEyeGainRatio < 0.0 ||
-                !double.IsFinite(chk.MonopulseQuadratureAnomalyRad))
+                !double.IsFinite(chk.MonopulseQuadratureAnomalyRad) ||
+                !double.IsFinite(chk.AuxGuardPowerRatioLin) || chk.AuxGuardPowerRatioLin < 0.0 ||
+                !double.IsFinite(chk.ExpectedTrackRangeRateMps))
             {
                 throw new ArgumentOutOfRangeException(nameof(detections));
             }
@@ -95,9 +133,12 @@ public static class CounterCountermeasureGate
 
             RfEccmCapabilities eccm = receiver.EccmFlags | d.EccmFlags;
             bool bypass = config.BypassCcmGates;
+            double auxGuard = useBatchFallback ? auxGuardPowerRatioLin : d.AuxGuardPowerRatioLin;
+            double expectedRangeRate = useBatchFallback ? expectedTrackRangeRateMps : d.ExpectedTrackRangeRateMps;
+            bool hasExpectedRangeRate = useBatchFallback || d.HasExpectedTrackRangeRate;
 
             // 1. SLB (Sidelobe Blanking): blank pulsed detections when auxiliary guard channel exceeds mainlobe.
-            if (!bypass && (eccm & RfEccmCapabilities.SidelobeBlanking) != 0 && auxGuardPowerRatioLin > config.SlbGuardRatioLin)
+            if (!bypass && (eccm & RfEccmCapabilities.SidelobeBlanking) != 0 && auxGuard > config.SlbGuardRatioLin)
             {
                 outcomes[i] = new CcmOutcome
                 {
@@ -156,7 +197,8 @@ public static class CounterCountermeasureGate
             {
                 double measuredRangeRate = (-0.5 * d.DopplerHz * wavelengthM) + d.VelocityGateOffsetMps;
                 if (!bypass && (eccm & RfEccmCapabilities.RangeDopplerConsistency) != 0 &&
-                    Math.Abs(measuredRangeRate - expectedTrackRangeRateMps) > config.RangeRateConsistencyTolMps)
+                    hasExpectedRangeRate &&
+                    Math.Abs(measuredRangeRate - expectedRangeRate) > config.RangeRateConsistencyTolMps)
                 {
                     outcomes[i] = new CcmOutcome
                     {

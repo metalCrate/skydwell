@@ -819,12 +819,21 @@ public sealed partial class SimWorld
                         rfDetectionScratch!);
 
                     double expectedRangeRate = ResolveExpectedTrackRangeRate(tracks, slotRadarCommands![i].DesignatedTrackId, radarPosM, velMps, simTimeS, in trackerCfg);
+                    EntityHandle designatedHint = slotRadarCommands![i].DesignatedTargetHint;
+                    for (int d = 0; d < detCount; d++)
+                    {
+                        RfDetection rawDet = rfDetectionScratch![d];
+                        bool hasExpected = designatedHint != default && rawDet.Target == designatedHint;
+                        rfDetectionScratch[d] = rawDet with
+                        {
+                            ExpectedTrackRangeRateMps = hasExpected ? expectedRangeRate : 0.0,
+                            HasExpectedTrackRangeRate = hasExpected,
+                        };
+                    }
                     int outCount = CounterCountermeasureGate.Evaluate(
                         rfDetectionScratch.AsSpan(0, detCount),
                         in dwellRx,
                         in DefaultCcmConfig,
-                        expectedRangeRate,
-                        0.0,
                         rfCcmOutcomeScratch!);
 
                     TrackerAndFusion.Step(

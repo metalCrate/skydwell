@@ -403,12 +403,18 @@ internal sealed class PkEngagement
                 ref rng,
                 detectionScratch);
             double expectedRangeRateMps = ResolveExpectedTrackRangeRate(t);
+            for (int d = 0; d < detectionCount; d++)
+            {
+                detectionScratch[d] = detectionScratch[d] with
+                {
+                    ExpectedTrackRangeRateMps = expectedRangeRateMps,
+                    HasExpectedTrackRangeRate = true,
+                };
+            }
             int outcomeCount = CounterCountermeasureGate.Evaluate(
                 detectionScratch.AsSpan(0, detectionCount),
                 in radarRx,
                 in ccmConfig,
-                expectedRangeRateMps,
-                0.0,
                 outcomeScratch);
             TrackerAndFusion.Step(
                 tracks,
