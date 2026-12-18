@@ -59,8 +59,8 @@ B68 adds optional perfectly correlated (constant per shot/flyout) random datalin
 bias (`datalink_track_velocity_correlated_bias_sigma_mps`, code/tests/docs `7de5647`; review #957
 approved `7de5647`, findings none; reviewer report `13ae41e`, outcome958/res959).
 B69 adds optional perfectly correlated (constant per shot/flyout) random active-seeker track
-velocity bias (`seeker_track_velocity_correlated_bias_sigma_mps`, code/tests/docs this commit;
-independent review pending).
+velocity bias (`seeker_track_velocity_correlated_bias_sigma_mps`, code/tests/docs `5f0354c`;
+review #960 approved `5f0354c`, findings none; reviewer report `93508ac`, outcome961/res962).
 Audit #29 remains **Partial**: DLZ
 baking's seeker lock time is a deterministic continuous in-basket dwell gate only (no acquisition
 probability/track-quality/angle-error model); white per-tick datalink position noise is modeled
@@ -1163,7 +1163,14 @@ omit them and are byte/output identical):
   `0xae489b757e6733c4` unchanged, alloc/timing PASS 839.6 ms; analyzer fixtures pass (PS7-only
   `#Requires` copy ran under Windows PowerShell 5.1 because pwsh 7 is absent); benchmark n=130
   on mean 1.106 ms, p50 1.041, p99 1.826, max 10.674, alloc 15,144 B; off mean 0.135, p50 0.129,
-  p99 0.205, max 0.344, alloc 4,640 B, gen0=0. Independent review pending.
+  p99 0.205, max 0.344, alloc 4,640 B, gen0=0. Review #960 on `5f0354c`: APPROVED, findings none
+  (outcome961/res962; report `93508ac` ->
+  `Docs/Handoffs/review-960-3c9387833102411c9ec59d11d3bbb9a0.md`, sha256
+  `cfa9b63a9e47714764fcc09daad61569306f951f820f9dc65aba38b49104de6a`). The tool-enabled
+  reviewer inspected the candidate statically and disclosed that its export could not execute
+  builds/tests (NuGet restore/path error, missing `project.assets.json`); the complete lead gate
+  above on the exact reviewed candidate is therefore the verification basis for builds, tests,
+  config/Pk gates, analyzers and benchmark. B69 closed as a verified partial slice for #29.
 
 ## Still open (#29 Partial)
 
