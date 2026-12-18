@@ -39,6 +39,12 @@ aero:
 - `aero.wdk_lin`: three nonnegative finite rotational damping coefficients `[x, y, z]`.
 - `aero.drag_curve`: at least two `[mach_lin, cd_lin]` pairs with strictly increasing nonnegative `mach_lin` and nonnegative `cd_lin`. Evaluated via piecewise-linear interpolation and clamped at endpoints.
 
+### Optional unguided normal-force slope (`aero.cn_alpha_per_rad`, section 8)
+
+Unguided ordnance (no `guidance:` block) may author `aero.cn_alpha_per_rad` (finite, `>= 0`; default absent = `0`, preserving legacy drag-only dynamics byte-for-byte). It bakes to optional role-local **section 8** (`flags = 0`, `version = 1`, exactly one little-endian `f64` = 8 bytes) appended after any other optional ordnance sections; older readers skip it by `flags = 0`. Guided ordnance must use `guidance.cn_alpha_per_rad` instead; specifying both `aero.cn_alpha_per_rad` and `guidance:` is rejected at bake time.
+
+For an unguided body at air-relative speed `V` and angle of attack `alpha`, the added normal force is `0.5 * rho * V^2 * area * Cn` opposed to the body crossflow with `Cn = cn_alpha_per_rad * sin(alpha)` (linear slope, no guided `CnMax`/induced-drag terms). The force acts at the same aerodynamic center `(-dist_from_cm_to_stab_m, 0, 0)` as drag, adding its lift force and weathercock restoring moment. `OrdnanceDefinition.UnguidedCnAlphaPerRad` exposes the loaded value (default `0.0`).
+
 ## Optional motor block
 
 ```yaml

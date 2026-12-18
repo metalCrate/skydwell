@@ -70,6 +70,21 @@ internal static class OrdnanceDynamics
                 dampFactor * definition.WdK.Y * state.BodyRatesRadps.Y,
                 dampFactor * definition.WdK.Z * state.BodyRatesRadps.Z);
             momentBodyNm = Add(stabMoment, dampMoment);
+
+            // Optional unguided body lift/weathercock: linear Cn_alpha applied at the
+            // same aerodynamic-center moment arm as drag. Legacy definitions keep
+            // slope 0 and remain bit-for-bit drag-only.
+            if (definition.UnguidedCnAlphaPerRad > 0.0)
+            {
+                double vPerp = Math.Sqrt((velRelBody.Y * velRelBody.Y) + (velRelBody.Z * velRelBody.Z));
+                double sinAlpha = Math.Clamp(vPerp / speed, 0.0, 1.0);
+                double cnBody = definition.UnguidedCnAlphaPerRad * sinAlpha;
+                double cnBodyY = vPerp > 1e-12 ? -cnBody * (velRelBody.Y / vPerp) : 0.0;
+                double cnBodyZ = vPerp > 1e-12 ? -cnBody * (velRelBody.Z / vPerp) : 0.0;
+                Vec3d normalBody = Scale(new Vec3d(0.0, cnBodyY, cnBodyZ), qBar * definition.ReferenceAreaM2);
+                forceBodyN = Add(forceBodyN, normalBody);
+                momentBodyNm = Add(momentBodyNm, Cross(acOffset, normalBody));
+            }
         }
 
         Vec3d accelWorld = Add(

@@ -226,6 +226,18 @@ public sealed class OrdnanceDefinition
         return copy;
     }
 
+    internal OrdnanceDefinition WithUnguidedCnAlphaPerRad(double cnAlphaPerRad)
+    {
+        if (!double.IsFinite(cnAlphaPerRad) || cnAlphaPerRad < 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(cnAlphaPerRad));
+        }
+
+        var copy = (OrdnanceDefinition)MemberwiseClone();
+        copy.UnguidedCnAlphaPerRad = cnAlphaPerRad;
+        return copy;
+    }
+
     public OrdnanceDefinition(
         double launchMassKg,
         double axialInertiaKgM2,
@@ -237,7 +249,8 @@ public sealed class OrdnanceDefinition
         Vec3d wdK,
         ReadOnlySpan<OrdnanceDragPoint> dragCurve,
         ReadOnlySpan<OrdnanceMotorStage> motorStages,
-        OrdnanceGuidanceDefinition? guidance = null)
+        OrdnanceGuidanceDefinition? guidance = null,
+        double unguidedCnAlphaPerRad = 0.0)
     {
         if (!double.IsFinite(launchMassKg) || launchMassKg <= 0)
         {
@@ -272,6 +285,11 @@ public sealed class OrdnanceDefinition
         if (!double.IsFinite(distFromCmToStabM))
         {
             throw new ArgumentOutOfRangeException(nameof(distFromCmToStabM));
+        }
+
+        if (!double.IsFinite(unguidedCnAlphaPerRad) || unguidedCnAlphaPerRad < 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(unguidedCnAlphaPerRad));
         }
 
         if (!double.IsFinite(wdK.X) || wdK.X < 0 ||
@@ -356,6 +374,7 @@ public sealed class OrdnanceDefinition
         this.dragCurve = validatedCurve;
         this.motorStages = validatedStages;
         Guidance = guidance;
+        UnguidedCnAlphaPerRad = unguidedCnAlphaPerRad;
     }
 
     public double LaunchMassKg { get; }
@@ -368,6 +387,8 @@ public sealed class OrdnanceDefinition
     public double DistFromCmToStabM { get; }
     public Vec3d WdK { get; }
     public OrdnanceGuidanceDefinition? Guidance { get; }
+    /// <summary>Optional linear normal-force slope Cn_alpha (per rad) for unguided body aerodynamics; 0 means legacy drag-only.</summary>
+    public double UnguidedCnAlphaPerRad { get; private set; }
     public ReadOnlySpan<OrdnanceDragPoint> DragCurve => dragCurve;
     public ReadOnlySpan<OrdnanceMotorStage> MotorStages => motorStages;
 

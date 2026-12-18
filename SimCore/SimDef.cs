@@ -202,7 +202,8 @@ public static class SimDef
             ReadOnlySpan<byte> payload = DefinitionPayload(pack.Value.Span, out SimDefRole role, out ushort schema,
                 out ReadOnlySpan<byte> groundEffect, out ReadOnlySpan<byte> gear,
                 out ReadOnlySpan<byte> rcsSection, out ReadOnlySpan<byte> mountsSection, out ReadOnlySpan<byte> peakRcsSection,
-                out ReadOnlySpan<byte> seekerSection, out ReadOnlySpan<byte> chaffObscurationSection);
+                out ReadOnlySpan<byte> seekerSection, out ReadOnlySpan<byte> chaffObscurationSection,
+                out ReadOnlySpan<byte> unguidedAeroSection);
             try
             {
                 switch (role)
@@ -255,6 +256,11 @@ public static class SimDef
                         if (!seekerSection.IsEmpty)
                         {
                             ordnance = ordnance.WithSarhSeeker(ReadSarhSeeker(seekerSection));
+                        }
+
+                        if (!unguidedAeroSection.IsEmpty)
+                        {
+                            ordnance = ordnance.WithUnguidedCnAlphaPerRad(ReadDouble(ref unguidedAeroSection));
                         }
 
                         ordnances.Add(pack.Key, ordnance);
@@ -353,7 +359,8 @@ public static class SimDef
     private static ReadOnlySpan<byte> DefinitionPayload(ReadOnlySpan<byte> pack, out SimDefRole role, out ushort schema,
         out ReadOnlySpan<byte> groundEffect, out ReadOnlySpan<byte> gear,
         out ReadOnlySpan<byte> rcsSection, out ReadOnlySpan<byte> mountsSection, out ReadOnlySpan<byte> peakRcsSection,
-        out ReadOnlySpan<byte> seekerSection, out ReadOnlySpan<byte> chaffObscurationSection)
+        out ReadOnlySpan<byte> seekerSection, out ReadOnlySpan<byte> chaffObscurationSection,
+        out ReadOnlySpan<byte> unguidedAeroSection)
     {
         gear = default;
         groundEffect = default;
@@ -362,6 +369,7 @@ public static class SimDef
         peakRcsSection = default;
         seekerSection = default;
         chaffObscurationSection = default;
+        unguidedAeroSection = default;
         if (pack.Length < HeaderSize || pack.Length > MaxPackBytes || !pack[..8].SequenceEqual(Magic) ||
             BinaryPrimitives.ReadUInt16LittleEndian(pack[8..]) != 1 ||
             BinaryPrimitives.ReadUInt32LittleEndian(pack[16..]) != pack.Length - HeaderSize)
@@ -477,6 +485,16 @@ public static class SimDef
                 }
 
                 chaffObscurationSection = payload;
+            }
+            else if (id == 8 && role == SimDefRole.Ordnance)
+            {
+                // Optional role-local unguided linear normal-force section (flags=0).
+                if (flags != 0 || version != 1 || payload.Length != sizeof(double))
+                {
+                    throw new InvalidDataException("Incompatible ordnance unguided aero section.");
+                }
+
+                unguidedAeroSection = payload;
             }
             else if (flags == 1)
             {

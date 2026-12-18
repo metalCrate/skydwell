@@ -103,6 +103,7 @@ public static class ConfigBaker
         YamlSequenceNode? mountSeq = null;
         double? peakRcsM2 = null;
         SarhSeekerSpec? seekerSpec = null;
+        double? unguidedCnAlpha = null;
         ChaffObscurationParameters? chaffObscuration = null;
         switch (role)
         {
@@ -123,7 +124,7 @@ public static class ConfigBaker
             case "ordnance":
                 rcsFields = fields.OptionalMapping("rcs");
                 mountSeq = fields.OptionalSequence("sensor_mounts");
-                schema = WriteOrdnance(encoding, fields, out seekerSpec);
+                schema = WriteOrdnance(encoding, fields, out seekerSpec, out unguidedCnAlpha);
                 break;
             case "ballistic":
                 rcsFields = fields.OptionalMapping("rcs");
@@ -267,6 +268,24 @@ public static class ConfigBaker
             uint seekerPayloadLen = checked((uint)(pack.Position - payloadStart));
             pack.Position = sectionStart + 8;
             encoding.Write(seekerPayloadLen);
+            sectionCount++;
+            pack.Position = 14;
+            encoding.Write(sectionCount);
+            encoding.Write(checked((uint)pack.Length) - SimDef.HeaderSize);
+        }
+
+        if (unguidedCnAlpha is { } cnAlpha)
+        {
+            // Optional role-local ordnance section 8: linear unguided Cn_alpha.
+            // flags=0 so older readers skip it; absent for legacy configs, keeping
+            // their bytes and default drag-only behavior unchanged.
+            pack.Position = pack.Length;
+            encoding.Write((ushort)8);
+            encoding.Write((ushort)0);
+            encoding.Write((ushort)1);
+            encoding.Write((ushort)0);
+            encoding.Write((uint)sizeof(double));
+            encoding.Write(cnAlpha);
             sectionCount++;
             pack.Position = 14;
             encoding.Write(sectionCount);
@@ -450,9 +469,10 @@ public static class ConfigBaker
         }
     }
 
-    private static ushort WriteOrdnance(BinaryWriter writer, Fields fields, out SarhSeekerSpec? seekerSpec)
+    private static ushort WriteOrdnance(BinaryWriter writer, Fields fields, out SarhSeekerSpec? seekerSpec, out double? unguidedCnAlpha)
     {
         seekerSpec = null;
+        unguidedCnAlpha = null;
         double launchMass = fields.Number("launch_mass_kg");
         double[] inertia = fields.Numbers("inertia_kgm2");
         if (inertia.Length != 2)
@@ -468,6 +488,7 @@ public static class ConfigBaker
         Fields aero = fields.Mapping("aero");
         double cxK = aero.Number("cx_k_lin");
         double distFromCmToStab = aero.Number("dist_from_cm_to_stab_m");
+        double? cnAlphaInput = aero.OptionalNumber("cn_alpha_per_rad");
         double[] wdKValues = aero.Numbers("wdk_lin");
         if (wdKValues.Length != 3)
         {
@@ -608,10 +629,25 @@ public static class ConfigBaker
             }
         }
 
+        if (cnAlphaInput is { } cnAlphaValue)
+        {
+            if (guidance is not null)
+            {
+                throw new InvalidDataException("Ordnance 'aero.cn_alpha_per_rad' is only valid for unguided ordnance; guided ordnance uses 'guidance.cn_alpha_per_rad'.");
+            }
+
+            if (!double.IsFinite(cnAlphaValue) || cnAlphaValue < 0.0)
+            {
+                throw new InvalidDataException("Ordnance 'aero.cn_alpha_per_rad' must be finite and nonnegative.");
+            }
+
+            unguidedCnAlpha = cnAlphaValue;
+        }
+
         try
         {
             _ = new OrdnanceDefinition(launchMass, inertia[0], inertia[1], area, length,
-                cxK, distFromCmToStab, wdK, dragCurve, stages, guidance);
+                cxK, distFromCmToStab, wdK, dragCurve, stages, guidance, cnAlphaInput ?? 0.0);
         }
         catch (ArgumentException error)
         {

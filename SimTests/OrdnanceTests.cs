@@ -80,6 +80,7 @@ public sealed class OrdnanceTests
             Assert.Equal(85.0, def.LaunchMassKg, 6);
             Assert.Equal(55.0, def.DryMassKg, 6);
             Assert.Equal(0.25, def.DistFromCmToStabM, 6);
+            Assert.Equal(0.0, def.UnguidedCnAlphaPerRad, 12);
             Assert.Equal(4, def.DragCurve.Length);
             Assert.Equal(2, def.MotorStages.Length);
 
@@ -126,6 +127,55 @@ public sealed class OrdnanceTests
         SimWorld dampedWorld = SimWorld.CreateOrdnance(Dt, 1, 4, 8, neutralAssets, "ord.simdef", "air.simdef", in spinning);
         SimWorld.AdvanceSteps(ref dampedWorld, default, 120, Dt);
         Assert.InRange(dampedWorld.OrdnanceState.BodyRatesRadps.Y, 0.0, 1.95);
+    }
+
+    [Fact]
+    public void UnguidedCnAlphaAuthoredFieldProducesLiftAndRestoringMoment()
+    {
+        SimDefSet neutralAssets = LoadSyntheticAssets(distFromCmToStabM: 0.35, hasMotor: false);
+        SimDefSet liftedAssets = LoadSyntheticAssets(distFromCmToStabM: 0.35, hasMotor: false, cnAlphaPerRad: 20.0);
+        Assert.True(neutralAssets.Ordnances.TryGetValue("ord.simdef", out OrdnanceDefinition? neutralDef));
+        Assert.True(liftedAssets.Ordnances.TryGetValue("ord.simdef", out OrdnanceDefinition? liftedDef));
+        Assert.Equal(0.0, neutralDef.UnguidedCnAlphaPerRad, 12);
+        Assert.Equal(20.0, liftedDef.UnguidedCnAlphaPerRad, 12);
+        Assert.Throws<InvalidDataException>(() =>
+            LoadSyntheticAssets(distFromCmToStabM: 0.35, hasMotor: false, cnAlphaPerRad: -1.0));
+
+        var pitchUp = QuatdFromAxisAngle(new Vec3d(0, 1, 0), -0.1);
+        var initial = new OrdnanceState(
+            new Vec3d(0, 0, 1000),
+            new Vec3d(300, 0, 0),
+            pitchUp,
+            new Vec3d(0, 0, 0),
+            0.0);
+        SimWorld neutralWorld = SimWorld.CreateOrdnance(Dt, 1, 4, 8, neutralAssets, "ord.simdef", "air.simdef", in initial);
+        SimWorld liftedWorld = SimWorld.CreateOrdnance(Dt, 1, 4, 8, liftedAssets, "ord.simdef", "air.simdef", in initial);
+        SimWorld.AdvanceSteps(ref neutralWorld, default, 1, Dt);
+        SimWorld.AdvanceSteps(ref liftedWorld, default, 1, Dt);
+
+        // Positive Cn_alpha produces upward normal force (body lift) and a stronger restoring pitch rate.
+        Assert.True(liftedWorld.OrdnanceState.VelocityMps.Z > neutralWorld.OrdnanceState.VelocityMps.Z,
+            $"Expected Cn_alpha lift to increase upward velocity ({neutralWorld.OrdnanceState.VelocityMps.Z:E3} -> {liftedWorld.OrdnanceState.VelocityMps.Z:E3}).");
+        Assert.True(liftedWorld.OrdnanceState.BodyRatesRadps.Y > neutralWorld.OrdnanceState.BodyRatesRadps.Y,
+            "Expected Cn_alpha at the aft aero center to add nose-down restoring rate for a nose-up initial attitude.");
+
+        // Early in flight the normal force/weathercock should align the body faster than drag-only.
+        SimWorld.AdvanceSteps(ref neutralWorld, default, 11, Dt);
+        SimWorld.AdvanceSteps(ref liftedWorld, default, 11, Dt);
+        static double AngleToVelocity(in OrdnanceState state)
+        {
+            Vec3d forward = FrameRotation.Rotate(state.BodyToWorld, new Vec3d(1, 0, 0));
+            double speed = Math.Sqrt((state.VelocityMps.X * state.VelocityMps.X) + (state.VelocityMps.Y * state.VelocityMps.Y) + (state.VelocityMps.Z * state.VelocityMps.Z));
+            double dot = ((forward.X * state.VelocityMps.X) + (forward.Y * state.VelocityMps.Y) + (forward.Z * state.VelocityMps.Z)) / Math.Max(1e-12, speed);
+            return Math.Acos(Math.Clamp(dot, -1.0, 1.0));
+        }
+
+        OrdnanceState liftedState = liftedWorld.OrdnanceState;
+        OrdnanceState neutralState = neutralWorld.OrdnanceState;
+        double liftedAngle = AngleToVelocity(in liftedState);
+        double neutralAngle = AngleToVelocity(in neutralState);
+        Assert.True(liftedAngle < neutralAngle,
+            $"Expected Cn_alpha weathercock restoring moment to reduce body-to-velocity angle versus drag-only (lifted {liftedAngle:E4}, neutral {neutralAngle:E4}).");
     }
 
     [Fact]
@@ -242,7 +292,7 @@ public sealed class OrdnanceTests
                 new OrdnanceMotorStage(2.0, 3.0, 10.0, 3000.0, 3600.0),
             });
 
-    private static SimDefSet LoadSyntheticAssets(double distFromCmToStabM, bool hasMotor)
+    private static SimDefSet LoadSyntheticAssets(double distFromCmToStabM, bool hasMotor, double? cnAlphaPerRad = null)
     {
         string tempDir = Path.Combine(Path.GetTempPath(), $"skydwell-ord-assets-{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempDir);
@@ -261,6 +311,9 @@ public sealed class OrdnanceTests
                         vacuum_thrust_n: 13500.0
                   """
                 : string.Empty;
+            string cnAlphaLine = cnAlphaPerRad is { } cnAlphaValue
+                ? $"  cn_alpha_per_rad: {cnAlphaValue.ToString("R", System.Globalization.CultureInfo.InvariantCulture)}"
+                : string.Empty;
 
             File.WriteAllText(ordYaml, $"""
                 role: ordnance
@@ -272,6 +325,7 @@ public sealed class OrdnanceTests
                 aero:
                   cx_k_lin: 1.0
                   dist_from_cm_to_stab_m: {distFromCmToStabM.ToString(System.Globalization.CultureInfo.InvariantCulture)}
+                {cnAlphaLine}
                   wdk_lin: [0.1, 0.1, 0.1]
                   drag_curve:
                     - [0.0, 0.25]
