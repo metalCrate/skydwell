@@ -989,14 +989,22 @@ omit them and are byte/output identical):
   `((1 + scaleError) + rate*t + quadratic*t^2 + cubic*t^3 + quartic*t^4) * (1 + amplitude*sin(omega*t))`.
   Amplitude `0` or angular frequency `0` (with `t>=0`, `sin(0)=0`) leaves the track velocity
   exactly unchanged; `t=0` always has unit oscillatory factor. Amplitude in `[0,1]` bounds the
-  factor to `[0,2]`: it never reverses the velocity vector, and unit amplitude at `sin=-1`
-  can zero it. It scales the track velocity along its current direction like the existing
+  oscillatory factor `(1 + amplitude*sin(omega*t))` to `[0,2]`, which never reverses the
+  velocity vector, and unit amplitude at `sin=-1` can zero it. The polynomial factor keeps its
+  existing behavior and is not bounded above when its coefficients are large positive; the
+  total multiplicative factor is their product and can therefore exceed 2 in magnitude. The
+  oscillatory factor scales the track velocity along its current direction like the existing
   polynomial scale factor (a multiplicative error), unlike B74–B76 which add a bias vector.
   Existing `ApplyDatalinkTrackVelocityScaleError`/`ApplySeekerTrackVelocityScaleError` gain
   trailing optional `double oscillationAmplitude=0.0, double oscillationRadPerS=0.0` after the
   quartic coefficient, multiply the polynomial factor by this oscillatory factor, and return
-  early when both oscillatory term and polynomial terms are zero; no RNG is used. Existing
-  polynomial callers retain default zeros. `RunShot` gains trailing optional
+  early when both oscillatory term and polynomial terms are zero; no RNG is used. A zero
+  amplitude or zero frequency is unconditionally inert. For nonzero amplitude and frequency,
+  the dimensionless phase product `oscillationRadPerS * elapsed` is computed; if that finite-
+  input product overflows to infinity, the oscillation term is defined as zero (oscillatory
+  factor one) rather than propagating `sin(infinity)=NaN`, leaving any polynomial factor
+  intact and the oscillatory factor within `[0,2]`. Existing polynomial callers retain
+  default zeros. `RunShot` gains trailing optional
   `double datalinkTrackVelocityScaleErrorOscillationAmplitude=0.0`,
   `double seekerTrackVelocityScaleErrorOscillationAmplitude=0.0`,
   `double datalinkTrackVelocityScaleErrorOscillationRadPerS=0.0`,
@@ -1374,14 +1382,31 @@ omit them and are byte/output identical):
   frequency with amplitude `0.5` and frequency `pi/2`, no acquisition gate, reproduces
   `legacyPack` bytes exactly (never active); inside acquisition gate `1500 m` changes head-on
   bracket versus `legacyHeadOn`. Config parsing accepts boundary amplitude `1.0` on both tracks
-  and reads authored values. Invalid amplitude `-0.01`, `1.01`, `Infinity` and frequency `-1`,
+  and reads authored values. Extreme authored frequency `1e308 rad/s` with zero amplitude at
+  `t=2 s` is exactly inert (no NaN from overflowed product); positive amplitude `0.5` with
+  that frequency and elapsed time also leaves `(100,20,5)` unchanged because the overflowed
+  phase product is treated as absent oscillation, and combined polynomial scale error `0.25`
+  still yields `(125,25,6.25)` (1.25 polynomial factor times oscillatory factor1); seeker
+  helper mirror with positive amplitude/overflowed phase unchanged. Only the oscillatory
+  factor is bounded `[0,2]`; the existing polynomial factor can grow unbounded above.
+  Invalid amplitude `-0.01`, `1.01`, `Infinity` and frequency `-1`,
   `Infinity` rejected as `InvalidDataException` on both tracks. Lead candidate gate: Release
   0 warn/0 err; format pass; focused 1/1 in 91.700 s; standard 518/514/0/4 in 102.820 s;
   invariants 520/516/0/4 in 105.949 s; config hash `0xf2e7be50c99d562e` unchanged
   (`airframes=3`); Pk digest `0xae489b757e6733c4` unchanged, alloc/timing PASS 874.7 ms; all
   eight analyzer fixtures expected; benchmark n=130 on mean 1.168 ms, p50 1.090, p99 2.004,
   max 9.817, alloc 15,144 B; off mean 0.139, p50 0.129, p99 0.205, max 0.273, alloc 4,640 B,
-  gen0=0. Independent review pending.
+  gen0=0. Initial independent review #993 on `541fc0d` requested changes for two low findings
+  (docs overstated bound of total factor rather than oscillatory factor; zero amplitude or
+  overflowed finite omega*elapsed product could produce NaN). Fix commit tightens wording
+  and makes zero amplitude/frequency inert with overflowed phase defined zero oscillation
+  term (polynomial preserved). Lead rerun on the fixed working candidate: format pass, Release
+  0 warn/0 err, focused 1/1 (148.474 s xunit), standard 518/514/0/4 (153.201 s),
+  invariants 520/516/0/4 (143.454 s), config hash `0xf2e7be50c99d562e` and Pk digest
+  `0xae489b757e6733c4` unchanged, alloc/timing PASS 975.2 ms, all eight analyzer fixtures
+  expected, benchmark n=130 on mean 1.151 ms p50 1.087 p99 1.914 max 10.440 alloc 15,144 B;
+  off mean 0.136 p50 0.129 p99 0.197 max 0.207 alloc 4,640 B gen0=0. Independent re-review
+  pending.
 
 - B66 evader reaction-delay verification: legacy `EvasionReactionDelayS == 0`; direct
   `DlzBaker.ComputeEvaderHeadingDelta` with turn rate `2 rad/s` and `dt = 0.1 s` returns `0` at

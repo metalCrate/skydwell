@@ -1305,6 +1305,15 @@ public sealed class DlzTests
             Vec3d scaleOscZeroFreqDl = decayCleanVel;
             TerminalLethality.ApplyDatalinkTrackVelocityScaleError(ref scaleOscZeroFreqDl, 0.0, elapsedS: 1.0, oscillationAmplitude: 0.5, oscillationRadPerS: 0.0);
             Assert.Equal(decayCleanVel, scaleOscZeroFreqDl);
+            Vec3d scaleOscExtremeFreqZeroAmpDl = decayCleanVel;
+            TerminalLethality.ApplyDatalinkTrackVelocityScaleError(ref scaleOscExtremeFreqZeroAmpDl, 0.0, elapsedS: 2.0, oscillationAmplitude: 0.0, oscillationRadPerS: 1.0e308);
+            Assert.Equal(decayCleanVel, scaleOscExtremeFreqZeroAmpDl);
+            Vec3d scaleOscOverflowPhaseDl = decayCleanVel;
+            TerminalLethality.ApplyDatalinkTrackVelocityScaleError(ref scaleOscOverflowPhaseDl, 0.0, elapsedS: 2.0, oscillationAmplitude: 0.5, oscillationRadPerS: 1.0e308);
+            Assert.Equal(decayCleanVel, scaleOscOverflowPhaseDl);
+            Vec3d scaleOscOverflowWithPolynomialDl = decayCleanVel;
+            TerminalLethality.ApplyDatalinkTrackVelocityScaleError(ref scaleOscOverflowWithPolynomialDl, 0.25, elapsedS: 2.0, oscillationAmplitude: 0.5, oscillationRadPerS: 1.0e308);
+            Assert.Equal(new Vec3d(125.0, 25.0, 6.25), scaleOscOverflowWithPolynomialDl);
             Vec3d scaleOscZeroElapsedDl = decayCleanVel;
             TerminalLethality.ApplyDatalinkTrackVelocityScaleError(ref scaleOscZeroElapsedDl, 0.0, elapsedS: 0.0, oscillationAmplitude: 0.5, oscillationRadPerS: Math.PI * 0.5);
             Assert.Equal(decayCleanVel, scaleOscZeroElapsedDl);
@@ -1323,6 +1332,9 @@ public sealed class DlzTests
             Vec3d scaleOscZeroFreqSeeker = decayCleanVel;
             TerminalLethality.ApplySeekerTrackVelocityScaleError(ref scaleOscZeroFreqSeeker, 0.0, elapsedS: 1.0, oscillationAmplitude: 0.5, oscillationRadPerS: 0.0);
             Assert.Equal(decayCleanVel, scaleOscZeroFreqSeeker);
+            Vec3d scaleOscOverflowPhaseSeeker = decayCleanVel;
+            TerminalLethality.ApplySeekerTrackVelocityScaleError(ref scaleOscOverflowPhaseSeeker, 0.0, elapsedS: 2.0, oscillationAmplitude: 0.5, oscillationRadPerS: 1.0e308);
+            Assert.Equal(decayCleanVel, scaleOscOverflowPhaseSeeker);
 
             DlzGridConfig zeroDatalinkScaleOscAmpGrid = DlzBaker.ParseGrid(
                 CoarseGridYaml + "\ndatalink_track_velocity_scale_error_oscillation_amplitude: 0.0\ndatalink_track_velocity_scale_error_oscillation_rad_per_s: 1.5707963267948966\n");

@@ -296,7 +296,18 @@ public static class TerminalLethality
         double quadraticTerm = quadraticPerS2 * elapsed * elapsed;
         double cubicTerm = cubicPerS3 * elapsed * elapsed * elapsed;
         double quarticTerm = quarticPerS4 * elapsed * elapsed * elapsed * elapsed;
-        double oscillationTerm = oscillationAmplitude * Math.Sin(oscillationRadPerS * elapsed);
+        // A zero amplitude or frequency is exactly inert even for extreme authored frequencies.
+        // If the otherwise finite dimensionless phase product overflows to infinity, treat the
+        // oscillation as absent rather than propagating sin(Infinity)=NaN into legacy velocity.
+        double oscillationTerm = 0.0;
+        if (oscillationAmplitude != 0.0 && oscillationRadPerS != 0.0)
+        {
+            double oscillationPhase = oscillationRadPerS * elapsed;
+            if (double.IsFinite(oscillationPhase))
+            {
+                oscillationTerm = oscillationAmplitude * Math.Sin(oscillationPhase);
+            }
+        }
         if (scaleError == 0.0 && rateTerm == 0.0 && quadraticTerm == 0.0 && cubicTerm == 0.0 && quarticTerm == 0.0 && oscillationTerm == 0.0)
         {
             return;
