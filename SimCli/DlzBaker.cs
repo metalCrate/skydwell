@@ -38,6 +38,8 @@ public sealed class DlzGridConfig
     public double SeekerLockTimeS { get; init; }
     /// <summary>Optional per-axis position noise sigma (m) on the datalink cue track; zero = legacy noiseless cue.</summary>
     public double DatalinkTrackNoiseM { get; init; }
+    /// <summary>Optional per-axis position noise sigma (m) on active-seeker track ticks; zero = legacy noiseless seeker track.</summary>
+    public double SeekerTrackNoiseM { get; init; }
 }
 
 public static class DlzBaker
@@ -87,7 +89,7 @@ public static class DlzBaker
         "launch_altitudes_m", "launch_machs", "target_altitudes_m", "target_machs", "target_aspects_rad",
         "min_range_m", "max_range_m", "search_steps", "max_flight_s", "dt", "evasion_accel_g", "warhead",
         "max_battery_s", "require_lethal_kill", "datalink_latency_s", "seeker_acquisition_range_m", "seeker_lock_time_s",
-        "datalink_track_noise_m"
+        "datalink_track_noise_m", "seeker_track_noise_m"
     ];
 
     private static readonly string[] WarheadKeys =
@@ -128,6 +130,7 @@ public static class DlzBaker
         double seekerAcquisitionRangeM = ReadOptionalNumber(root, "seeker_acquisition_range_m") ?? double.PositiveInfinity;
         double seekerLockTimeS = ReadOptionalNumber(root, "seeker_lock_time_s") ?? 0.0;
         double datalinkTrackNoiseM = ReadOptionalNumber(root, "datalink_track_noise_m") ?? 0.0;
+        double seekerTrackNoiseM = ReadOptionalNumber(root, "seeker_track_noise_m") ?? 0.0;
 
         if (!root.Children.TryGetValue(new YamlScalarNode("warhead"), out YamlNode? warheadNode) ||
             warheadNode is not YamlMappingNode warheadMap)
@@ -164,7 +167,8 @@ public static class DlzBaker
             DatalinkLatencyS = datalinkLatencyS,
             SeekerAcquisitionRangeM = seekerAcquisitionRangeM,
             SeekerLockTimeS = seekerLockTimeS,
-            DatalinkTrackNoiseM = datalinkTrackNoiseM
+            DatalinkTrackNoiseM = datalinkTrackNoiseM,
+            SeekerTrackNoiseM = seekerTrackNoiseM
         };
 
         try
@@ -303,7 +307,8 @@ public static class DlzBaker
             !double.IsFinite(grid.DatalinkLatencyS) || grid.DatalinkLatencyS < 0.0 ||
             double.IsNaN(grid.SeekerAcquisitionRangeM) || grid.SeekerAcquisitionRangeM <= 0.0 ||
             !double.IsFinite(grid.SeekerLockTimeS) || grid.SeekerLockTimeS < 0.0 ||
-            !double.IsFinite(grid.DatalinkTrackNoiseM) || grid.DatalinkTrackNoiseM < 0.0)
+            !double.IsFinite(grid.DatalinkTrackNoiseM) || grid.DatalinkTrackNoiseM < 0.0 ||
+            !double.IsFinite(grid.SeekerTrackNoiseM) || grid.SeekerTrackNoiseM < 0.0)
         {
             throw new ArgumentOutOfRangeException(nameof(grid), "Invalid DLZ grid search parameters.");
         }
@@ -414,7 +419,8 @@ public static class DlzBaker
                     failureReplayStream: null, trackLatencyS: grid.DatalinkLatencyS,
                     seekerAcquisitionRangeM: grid.SeekerAcquisitionRangeM,
                     seekerLockTimeS: grid.SeekerLockTimeS,
-                    datalinkTrackNoiseM: grid.DatalinkTrackNoiseM);
+                    datalinkTrackNoiseM: grid.DatalinkTrackNoiseM,
+                    seekerTrackNoiseM: grid.SeekerTrackNoiseM);
                 return CountsAsHit(in outcome);
             }
 
@@ -464,7 +470,11 @@ public static class DlzBaker
                     ? (tStart, vel, accel)
                     : ComputeEvaderCue(
                         grid.DatalinkLatencyS, flightTimeBefore, tStart, vel, accel, initialEvaderPos, initialEvaderVel);
-                if (!seekerTrack)
+                if (seekerTrack)
+                {
+                    TerminalLethality.ApplySeekerTrackNoise(ref trackPos, grid.SeekerTrackNoiseM, ref rng);
+                }
+                else
                 {
                     TerminalLethality.ApplyDatalinkTrackNoise(ref trackPos, grid.DatalinkTrackNoiseM, ref rng);
                 }

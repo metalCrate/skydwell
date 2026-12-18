@@ -267,6 +267,12 @@ public static class TerminalLethality
         trackPosM = new Vec3d(trackPosM.X + nx, trackPosM.Y + ny, trackPosM.Z + nz);
     }
 
+    /// <summary>Same zero-mean per-axis white position-noise kernel applied to an active-seeker track.</summary>
+    internal static void ApplySeekerTrackNoise(ref Vec3d trackPosM, double sigmaM, ref Xoroshiro128Plus rng)
+    {
+        ApplyDatalinkTrackNoise(ref trackPosM, sigmaM, ref rng);
+    }
+
     public static LethalityOutcome RunShot(
         ref SimWorld world,
         in WarheadParameters warhead,
@@ -279,7 +285,8 @@ public static class TerminalLethality
         double trackLatencyS = 0.0,
         double seekerAcquisitionRangeM = double.PositiveInfinity,
         double seekerLockTimeS = 0.0,
-        double datalinkTrackNoiseM = 0.0)
+        double datalinkTrackNoiseM = 0.0,
+        double seekerTrackNoiseM = 0.0)
     {
         ArgumentNullException.ThrowIfNull(world);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxSteps);
@@ -302,6 +309,11 @@ public static class TerminalLethality
         if (!double.IsFinite(datalinkTrackNoiseM) || datalinkTrackNoiseM < 0.0)
         {
             throw new ArgumentOutOfRangeException(nameof(datalinkTrackNoiseM), "Datalink track noise must be finite and nonnegative.");
+        }
+
+        if (!double.IsFinite(seekerTrackNoiseM) || seekerTrackNoiseM < 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(seekerTrackNoiseM), "Seeker track noise must be finite and nonnegative.");
         }
 
         double dt = world.Dt;
@@ -328,8 +340,11 @@ public static class TerminalLethality
                     rangeToTargetM, seekerAcquisitionRangeM, seekerLockTimeS, dt, ref seekerLockElapsedS);
                 if (seekerTrack)
                 {
-                    // Inside the acquisition basket the active seeker supplies a current target track.
-                    world.SetOrdnanceTrack(new OrdnanceTrackEstimate(true, targetStart, velBefore, targetAccel));
+                    // Inside the acquisition basket and after lock dwell the active seeker supplies
+                    // a current target track; its own white position noise is independent of the cue.
+                    Vec3d seekerPos = targetStart;
+                    ApplySeekerTrackNoise(ref seekerPos, seekerTrackNoiseM, ref rng);
+                    world.SetOrdnanceTrack(new OrdnanceTrackEstimate(true, seekerPos, velBefore, targetAccel));
                 }
                 else
                 {

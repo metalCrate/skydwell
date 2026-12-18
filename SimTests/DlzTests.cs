@@ -475,6 +475,26 @@ public sealed class DlzTests
             Assert.True(noiseHeadOn.RMaxM != legacyHeadOn.RMaxM || noiseHeadOn.RNeM != legacyHeadOn.RNeM,
                 "Expected datalink track noise to change the DLZ envelope versus the noiseless cue.");
 
+            // Seeker track noise applies only on active-seeker ticks. Without a finite acquisition
+            // gate the seeker never activates, so nonzero seeker noise must leave legacy unchanged;
+            // with a 1500 m gate it perturbs the terminal track and changes the envelope.
+            Assert.Equal(0.0, legacyGrid.SeekerTrackNoiseM);
+            DlzGridConfig seekerNoiseWithoutGateGrid = DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_noise_m: 50.0\n");
+            Assert.Equal(50.0, seekerNoiseWithoutGateGrid.SeekerTrackNoiseM, 12);
+            byte[] seekerNoiseWithoutGatePack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", seekerNoiseWithoutGateGrid, parallel: false);
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), seekerNoiseWithoutGatePack);
+            DlzRangeBracket seekerNoiseWithoutGateHeadOn = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"].Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            Assert.Equal(legacyHeadOn.RMaxM, seekerNoiseWithoutGateHeadOn.RMaxM);
+            Assert.Equal(legacyHeadOn.RNeM, seekerNoiseWithoutGateHeadOn.RNeM);
+            DlzGridConfig seekerNoiseGrid = DlzBaker.ParseGrid(
+                CoarseGridYaml + "\nseeker_acquisition_range_m: 1500.0\nseeker_track_noise_m: 50.0\n");
+            Assert.Equal(50.0, seekerNoiseGrid.SeekerTrackNoiseM, 12);
+            byte[] seekerNoisePack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", seekerNoiseGrid, parallel: false);
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), seekerNoisePack);
+            DlzRangeBracket seekerNoiseHeadOn = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"].Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            Assert.True(seekerNoiseHeadOn.RMaxM != legacyHeadOn.RMaxM || seekerNoiseHeadOn.RNeM != legacyHeadOn.RNeM,
+                "Expected active-seeker track noise inside a finite acquisition gate to change the DLZ envelope.");
+
             // A huge lethal-energy threshold makes proximity detonations non-lethal for the airframe:
             // legacy detonation-only DLZ still reports hits, while require_lethal_kill suppresses all cells.
             string nonLethalYaml = CoarseGridYaml.Replace("lethal_energy_threshold_j: 50000.0", "lethal_energy_threshold_j: 1.0e15");
@@ -514,6 +534,7 @@ public sealed class DlzTests
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_acquisition_range_m: -500.0\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_lock_time_s: -0.1\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_noise_m: -1.0\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_noise_m: -0.5\n"));
         }
         finally
         {

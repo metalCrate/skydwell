@@ -9,8 +9,9 @@ battery-lifetime and lethal-kill constraints. B44 adds the optional datalink/tra
 `c00f174`, findings none). B46 adds the optional active-seeker lock-time dwell
 (`seeker_lock_time_s`, code `0254559` + docs `68e3e9b`; review #859 approved `68e3e9b`,
 findings none). B47 adds optional datalink track position noise (`datalink_track_noise_m`,
-code `6f76eb4` + docs `5d1f857`; review #866 approved `5d1f857`, findings none). Audit #29
-remains **Partial**: DLZ
+code `6f76eb4` + docs `5d1f857`; review #866 approved `5d1f857`, findings none). B48 adds
+optional active-seeker track position noise (`seeker_track_noise_m`, candidate pending review).
+Audit #29 remains **Partial**: DLZ
 baking's seeker lock time is a deterministic continuous in-basket dwell gate only (no acquisition
 probability/track-quality/angle-error model); white per-tick datalink position noise is modeled
 through `datalink_track_noise_m` (no bias/correlation/colored drift/loss/dropout/velocity noise or
@@ -21,7 +22,7 @@ age only; datalink cue latency is no longer an unmodeled item.
 
 ## Model
 
-`DlzGridConfig` gains six optional fields parsed from new optional root YAML keys (legacy grids
+`DlzGridConfig` gains seven optional fields parsed from new optional root YAML keys (legacy grids
 omit them and are byte/output identical):
 
 - `max_battery_s` (default `+Infinity` = legacy `max_flight_s` horizon only): finite positive
@@ -103,8 +104,27 @@ omit them and are byte/output identical):
   `RunShot` gains trailing optional `double datalinkTrackNoiseM = 0.0` (validates finite
   nonnegative; existing callers unchanged). Grid key `datalink_track_noise_m` finite >= 0;
   negative/non-finite fails `InvalidDataException`. Noise is deterministic for a fixed grid/shot
-  seed and bake is reproducible byte-for-byte; this is white per-tick position noise only (no
-  bias, correlation/colored drift, dropout, spoofing, velocity noise or cue accuracy model).
+  seed and bake is reproducible byte-for-byte; this is white per-tick datalink position noise only
+  (no bias, correlation/colored drift, dropout, spoofing, velocity noise or cue accuracy model).
+  `datalink_track_noise_m` never perturbs an active seeker track; seeker-tick noise is controlled
+  separately by `seeker_track_noise_m` below.
+
+- `seeker_track_noise_m` (default `0` = legacy noiseless seeker track): finite nonnegative
+  per-axis position-noise sigma in metres applied only to active-seeker track ticks (inside the
+  finite acquisition basket after the lock dwell). `TerminalLethality.ApplySeekerTrackNoise` uses
+  the same deterministic white kernel as `ApplyDatalinkTrackNoise` (zero sigma exact no-op with no
+  RNG draws; positive sigma adds independent per-axis `uniform(-sqrt(3)*sigma, +sqrt(3)*sigma)`
+  offsets with zero mean and variance `sigma^2` per axis, three RNG draws). In `RunShot`, the
+  seeker branch perturbs the current target position with `seekerTrackNoiseM`; the datalink/INS
+  branch applies only `datalinkTrackNoiseM`. `RunShot` gains trailing optional
+  `double seekerTrackNoiseM = 0.0` after `datalinkTrackNoiseM` (validates finite nonnegative;
+  existing callers unchanged). Grid key `seeker_track_noise_m` finite >= 0; negative/non-finite
+  fails `InvalidDataException`. In the evading DLZ loop, `seekerTrack == true` ticks apply
+  `ApplySeekerTrackNoise` with `SeekerTrackNoiseM`, while non-seeker ticks apply only
+  `DatalinkTrackNoiseM`. Without a finite acquisition range the seeker never activates, so
+  nonzero `seeker_track_noise_m` alone leaves the legacy envelope exactly unchanged. Noise remains
+  white per-tick position noise only; no seeker angle/measurement bias, correlation, dropout,
+  track-quality probability or acquisition probability model.
 
 ## Verification
 
@@ -178,15 +198,26 @@ omit them and are byte/output identical):
   1010.1 ms; benchmark on mean 1.228 ms, p50 1.112, p99 2.135, max 12.175, alloc 15,144 B; off
   0.157/0.173/0.196, alloc 4,640 B, gen0=0.
 
+- B48 active-seeker track noise verification: legacy `SeekerTrackNoiseM == 0`; a grid with
+  `seeker_track_noise_m: 50.0` but no finite acquisition range produces head-on `RMaxM`/`RNeM`
+  exactly equal to legacy (seeker never activates, noise unused); `seeker_acquisition_range_m:
+  1500.0` plus `seeker_track_noise_m: 50.0` changes the head-on DLZ bracket versus legacy
+  (active-seeker ticks perturbed inside the basket); invalid `seeker_track_noise_m: -0.5` is
+  rejected. Lead gate: format pass; Release 0w/0e; focused test pass; full standard 518/514/0/4;
+  SIM_INVARIANTS 520/516/0/4; config hash `0xf2e7be50c99d562e` unchanged; Pk digest
+  `0xae489b757e6733c4` unchanged alloc/timing PASS 838.9 ms; benchmark on mean 1.114 ms, p50
+  1.050, p99 1.824, max 8.315, alloc 15,144 B; off 0.133/0.127/0.200, alloc 4,640 B, gen0=0.
+
 ## Still open (#29 Partial)
 
 - B44's `datalink_latency_s` models cue age only, B45's `seeker_acquisition_range_m` models a
   geometric acquisition-range gate only, B46's `seeker_lock_time_s` models a deterministic
-  continuous in-basket lock dwell only, and B47's `datalink_track_noise_m` models white per-tick
-  datalink position noise (zero-mean uniform per-axis) only; seeker acquisition
-  probability/track-quality and angle-error models, datalink cue bias/correlation/loss/dropout and
-  velocity noise, INS error propagation into the flyout, and battery-dependent guidance quality
-  are not modeled in DLZ baking. Lethality/EVA
+  continuous in-basket lock dwell only, B47's `datalink_track_noise_m` models white per-tick
+  datalink position noise and B48's `seeker_track_noise_m` models white per-tick active-seeker
+  position noise (zero-mean uniform per-axis) only; seeker acquisition probability/track-quality
+  and angle-error/measurement-bias models, datalink cue bias/correlation/loss/dropout and velocity
+  noise, INS error propagation into the flyout, and battery-dependent guidance quality are not
+  modeled in DLZ baking. Lethality/EVA
   still use true target/EVA; the finite-lag evading back-extrapolation is approximate for long
   turning arcs as noted above.
 - Battery lifetime is a single scalar cutoff (no energy management/thrust tail-off); lethal-kill
