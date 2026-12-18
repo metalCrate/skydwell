@@ -567,6 +567,15 @@ public sealed class ApertureWaveformTests
         Assert.Throws<ArgumentOutOfRangeException>(() =>
             WaveformEmitter.Emit(in multiEsa, in badDutyWave, in validDwell, EntityHandle.Create(1, 1), default, default, out _));
 
+        // R2-D-8: explicit NCTR capability bits are valid on waveforms; bits above 0x7FF remain rejected.
+        RfEccmCapabilities nctrCapabilities = RfEccmCapabilities.NctrHighRangeResolution | RfEccmCapabilities.NctrJetEngineModulation;
+        WaveformConfig nctrWave = validWave with { EccmFlags = validWave.EccmFlags | nctrCapabilities };
+        WaveformEmitter.Emit(in multiEsa, in nctrWave, in validDwell, EntityHandle.Create(1, 1), default, default, out RfEmission nctrEmission);
+        Assert.Equal(nctrCapabilities, nctrEmission.EccmFlags & nctrCapabilities);
+        WaveformConfig unknownEccmWave = validWave with { EccmFlags = (RfEccmCapabilities)(1 << 12) };
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            WaveformEmitter.Emit(in multiEsa, in unknownEccmWave, in validDwell, EntityHandle.Create(1, 1), default, default, out _));
+
         // Redteam #1, #10, #13: upfront validation atomicity, zero-width clamp, and large-dt search accumulator cap
         ApertureConfig msaZeroWidth = multiEsa with { Steering = RfSteeringKind.Msa, MechanicalSlewRateRadps = 1.0, AzimuthHalfWidthRad = 0.0, SearchRateHz = 5.0 };
         var st = default(ApertureState);

@@ -276,7 +276,7 @@ public static class WaveformEmitter
             RfBand.X | RfBand.Ku | RfBand.K | RfBand.Ka | RfBand.W;
 
         if (w.Band == RfBand.None || (w.Band & ~ValidBandsMask) != 0 ||
-            (w.EccmFlags & ~(RfEccmCapabilities)0x1FFu) != 0 ||
+            (w.EccmFlags & ~RfDefinitionValidation.AllEccmFlags) != 0 ||
             !Enum.IsDefined(w.WaveformKind) ||
             w.WaveformKind is RfWaveformKind.ReservedSar or RfWaveformKind.ReservedGmti or RfWaveformKind.PassiveReturn ||
             !Enum.IsDefined(w.Coherence) ||

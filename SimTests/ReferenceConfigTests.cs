@@ -702,4 +702,33 @@ public sealed class ReferenceConfigTests
         Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(baseYaml + "\npropulsion_kind: missile\n"));
         Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(baseYaml + "\npropulsion_kind: warp\n"));
     }
+
+    [Fact]
+    public void WaveformAndReceiverNctrCapabilityFlagsBakeLoadAndEmit()
+    {
+        string root = RepoConfigRoot();
+        string baseYaml = File.ReadAllText(Path.Combine(root, "reference", "modern", "aesa-radar.yaml"));
+        string nctrYaml = baseYaml.Replace("home_on_jam]", "home_on_jam, nctr_hrr, nctr_jem]", StringComparison.Ordinal);
+        Assert.NotEqual(baseYaml, nctrYaml);
+        byte[] pack = ConfigBaker.Bake(nctrYaml);
+        SimDefSet assets = SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>> { ["radar.simdef"] = pack });
+        RfEccmCapabilities expected = RfEccmCapabilities.NctrHighRangeResolution | RfEccmCapabilities.NctrJetEngineModulation;
+        RadarDefinition radar = assets.Radars["radar.simdef"];
+        Assert.Equal(expected, radar.Receiver.EccmFlags & expected);
+        Assert.Equal(expected, radar.Waveform.EccmFlags & expected);
+        var dwell = new ScheduledDwell
+        {
+            Mode = RfRadarMode.Tws,
+            ScheduleStep = 0,
+            BeamDirectionWorld = new Vec3d(1, 0, 0),
+            DwellS = 0.005,
+            AllocatedTrFraction = 1.0,
+            EffectiveGainLin = radar.Aperture.Antenna.MainlobeGainLin,
+        };
+        ApertureConfig ap = radar.Aperture;
+        WaveformConfig wf = radar.Waveform;
+        WaveformEmitter.Emit(in ap, in wf, in dwell, EntityHandle.Create(1, 1), default, default, out RfEmission emission);
+        Assert.Equal(expected, emission.EccmFlags & expected);
+        Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(nctrYaml.Replace("nctr_jem]", "nctr_jem, nctr_unknown]", StringComparison.Ordinal)));
+    }
 }

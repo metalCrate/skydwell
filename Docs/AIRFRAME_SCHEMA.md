@@ -34,6 +34,7 @@ The keys `SimCli` accepts for `role: airframe`. [CONTRACTS.md](CONTRACTS.md) is 
 | `landing_gear` | Optional on station and table airframes. Body `nose` and `right_main` XYZ in m or nm, positive down Z, nose centered and forward of the positive-Y main. Positive `spring_n_per_m`, `mu_lin`, `slip_mps`, `area_m2`, nonnegative `damping_ns_per_m` and `delta_cd0_lin`. See [contract](CONTRACTS.md#phase-1r-landing-gear). |
 | `ground_effect` | No ground effect. `span_m` (or `span_nm`) and `lift_gain_lin`, station airframes only; see [CONTRACTS](CONTRACTS.md#phase-1q-ground-effect) |
 | `control` | Stick moves the surfaces directly, with no actuator limit |
+| `propulsion_kind` | Target radar class `Unknown` (no NCTR); root-only scalar `unknown`, `piston_propeller` (alias `piston`), `jet`, or `none`. Encoded as optional section id 11 (flags=0, version=1, one byte); `missile`, `chaff`, and unknown strings are rejected at bake. See [gated NCTR](design/R2D8_GATED_NCTR.md) and [CONTRACTS](CONTRACTS.md). |
 
 In `control`, `mode: direct` takes only `actuators`; `sas` adds `damping` and optional `gain_schedule`; `fbw` also requires `load_factor` and `angle_of_attack`.
 
@@ -133,3 +134,10 @@ sensor_mounts:
     offset_body_m: [4.5, 0.0, 0.0]
     mount_to_body: [0.0, 0.0, 0.0, 1.0] # optional unit quaternion [x, y, z, w]
 ```
+
+Optional root scalar `propulsion_kind` (`unknown|piston_propeller|jet|none`, alias `piston`) sets
+the airframe's radar target class for gated NCTR (R2-D-8). It bakes to optional role-local section
+id 11 (flags=0, version=1, one byte); absent means `unknown` and legacy airframe packs remain
+byte-identical. `missile` and `chaff` are not valid airframe values (ordnance, ballistic and chaff
+world targets are classified automatically) and are rejected at bake; see
+`Docs/design/R2D8_GATED_NCTR.md`.

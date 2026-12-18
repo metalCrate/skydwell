@@ -16,8 +16,10 @@ side effect of SNR and bandwidth/aspect.
 - **Capabilities:** `RfEccmCapabilities` gains two explicit bits:
   `NctrHighRangeResolution = 1 << 9` and `NctrJetEngineModulation = 1 << 10`. YAML `eccm_flags`
   accepts `nctr_hrr`/`nctr_high_range_resolution` and `nctr_jem`/`nctr_jet_engine_modulation`.
-  `SimDef`/`ConfigBaker`/`RfDefinitionValidation` accept the wider `0x7FF` mask; unknown bits
-  above it remain rejected. Existing assets without those flags have `None` NCTR capability, so
+  `SimDef`/`ConfigBaker`/`RfDefinitionValidation` and `WaveformEmitter.ValidateWaveform` (sharing
+  `RfDefinitionValidation.AllEccmFlags`) accept the wider `0x7FF` mask; unknown bits above it
+  remain rejected on both receiver and waveform ECCM flag lists. Existing assets without those
+  flags have `None` NCTR capability, so
   the reference configs/config hash and Pk digest are unchanged.
 - **Target class:** `RfTargetPropulsionKind { Unknown=0, PistonPropeller=1, Jet=2, Missile=3,
   Chaff=4, None=5 }` and `RfTargetDescriptor.PropulsionKind` (default `Unknown`, the safe no-NCTR
@@ -66,8 +68,17 @@ side effect of SNR and bandwidth/aspect.
 - `ReferenceConfigTests.AirframePropulsionKindOptionalSectionBakesAndLoadsLegacyUnknown`:
   modern AESA airframe without mapping loads `Unknown`; appended `propulsion_kind: jet` loads
   `Jet` with mass/mounts intact; `missile` and `warp` are rejected as `InvalidDataException`.
-- Lead gate: format pass; Release 0w/0e; FE 28/28; Reference 15/15; full standard 501/497/0/4;
-  SIM_INVARIANTS 503/499/0/4; config hash `0xf2e7be50c99d562e` unchanged; Pk digest
-  `0xae489b757e6733c4` unchanged, allocation/timing PASS 961.3 ms; analyzer fixtures pass;
-  benchmark n=130 radars on mean 1.031 ms, p50 0.987, p99 1.306, max 8.139, alloc 15,144 B;
-  off mean 0.133, p50 0.126, p99 0.201, alloc 4,640 B, gen0=0.
+- `ApertureWaveformTests` (review F1 fix): `WaveformEmitter.Emit` accepts a waveform carrying
+  `NctrHighRangeResolution | NctrJetEngineModulation` in `EccmFlags` and emits those flags, while
+  bit `1 << 12` above `0x7FF` still throws `ArgumentOutOfRangeException`.
+- `ReferenceConfigTests.WaveformAndReceiverNctrCapabilityFlagsBakeLoadAndEmit`: augmenting both
+  `waveform.eccm_flags` and `receiver.eccm_flags` in `modern/aesa-radar.yaml` with `nctr_hrr,
+  nctr_jem` bakes and loads a `RadarDefinition` carrying both bits on waveform and receiver;
+  `WaveformEmitter.Emit` propagates them into the emission; an unknown flag name is rejected as
+  `InvalidDataException`. `Docs/AIRFRAME_SCHEMA.md` documents optional root `propulsion_kind`
+  (values, default Unknown, rejected strings, optional section 11).
+- Lead gate: format pass; Release 0w/0e; ApertureWaveform 20/20; Reference 16/16; full standard
+  502/498/0/4; SIM_INVARIANTS 504/500/0/4; config hash `0xf2e7be50c99d562e` unchanged; Pk digest
+  `0xae489b757e6733c4` unchanged, allocation/timing PASS 1012.5 ms; analyzer fixtures pass;
+  benchmark n=130 radars on mean 1.089 ms, p50 1.013, p99 1.840, max 12.732, alloc 15,144 B;
+  off mean 0.134, p50 0.127, p99 0.209, alloc 4,640 B, gen0=0.
