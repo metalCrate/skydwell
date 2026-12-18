@@ -2055,5 +2055,22 @@ public sealed class SarhSeekerTests
         Assert.False(phaseCrossEye.Detected);
         Assert.True(phaseCrossEye.Diag.CcmRejected);
         Assert.Equal(ReasonCode.SpectralRatioMismatch, phaseCrossEye.Diag.CcmRejectionReason);
+
+        // VGPO: the authored bistatic path-rate offset V shifts measured path rate by +V (and
+        // measured Doppler by -V/lambda_emission), even when the receiver center differs from the
+        // emission carrier frequency used by the shared gate's wavelength.
+        RfEmission drfmVgpo = drfmAm with { Deception = new RfDeceptionParams { DopplerOffsetMps = 25.0 } };
+        var monoVgpo = Run(monopulseSpec, [emission, drfmVgpo], 1234);
+        Assert.True(monoVgpo.Detected);
+        Assert.False(monoVgpo.Diag.CcmRejected);
+        double wavelengthM = RfMath.SpeedOfLightMps / emission.CenterFrequencyHz;
+        Assert.Equal(25.0, monoVgpo.State.TrackedPathRateMps - monoBaseline.State.TrackedPathRateMps, 9);
+        Assert.Equal(-25.0 / wavelengthM, monoVgpo.State.DopplerHz - monoBaseline.State.DopplerHz, 6);
+        RfReceiverSpec offsetRx = monopulseSpec.Receiver with { CenterFrequencyHz = 10.001e9, BandwidthHz = 10.0e6 };
+        var offsetSpec = MakeSpec(receiver: offsetRx);
+        var offsetBaseline = Run(offsetSpec, [emission], 1234);
+        var offsetVgpo = Run(offsetSpec, [emission, drfmVgpo], 1234);
+        Assert.True(offsetVgpo.Detected);
+        Assert.Equal(25.0, offsetVgpo.State.TrackedPathRateMps - offsetBaseline.State.TrackedPathRateMps, 6);
     }
 }

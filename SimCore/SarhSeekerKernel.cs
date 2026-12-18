@@ -816,6 +816,15 @@ public static class SarhSeekerKernel
             }
         }
 
+        // Convert the authored bistatic path-rate offset V into the shared gate's monostatic
+        // radial-velocity convention: gate Doppler shift = -2*Vg/lambda_rx. Passing
+        // Vg = 0.5*V*f_emission/f_receiver makes the shift -V/lambda_emission, so the seeker's
+        // measured path rate (-lambda_emission*Doppler) shifts by +V, including when the
+        // receiver center frequency differs from the emission carrier.
+        double vgpoGateOffsetMps = ccmDeceptionObserved
+            ? 0.5 * ccmDeception.DopplerOffsetMps * (emission.CenterFrequencyHz / spec.Receiver.CenterFrequencyHz)
+            : 0.0;
+
         Span<RfDetection> ccmDetections = stackalloc RfDetection[1];
         Span<CcmOutcome> ccmOutcomes = stackalloc CcmOutcome[1];
         ccmDetections[0] = new RfDetection
@@ -843,7 +852,7 @@ public static class SarhSeekerKernel
             SidelobeJsRatioLin = 0.0,
             EccmFlags = spec.Receiver.EccmFlags,
             LeadingEdgeOffsetM = ccmDeceptionObserved ? ccmDeception.RangeOffsetM : 0.0,
-            VelocityGateOffsetMps = ccmDeceptionObserved ? ccmDeception.DopplerOffsetMps : 0.0,
+            VelocityGateOffsetMps = vgpoGateOffsetMps,
             ConicalScanAmDepth = ccmDeceptionObserved ? ccmDeception.AmModDepth : 0.0,
             CrossEyeGainRatio = ccmDeceptionObserved ? ccmDeception.CrossEyeGainRatio : 0.0,
             MonopulseQuadratureAnomalyRad = measuredQAnomalyRad,

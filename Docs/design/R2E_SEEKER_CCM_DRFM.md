@@ -31,7 +31,8 @@ measurements, and monopulse/conical-scan tracker vulnerability was not applied o
   valid; `Mask` includes Azimuth/Elevation plus Range when PRF regime is LPRF/MPRF and Doppler when
   the seeker receiver is `CoherentPulseDoppler`; `SinrLin`/`SnrLin`/sigmas from the physical
   budget). Deception enters only as the observed terms `LeadingEdgeOffsetM = RangeOffsetM`,
-  `VelocityGateOffsetMps = DopplerOffsetMps`, `ConicalScanAmDepth = AmModDepth`,
+  `VelocityGateOffsetMps = 0.5 * DopplerOffsetMps * f_emission / f_receiver` (see VGPO conversion
+  below), `ConicalScanAmDepth = AmModDepth`,
   `CrossEyeGainRatio = CrossEyeGainRatio`, and wrapped quadrature anomaly
   `Q_anom = wrap(CrossEyePhaseRad - pi)` when gain > 0. Noise-power `JsRatioLin`,
   `MainlobeJsRatioLin`, `SidelobeJsRatioLin`, `AuxGuardPowerRatioLin` are zero on this gate input:
@@ -54,7 +55,12 @@ measurements, and monopulse/conical-scan tracker vulnerability was not applied o
     is immune to the AM term (`InducedAngleBiasRad=0` for pure AM). Cross-eye applies the shared
     gain/phase-dependent angle bias to an unprotected receiver. The biased measured LOS/Doppler
     then feeds the existing LOS filtering and PN/closing-speed estimate, so the seeker can be
-    steered by the deception exactly as a physical angle/Doppler error would.
+    steered by the deception exactly as a physical angle/Doppler error would. **VGPO conversion:**
+    the authored bistatic path-rate offset `V = DopplerOffsetMps` is passed to the shared gate as
+    the monostatic-equivalent `Vg = 0.5 * V * f_emission / f_receiver`; the gate's Doppler shift
+    `-2*Vg/lambda_receiver` equals `-V/lambda_emission`, so the seeker's measured path rate
+    (`-lambda_emission * Doppler`) shifts by exactly `+V` (Doppler by `-V/lambda_emission`),
+    including when `receiver.CenterFrequencyHz` differs from `emission.CenterFrequencyHz`.
 - **Diagnostics:** `SarhSeekerDiagnostics` adds trailing fields `CcmInducedAngleBiasRad`,
   `CcmRejected`, `CcmRejectionReason`, `CcmDeceptionObserved` (not hashed world state). Existing
   `Detected`, `SinrLin`, `SnrLin`, `AngleSigmaRad`, `DopplerSigmaHz`, `RangeValid`,
@@ -81,9 +87,12 @@ measurements, and monopulse/conical-scan tracker vulnerability was not applied o
   (`KinematicGateMismatch`, no detection) while the unprotected monopulse seeker still detects.
   Cross-eye `(gain 0.9, phase pi+0.05)` biases an unprotected monopulse seeker
   (`CcmInducedAngleBiasRad != 0`) and is rejected by a `PhaseAnomaly`-capable receiver
-  (`SpectralRatioMismatch`, no detection).
-- Lead gate: format pass; Release 0w/0e; SarhSeeker 21/21; full standard 505/501/0/4;
+  (`SpectralRatioMismatch`, no detection). VGPO `DopplerOffsetMps = 25` shifts measured path rate
+  by `+25 m/s` and measured Doppler by `-25/lambda_emission`; a receiver center offset
+  (`10.001 GHz` receiver center, 10 MHz bandwidth vs 10 GHz emission) still yields `+25 m/s` path-rate shift via the frequency-ratio
+  conversion.
+- Lead gate on `a4bda40`: format pass; Release 0w/0e; SarhSeeker 21/21; full standard 505/501/0/4;
   SIM_INVARIANTS 507/503/0/4; config hash `0xf2e7be50c99d562e` unchanged; Pk digest
-  `0xae489b757e6733c4` unchanged, allocation/timing PASS 988.0 ms; analyzer fixtures pass;
-  benchmark n=130 radars on mean 1.138 ms, p50 1.114, p99 1.741, max 8.303, alloc 15,144 B;
-  off mean 0.134, p50 0.127, p99 0.195, alloc 4,640 B, gen0=0.
+  `0xae489b757e6733c4` unchanged, allocation/timing PASS 985.5 ms; analyzer fixtures pass;
+  post-fix benchmark n=130 radars on mean 1.179 ms, p50 1.130, p99 1.819, max 11.019, alloc
+  15,144 B; off mean 0.128, p50 0.126, p99 0.190, alloc 4,640 B, gen0=0.
