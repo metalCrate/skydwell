@@ -1404,6 +1404,104 @@ public sealed class DlzTests
             Assert.True(seekerVelCorrHeadOn.RMaxM != legacyHeadOn.RMaxM || seekerVelCorrHeadOn.RNeM != legacyHeadOn.RNeM,
                 "Expected shot-correlated random active-seeker velocity bias inside a finite acquisition gate to change the DLZ envelope.");
 
+            // B70: colored (first-order autoregressive) datalink cue velocity noise. Stationary
+            // variance sigma^2 per axis, lag-m correlation exp(-m*dt/tau), uniform innovations via
+            // the same kernel; zero sigma is an exact no-op that consumes no RNG.
+            Assert.Equal(0.0, legacyGrid.DatalinkTrackVelocityColoredNoiseSigmaMps);
+            Assert.Equal(1.0, legacyGrid.DatalinkTrackVelocityColoredNoiseTauS);
+            var velColoredRngZero = Xoroshiro128Plus.FromSeed(7001UL);
+            var velColoredRngReference = Xoroshiro128Plus.FromSeed(7001UL);
+            Vec3d zeroVelColoredNoise = TerminalLethality.AdvanceDatalinkTrackVelocityColoredNoise(
+                new Vec3d(100.0, -50.0, 20.0), 0.0, 0.5, 1.0 / 120.0, ref velColoredRngZero);
+            Assert.Equal(default, zeroVelColoredNoise);
+            Assert.Equal(velColoredRngReference.NextUInt64(), velColoredRngZero.NextUInt64());
+
+            var velColoredRngStep = Xoroshiro128Plus.FromSeed(7002UL);
+            var velColoredRngStepReference = Xoroshiro128Plus.FromSeed(7002UL);
+            Vec3d velColoredStepped = TerminalLethality.AdvanceDatalinkTrackVelocityColoredNoise(
+                new Vec3d(10.0, 20.0, 30.0), 25.0, 0.5, 1.0 / 120.0, ref velColoredRngStep);
+            Assert.NotEqual(new Vec3d(10.0, 20.0, 30.0), velColoredStepped);
+            double velColoredStepBoundMps = Math.Sqrt(3.0) * 25.0 + 1e-9;
+            Assert.True(Math.Abs(velColoredStepped.X) <= velColoredStepBoundMps);
+            Assert.True(Math.Abs(velColoredStepped.Y) <= velColoredStepBoundMps);
+            Assert.True(Math.Abs(velColoredStepped.Z) <= velColoredStepBoundMps);
+            velColoredRngStepReference.NextUInt64();
+            velColoredRngStepReference.NextUInt64();
+            velColoredRngStepReference.NextUInt64();
+            Assert.Equal(velColoredRngStepReference.NextUInt64(), velColoredRngStep.NextUInt64());
+
+            var velColoredRngLongTau = Xoroshiro128Plus.FromSeed(7003UL);
+            Vec3d velColoredLongTau = TerminalLethality.AdvanceDatalinkTrackVelocityColoredNoise(
+                new Vec3d(10.0, 0.0, 0.0), 25.0, 1.0e9, 1.0 / 120.0, ref velColoredRngLongTau);
+            Assert.True(Math.Abs(velColoredLongTau.X - 10.0) < 1e-3);
+            Assert.True(Math.Abs(velColoredLongTau.Y) < 1e-3);
+            Assert.True(Math.Abs(velColoredLongTau.Z) < 1e-3);
+            var velColoredRngShortTau = Xoroshiro128Plus.FromSeed(7004UL);
+            Vec3d velColoredShortTau = TerminalLethality.AdvanceDatalinkTrackVelocityColoredNoise(
+                new Vec3d(1000.0, -1000.0, 1000.0), 25.0, 1.0e-9, 1.0 / 120.0, ref velColoredRngShortTau);
+            Assert.True(Math.Abs(velColoredShortTau.X) <= velColoredStepBoundMps);
+            Assert.True(Math.Abs(velColoredShortTau.Y) <= velColoredStepBoundMps);
+            Assert.True(Math.Abs(velColoredShortTau.Z) <= velColoredStepBoundMps);
+            Assert.NotEqual(new Vec3d(1000.0, -1000.0, 1000.0), velColoredShortTau);
+
+            var velColoredRngA = Xoroshiro128Plus.FromSeed(7005UL);
+            var velColoredRngB = Xoroshiro128Plus.FromSeed(7005UL);
+            Vec3d velColoredStateA = TerminalLethality.DrawDatalinkTrackVelocityCorrelatedBias(50.0, ref velColoredRngA);
+            Vec3d velColoredStateB = TerminalLethality.DrawDatalinkTrackVelocityCorrelatedBias(50.0, ref velColoredRngB);
+            Assert.Equal(velColoredStateA, velColoredStateB);
+            bool velColoredChanged = false;
+            double velColoredSumSqX = 0.0;
+            double velColoredSumSqY = 0.0;
+            double velColoredSumSqZ = 0.0;
+            const int velColoredSamples = 4096;
+            for (int k = 0; k < velColoredSamples; k++)
+            {
+                Vec3d velColoredPrevious = velColoredStateA;
+                velColoredStateA = TerminalLethality.AdvanceDatalinkTrackVelocityColoredNoise(
+                    velColoredStateA, 50.0, 0.5, 1.0 / 120.0, ref velColoredRngA);
+                velColoredStateB = TerminalLethality.AdvanceDatalinkTrackVelocityColoredNoise(
+                    velColoredStateB, 50.0, 0.5, 1.0 / 120.0, ref velColoredRngB);
+                Assert.Equal(velColoredStateA, velColoredStateB);
+                if (!velColoredStateA.Equals(velColoredPrevious))
+                {
+                    velColoredChanged = true;
+                }
+
+                velColoredSumSqX += velColoredStateA.X * velColoredStateA.X;
+                velColoredSumSqY += velColoredStateA.Y * velColoredStateA.Y;
+                velColoredSumSqZ += velColoredStateA.Z * velColoredStateA.Z;
+            }
+
+            Assert.True(velColoredChanged);
+            const double velColoredStationaryVariance = 50.0 * 50.0;
+            Assert.True(velColoredSumSqX / velColoredSamples > 0.5 * velColoredStationaryVariance && velColoredSumSqX / velColoredSamples < 1.6 * velColoredStationaryVariance);
+            Assert.True(velColoredSumSqY / velColoredSamples > 0.5 * velColoredStationaryVariance && velColoredSumSqY / velColoredSamples < 1.6 * velColoredStationaryVariance);
+            Assert.True(velColoredSumSqZ / velColoredSamples > 0.5 * velColoredStationaryVariance && velColoredSumSqZ / velColoredSamples < 1.6 * velColoredStationaryVariance);
+
+            DlzGridConfig zeroVelColoredGrid = DlzBaker.ParseGrid(
+                CoarseGridYaml + "\ndatalink_track_velocity_colored_noise_sigma_mps: 0.0\n");
+            Assert.Equal(0.0, zeroVelColoredGrid.DatalinkTrackVelocityColoredNoiseSigmaMps);
+            Assert.Equal(1.0, zeroVelColoredGrid.DatalinkTrackVelocityColoredNoiseTauS);
+            byte[] zeroVelColoredPack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", zeroVelColoredGrid, parallel: false);
+            Assert.True(zeroVelColoredPack.AsSpan().SequenceEqual(legacyPack),
+                "Zero colored datalink velocity-noise sigma should reproduce legacy DLZ pack bytes exactly.");
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), zeroVelColoredPack);
+            DlzRangeBracket zeroVelColoredHeadOn = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"].Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            Assert.Equal(legacyHeadOn.RMaxM, zeroVelColoredHeadOn.RMaxM);
+            Assert.Equal(legacyHeadOn.RNeM, zeroVelColoredHeadOn.RNeM);
+            DlzGridConfig velColoredGrid = DlzBaker.ParseGrid(
+                CoarseGridYaml + "\ndatalink_track_velocity_colored_noise_sigma_mps: 25.0\ndatalink_track_velocity_colored_noise_tau_s: 0.5\n");
+            Assert.Equal(25.0, velColoredGrid.DatalinkTrackVelocityColoredNoiseSigmaMps, 12);
+            Assert.Equal(0.5, velColoredGrid.DatalinkTrackVelocityColoredNoiseTauS, 12);
+            byte[] velColoredPackA = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", velColoredGrid, parallel: false);
+            byte[] velColoredPackB = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", velColoredGrid, parallel: false);
+            Assert.True(velColoredPackA.AsSpan().SequenceEqual(velColoredPackB),
+                "Colored velocity-noise DLZ bake should be deterministic for fixed cell seeds.");
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), velColoredPackA);
+            DlzRangeBracket velColoredHeadOn = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"].Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            Assert.True(velColoredHeadOn.RMaxM != legacyHeadOn.RMaxM || velColoredHeadOn.RNeM != legacyHeadOn.RNeM,
+                "Expected colored datalink cue velocity noise to change the DLZ envelope versus the legacy noiseless cue velocity.");
+
             // A huge lethal-energy threshold makes proximity detonations non-lethal for the airframe:
             // legacy detonation-only DLZ still reports hits, while require_lethal_kill suppresses all cells.
             string nonLethalYaml = CoarseGridYaml.Replace("lethal_energy_threshold_j: 50000.0", "lethal_energy_threshold_j: 1.0e15");
@@ -1493,6 +1591,11 @@ public sealed class DlzTests
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_velocity_correlated_bias_sigma_mps: Infinity\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_velocity_correlated_bias_sigma_mps: -1.0\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_velocity_correlated_bias_sigma_mps: Infinity\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_velocity_colored_noise_sigma_mps: -1.0\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_velocity_colored_noise_sigma_mps: Infinity\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_velocity_colored_noise_tau_s: 0.0\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_velocity_colored_noise_tau_s: -0.1\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_velocity_colored_noise_tau_s: Infinity\n"));
         }
         finally
         {
