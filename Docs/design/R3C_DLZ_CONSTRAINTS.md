@@ -32,7 +32,7 @@ B57 adds optional constant active-seeker track velocity scale-factor error
 B58 adds optional linear time-varying growth of the datalink cue velocity scale error
 (`datalink_track_velocity_scale_error_rate_per_s`, code/docs `165768c`; review #911 approved `165768c`, findings none).
 B59 adds optional linear time-varying growth of the active-seeker track velocity scale error
-(`seeker_track_velocity_scale_error_rate_per_s`, candidate pending independent review).
+(`seeker_track_velocity_scale_error_rate_per_s`, code/docs `1b71bc0`; review #914 approved `1b71bc0`, findings none).
 Audit #29 remains **Partial**: DLZ
 baking's seeker lock time is a deterministic continuous in-basket dwell gate only (no acquisition
 probability/track-quality/angle-error model); white per-tick datalink position noise is modeled
@@ -611,7 +611,9 @@ omit them and are byte/output identical):
   format pass; Release 0w/0e; focused test pass; full standard 518/514/0/4; SIM_INVARIANTS
   520/516/0/4; config hash `0xf2e7be50c99d562e` unchanged; Pk digest `0xae489b757e6733c4`
   unchanged alloc/timing PASS 842.2 ms; benchmark on mean 1.098 ms, p50 1.020, p99 1.817, max
-  8.178, alloc 22,600 B; off 0.137/0.127/0.200, max 0.249, alloc 10,208 B, gen0=0.
+  8.178, alloc 22,600 B; off 0.137/0.127/0.200, max 0.249, alloc 10,208 B, gen0=0. Review #914
+  APPROVED, findings none (report `504f923`, outcome915/res916); B59 closed as verified partial
+  slice for #29.
 
 ## Still open (#29 Partial)
 
