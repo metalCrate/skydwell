@@ -163,12 +163,23 @@ public sealed class FrontEndEccmTests
         Assert.Equal(1, nLookUp);
         Assert.Equal(NctrKind.None, det[0].Nctr); // beam aspect has |cos| < 0.7
 
-        // 3. Non-coherent look-down clutter swamping vs Coherent look-down detection
+        // 3. Non-coherent look-down clutter swamping vs Coherent look-down detection.
+        // Boresight depression ~0.197 rad from 5 km gives a ground patch at ~25,495 m;
+        // this low-altitude closing target at ~25,444 m lies inside one 75 m range cell
+        // of that patch, so non-coherent clutter is actually injected (not a clear-sky miss).
         RfReceiverSpec nonCohRx = MakeRadarRx(coherence: RfCoherenceMode.NonCoherent);
         RfEmission nonCohTx = tx with { Coherence = RfCoherenceMode.NonCoherent, WaveformKind = RfWaveformKind.NonCoherentPulse };
-        RfTargetDescriptor[] closingLookDown = [MakeTarget(new Vec3d(20_000, 0, 1000), new Vec3d(-300, 0, 0))];
+        RfTargetDescriptor[] closingLookDown = [MakeTarget(new Vec3d(24_950, 0, 10), new Vec3d(-300, 0, 0)) with
+        {
+            Rcs = new RcsProfile { NoseRcsM2 = 100.0, BeamRcsM2 = 100.0, TailRcsM2 = 100.0 },
+        }];
         int nNonCoh = FrontEndReceiver.EvaluateRadarTargets(closingLookDown, [], in nonCohTx, in nonCohRx, in fe, new Vec3d(0, 0, 5000), new Vec3d(200, 0, 0), new Vec3d(1, 0, -0.2), 0.0, RfRadarMode.Rws, ref rng, det);
         Assert.Equal(0, nNonCoh);
+        // Control: the same target and seed without ground clutter is detected.
+        FrontEndConfig clearFe = fe with { LookDownClutterSigma0Lin = 0.0 };
+        var clearRng = Xoroshiro128Plus.FromSeed(42);
+        int nNonCohClear = FrontEndReceiver.EvaluateRadarTargets(closingLookDown, [], in nonCohTx, in nonCohRx, in clearFe, new Vec3d(0, 0, 5000), new Vec3d(200, 0, 0), new Vec3d(1, 0, -0.2), 0.0, RfRadarMode.Rws, ref clearRng, det);
+        Assert.Equal(1, nNonCohClear);
         int nCoh = FrontEndReceiver.EvaluateRadarTargets(closingLookDown, [], in tx, in rx, in fe, new Vec3d(0, 0, 5000), new Vec3d(200, 0, 0), new Vec3d(1, 0, -0.2), 0.0, RfRadarMode.Tws, ref rng, det);
         Assert.Equal(1, nCoh);
         Assert.Equal(NctrKind.JetEngineModulation, det[0].Nctr); // nose-on high SNR -> JEM NCTR!
