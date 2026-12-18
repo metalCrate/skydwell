@@ -388,20 +388,9 @@ public static class FrontEndReceiver
             bool jammerInMainlobe = jDot >= cosHalfBeam;
             double rxGain = jammerInMainlobe ? rxEffective.Antenna.MainlobeGainLin * esaScanGainScale : rxEffective.Antenna.SidelobeGainLin;
 
-            // Jammer transmit pattern toward the victim radar: mainlobe only when the
-            // emitted beam is aimed at the radar; off-axis or missing aiming uses the
-            // sidelobe gain (never isotropic mainlobe ERP).
-            Vec3d beamDir = SimMath.SafeNormalize(e.BeamDirection);
-            double beamLenSq = (beamDir.X * beamDir.X) + (beamDir.Y * beamDir.Y) + (beamDir.Z * beamDir.Z);
-            double jamTxGain = e.Antenna.SidelobeGainLin;
-            if (double.IsFinite(beamLenSq) && beamLenSq > 0.5)
-            {
-                double aimDot = (beamDir.X * -jDir.X) + (beamDir.Y * -jDir.Y) + (beamDir.Z * -jDir.Z);
-                if (aimDot >= Math.Cos(e.Antenna.HalfBeamwidthRad))
-                {
-                    jamTxGain = e.Antenna.MainlobeGainLin;
-                }
-            }
+            // Jammer transmit pattern toward the victim radar (shared one-way emitter pattern):
+            // mainlobe only when the emitted beam is aimed at the radar; off-axis/missing uses sidelobe.
+            double jamTxGain = RfCulling.ComputeEmitterGainTowardReceiver(in e, radarPosM);
 
             if (!double.IsFinite(jamTxGain) || jamTxGain <= 0.0)
             {
@@ -975,14 +964,19 @@ public static class FrontEndReceiver
                 double wavelengthM = RfMath.SpeedOfLightMps / e.CenterFrequencyHz;
                 double avgAlt = 0.5 * (e.PositionM.Z + rwrPosM.Z) + config.OriginAltitudeM;
                 double atmLoss = RfMath.ComputeAtmosphericLossLin(rangeM, e.CenterFrequencyHz, avgAlt, twoWay: false);
+                double emitterGainLin = RfCulling.ComputeEmitterGainTowardReceiver(in e, rwrPosM);
+                if (!double.IsFinite(emitterGainLin) || emitterGainLin <= 0.0)
+                {
+                    continue;
+                }
 
                 rxPowerW = RfMath.ComputeOneWayReceivedPowerW(
-                    e.ErpW,
-                    1.0,
+                    e.PeakPowerW,
+                    emitterGainLin,
                     rwrRx.Antenna.MainlobeGainLin,
                     wavelengthM,
                     rangeM,
-                    rwrRx.SystemLossLin * atmLoss);
+                    rwrRx.SystemLossLin * atmLoss * e.SystemLossLin);
             }
 
             // LPI processing-gain penalty: wideband/hopped LPI waveforms dilute intercepted energy in a non-matched RWR.

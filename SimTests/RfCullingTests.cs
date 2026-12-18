@@ -818,6 +818,54 @@ public sealed class RfCullingTests
         Assert.True(configuredStats.CulledByAperture + configuredStats.CulledByRangeHorizonMds == 1);
     }
 
+    [Fact]
+    public void OneWayCullingEvaluatesActualEmitterBeamGainNotMainlobeErp()
+    {
+        var rwrRx = new RfReceiverSpec
+        {
+            Role = RfReceiverRole.OneWayIntercept,
+            Passband = RfBand.X,
+            Coherence = RfCoherenceMode.NonCoherent,
+            AngleTracker = RfAngleTrackerKind.Monopulse,
+            Steering = RfSteeringKind.Esa,
+            CenterFrequencyHz = 10.0e9,
+            BandwidthHz = 2.0e9,
+            NoiseFigureLin = 4.0,
+            MinDetectableSignalW = 1.0e-11,
+            SystemLossLin = 1.2,
+            Antenna = new RfAntennaPattern { MainlobeGainLin = 4.0, HalfBeamwidthRad = Math.PI, SidelobeGainLin = 4.0 },
+        };
+        var mainAimed = new RfEmission
+        {
+            Emitter = EntityHandle.Create(1, 1),
+            Band = RfBand.X,
+            WaveformKind = RfWaveformKind.PulseDopplerMprf,
+            CenterFrequencyHz = 10.0e9,
+            BandwidthHz = 2.0e6,
+            PeakPowerW = 1.0,
+            SystemLossLin = 1.0,
+            PositionM = new Vec3d(10_000, 0, 5000),
+            BeamDirection = new Vec3d(-1, 0, 0),
+            Antenna = new RfAntennaPattern { MainlobeGainLin = 1000.0, HalfBeamwidthRad = 0.1, SidelobeGainLin = 10.0 },
+        };
+        RfEmission aimedAway = mainAimed with { BeamDirection = new Vec3d(1, 0, 0) };
+        var terrain = new CountingTerrainService();
+        var rwrPos = new Vec3d(0, 0, 5000);
+        int[] surviving = new int[1];
+        int mainCount = RfCulling.FilterEmissions([mainAimed], in rwrRx, rwrPos, new Vec3d(1, 0, 0), terrain, surviving, out RfCullStats mainStats);
+        Assert.Equal(1, mainCount);
+        Assert.Equal(1, mainStats.Survived);
+        // Mainlobe ERP would pass MDS (~1000x higher), but the actual sidelobe gain (10, -20 dB)
+        // toward the RWR puts the link below the receiver's minimum detectable signal.
+        Assert.Equal(1000.0, RfCulling.ComputeEmitterGainTowardReceiver(in mainAimed, rwrPos));
+        Assert.Equal(10.0, RfCulling.ComputeEmitterGainTowardReceiver(in aimedAway, rwrPos));
+        int awayCount = RfCulling.FilterEmissions([aimedAway], in rwrRx, rwrPos, new Vec3d(1, 0, 0), terrain, surviving, out RfCullStats awayStats);
+        Assert.Equal(0, awayCount);
+        Assert.Equal(1, awayStats.CulledByRangeHorizonMds);
+        Assert.Equal(0, awayStats.Survived);
+        Assert.Equal(1, terrain.RaycastCalls);
+    }
+
     private static RfTargetDescriptor MakeRadarTarget(Vec3d positionM, Quatd bodyToWorld) => new()
     {
         PositionM = positionM,

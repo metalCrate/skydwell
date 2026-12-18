@@ -27,6 +27,42 @@ public static class RfCulling
     private const double UnitQuatTolerance = 1e-6;
 
     /// <summary>
+    /// Transmit antenna gain of an emitter toward <paramref name="receiverPosM"/>: mainlobe only
+    /// when the normalized emitted beam points within the emitter half-beamwidth of the
+    /// emitter-to-receiver direction; otherwise (or for missing/non-finite aiming) the absolute
+    /// sidelobe gain applies. Shared by 1-way RWR/ESM intercepts, jammer power and culling.
+    /// </summary>
+    public static double ComputeEmitterGainTowardReceiver(in RfEmission emission, Vec3d receiverPosM)
+    {
+        double sidelobeGain = emission.Antenna.SidelobeGainLin;
+        if (emission.Antenna.HalfBeamwidthRad >= Math.PI - 1e-9)
+        {
+            // Full-sphere/isotropic pattern: the mainlobe covers every direction.
+            return emission.Antenna.MainlobeGainLin;
+        }
+
+        double dx = receiverPosM.X - emission.PositionM.X;
+        double dy = receiverPosM.Y - emission.PositionM.Y;
+        double dz = receiverPosM.Z - emission.PositionM.Z;
+        double rangeSq = (dx * dx) + (dy * dy) + (dz * dz);
+        if (!double.IsFinite(rangeSq) || rangeSq <= 1e-18)
+        {
+            return sidelobeGain;
+        }
+
+        Vec3d beam = SimMath.SafeNormalize(emission.BeamDirection);
+        double beamLenSq = (beam.X * beam.X) + (beam.Y * beam.Y) + (beam.Z * beam.Z);
+        if (!double.IsFinite(beamLenSq) || beamLenSq <= 0.5)
+        {
+            return sidelobeGain;
+        }
+
+        double invRange = 1.0 / Math.Sqrt(rangeSq);
+        double aimDot = ((beam.X * dx) + (beam.Y * dy) + (beam.Z * dz)) * invRange;
+        return aimDot >= Math.Cos(emission.Antenna.HalfBeamwidthRad) ? emission.Antenna.MainlobeGainLin : sidelobeGain;
+    }
+
+    /// <summary>
     /// Filters 1-way RF bus <paramref name="emissions"/> (RWR/ESM intercepts, 1-way jammers, and passive returns)
     /// at <paramref name="receiverPosM"/> pointing along <paramref name="receiverBoresight"/>.
     /// </summary>
@@ -170,8 +206,16 @@ public static class RfCulling
             }
 
             double wavelengthM = RfMath.SpeedOfLightMps / e.CenterFrequencyHz;
+            double emitterGainLin = ComputeEmitterGainTowardReceiver(in e, receiverPosM);
+            if (!double.IsFinite(emitterGainLin) || emitterGainLin <= 0.0)
+            {
+                culledRangeHorizon++;
+                continue;
+            }
+
+            double erpW = (e.PeakPowerW * emitterGainLin) / e.SystemLossLin;
             double freeSpaceRxPowerW = RfMath.ComputeOneWayReceivedPowerW(
-                e.ErpW,
+                erpW,
                 1.0,
                 receiver.Antenna.MainlobeGainLin,
                 wavelengthM,
@@ -188,7 +232,7 @@ public static class RfCulling
             double totalLoss = receiver.SystemLossLin * atmLoss * chaffLossLin;
 
             double maxRxPowerW = RfMath.ComputeOneWayReceivedPowerW(
-                e.ErpW,
+                erpW,
                 1.0,
                 receiver.Antenna.MainlobeGainLin,
                 wavelengthM,
@@ -215,7 +259,7 @@ public static class RfCulling
                     }
 
                     double sidelobeRxPowerW = RfMath.ComputeOneWayReceivedPowerW(
-                        e.ErpW,
+                        erpW,
                         1.0,
                         receiver.Antenna.SidelobeGainLin,
                         wavelengthM,

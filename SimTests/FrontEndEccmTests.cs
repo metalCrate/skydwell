@@ -415,7 +415,7 @@ public sealed class FrontEndEccmTests
             MinDetectableSignalW = 1e-11,
             Antenna = new RfAntennaPattern { MainlobeGainLin = 2.0, HalfBeamwidthRad = Math.PI, SidelobeGainLin = 2.0 },
         };
-        RfEmission stdEm = MakeRadarTx(peakPowerW: 1000.0) with { PositionM = new Vec3d(50_000, 0, 5000) };
+        RfEmission stdEm = MakeRadarTx(peakPowerW: 1000.0) with { PositionM = new Vec3d(50_000, 0, 5000), BeamDirection = new Vec3d(-1, 0, 0) };
         RfEmission lpiEm = stdEm with
         {
             WaveformKind = RfWaveformKind.LpiAgile,
@@ -1528,5 +1528,42 @@ public sealed class FrontEndEccmTests
         Assert.Equal(default, badOut[0]);
         RfDetection badRate = clean with { Target = EntityHandle.Create(8, 1), ExpectedTrackRangeRateMps = double.NaN, HasExpectedTrackRangeRate = true };
         Assert.Throws<ArgumentOutOfRangeException>(() => CounterCountermeasureGate.Evaluate([badRate], in rx, in ccm, new CcmOutcome[1]));
+    }
+
+    [Fact]
+    public void RwrOneWayInterceptUsesEmitterBeamPatternTowardReceiver()
+    {
+        RfReceiverSpec rwrRx = MakeRadarRx() with
+        {
+            Role = RfReceiverRole.OneWayIntercept,
+            Passband = RfBand.X,
+            Coherence = RfCoherenceMode.NonCoherent,
+            CenterFrequencyHz = 10.0e9,
+            BandwidthHz = 2.0e9,
+            NoiseFigureLin = 4.0,
+            MinDetectableSignalW = 1e-20,
+            Antenna = new RfAntennaPattern { MainlobeGainLin = 4.0, HalfBeamwidthRad = Math.PI, SidelobeGainLin = 4.0 },
+        };
+        RfEmission mainBeam = MakeRadarTx(peakPowerW: 1000.0) with
+        {
+            PositionM = new Vec3d(10_000, 0, 5000),
+            BeamDirection = new Vec3d(-1, 0, 0), // aimed at the RWR at origin
+            Antenna = new RfAntennaPattern { MainlobeGainLin = 1000.0, HalfBeamwidthRad = 0.1, SidelobeGainLin = 10.0 },
+        };
+        RfEmission sideBeam = mainBeam with { BeamDirection = new Vec3d(1, 0, 0) };
+        RfEmission missingAim = mainBeam with { BeamDirection = default };
+        FrontEndConfig fe = MakeFeConfig();
+        var rwrPos = new Vec3d(0, 0, 5000);
+        Span<RfDetection> det = stackalloc RfDetection[1];
+        var rngMain = Xoroshiro128Plus.FromSeed(101);
+        Assert.Equal(1, FrontEndReceiver.EvaluateRwrEsm([mainBeam], in rwrRx, in fe, rwrPos, ref rngMain, det));
+        double mainSinr = det[0].SinrLin;
+        var rngSide = Xoroshiro128Plus.FromSeed(102);
+        Assert.Equal(1, FrontEndReceiver.EvaluateRwrEsm([sideBeam], in rwrRx, in fe, rwrPos, ref rngSide, det));
+        double sideSinr = det[0].SinrLin;
+        Assert.Equal(100.0, mainSinr / sideSinr, 9);
+        var rngMissing = Xoroshiro128Plus.FromSeed(103);
+        Assert.Equal(1, FrontEndReceiver.EvaluateRwrEsm([missingAim], in rwrRx, in fe, rwrPos, ref rngMissing, det));
+        Assert.Equal(sideSinr, det[0].SinrLin, 12);
     }
 }
