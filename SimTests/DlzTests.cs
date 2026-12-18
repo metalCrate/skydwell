@@ -1071,6 +1071,74 @@ public sealed class DlzTests
             Assert.True(coloredHeadOn.RMaxM != legacyHeadOn.RMaxM || coloredHeadOn.RNeM != legacyHeadOn.RNeM,
                 "Expected colored datalink cue position noise to change the DLZ envelope versus the legacy zero-noise cue.");
 
+            // Active-seeker colored (first-order autoregressive) track position noise uses the same
+            // variance-stationary AR(1) kernel, applied only on seeker-locked ticks; zero sigma no RNG.
+            Assert.Equal(0.0, legacyGrid.SeekerTrackColoredNoiseSigmaM);
+            Assert.Equal(1.0, legacyGrid.SeekerTrackColoredNoiseTauS);
+            var seekerColoredRngZero = Xoroshiro128Plus.FromSeed(6001UL);
+            var seekerColoredRngReference = Xoroshiro128Plus.FromSeed(6001UL);
+            Vec3d zeroSeekerColoredNoise = TerminalLethality.AdvanceSeekerTrackColoredNoise(
+                new Vec3d(10.0, 20.0, 30.0), 0.0, 0.5, 1.0 / 120.0, ref seekerColoredRngZero);
+            Assert.Equal(default, zeroSeekerColoredNoise);
+            Assert.Equal(seekerColoredRngReference.NextUInt64(), seekerColoredRngZero.NextUInt64());
+
+            var seekerColoredRngA = Xoroshiro128Plus.FromSeed(6002UL);
+            var seekerColoredRngThree = Xoroshiro128Plus.FromSeed(6002UL);
+            Vec3d seekerColoredStepped = TerminalLethality.AdvanceSeekerTrackColoredNoise(
+                new Vec3d(10.0, 20.0, 30.0), 25.0, 0.5, 1.0 / 120.0, ref seekerColoredRngA);
+            Assert.NotEqual(new Vec3d(10.0, 20.0, 30.0), seekerColoredStepped);
+            double seekerColoredBoundM = Math.Sqrt(3.0) * 25.0 + 1e-9;
+            Assert.True(Math.Abs(seekerColoredStepped.X) <= seekerColoredBoundM);
+            Assert.True(Math.Abs(seekerColoredStepped.Y) <= seekerColoredBoundM);
+            Assert.True(Math.Abs(seekerColoredStepped.Z) <= seekerColoredBoundM);
+            seekerColoredRngThree.NextUInt64();
+            seekerColoredRngThree.NextUInt64();
+            seekerColoredRngThree.NextUInt64();
+            Assert.Equal(seekerColoredRngThree.NextUInt64(), seekerColoredRngA.NextUInt64());
+
+            var seekerColoredTrajRngA = Xoroshiro128Plus.FromSeed(6003UL);
+            var seekerColoredTrajRngB = Xoroshiro128Plus.FromSeed(6003UL);
+            Vec3d seekerColoredTrajA = TerminalLethality.DrawDatalinkTrackCorrelatedBias(50.0, ref seekerColoredTrajRngA);
+            Vec3d seekerColoredTrajB = TerminalLethality.DrawDatalinkTrackCorrelatedBias(50.0, ref seekerColoredTrajRngB);
+            Assert.Equal(seekerColoredTrajA, seekerColoredTrajB);
+            Vec3d seekerColoredInitial = seekerColoredTrajA;
+            bool seekerColoredChanged = false;
+            for (int k = 0; k < 64; k++)
+            {
+                seekerColoredTrajA = TerminalLethality.AdvanceSeekerTrackColoredNoise(
+                    seekerColoredTrajA, 50.0, 0.5, 1.0 / 120.0, ref seekerColoredTrajRngA);
+                seekerColoredTrajB = TerminalLethality.AdvanceSeekerTrackColoredNoise(
+                    seekerColoredTrajB, 50.0, 0.5, 1.0 / 120.0, ref seekerColoredTrajRngB);
+                Assert.Equal(seekerColoredTrajA, seekerColoredTrajB);
+                if (!seekerColoredTrajA.Equals(seekerColoredInitial))
+                {
+                    seekerColoredChanged = true;
+                }
+            }
+
+            Assert.True(seekerColoredChanged);
+
+            DlzGridConfig seekerColoredWithoutGateGrid = DlzBaker.ParseGrid(
+                CoarseGridYaml + "\nseeker_track_colored_noise_sigma_m: 50.0\nseeker_track_colored_noise_tau_s: 0.5\n");
+            Assert.Equal(50.0, seekerColoredWithoutGateGrid.SeekerTrackColoredNoiseSigmaM, 12);
+            Assert.Equal(0.5, seekerColoredWithoutGateGrid.SeekerTrackColoredNoiseTauS, 12);
+            byte[] seekerColoredWithoutGatePack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", seekerColoredWithoutGateGrid, parallel: false);
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), seekerColoredWithoutGatePack);
+            DlzRangeBracket seekerColoredWithoutGateHeadOn = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"].Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            Assert.Equal(legacyHeadOn.RMaxM, seekerColoredWithoutGateHeadOn.RMaxM);
+            Assert.Equal(legacyHeadOn.RNeM, seekerColoredWithoutGateHeadOn.RNeM);
+            DlzGridConfig seekerColoredGrid = DlzBaker.ParseGrid(
+                CoarseGridYaml + "\nseeker_acquisition_range_m: 1500.0\nseeker_track_colored_noise_sigma_m: 50.0\nseeker_track_colored_noise_tau_s: 0.5\n");
+            Assert.Equal(50.0, seekerColoredGrid.SeekerTrackColoredNoiseSigmaM, 12);
+            Assert.Equal(0.5, seekerColoredGrid.SeekerTrackColoredNoiseTauS, 12);
+            byte[] seekerColoredPackA = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", seekerColoredGrid, parallel: false);
+            byte[] seekerColoredPackB = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", seekerColoredGrid, parallel: false);
+            Assert.True(seekerColoredPackA.AsSpan().SequenceEqual(seekerColoredPackB), "Seeker colored-noise DLZ bake should be deterministic for fixed cell seeds.");
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), seekerColoredPackA);
+            DlzRangeBracket seekerColoredHeadOn = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"].Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            Assert.True(seekerColoredHeadOn.RMaxM != legacyHeadOn.RMaxM || seekerColoredHeadOn.RNeM != legacyHeadOn.RNeM,
+                "Expected colored active-seeker track position noise inside a finite acquisition gate to change the DLZ envelope.");
+
             // A huge lethal-energy threshold makes proximity detonations non-lethal for the airframe:
             // legacy detonation-only DLZ still reports hits, while require_lethal_kill suppresses all cells.
             string nonLethalYaml = CoarseGridYaml.Replace("lethal_energy_threshold_j: 50000.0", "lethal_energy_threshold_j: 1.0e15");
@@ -1144,6 +1212,11 @@ public sealed class DlzTests
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_colored_noise_tau_s: 0.0\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_colored_noise_tau_s: -0.1\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_colored_noise_tau_s: Infinity\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_colored_noise_sigma_m: -1.0\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_colored_noise_sigma_m: Infinity\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_colored_noise_tau_s: 0.0\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_colored_noise_tau_s: -0.1\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_colored_noise_tau_s: Infinity\n"));
         }
         finally
         {
