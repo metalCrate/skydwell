@@ -11,20 +11,22 @@ battery-lifetime and lethal-kill constraints. B44 adds the optional datalink/tra
 findings none). B47 adds optional datalink track position noise (`datalink_track_noise_m`,
 code `6f76eb4` + docs `5d1f857`; review #866 approved `5d1f857`, findings none). B48 adds
 optional active-seeker track position noise (`seeker_track_noise_m`, code `a9066cc` + docs
-`a0f6692`; review #873 approved `a0f6692`, findings none). Audit #29 remains **Partial**: DLZ
+`a0f6692`; review #873 approved `a0f6692`, findings none). B49 adds optional constant world-frame
+datalink cue position bias (`datalink_track_bias_m`, candidate pending review). Audit #29 remains **Partial**: DLZ
 baking's seeker lock time is a deterministic continuous in-basket dwell gate only (no acquisition
 probability/track-quality/angle-error model); white per-tick datalink position noise is modeled
 through `datalink_track_noise_m` and white per-tick active-seeker position noise is modeled
-through `seeker_track_noise_m` (verified review #873) — no bias/correlation/colored
-drift/loss/dropout/velocity noise, seeker angle/measurement bias or full cue-accuracy model;
-and there is no INS error propagation. Battery/lethal/latency/acquisition-range/lock-time/track-
+through `seeker_track_noise_m` (verified review #873); B49 adds a constant world-frame datalink
+cue position bias through `datalink_track_bias_m` (candidate pending review) — no
+correlation/colored drift/loss/dropout/velocity noise, seeker angle/measurement bias or full
+cue-accuracy model; and there is no INS error propagation. Battery/lethal/latency/acquisition-range/lock-time/track-
 noise are optional authored scalar switches rather than a full seeker/datalink/battery
 simulation. Lethality/EVA still evaluate the true target. B44 models cue
 age only; datalink cue latency is no longer an unmodeled item.
 
 ## Model
 
-`DlzGridConfig` gains seven optional fields parsed from new optional root YAML keys (legacy grids
+`DlzGridConfig` gains eight optional fields parsed from new optional root YAML keys (legacy grids
 omit them and are byte/output identical):
 
 - `max_battery_s` (default `+Infinity` = legacy `max_flight_s` horizon only): finite positive
@@ -128,6 +130,23 @@ omit them and are byte/output identical):
   white per-tick position noise only; no seeker angle/measurement bias, correlation, dropout,
   track-quality probability or acquisition probability model.
 
+- `datalink_track_bias_m` (default `[0, 0, 0]` = legacy unbiased cue): optional three-component
+  finite world-frame position bias vector in metres, applied as a constant offset to the
+  datalink/INS cue track on non-seeker ticks only. `TerminalLethality.ApplyDatalinkTrackBias(ref
+  trackPosM, biasM)` is an exact no-op for the zero vector and adds `(bx, by, bz)` otherwise; it
+  consumes no RNG. In `RunShot` the bias is applied only in the non-seeker latency/launch-hold
+  branch after the cue is computed and before any datalink noise; active-seeker track ticks are
+  unaffected. In the evading DLZ loop the bias is applied only when `seekerTrack` is false, after
+  `ComputeEvaderCue` and before datalink noise; seeker-locked ticks are unaffected. `RunShot` gains
+  trailing optional `Vec3d datalinkTrackBiasM = default` after `seekerTrackNoiseM` (validates all
+  components finite; existing callers unchanged). Grid key `datalink_track_bias_m` must be a
+  three-number sequence `[x, y, z]`; wrong length, non-numeric components or non-finite values
+  fail `InvalidDataException` at parse/validation. Bias is separate from noise: zero vector is
+  exact legacy, nonzero changes only datalink-cue guidance (lateral/range offset in the n-frame is
+  a caller choice expressed in world axes), and no RNG stream is consumed. This models a constant
+  datalink position bias only (no time-varying/colored drift, scale-factor/velocity bias,
+  correlation, loss/dropout, spoofing, or seeker angle/measurement bias).
+
 ## Verification
 
 - `DlzTests.DlzOptionalBatteryAndLethalKillConstraintsNarrowEngagementEnvelope`: legacy grid has
@@ -210,16 +229,27 @@ omit them and are byte/output identical):
   `0xae489b757e6733c4` unchanged alloc/timing PASS 838.9 ms; benchmark on mean 1.114 ms, p50
   1.050, p99 1.824, max 8.315, alloc 15,144 B; off 0.133/0.127/0.200, alloc 4,640 B, gen0=0.
 
+- B49 datalink track bias verification: legacy `DatalinkTrackBiasM == default`; direct
+  `ApplyDatalinkTrackBias` adds `(80,-15,4)` to cue `(1000,2000,5000)` giving `(1080,1985,5004)`
+  and zero vector is an exact no-op; baked `datalink_track_bias_m: [0,0,0]` reproduces legacy
+  head-on `RMaxM`/`RNeM` exactly; `[80,-15,4]` changes the head-on DLZ bracket versus legacy;
+  malformed `[1.0,2.0]` and non-finite `[1.0,NaN,0.0]` are rejected as `InvalidDataException`.
+  Lead gate: format pass; Release 0w/0e; focused test pass; full standard 518/514/0/4;
+  SIM_INVARIANTS 520/516/0/4; config hash `0xf2e7be50c99d562e` unchanged; Pk digest
+  `0xae489b757e6733c4` unchanged alloc/timing PASS 871.0 ms; benchmark on mean 1.127 ms, p50
+  1.040, p99 1.845, max 8.965, alloc 15,144 B; off 0.138/0.127/0.217, alloc 4,640 B, gen0=0.
+
 ## Still open (#29 Partial)
 
 - B44's `datalink_latency_s` models cue age only, B45's `seeker_acquisition_range_m` models a
   geometric acquisition-range gate only, B46's `seeker_lock_time_s` models a deterministic
   continuous in-basket lock dwell only, B47's `datalink_track_noise_m` models white per-tick
   datalink position noise and B48's `seeker_track_noise_m` models white per-tick active-seeker
-  position noise (zero-mean uniform per-axis) only; seeker acquisition probability/track-quality
-  and angle-error/measurement-bias models, datalink cue bias/correlation/loss/dropout and velocity
-  noise, INS error propagation into the flyout, and battery-dependent guidance quality are not
-  modeled in DLZ baking. Lethality/EVA
+  position noise (zero-mean uniform per-axis) only; B49's `datalink_track_bias_m` models a
+  constant world-frame datalink cue position bias only. Seeker acquisition probability/track-
+  quality and angle-error/measurement-bias models, datalink time-varying/correlation/loss/dropout
+  and velocity bias or noise, INS error propagation into the flyout, and battery-dependent
+  guidance quality are not modeled in DLZ baking. Lethality/EVA
   still use true target/EVA; the finite-lag evading back-extrapolation is approximate for long
   turning arcs as noted above.
 - Battery lifetime is a single scalar cutoff (no energy management/thrust tail-off); lethal-kill

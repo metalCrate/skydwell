@@ -40,6 +40,8 @@ public sealed class DlzGridConfig
     public double DatalinkTrackNoiseM { get; init; }
     /// <summary>Optional per-axis position noise sigma (m) on active-seeker track ticks; zero = legacy noiseless seeker track.</summary>
     public double SeekerTrackNoiseM { get; init; }
+    /// <summary>Optional constant world-frame datalink cue position bias (m); default zero.</summary>
+    public Vec3d DatalinkTrackBiasM { get; init; }
 }
 
 public static class DlzBaker
@@ -89,7 +91,7 @@ public static class DlzBaker
         "launch_altitudes_m", "launch_machs", "target_altitudes_m", "target_machs", "target_aspects_rad",
         "min_range_m", "max_range_m", "search_steps", "max_flight_s", "dt", "evasion_accel_g", "warhead",
         "max_battery_s", "require_lethal_kill", "datalink_latency_s", "seeker_acquisition_range_m", "seeker_lock_time_s",
-        "datalink_track_noise_m", "seeker_track_noise_m"
+        "datalink_track_noise_m", "seeker_track_noise_m", "datalink_track_bias_m"
     ];
 
     private static readonly string[] WarheadKeys =
@@ -131,6 +133,7 @@ public static class DlzBaker
         double seekerLockTimeS = ReadOptionalNumber(root, "seeker_lock_time_s") ?? 0.0;
         double datalinkTrackNoiseM = ReadOptionalNumber(root, "datalink_track_noise_m") ?? 0.0;
         double seekerTrackNoiseM = ReadOptionalNumber(root, "seeker_track_noise_m") ?? 0.0;
+        Vec3d datalinkTrackBiasM = ReadOptionalVector3(root, "datalink_track_bias_m") ?? default;
 
         if (!root.Children.TryGetValue(new YamlScalarNode("warhead"), out YamlNode? warheadNode) ||
             warheadNode is not YamlMappingNode warheadMap)
@@ -168,7 +171,8 @@ public static class DlzBaker
             SeekerAcquisitionRangeM = seekerAcquisitionRangeM,
             SeekerLockTimeS = seekerLockTimeS,
             DatalinkTrackNoiseM = datalinkTrackNoiseM,
-            SeekerTrackNoiseM = seekerTrackNoiseM
+            SeekerTrackNoiseM = seekerTrackNoiseM,
+            DatalinkTrackBiasM = datalinkTrackBiasM
         };
 
         try
@@ -308,7 +312,8 @@ public static class DlzBaker
             double.IsNaN(grid.SeekerAcquisitionRangeM) || grid.SeekerAcquisitionRangeM <= 0.0 ||
             !double.IsFinite(grid.SeekerLockTimeS) || grid.SeekerLockTimeS < 0.0 ||
             !double.IsFinite(grid.DatalinkTrackNoiseM) || grid.DatalinkTrackNoiseM < 0.0 ||
-            !double.IsFinite(grid.SeekerTrackNoiseM) || grid.SeekerTrackNoiseM < 0.0)
+            !double.IsFinite(grid.SeekerTrackNoiseM) || grid.SeekerTrackNoiseM < 0.0 ||
+            !double.IsFinite(grid.DatalinkTrackBiasM.X) || !double.IsFinite(grid.DatalinkTrackBiasM.Y) || !double.IsFinite(grid.DatalinkTrackBiasM.Z))
         {
             throw new ArgumentOutOfRangeException(nameof(grid), "Invalid DLZ grid search parameters.");
         }
@@ -420,7 +425,8 @@ public static class DlzBaker
                     seekerAcquisitionRangeM: grid.SeekerAcquisitionRangeM,
                     seekerLockTimeS: grid.SeekerLockTimeS,
                     datalinkTrackNoiseM: grid.DatalinkTrackNoiseM,
-                    seekerTrackNoiseM: grid.SeekerTrackNoiseM);
+                    seekerTrackNoiseM: grid.SeekerTrackNoiseM,
+                    datalinkTrackBiasM: grid.DatalinkTrackBiasM);
                 return CountsAsHit(in outcome);
             }
 
@@ -476,6 +482,7 @@ public static class DlzBaker
                 }
                 else
                 {
+                    TerminalLethality.ApplyDatalinkTrackBias(ref trackPos, grid.DatalinkTrackBiasM);
                     TerminalLethality.ApplyDatalinkTrackNoise(ref trackPos, grid.DatalinkTrackNoiseM, ref rng);
                 }
                 world.SetOrdnanceTrack(new OrdnanceTrackEstimate(true, trackPos, trackVel, trackAccel));
@@ -799,6 +806,31 @@ public static class DlzBaker
         }
 
         return v;
+    }
+
+    private static Vec3d? ReadOptionalVector3(YamlMappingNode map, string key)
+    {
+        if (!map.Children.TryGetValue(new YamlScalarNode(key), out YamlNode? node))
+        {
+            return null;
+        }
+
+        if (node is not YamlSequenceNode seq || seq.Children.Count != 3)
+        {
+            throw new InvalidDataException($"'{key}' must be a three-component number sequence [x, y, z] in DLZ grid YAML.");
+        }
+
+        Span<double> values = stackalloc double[3];
+        for (int i = 0; i < 3; i++)
+        {
+            if (seq.Children[i] is not YamlScalarNode { Value: string text } ||
+                !double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out values[i]))
+            {
+                throw new InvalidDataException($"Invalid number in '{key}'.");
+            }
+        }
+
+        return new Vec3d(values[0], values[1], values[2]);
     }
 
     private static int ReadExactInt(YamlMappingNode map, string key)

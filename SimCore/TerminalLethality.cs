@@ -273,6 +273,17 @@ public static class TerminalLethality
         ApplyDatalinkTrackNoise(ref trackPosM, sigmaM, ref rng);
     }
 
+    /// <summary>Adds a constant world-frame position bias vector to a datalink/INS cue track (no RNG use).</summary>
+    internal static void ApplyDatalinkTrackBias(ref Vec3d trackPosM, Vec3d biasM)
+    {
+        if (biasM.X == 0.0 && biasM.Y == 0.0 && biasM.Z == 0.0)
+        {
+            return;
+        }
+
+        trackPosM = new Vec3d(trackPosM.X + biasM.X, trackPosM.Y + biasM.Y, trackPosM.Z + biasM.Z);
+    }
+
     public static LethalityOutcome RunShot(
         ref SimWorld world,
         in WarheadParameters warhead,
@@ -286,7 +297,8 @@ public static class TerminalLethality
         double seekerAcquisitionRangeM = double.PositiveInfinity,
         double seekerLockTimeS = 0.0,
         double datalinkTrackNoiseM = 0.0,
-        double seekerTrackNoiseM = 0.0)
+        double seekerTrackNoiseM = 0.0,
+        Vec3d datalinkTrackBiasM = default)
     {
         ArgumentNullException.ThrowIfNull(world);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxSteps);
@@ -314,6 +326,11 @@ public static class TerminalLethality
         if (!double.IsFinite(seekerTrackNoiseM) || seekerTrackNoiseM < 0.0)
         {
             throw new ArgumentOutOfRangeException(nameof(seekerTrackNoiseM), "Seeker track noise must be finite and nonnegative.");
+        }
+
+        if (!double.IsFinite(datalinkTrackBiasM.X) || !double.IsFinite(datalinkTrackBiasM.Y) || !double.IsFinite(datalinkTrackBiasM.Z))
+        {
+            throw new ArgumentOutOfRangeException(nameof(datalinkTrackBiasM), "Datalink track bias components must be finite.");
         }
 
         double dt = world.Dt;
@@ -353,6 +370,7 @@ public static class TerminalLethality
                         ? Add(Subtract(targetStart, Scale(velBefore, lagS)), Scale(targetAccel, 0.5 * lagS * lagS))
                         : targetStart;
                     Vec3d trackVel = lagS > 0.0 ? Subtract(velBefore, Scale(targetAccel, lagS)) : velBefore;
+                    ApplyDatalinkTrackBias(ref trackPos, datalinkTrackBiasM);
                     ApplyDatalinkTrackNoise(ref trackPos, datalinkTrackNoiseM, ref rng);
                     world.SetOrdnanceTrack(new OrdnanceTrackEstimate(true, trackPos, trackVel, targetAccel));
                 }
