@@ -1,9 +1,10 @@
 # R2-E Illuminator Channel Matching and Flood/HOJ Bypass Note
 
-Status: implemented in Phase 3E batch B30, completing the R2-E item 3 illuminator
-frequency/channel-code matching requirement and the remaining audit #34 open item (after B27
-seeker DRFM/CCM, B28 per-seeker CCM authoring and B29 bistatic chaff cell). Seeker-side
-HOJ/SLC gate fallback remains an optional disclosed extension, not an audit #34 requirement.
+Status: **verified** in Phase 3E batch B30 (review #738 approved `dc55eff`, findings none),
+completing the R2-E item 3 illuminator frequency/channel-code matching requirement and the
+remaining audit #34 open item (after B27 seeker DRFM/CCM, B28 per-seeker CCM authoring and B29
+bistatic chaff cell). **Audit #34 is fully verified (19/35).** Seeker-side HOJ/SLC gate fallback
+remains an optional disclosed extension, not an audit #34 requirement.
 
 ## Problem
 

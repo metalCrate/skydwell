@@ -1,9 +1,9 @@
 # R2-E Seeker CCM and Collocated DRFM Note
 
-Status: verified partial slice of audit #34 / R2-E: B27 (review #717 approved `09c43d6`) added SARH
+Status: verified R2-E seeker work for audit #34: B27 (review #717 approved `09c43d6`) added SARH
 seeker collocated DRFM observable extraction and `CounterCountermeasureGate` processing; B28 adds
 per-seeker `seeker.ccm:` authoring/section13 (review #724 approved `eda27a9`, findings none).
-All audit #34 scope is implemented: B27 seeker DRFM/CCM, B28 per-seeker CCM authoring, B29 bistatic
+All audit #34 scope is implemented and **audit #34 is fully verified (19/35)** after B30: B27 seeker DRFM/CCM, B28 per-seeker CCM authoring, B29 bistatic
 chaff resolution cell (`ChaffObscuration.PartitionInCellBistaticRcsM2`/`SimWorld.UpdateSarhOrdnance`,
 see `Docs/design/R2E_BISTATIC_CHAFF_CELL.md`) and B30 tuned-channel illuminator matching with
 explicit flood/HOJ bypass (see `Docs/design/R2E_ILLUMINATOR_CHANNEL_MATCHING.md`). The only

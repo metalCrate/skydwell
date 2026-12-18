@@ -1,11 +1,11 @@
 # R2-E Bistatic Chaff Resolution Cell Note
 
-Status: **verified partial slice** of R2-E / audit #34/#14 in Phase 3E batch B29 (review #731
-approved `edcfc34`, findings none; bistatic chaff resolution cell partitioning for the SARH
-seeker target pool). Illuminator matching by tuned frequency/channel code with explicit flood/HOJ
-bypass was subsequently implemented in B30 (`Docs/design/R2E_ILLUMINATOR_CHANNEL_MATCHING.md`);
-only optional seeker-side HOJ/SLC gate fallback remains an extension. All audit #34 scope is
-implemented.
+Status: **verified slice** of R2-E / audit #34/#14 in Phase 3E batch B29 (review #731 approved
+`edcfc34`, findings none; bistatic chaff resolution cell partitioning for the SARH seeker target
+pool). Illuminator matching by tuned frequency/channel code with explicit flood/HOJ bypass was
+subsequently implemented in B30 (`Docs/design/R2E_ILLUMINATOR_CHANNEL_MATCHING.md`, review #738);
+only optional seeker-side HOJ/SLC gate fallback remains an extension. **All audit #34 scope is
+implemented; audit #34 is fully verified (19/35).**
 
 ## Problem
 
