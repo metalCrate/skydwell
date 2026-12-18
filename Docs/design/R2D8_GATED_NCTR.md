@@ -1,7 +1,7 @@
 # R2-D-8 Gated NCTR Note
 
-Status: implemented in Phase 3E batch B25 for audit #10 ("Universal NCTR (HRR/JEM) regardless of
-era, coherence, or target type"). NCTR is now an explicit receiver capability gated by coherent
+Status: **verified** in Phase 3E batch B25 (review #703 approved `66c55a4`, findings none);
+**audit #10 is fully verified (17/35).** NCTR is now an explicit receiver capability gated by coherent
 pulse-Doppler processing and the target's physical propulsion/class, rather than an unconditional
 side effect of SNR and bandwidth/aspect.
 
