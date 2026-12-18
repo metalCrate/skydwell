@@ -1287,6 +1287,59 @@ public sealed class DlzTests
             Assert.Equal(noEvasionTurnHeadOn.RMaxM, noTurnBleedHeadOn.RMaxM);
             Assert.Equal(noEvasionTurnHeadOn.RNeM, noTurnBleedHeadOn.RNeM);
 
+            // B68: shot-correlated datalink cue velocity bias. One random world-frame velocity bias
+            // vector is drawn per shot/flyout and held constant on every non-seeker tick; zero sigma
+            // is an exact no-op with no RNG advance, while positive sigma uses three draws.
+            Assert.Equal(0.0, legacyGrid.DatalinkTrackVelocityCorrelatedBiasSigmaMps);
+            var velCorrRngZero = Xoroshiro128Plus.FromSeed(6801UL);
+            var velCorrRngReference = Xoroshiro128Plus.FromSeed(6801UL);
+            Vec3d zeroVelCorrBias = TerminalLethality.DrawDatalinkTrackVelocityCorrelatedBias(
+                0.0, ref velCorrRngZero);
+            Assert.Equal(default, zeroVelCorrBias);
+            Assert.Equal(velCorrRngReference.NextUInt64(), velCorrRngZero.NextUInt64());
+            var velCorrRngA = Xoroshiro128Plus.FromSeed(6802UL);
+            var velCorrRngB = Xoroshiro128Plus.FromSeed(6802UL);
+            var velCorrRngThree = Xoroshiro128Plus.FromSeed(6802UL);
+            Vec3d velCorrBiasA = TerminalLethality.DrawDatalinkTrackVelocityCorrelatedBias(25.0, ref velCorrRngA);
+            Vec3d velCorrBiasB = TerminalLethality.DrawDatalinkTrackVelocityCorrelatedBias(25.0, ref velCorrRngB);
+            Assert.Equal(velCorrBiasA, velCorrBiasB);
+            Assert.NotEqual(default, velCorrBiasA);
+            double velCorrBoundMps = Math.Sqrt(3.0) * 25.0 + 1e-9;
+            Assert.True(Math.Abs(velCorrBiasA.X) <= velCorrBoundMps);
+            Assert.True(Math.Abs(velCorrBiasA.Y) <= velCorrBoundMps);
+            Assert.True(Math.Abs(velCorrBiasA.Z) <= velCorrBoundMps);
+            velCorrRngThree.NextUInt64();
+            velCorrRngThree.NextUInt64();
+            velCorrRngThree.NextUInt64();
+            Assert.Equal(velCorrRngThree.NextUInt64(), velCorrRngA.NextUInt64());
+            Vec3d corrShiftedCueVel = new Vec3d(210.0, 40.0, 0.0);
+            TerminalLethality.ApplyDatalinkTrackVelocityBias(ref corrShiftedCueVel, velCorrBiasA);
+            Assert.Equal(
+                new Vec3d(210.0 + velCorrBiasA.X, 40.0 + velCorrBiasA.Y, velCorrBiasA.Z),
+                corrShiftedCueVel);
+
+            DlzGridConfig zeroVelCorrBiasGrid = DlzBaker.ParseGrid(
+                CoarseGridYaml + "\ndatalink_track_velocity_correlated_bias_sigma_mps: 0.0\n");
+            Assert.Equal(0.0, zeroVelCorrBiasGrid.DatalinkTrackVelocityCorrelatedBiasSigmaMps);
+            byte[] zeroVelCorrBiasPack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", zeroVelCorrBiasGrid, parallel: false);
+            Assert.True(zeroVelCorrBiasPack.AsSpan().SequenceEqual(legacyPack),
+                "A zero velocity-correlated-bias sigma should reproduce legacy DLZ pack bytes exactly.");
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), zeroVelCorrBiasPack);
+            DlzRangeBracket zeroVelCorrBiasHeadOn = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"].Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            Assert.Equal(legacyHeadOn.RMaxM, zeroVelCorrBiasHeadOn.RMaxM);
+            Assert.Equal(legacyHeadOn.RNeM, zeroVelCorrBiasHeadOn.RNeM);
+            DlzGridConfig velCorrBiasGrid = DlzBaker.ParseGrid(
+                CoarseGridYaml + "\ndatalink_track_velocity_correlated_bias_sigma_mps: 25.0\n");
+            Assert.Equal(25.0, velCorrBiasGrid.DatalinkTrackVelocityCorrelatedBiasSigmaMps, 12);
+            byte[] velCorrBiasPackA = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", velCorrBiasGrid, parallel: false);
+            byte[] velCorrBiasPackB = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", velCorrBiasGrid, parallel: false);
+            Assert.True(velCorrBiasPackA.AsSpan().SequenceEqual(velCorrBiasPackB),
+                "Shot-correlated datalink velocity-bias DLZ bake should be deterministic for fixed cell seeds.");
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), velCorrBiasPackA);
+            DlzRangeBracket velCorrBiasHeadOn = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"].Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            Assert.True(velCorrBiasHeadOn.RMaxM != legacyHeadOn.RMaxM || velCorrBiasHeadOn.RNeM != legacyHeadOn.RNeM,
+                "Expected shot-correlated random datalink cue velocity bias to change the DLZ envelope versus the legacy zero bias.");
+
             // A huge lethal-energy threshold makes proximity detonations non-lethal for the airframe:
             // legacy detonation-only DLZ still reports hits, while require_lethal_kill suppresses all cells.
             string nonLethalYaml = CoarseGridYaml.Replace("lethal_energy_threshold_j: 50000.0", "lethal_energy_threshold_j: 1.0e15");
@@ -1372,6 +1425,8 @@ public sealed class DlzTests
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nevasion_induced_drag_bleed_mps2_per_g2: -0.01\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nevasion_induced_drag_bleed_mps2_per_g2: NaN\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nevasion_induced_drag_bleed_mps2_per_g2: Infinity\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_velocity_correlated_bias_sigma_mps: -1.0\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_velocity_correlated_bias_sigma_mps: Infinity\n"));
         }
         finally
         {
