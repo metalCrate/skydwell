@@ -20,7 +20,8 @@ none). B51 adds optional constant world-frame active-seeker track position bias
 B52 adds optional constant world-frame datalink cue velocity bias
 (`datalink_track_velocity_bias_mps`, code/docs `52e5d36`; review #889 approved `52e5d36`, findings
 none). B53 adds optional constant world-frame active-seeker track velocity bias
-(`seeker_track_velocity_bias_mps`, candidate pending independent review). Audit #29 remains **Partial**: DLZ
+(`seeker_track_velocity_bias_mps`, code/docs `7997f4a`; review #893 approved `7997f4a`, findings none).
+Audit #29 remains **Partial**: DLZ
 baking's seeker lock time is a deterministic continuous in-basket dwell gate only (no acquisition
 probability/track-quality/angle-error model); white per-tick datalink position noise is modeled
 through `datalink_track_noise_m` and white per-tick active-seeker position noise is modeled
@@ -30,8 +31,8 @@ bias drift rate through `datalink_track_bias_rate_mps` (verified review #881), a
 constant active-seeker track position bias through `seeker_track_bias_m` (verified review
 #885), and B52 adds a constant world-frame datalink cue velocity bias through
 `datalink_track_velocity_bias_mps` (verified review #889), and B53 adds a constant world-frame
-active-seeker track velocity bias through `seeker_track_velocity_bias_mps` (candidate pending
-review) — no higher-order or
+active-seeker track velocity bias through `seeker_track_velocity_bias_mps` (verified review #893)
+— no higher-order or
 stochastic/colored drift, correlation/loss/dropout, velocity noise or time-varying/scale
 velocity error, direction-dependent seeker angle/measurement bias or full cue-accuracy model;
 and there is no INS error propagation. Battery/lethal/latency/acquisition-range/lock-time/track-
@@ -362,7 +363,8 @@ omit them and are byte/output identical):
   0w/0e; focused test pass; full standard 518/514/0/4; SIM_INVARIANTS 520/516/0/4; config hash
   `0xf2e7be50c99d562e` unchanged; Pk digest `0xae489b757e6733c4` unchanged alloc/timing PASS
   841.5 ms; benchmark on mean 1.092 ms, p50 1.023, p99 1.796, max 8.295, alloc 15,144 B; off
-  0.134/0.128/0.204, alloc 4,640 B, gen0=0.
+  0.134/0.128/0.204, alloc 4,640 B, gen0=0. Review #893 APPROVED, findings none (report `7e73c31`,
+  outcome894/res895); B53 closed as verified partial slice for #29.
 
 ## Still open (#29 Partial)
 
