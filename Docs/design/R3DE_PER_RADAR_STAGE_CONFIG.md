@@ -1,7 +1,8 @@
 # R3-D/E Per-Radar Front-End and CCM Configuration Note
 
-Status: implemented as a partial slice of audit #14 / roadmap R3-D/E item 3 (Move `FrontEndConfig`
-and `CcmConfig` onto `RadarDefinition`, with per-radar authored overrides). Audit #14 remains
+Status: **verified partial slice** of audit #14 / roadmap R3-D/E item 3 (review #745 approved
+`847a5d4`, findings none; Move `FrontEndConfig` and `CcmConfig` onto `RadarDefinition`, with
+per-radar authored overrides). Audit #14 remains
 **Partial**: reference radar assets still omit stage overrides and therefore inherit the legacy
 modern defaults (no era-specific profiles shipped), RWR/ESM/EW/SARH receivers still use the
 shared legacy world defaults rather than per-asset stage configs, and the Pk synthetic harness
