@@ -58,6 +58,9 @@ first-pass #943 requested docs-only changes B67-F1/B67-F2, both resolved `99052e
 B68 adds optional perfectly correlated (constant per shot/flyout) random datalink cue velocity
 bias (`datalink_track_velocity_correlated_bias_sigma_mps`, code/tests/docs `7de5647`; review #957
 approved `7de5647`, findings none; reviewer report `13ae41e`, outcome958/res959).
+B69 adds optional perfectly correlated (constant per shot/flyout) random active-seeker track
+velocity bias (`seeker_track_velocity_correlated_bias_sigma_mps`, code/tests/docs this commit;
+independent review pending).
 Audit #29 remains **Partial**: DLZ
 baking's seeker lock time is a deterministic continuous in-basket dwell gate only (no acquisition
 probability/track-quality/angle-error model); white per-tick datalink position noise is modeled
@@ -78,7 +81,8 @@ B65's constant-per-shot random active-seeker track position bias, and B66 adds a
   speed bleed during that turn (effective excess drag proportional to squared lateral load factor,
   explicit per-tick update clamped at zero, with a low-speed turn guard that can freeze a residual
   speed in `(0, 1]`), and B68 adds a shot-to-shot perfectly time-correlated random datalink cue
-  velocity bias drawn once per shot/flyout, no further
+  velocity bias drawn once per shot/flyout, and B69 adds the corresponding lazy shot-to-shot
+  perfectly time-correlated random active-seeker track velocity bias, no further
   stochastic/colored temporal drift, loss/dropout, cubic/higher-order scale terms,
 decaying/oscillatory velocity-error models, direction-dependent seeker angle/measurement bias
 or full cue-accuracy model; diving or 3D evasion, speed-dependent drag polar/thrust, stall,
@@ -89,7 +93,7 @@ age only; datalink cue latency is no longer an unmodeled item.
 
 ## Model
 
-`DlzGridConfig` gains twenty-nine optional fields parsed from new optional root YAML keys (legacy grids
+`DlzGridConfig` gains thirty optional fields parsed from new optional root YAML keys (legacy grids
 omit them and are byte/output identical):
 
 - `max_battery_s` (default `+Infinity` = legacy `max_flight_s` horizon only): finite positive
@@ -689,6 +693,38 @@ omit them and are byte/output identical):
   bias; the mean across shots is zero and each shot's offset is bounded by `sqrt(3)*sigma` per
   axis.
 
+- `seeker_track_velocity_correlated_bias_sigma_mps` (default `0` = legacy no shot-correlated
+  random active-seeker velocity bias): finite nonnegative per-axis sigma in metres per second of
+  a perfectly correlated random world-frame active-seeker track velocity bias.
+  `TerminalLethality.DrawSeekerTrackVelocityCorrelatedBias(sigmaMps, ref rng)` forwards to the
+  same one-shot uniform kernel as B68: zero sigma returns the zero vector without advancing the
+  RNG; for positive sigma it draws one zero-mean per-axis
+  `uniform(-sqrt(3)*sigmaMps, +sqrt(3)*sigmaMps)` offset vector (variance `sigmaMps^2` per axis)
+  using exactly three `NextUInt64` draws. Unlike B68's datalink bias, the seeker velocity bias is
+  drawn lazily in `RunShot` and the evading `TryHit` loop on the first active-seeker tick
+  (`seekerTrack` true) after deterministic seeker velocity scale/bias and before that tick's
+  white seeker velocity-noise draws; it is then held constant for the rest of the shot/flyout,
+  including across seeker lock loss and reacquisition. On non-seeker ticks no seeker
+  velocity-correlated draw or application occurs, and the held vector is not reset. Therefore a
+  nonzero seeker velocity-correlated sigma with no finite acquisition gate never activates the
+  seeker, consumes no RNG, and leaves legacy exactly unchanged; a shot whose seeker acquires late
+  draws the bias only on that first active tick. The vector is added to active-seeker `trackVel`
+  after the multiplicative seeker velocity scale error and deterministic seeker velocity bias
+  and before white seeker velocity noise; datalink cue ticks do not apply it. When this bias
+  coexists with other random terms, the first active tick consumes its three draws after the
+  tick-top datalink colored-position draws and all active-seeker position draws (correlated
+  position bias, colored position initialization/advance, white position noise), after seeker
+  velocity scaling and deterministic bias, and before white seeker velocity-noise draws; later
+  active ticks reuse the held vector without drawing it again. `RunShot` gains trailing optional
+  `double seekerTrackVelocityCorrelatedBiasSigmaMps = 0.0` after
+  `datalinkTrackVelocityCorrelatedBiasSigmaMps` (validates finite nonnegative; existing callers
+  unchanged). Grid key `seeker_track_velocity_correlated_bias_sigma_mps` finite `>= 0`;
+  negative/non-finite fails `InvalidDataException`. This models shot-to-shot (perfectly
+  time-correlated) active-seeker track velocity error only — not a finite-correlation-time/
+  colored velocity process, per-tick correlated noise, decaying/oscillatory velocity error,
+  loss/dropout, or any change to the B68 datalink-cue velocity correlated bias; the mean across
+  shots is zero and each shot's offset is bounded by `sqrt(3)*sigma` per axis once drawn.
+
 ## Verification
 
 - `DlzTests.DlzOptionalBatteryAndLethalKillConstraintsNarrowEngagementEnvelope`: legacy grid has
@@ -1109,6 +1145,26 @@ omit them and are byte/output identical):
   lead gate above on the exact reviewed candidate is therefore the verification basis for builds,
   tests, config/Pk gates, analyzers and benchmark. B68 closed as a verified partial slice for #29.
 
+- B69 shot-correlated active-seeker velocity-bias verification: legacy
+  `SeekerTrackVelocityCorrelatedBiasSigmaMps == 0`; direct
+  `DrawSeekerTrackVelocityCorrelatedBias` returns the zero vector at sigma `0` and leaves a
+  same-seed RNG reference's next draw unchanged; sigma `25 m/s` from identical seeds yields
+  identical bias vectors, a nonzero vector, each axis offset bounded by `sqrt(3)*25 m/s`, and an
+  RNG state matching a reference advanced exactly three draws; adding that drawn vector with
+  `ApplySeekerTrackVelocityBias` to a `(210,40,0)` track velocity gives the component-wise sum;
+  parsed positive sigma `25.0` **without** a finite acquisition gate reproduces legacy DLZ pack
+  bytes and head-on `RMaxM`/`RNeM` exactly (the seeker never activates, so no bias draw and no
+  RNG consumption); parsed `seeker_acquisition_range_m: 1500.0` plus sigma `0.0` reproduces
+  legacy head-on values; the same gate plus sigma `25.0` produces byte-identical packs on two
+  bakes and changes the head-on DLZ bracket versus legacy; invalid `-1.0` and `Infinity` are
+  rejected as `InvalidDataException`. Lead gate on B69 candidate: format pass; Release build
+  0 warn / 0 err; focused test pass (1/1, 60.467 s); full standard 518/514/0/4; invariants
+  520/516/0/4; config hash `0xf2e7be50c99d562e` unchanged (`airframes=3`); Pk digest
+  `0xae489b757e6733c4` unchanged, alloc/timing PASS 839.6 ms; analyzer fixtures pass (PS7-only
+  `#Requires` copy ran under Windows PowerShell 5.1 because pwsh 7 is absent); benchmark n=130
+  on mean 1.106 ms, p50 1.041, p99 1.826, max 10.674, alloc 15,144 B; off mean 0.135, p50 0.129,
+  p99 0.205, max 0.344, alloc 4,640 B, gen0=0. Independent review pending.
+
 ## Still open (#29 Partial)
 
 - B44's `datalink_latency_s` models cue age only, B45's `seeker_acquisition_range_m` models a
@@ -1148,7 +1204,11 @@ omit them and are byte/output identical):
   polar/thrust/stall/altitude loss/energy recovery), and B68's
   `datalink_track_velocity_correlated_bias_sigma_mps` models only a perfectly correlated
   constant-per-shot random datalink cue velocity bias (not a finite-correlation-time/colored
-  velocity process, velocity random walk/drift or seeker-side random velocity bias).
+  velocity process or velocity random walk/drift), and B69's
+  `seeker_track_velocity_correlated_bias_sigma_mps` models only a lazy shot-to-shot perfectly
+  correlated constant-per-shot random active-seeker track velocity bias (not a
+  finite-correlation-time/colored velocity process, velocity random walk/drift or
+  decaying/oscillatory error).
   Seeker acquisition probability/track-quality and
   direction-dependent angle/measurement-bias models, other colored/temporal stochastic processes
   (higher-order or non-exponential correlation, velocity-colored noise),

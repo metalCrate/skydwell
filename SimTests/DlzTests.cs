@@ -1340,6 +1340,70 @@ public sealed class DlzTests
             Assert.True(velCorrBiasHeadOn.RMaxM != legacyHeadOn.RMaxM || velCorrBiasHeadOn.RNeM != legacyHeadOn.RNeM,
                 "Expected shot-correlated random datalink cue velocity bias to change the DLZ envelope versus the legacy zero bias.");
 
+            // B69: shot-correlated active-seeker track velocity bias. The random world-frame velocity
+            // bias vector is drawn lazily on the first active-seeker tick and held for the rest of
+            // the shot/flyout; zero sigma is an exact no-op with no RNG advance, and a shot with no
+            // active-seeker tick never draws it, so positive sigma without a finite gate is legacy.
+            Assert.Equal(0.0, legacyGrid.SeekerTrackVelocityCorrelatedBiasSigmaMps);
+            var seekerVelCorrRngZero = Xoroshiro128Plus.FromSeed(6901UL);
+            var seekerVelCorrRngReference = Xoroshiro128Plus.FromSeed(6901UL);
+            Vec3d zeroSeekerVelCorrBias = TerminalLethality.DrawSeekerTrackVelocityCorrelatedBias(
+                0.0, ref seekerVelCorrRngZero);
+            Assert.Equal(default, zeroSeekerVelCorrBias);
+            Assert.Equal(seekerVelCorrRngReference.NextUInt64(), seekerVelCorrRngZero.NextUInt64());
+            var seekerVelCorrRngA = Xoroshiro128Plus.FromSeed(6902UL);
+            var seekerVelCorrRngB = Xoroshiro128Plus.FromSeed(6902UL);
+            var seekerVelCorrRngThree = Xoroshiro128Plus.FromSeed(6902UL);
+            Vec3d seekerVelCorrBiasA = TerminalLethality.DrawSeekerTrackVelocityCorrelatedBias(
+                25.0, ref seekerVelCorrRngA);
+            Vec3d seekerVelCorrBiasB = TerminalLethality.DrawSeekerTrackVelocityCorrelatedBias(
+                25.0, ref seekerVelCorrRngB);
+            Assert.Equal(seekerVelCorrBiasA, seekerVelCorrBiasB);
+            Assert.NotEqual(default, seekerVelCorrBiasA);
+            double seekerVelCorrBoundMps = Math.Sqrt(3.0) * 25.0 + 1e-9;
+            Assert.True(Math.Abs(seekerVelCorrBiasA.X) <= seekerVelCorrBoundMps);
+            Assert.True(Math.Abs(seekerVelCorrBiasA.Y) <= seekerVelCorrBoundMps);
+            Assert.True(Math.Abs(seekerVelCorrBiasA.Z) <= seekerVelCorrBoundMps);
+            seekerVelCorrRngThree.NextUInt64();
+            seekerVelCorrRngThree.NextUInt64();
+            seekerVelCorrRngThree.NextUInt64();
+            Assert.Equal(seekerVelCorrRngThree.NextUInt64(), seekerVelCorrRngA.NextUInt64());
+            Vec3d corrShiftedSeekerVel = new Vec3d(210.0, 40.0, 0.0);
+            TerminalLethality.ApplySeekerTrackVelocityBias(ref corrShiftedSeekerVel, seekerVelCorrBiasA);
+            Assert.Equal(
+                new Vec3d(210.0 + seekerVelCorrBiasA.X, 40.0 + seekerVelCorrBiasA.Y, seekerVelCorrBiasA.Z),
+                corrShiftedSeekerVel);
+
+            DlzGridConfig seekerVelCorrWithoutGateGrid = DlzBaker.ParseGrid(
+                CoarseGridYaml + "\nseeker_track_velocity_correlated_bias_sigma_mps: 25.0\n");
+            Assert.Equal(25.0, seekerVelCorrWithoutGateGrid.SeekerTrackVelocityCorrelatedBiasSigmaMps, 12);
+            byte[] seekerVelCorrWithoutGatePack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", seekerVelCorrWithoutGateGrid, parallel: false);
+            Assert.True(seekerVelCorrWithoutGatePack.AsSpan().SequenceEqual(legacyPack),
+                "Positive seeker velocity-correlated-bias sigma without a finite acquisition gate should reproduce legacy pack bytes exactly (seeker never activates, no draw).");
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), seekerVelCorrWithoutGatePack);
+            DlzRangeBracket seekerVelCorrWithoutGateHeadOn = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"].Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            Assert.Equal(legacyHeadOn.RMaxM, seekerVelCorrWithoutGateHeadOn.RMaxM);
+            Assert.Equal(legacyHeadOn.RNeM, seekerVelCorrWithoutGateHeadOn.RNeM);
+            DlzGridConfig seekerVelCorrZeroGrid = DlzBaker.ParseGrid(
+                CoarseGridYaml + "\nseeker_acquisition_range_m: 1500.0\nseeker_track_velocity_correlated_bias_sigma_mps: 0.0\n");
+            Assert.Equal(0.0, seekerVelCorrZeroGrid.SeekerTrackVelocityCorrelatedBiasSigmaMps);
+            byte[] seekerVelCorrZeroPack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", seekerVelCorrZeroGrid, parallel: false);
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), seekerVelCorrZeroPack);
+            DlzRangeBracket seekerVelCorrZeroHeadOn = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"].Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            Assert.Equal(legacyHeadOn.RMaxM, seekerVelCorrZeroHeadOn.RMaxM);
+            Assert.Equal(legacyHeadOn.RNeM, seekerVelCorrZeroHeadOn.RNeM);
+            DlzGridConfig seekerVelCorrGrid = DlzBaker.ParseGrid(
+                CoarseGridYaml + "\nseeker_acquisition_range_m: 1500.0\nseeker_track_velocity_correlated_bias_sigma_mps: 25.0\n");
+            Assert.Equal(25.0, seekerVelCorrGrid.SeekerTrackVelocityCorrelatedBiasSigmaMps, 12);
+            byte[] seekerVelCorrPackA = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", seekerVelCorrGrid, parallel: false);
+            byte[] seekerVelCorrPackB = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", seekerVelCorrGrid, parallel: false);
+            Assert.True(seekerVelCorrPackA.AsSpan().SequenceEqual(seekerVelCorrPackB),
+                "Seeker shot-correlated velocity-bias DLZ bake should be deterministic for fixed cell seeds.");
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), seekerVelCorrPackA);
+            DlzRangeBracket seekerVelCorrHeadOn = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"].Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            Assert.True(seekerVelCorrHeadOn.RMaxM != legacyHeadOn.RMaxM || seekerVelCorrHeadOn.RNeM != legacyHeadOn.RNeM,
+                "Expected shot-correlated random active-seeker velocity bias inside a finite acquisition gate to change the DLZ envelope.");
+
             // A huge lethal-energy threshold makes proximity detonations non-lethal for the airframe:
             // legacy detonation-only DLZ still reports hits, while require_lethal_kill suppresses all cells.
             string nonLethalYaml = CoarseGridYaml.Replace("lethal_energy_threshold_j: 50000.0", "lethal_energy_threshold_j: 1.0e15");
@@ -1427,6 +1491,8 @@ public sealed class DlzTests
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nevasion_induced_drag_bleed_mps2_per_g2: Infinity\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_velocity_correlated_bias_sigma_mps: -1.0\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_velocity_correlated_bias_sigma_mps: Infinity\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_velocity_correlated_bias_sigma_mps: -1.0\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_velocity_correlated_bias_sigma_mps: Infinity\n"));
         }
         finally
         {
