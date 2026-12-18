@@ -1,6 +1,7 @@
 # ARH Active-Seeker INS-Cued Acquisition Basket Note
 
-Status: implemented as a partial slice of audit #8 / R3-X ARH basket work in Phase 3E batch B34.
+Status: **verified partial slice** of audit #8 / R3-X ARH basket work in Phase 3E batch B34
+(review #760 approved `818deba`, findings none).
 Audit #8 remains **Partial**: the active ARH seeker now has an optional INS/datalink-cued
 acquisition basket that replaces the first-Firm fallback when installed, but it still uses the
 full radar `TrackSlot`/IMM tracks owned by the missile's onboard radar and has no dedicated
