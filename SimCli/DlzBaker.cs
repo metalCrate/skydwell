@@ -44,6 +44,8 @@ public sealed class DlzGridConfig
     public Vec3d DatalinkTrackBiasM { get; init; }
     /// <summary>Optional constant world-frame drift rate (m/s) for the datalink cue bias, growing linearly with flight time; zero = legacy constant/no bias.</summary>
     public Vec3d DatalinkTrackBiasRateMps { get; init; }
+    /// <summary>Optional constant world-frame position bias (m) on active-seeker track ticks; zero = legacy unbiased seeker track.</summary>
+    public Vec3d SeekerTrackBiasM { get; init; }
 }
 
 public static class DlzBaker
@@ -93,7 +95,8 @@ public static class DlzBaker
         "launch_altitudes_m", "launch_machs", "target_altitudes_m", "target_machs", "target_aspects_rad",
         "min_range_m", "max_range_m", "search_steps", "max_flight_s", "dt", "evasion_accel_g", "warhead",
         "max_battery_s", "require_lethal_kill", "datalink_latency_s", "seeker_acquisition_range_m", "seeker_lock_time_s",
-        "datalink_track_noise_m", "seeker_track_noise_m", "datalink_track_bias_m", "datalink_track_bias_rate_mps"
+        "datalink_track_noise_m", "seeker_track_noise_m", "datalink_track_bias_m", "datalink_track_bias_rate_mps",
+        "seeker_track_bias_m"
     ];
 
     private static readonly string[] WarheadKeys =
@@ -137,6 +140,7 @@ public static class DlzBaker
         double seekerTrackNoiseM = ReadOptionalNumber(root, "seeker_track_noise_m") ?? 0.0;
         Vec3d datalinkTrackBiasM = ReadOptionalVector3(root, "datalink_track_bias_m") ?? default;
         Vec3d datalinkTrackBiasRateMps = ReadOptionalVector3(root, "datalink_track_bias_rate_mps") ?? default;
+        Vec3d seekerTrackBiasM = ReadOptionalVector3(root, "seeker_track_bias_m") ?? default;
 
         if (!root.Children.TryGetValue(new YamlScalarNode("warhead"), out YamlNode? warheadNode) ||
             warheadNode is not YamlMappingNode warheadMap)
@@ -176,7 +180,8 @@ public static class DlzBaker
             DatalinkTrackNoiseM = datalinkTrackNoiseM,
             SeekerTrackNoiseM = seekerTrackNoiseM,
             DatalinkTrackBiasM = datalinkTrackBiasM,
-            DatalinkTrackBiasRateMps = datalinkTrackBiasRateMps
+            DatalinkTrackBiasRateMps = datalinkTrackBiasRateMps,
+            SeekerTrackBiasM = seekerTrackBiasM
         };
 
         try
@@ -318,7 +323,8 @@ public static class DlzBaker
             !double.IsFinite(grid.DatalinkTrackNoiseM) || grid.DatalinkTrackNoiseM < 0.0 ||
             !double.IsFinite(grid.SeekerTrackNoiseM) || grid.SeekerTrackNoiseM < 0.0 ||
             !double.IsFinite(grid.DatalinkTrackBiasM.X) || !double.IsFinite(grid.DatalinkTrackBiasM.Y) || !double.IsFinite(grid.DatalinkTrackBiasM.Z) ||
-            !double.IsFinite(grid.DatalinkTrackBiasRateMps.X) || !double.IsFinite(grid.DatalinkTrackBiasRateMps.Y) || !double.IsFinite(grid.DatalinkTrackBiasRateMps.Z))
+            !double.IsFinite(grid.DatalinkTrackBiasRateMps.X) || !double.IsFinite(grid.DatalinkTrackBiasRateMps.Y) || !double.IsFinite(grid.DatalinkTrackBiasRateMps.Z) ||
+            !double.IsFinite(grid.SeekerTrackBiasM.X) || !double.IsFinite(grid.SeekerTrackBiasM.Y) || !double.IsFinite(grid.SeekerTrackBiasM.Z))
         {
             throw new ArgumentOutOfRangeException(nameof(grid), "Invalid DLZ grid search parameters.");
         }
@@ -432,7 +438,8 @@ public static class DlzBaker
                     datalinkTrackNoiseM: grid.DatalinkTrackNoiseM,
                     seekerTrackNoiseM: grid.SeekerTrackNoiseM,
                     datalinkTrackBiasM: grid.DatalinkTrackBiasM,
-                    datalinkTrackBiasRateMps: grid.DatalinkTrackBiasRateMps);
+                    datalinkTrackBiasRateMps: grid.DatalinkTrackBiasRateMps,
+                    seekerTrackBiasM: grid.SeekerTrackBiasM);
                 return CountsAsHit(in outcome);
             }
 
@@ -484,6 +491,7 @@ public static class DlzBaker
                         grid.DatalinkLatencyS, flightTimeBefore, tStart, vel, accel, initialEvaderPos, initialEvaderVel);
                 if (seekerTrack)
                 {
+                    TerminalLethality.ApplySeekerTrackBias(ref trackPos, grid.SeekerTrackBiasM);
                     TerminalLethality.ApplySeekerTrackNoise(ref trackPos, grid.SeekerTrackNoiseM, ref rng);
                 }
                 else

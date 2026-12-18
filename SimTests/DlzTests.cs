@@ -549,6 +549,31 @@ public sealed class DlzTests
             Assert.True(driftHeadOn.RMaxM != legacyHeadOn.RMaxM || driftHeadOn.RNeM != legacyHeadOn.RNeM,
                 "Expected linearly drifting datalink cue bias to change the DLZ envelope versus the undrifted cue.");
 
+            // Active-seeker track bias: constant world-frame offset on seeker-locked ticks only;
+            // without a finite acquisition gate the seeker never activates so legacy is unchanged.
+            Assert.Equal(default, legacyGrid.SeekerTrackBiasM);
+            Vec3d seekerBiasCue = biasCue;
+            TerminalLethality.ApplySeekerTrackBias(ref seekerBiasCue, new Vec3d(60.0, -20.0, 5.0));
+            Assert.Equal(new Vec3d(1060.0, 1980.0, 5005.0), seekerBiasCue);
+            Vec3d unbiasedSeekerCue = biasCue;
+            TerminalLethality.ApplySeekerTrackBias(ref unbiasedSeekerCue, default);
+            Assert.Equal(biasCue, unbiasedSeekerCue);
+            DlzGridConfig seekerBiasWithoutGateGrid = DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_bias_m: [60.0, -20.0, 5.0]\n");
+            Assert.Equal(new Vec3d(60.0, -20.0, 5.0), seekerBiasWithoutGateGrid.SeekerTrackBiasM);
+            byte[] seekerBiasWithoutGatePack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", seekerBiasWithoutGateGrid, parallel: false);
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), seekerBiasWithoutGatePack);
+            DlzRangeBracket seekerBiasWithoutGateHeadOn = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"].Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            Assert.Equal(legacyHeadOn.RMaxM, seekerBiasWithoutGateHeadOn.RMaxM);
+            Assert.Equal(legacyHeadOn.RNeM, seekerBiasWithoutGateHeadOn.RNeM);
+            DlzGridConfig seekerBiasGrid = DlzBaker.ParseGrid(
+                CoarseGridYaml + "\nseeker_acquisition_range_m: 1500.0\nseeker_track_bias_m: [60.0, -20.0, 5.0]\n");
+            Assert.Equal(new Vec3d(60.0, -20.0, 5.0), seekerBiasGrid.SeekerTrackBiasM);
+            byte[] seekerBiasPack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", seekerBiasGrid, parallel: false);
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), seekerBiasPack);
+            DlzRangeBracket seekerBiasHeadOn = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"].Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            Assert.True(seekerBiasHeadOn.RMaxM != legacyHeadOn.RMaxM || seekerBiasHeadOn.RNeM != legacyHeadOn.RNeM,
+                "Expected active-seeker track bias inside a finite acquisition gate to change the DLZ envelope.");
+
             // A huge lethal-energy threshold makes proximity detonations non-lethal for the airframe:
             // legacy detonation-only DLZ still reports hits, while require_lethal_kill suppresses all cells.
             string nonLethalYaml = CoarseGridYaml.Replace("lethal_energy_threshold_j: 50000.0", "lethal_energy_threshold_j: 1.0e15");
@@ -593,6 +618,8 @@ public sealed class DlzTests
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_bias_m: [1.0, NaN, 0.0]\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_bias_rate_mps: [1.0, 2.0]\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_bias_rate_mps: [1.0, Infinity, 0.0]\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_bias_m: [1.0, 2.0]\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_bias_m: [NaN, 0.0, 0.0]\n"));
         }
         finally
         {

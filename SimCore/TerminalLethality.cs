@@ -298,6 +298,17 @@ public static class TerminalLethality
             trackPosM.Z + (driftMps.Z * elapsedS));
     }
 
+    /// <summary>Adds a constant world-frame position bias vector to an active-seeker track (no RNG use).</summary>
+    internal static void ApplySeekerTrackBias(ref Vec3d trackPosM, Vec3d biasM)
+    {
+        if (biasM.X == 0.0 && biasM.Y == 0.0 && biasM.Z == 0.0)
+        {
+            return;
+        }
+
+        trackPosM = new Vec3d(trackPosM.X + biasM.X, trackPosM.Y + biasM.Y, trackPosM.Z + biasM.Z);
+    }
+
     public static LethalityOutcome RunShot(
         ref SimWorld world,
         in WarheadParameters warhead,
@@ -313,7 +324,8 @@ public static class TerminalLethality
         double datalinkTrackNoiseM = 0.0,
         double seekerTrackNoiseM = 0.0,
         Vec3d datalinkTrackBiasM = default,
-        Vec3d datalinkTrackBiasRateMps = default)
+        Vec3d datalinkTrackBiasRateMps = default,
+        Vec3d seekerTrackBiasM = default)
     {
         ArgumentNullException.ThrowIfNull(world);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxSteps);
@@ -353,6 +365,11 @@ public static class TerminalLethality
             throw new ArgumentOutOfRangeException(nameof(datalinkTrackBiasRateMps), "Datalink track bias drift components must be finite.");
         }
 
+        if (!double.IsFinite(seekerTrackBiasM.X) || !double.IsFinite(seekerTrackBiasM.Y) || !double.IsFinite(seekerTrackBiasM.Z))
+        {
+            throw new ArgumentOutOfRangeException(nameof(seekerTrackBiasM), "Seeker track bias components must be finite.");
+        }
+
         double dt = world.Dt;
         double seekerLockElapsedS = 0.0;
         LethalityOutcome bestOutcome = default;
@@ -380,6 +397,7 @@ public static class TerminalLethality
                     // Inside the acquisition basket and after lock dwell the active seeker supplies
                     // a current target track; its own white position noise is independent of the cue.
                     Vec3d seekerPos = targetStart;
+                    ApplySeekerTrackBias(ref seekerPos, seekerTrackBiasM);
                     ApplySeekerTrackNoise(ref seekerPos, seekerTrackNoiseM, ref rng);
                     world.SetOrdnanceTrack(new OrdnanceTrackEstimate(true, seekerPos, velBefore, targetAccel));
                 }
