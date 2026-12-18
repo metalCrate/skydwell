@@ -294,7 +294,8 @@ public sealed class DlzTests
             byte[] legacyPack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", legacyGrid, parallel: false);
             File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), legacyPack);
             DlzTable legacyTable = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"];
-            Assert.True(legacyTable.Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0).RMaxM > 2000.0);
+            DlzRangeBracket legacyHeadOn = legacyTable.Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            Assert.True(legacyHeadOn.RMaxM > 2000.0);
 
             // Battery lifetime shorter than minimum time-to-intercept suppresses every DLZ cell.
             DlzGridConfig batteryGrid = DlzBaker.ParseGrid(CoarseGridYaml + "\nmax_battery_s: 0.15\n");
@@ -306,6 +307,25 @@ public sealed class DlzTests
             {
                 Assert.Equal(0.0, cell.RMaxM);
             }
+
+            // A battery shorter than one timestep yields no flyout/detonation at all.
+            DlzGridConfig tinyBatteryGrid = DlzBaker.ParseGrid(CoarseGridYaml + "\nmax_battery_s: 0.001\n");
+            byte[] tinyBatteryPack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", tinyBatteryGrid, parallel: false);
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), tinyBatteryPack);
+            foreach (DlzRangeBracket cell in SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"].Cells)
+            {
+                Assert.Equal(0.0, cell.RMaxM);
+            }
+
+            // An intermediate battery keeps a positive, strictly narrower envelope and exercises the
+            // evading branch (R_ne) with the battery step cap active.
+            DlzGridConfig partialBatteryGrid = DlzBaker.ParseGrid(CoarseGridYaml + "\nmax_battery_s: 1.2\n");
+            byte[] partialBatteryPack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", partialBatteryGrid, parallel: false);
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), partialBatteryPack);
+            DlzTable partialBatteryTable = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"];
+            DlzRangeBracket partialHeadOn = partialBatteryTable.Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            Assert.True(partialHeadOn.RMaxM > 0.0 && partialHeadOn.RMaxM < legacyHeadOn.RMaxM,
+                $"Expected intermediate battery RMax in (0, legacy={legacyHeadOn.RMaxM:F1}), got {partialHeadOn.RMaxM:F1}.");
 
             // Huge finite battery lifetimes (step quotient overflowing int) must not wrap the step cap.
             DlzGridConfig hugeBatteryGrid = DlzBaker.ParseGrid(CoarseGridYaml + "\nmax_battery_s: 1.0e300\n");
@@ -334,6 +354,17 @@ public sealed class DlzTests
             {
                 Assert.Equal(0.0, cell.RMaxM);
             }
+
+            // A normal lethal warhead still yields positive head-on and evading (R_ne) cells when
+            // require_lethal_kill is true.
+            DlzGridConfig lethalDefaultGrid = DlzBaker.ParseGrid(CoarseGridYaml + "\nrequire_lethal_kill: true\n");
+            Assert.True(lethalDefaultGrid.RequireLethalKill);
+            byte[] lethalDefaultPack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", lethalDefaultGrid, parallel: false);
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), lethalDefaultPack);
+            DlzTable lethalDefaultTable = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"];
+            DlzRangeBracket lethalDefaultHeadOn = lethalDefaultTable.Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            Assert.True(lethalDefaultHeadOn.RMaxM > 2000.0, $"Lethal-kill-constrained DLZ should retain head-on RMax > 2000 m, got {lethalDefaultHeadOn.RMaxM:F1} m.");
+            Assert.True(lethalDefaultHeadOn.RNeM > 0.0, $"Lethal-kill-constrained DLZ should retain a positive evading R_ne, got {lethalDefaultHeadOn.RNeM:F1} m.");
 
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nmax_battery_s: 0.0\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nmax_battery_s: -1.0\n"));

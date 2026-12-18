@@ -341,7 +341,12 @@ public static class DlzBaker
                 double batteryStepLimit = Math.Floor((grid.MaxBatteryS / grid.Dt) + 1e-9);
                 effectiveMaxSteps = !double.IsFinite(batteryStepLimit) || batteryStepLimit >= maxSteps
                     ? maxSteps
-                    : Math.Max(1, (int)batteryStepLimit);
+                    : Math.Max(0, (int)batteryStepLimit);
+            }
+
+            if (effectiveMaxSteps == 0)
+            {
+                return false;
             }
 
             bool CountsAsHit(in LethalityOutcome outcome) =>
@@ -409,9 +414,10 @@ public static class DlzBaker
                 LethalityOutcome outcome = TerminalLethality.Evaluate(
                     in warhead, wBefore.PositionM, wAfter.PositionM, fwd, tStart, tEnd,
                     wBefore.FlightTimeS, dt, closingSpeed, ref rng);
-                if (CountsAsHit(in outcome))
+                if (outcome.Detonated)
                 {
-                    return true;
+                    // Any detonation terminates the shot; only a lethal one counts when required.
+                    return CountsAsHit(in outcome);
                 }
             }
 
