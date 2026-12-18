@@ -96,8 +96,9 @@ independent review #987 approved `89793dd` on first pass, findings none; report 
 closure commit, outcome988/resolved989).
 B76 adds optional phase offsets to that scalar deterministic additive-bias cosine modulation
 (`datalink_track_velocity_bias_oscillation_phase_rad`,
-`seeker_track_velocity_bias_oscillation_phase_rad`, code/tests/docs this commit; independent
-review pending).
+`seeker_track_velocity_bias_oscillation_phase_rad`, functional code/tests/docs `a62e523`;
+independent review #990 approved `a62e523` on first pass, findings none; report included
+closure commit, outcome991/resolved992).
 Audit #29 remains **Partial**: DLZ
 baking's seeker lock time is a deterministic continuous in-basket dwell gate only (no acquisition
 probability/track-quality/angle-error model); white per-tick datalink position noise is modeled
@@ -1671,6 +1672,24 @@ omit them and are byte/output identical):
   alloc/timing PASS 991.3 ms; analyzer fixtures all eight expected (PS5.1 wrapper); benchmark
   n=130 on mean 1.151 ms, p50 1.072, p99 1.887, max 9.538, alloc 15,144 B; off mean 0.135,
   p50 0.127, p99 0.202, max 0.520, alloc 4,640 B, gen0=0. Independent review pending.
+  First-pass independent review #990 on `a62e523` (run
+  `2fb0d789e27f4b9e8dd39ec084453fb0`, 57.7 s): APPROVED findings none. Reviewer verified
+  `cos(omega*t+phase)` arithmetic with clamped elapsed and optional B74 damping; zero angular
+  frequency with nonzero phase is constant `cos(phase)` scaling/reversal; zero decay+omega+
+  phase preserves constant-helper compatibility and defaulted zero phase preserves B75
+  arithmetic; phase affects only deterministic additive velocity bias in appropriate RunShot/
+  evading TryHit branches with correlated/colored/stochastic and scale terms untouched;
+  negative finite phases accepted in both RunShot and grid parse/validation while NaN/Infinity
+  rejected (`ArgumentOutOfRangeException`/`InvalidDataException`); validation precedes RNG
+  draws with no side effects; tests use real arithmetic/elapsed clamp/zero bias/negative phase/
+  seeker mirror/zero-phase exact pack bytes/no-gate legacy/invalid Infinity assertions;
+  docs consistently state 44 optional fields and constant-phase-only scope, historical B75
+  forty-two references its verified candidate; RootKeys 56 unique=12 required+44 optional,
+  public config properties 56. Report `Docs/Handoffs/review-990-2fb0d789e27f4b9e8dd39ec084453fb0.md`
+  @ closure commit, sha256 `9ccd4a32aae1578b6fda084980f9961ec268a47f8f7166e1a73ec63ac024494e`;
+  outcome991/resolved992. Tool-enabled review static because export lacked restored assets/
+  NuGet path1; lead full gate on exact functional candidate `a62e523` is execution basis. B76
+  closed as verified partial slice for #29.
 
 ## Still open (#29 Partial)
 
