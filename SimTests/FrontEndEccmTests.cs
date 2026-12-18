@@ -1599,4 +1599,60 @@ public sealed class FrontEndEccmTests
         double offAxisSinr = det[0].SinrLin;
         Assert.Equal(100.0, onAxisSinr / offAxisSinr, 9);
     }
+
+    [Fact]
+    public void RwrElevationCoverageRejectsBlindConeAndSupportsAzimuthOnlyReceiver()
+    {
+        RfReceiverSpec rwrRx = MakeRadarRx() with
+        {
+            Role = RfReceiverRole.OneWayIntercept,
+            Passband = RfBand.X,
+            Coherence = RfCoherenceMode.NonCoherent,
+            CenterFrequencyHz = 10.0e9,
+            BandwidthHz = 2.0e9,
+            NoiseFigureLin = 4.0,
+            MinDetectableSignalW = 1e-20,
+            Antenna = new RfAntennaPattern { MainlobeGainLin = 4.0, HalfBeamwidthRad = Math.PI, SidelobeGainLin = 4.0 },
+        };
+        var emitterPos = new Vec3d(10_000, 0, 6000);
+        var rwrPos = new Vec3d(0, 0, 5000);
+        RfEmission emitter = MakeRadarTx(peakPowerW: 1000.0) with
+        {
+            PositionM = emitterPos,
+            BeamDirection = SimMath.SafeNormalize(new Vec3d(-10_000, 0, 1000)),
+        };
+        Vec3d boresight = SimMath.SafeNormalize(new Vec3d(10_000, 0, 1000));
+        Vec3d up = new(0, 0, 1);
+        FrontEndConfig fe = MakeFeConfig();
+        Span<RfDetection> det = stackalloc RfDetection[1];
+
+        // Emitter arrival elevation is atan2(1000,10000) ~= +0.09967 rad: outside a +/-0.05 rad cone.
+        var narrow = new RwrCoverage(-0.05, 0.05, HasElevationMeasurement: true);
+        var rngNarrow = Xoroshiro128Plus.FromSeed(121);
+        Assert.Equal(0, FrontEndReceiver.EvaluateRwrEsm([emitter], in rwrRx, in fe, rwrPos, boresight, up, in narrow, ref rngNarrow, det));
+
+        var wide = new RwrCoverage(-0.2, 0.2, HasElevationMeasurement: true);
+        var rngWide = Xoroshiro128Plus.FromSeed(121);
+        Assert.Equal(1, FrontEndReceiver.EvaluateRwrEsm([emitter], in rwrRx, in fe, rwrPos, boresight, up, in wide, ref rngWide, det));
+        Assert.True((det[0].Mask & MeasurementMask.Elevation) != 0);
+        Assert.NotEqual(0.0, det[0].ElRad);
+
+        // Receiver rolled upside down (up = -Z): local elevation is -0.09967 rad. An asymmetric
+        // ventral/dorsal cone [-0.2, +0.05] accepts it on -Z but rejects the upright arrival.
+        var asymmetric = new RwrCoverage(-0.2, 0.05, HasElevationMeasurement: true);
+        var rngUp = Xoroshiro128Plus.FromSeed(122);
+        Assert.Equal(0, FrontEndReceiver.EvaluateRwrEsm([emitter], in rwrRx, in fe, rwrPos, boresight, up, in asymmetric, ref rngUp, det));
+        var rngDown = Xoroshiro128Plus.FromSeed(122);
+        Assert.Equal(1, FrontEndReceiver.EvaluateRwrEsm([emitter], in rwrRx, in fe, rwrPos, boresight, new Vec3d(0, 0, -1), in asymmetric, ref rngDown, det));
+
+        // Azimuth-only 4-quadrant receiver ignores elevation-cone limits and reports no elevation.
+        var azimuthOnly = new RwrCoverage(-0.05, 0.05, HasElevationMeasurement: false);
+        var rngAz = Xoroshiro128Plus.FromSeed(123);
+        Assert.Equal(1, FrontEndReceiver.EvaluateRwrEsm([emitter], in rwrRx, in fe, rwrPos, boresight, up, in azimuthOnly, ref rngAz, det));
+        Assert.Equal(MeasurementMask.Azimuth, det[0].Mask & (MeasurementMask.Azimuth | MeasurementMask.Elevation));
+        Assert.Equal(0.0, det[0].ElRad);
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => new RwrCoverage(0.2, -0.2, true).Validate());
+        Assert.Throws<ArgumentOutOfRangeException>(() => new RwrCoverage(-0.2, 2.0, true).Validate());
+    }
 }

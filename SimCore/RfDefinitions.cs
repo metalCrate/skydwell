@@ -53,9 +53,30 @@ public sealed class RadarDefinition
     public TrackerConfig Tracker { get; }
 }
 
+/// <summary>
+/// Optional RWR/ESM receiver elevation coverage and measurement capability (R2-D-5, audit #12/#24).
+/// Elevations are in radians in the receiver's local frame (+up); HasElevationMeasurement=false
+/// denotes a 4-quadrant azimuth-only receiver that reports no elevation measurement and ignores
+/// the elevation cone limits.
+/// </summary>
+public readonly record struct RwrCoverage(double MinElevationRad, double MaxElevationRad, bool HasElevationMeasurement)
+{
+    public static RwrCoverage FullSphere => new(-Math.PI * 0.5, Math.PI * 0.5, true);
+
+    public void Validate()
+    {
+        if (!double.IsFinite(MinElevationRad) || !double.IsFinite(MaxElevationRad) ||
+            MinElevationRad < -Math.PI * 0.5 - 1e-12 || MaxElevationRad > Math.PI * 0.5 + 1e-12 ||
+            MinElevationRad >= MaxElevationRad)
+        {
+            throw new ArgumentOutOfRangeException(nameof(MinElevationRad), "RWR elevation coverage must satisfy -pi/2 <= min < max <= pi/2.");
+        }
+    }
+}
+
 public sealed class RwrDefinition
 {
-    public RwrDefinition(in RfReceiverSpec receiver)
+    public RwrDefinition(in RfReceiverSpec receiver, RwrCoverage coverage)
     {
         RfDefinitionValidation.ValidateReceiverSpec(in receiver);
         if (receiver.Role != RfReceiverRole.OneWayIntercept)
@@ -63,10 +84,17 @@ public sealed class RwrDefinition
             throw new ArgumentOutOfRangeException(nameof(receiver), "RWR definition requires OneWayIntercept receiver role.");
         }
 
+        coverage.Validate();
         Receiver = receiver;
+        Coverage = coverage;
+    }
+
+    public RwrDefinition(in RfReceiverSpec receiver) : this(in receiver, RwrCoverage.FullSphere)
+    {
     }
 
     public RfReceiverSpec Receiver { get; }
+    public RwrCoverage Coverage { get; }
 }
 
 public sealed class EwPodDefinition

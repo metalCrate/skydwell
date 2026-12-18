@@ -105,6 +105,7 @@ public static class ConfigBaker
         SarhSeekerSpec? seekerSpec = null;
         double? unguidedCnAlpha = null;
         ChaffObscurationParameters? chaffObscuration = null;
+        RwrCoverage? rwrCoverage = null;
         switch (role)
         {
             case "atmosphere":
@@ -136,6 +137,7 @@ public static class ConfigBaker
                 WriteRadar(encoding, fields);
                 break;
             case "rwr":
+                rwrCoverage = ReadOptionalRwrCoverage(fields);
                 WriteRwr(encoding, fields);
                 break;
             case "ew_pod":
@@ -309,6 +311,26 @@ public static class ConfigBaker
             encoding.Write(obscuration.ResonanceFrequencyHz);
             encoding.Write(obscuration.ResonanceHalfWidthHz);
             encoding.Write(obscuration.DopplerSpreadMps);
+            sectionCount++;
+            pack.Position = 14;
+            encoding.Write(sectionCount);
+            encoding.Write(checked((uint)pack.Length) - SimDef.HeaderSize);
+        }
+
+        if (rwrCoverage is { } coverage)
+        {
+            // Optional role-local RWR elevation coverage section 9 (flags=0):
+            // min/max local elevation (radians) + has-elevation-measurement flag.
+            // Absent for legacy RWR assets, keeping their bytes and full-sphere behavior unchanged.
+            pack.Position = pack.Length;
+            encoding.Write((ushort)9);
+            encoding.Write((ushort)0);
+            encoding.Write((ushort)1);
+            encoding.Write((ushort)0);
+            encoding.Write((uint)((2 * sizeof(double)) + sizeof(byte)));
+            encoding.Write(coverage.MinElevationRad);
+            encoding.Write(coverage.MaxElevationRad);
+            encoding.Write((byte)(coverage.HasElevationMeasurement ? 1 : 0));
             sectionCount++;
             pack.Position = 14;
             encoding.Write(sectionCount);
@@ -1350,6 +1372,23 @@ public static class ConfigBaker
     private static void WriteRwr(BinaryWriter writer, Fields fields)
     {
         WriteReceiverSpec(writer, fields.Mapping("receiver"));
+    }
+
+    private static RwrCoverage? ReadOptionalRwrCoverage(Fields fields)
+    {
+        Fields? coverageFields = fields.OptionalMapping("elevation_coverage");
+        if (coverageFields is null)
+        {
+            return null;
+        }
+
+        double minEl = coverageFields.Number("min_elevation_rad");
+        double maxEl = coverageFields.Number("max_elevation_rad");
+        bool hasEl = coverageFields.OptionalBoolean("has_elevation_measurement") ?? true;
+        coverageFields.Finish();
+        var coverage = new RwrCoverage(minEl, maxEl, hasEl);
+        coverage.Validate();
+        return coverage;
     }
 
     private static void WriteEwPod(BinaryWriter writer, Fields fields)

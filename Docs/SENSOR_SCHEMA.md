@@ -78,6 +78,21 @@ tracker:
 
 Requires `receiver` with `role: one_way_intercept`.
 
+Optional `elevation_coverage` mapping (R2-D-5; omitted = legacy full-sphere, byte-identical pack):
+
+```yaml
+elevation_coverage:
+  min_elevation_rad: -0.6981317007977318   # local elevation lower bound, -pi/2 <= min < max <= pi/2
+  max_elevation_rad: 0.6981317007977318
+  has_elevation_measurement: true           # false = 4-quadrant azimuth-only receiver (Mask=Azimuth only, ElRad=0; cone limits skipped)
+```
+
+When `has_elevation_measurement` is true (default), arrivals outside the local elevation cone are
+not detected. Elevation is measured about the receiver mount's local +Z up axis (attitude/mount
+aware in `SimWorld`). The optional binary section id 9 (flags=0, version 1, 17 bytes: `f64`
+min, `f64` max, `u8` flag) is appended only when authored; see
+`Docs/design/R2D5_RWR_ELEVATION_COVERAGE.md`.
+
 ## `role: ew_pod`
 
 Requires `receiver` (`role: one_way_intercept`), `waveform` (with optional `deception`: `range_offset_m`, `doppler_offset_mps`, `am_mod_depth`, `cross_eye_gain_ratio`, `cross_eye_phase_rad`), and `jammer`:

@@ -895,6 +895,26 @@ public static class FrontEndReceiver
         ref Xoroshiro128Plus rng,
         Span<RfDetection> detections)
     {
+        return EvaluateRwrEsm(busEmissions, in rwrRx, in config, rwrPosM, rwrBoresightWorld,
+            new Vec3d(0, 0, 1), RwrCoverage.FullSphere, ref rng, detections);
+    }
+
+    /// <summary>
+    /// Evaluates 1-way RWR/ESM intercepts with directional receiver pattern, receiver-local
+    /// elevation coverage (min/max radians about rwrUpWorld) and optional azimuth-only capability.
+    /// </summary>
+    public static int EvaluateRwrEsm(
+        ReadOnlySpan<RfEmission> busEmissions,
+        in RfReceiverSpec rwrRx,
+        in FrontEndConfig config,
+        Vec3d rwrPosM,
+        Vec3d rwrBoresightWorld,
+        Vec3d rwrUpWorld,
+        in RwrCoverage coverage,
+        ref Xoroshiro128Plus rng,
+        Span<RfDetection> detections)
+    {
+        coverage.Validate();
         ValidateCommon(in rwrRx, in config, rwrPosM, default, rwrBoresightWorld, 0.0);
         if (rwrRx.Role != RfReceiverRole.OneWayIntercept)
         {
@@ -912,6 +932,8 @@ public static class FrontEndReceiver
             in config,
             rwrPosM,
             rwrBoresightWorld,
+            rwrUpWorld,
+            coverage,
             ReadOnlySpan<double>.Empty,
             ref rng,
             detections);
@@ -925,8 +947,22 @@ public static class FrontEndReceiver
         Vec3d rwrBoresightWorld,
         ReadOnlySpan<double> precomputedRxPowerW,
         ref Xoroshiro128Plus rng,
-        Span<RfDetection> detections)
+        Span<RfDetection> detections,
+        RwrCoverage coverage = default,
+        Vec3d rwrUpWorld = default)
     {
+        if (coverage == default)
+        {
+            coverage = RwrCoverage.FullSphere;
+        }
+
+        double requestedUpLenSq = (rwrUpWorld.X * rwrUpWorld.X) + (rwrUpWorld.Y * rwrUpWorld.Y) + (rwrUpWorld.Z * rwrUpWorld.Z);
+        if (!double.IsFinite(requestedUpLenSq) || requestedUpLenSq <= 1e-18)
+        {
+            rwrUpWorld = new Vec3d(0, 0, 1);
+        }
+
+        coverage.Validate();
         ValidateCommon(in rwrRx, in config, rwrPosM, default, rwrBoresightWorld, 0.0);
         if (rwrRx.Role != RfReceiverRole.OneWayIntercept)
         {
@@ -944,6 +980,8 @@ public static class FrontEndReceiver
             in config,
             rwrPosM,
             rwrBoresightWorld,
+            rwrUpWorld,
+            coverage,
             precomputedRxPowerW,
             ref rng,
             detections);
@@ -955,10 +993,20 @@ public static class FrontEndReceiver
         in FrontEndConfig config,
         Vec3d rwrPosM,
         Vec3d rwrBoresightWorld,
+        Vec3d rwrUpWorld,
+        RwrCoverage coverage,
         ReadOnlySpan<double> precomputedRxPowerW,
         ref Xoroshiro128Plus rng,
         Span<RfDetection> detections)
     {
+        coverage.Validate();
+        Vec3d up = SimMath.SafeNormalize(rwrUpWorld);
+        double upLenSq = (up.X * up.X) + (up.Y * up.Y) + (up.Z * up.Z);
+        if (!double.IsFinite(upLenSq) || upLenSq <= 0.5)
+        {
+            throw new ArgumentOutOfRangeException(nameof(rwrUpWorld));
+        }
+
         double thermalNoiseW = RfMath.ComputeThermalNoisePowerW(rwrRx.NoiseFigureLin, Math.Max(1.0, rwrRx.BandwidthHz));
         int count = 0;
 
@@ -973,6 +1021,15 @@ public static class FrontEndReceiver
             double dx = e.PositionM.X - rwrPosM.X;
             double dy = e.PositionM.Y - rwrPosM.Y;
             double dz = e.PositionM.Z - rwrPosM.Z;
+            double rangeForElevation = Math.Max(MinRangeM, Math.Sqrt((dx * dx) + (dy * dy) + (dz * dz)));
+            double sinLocalEl = ((dx * up.X) + (dy * up.Y) + (dz * up.Z)) / rangeForElevation;
+            double localElRad = Math.Asin(Math.Clamp(sinLocalEl, -1.0, 1.0));
+            if (coverage.HasElevationMeasurement &&
+                (localElRad < coverage.MinElevationRad - 1e-12 || localElRad > coverage.MaxElevationRad + 1e-12))
+            {
+                continue;
+            }
+
             double rxPowerW;
             if (precomputedRxPowerW.Length > 0)
             {
@@ -1019,6 +1076,7 @@ public static class FrontEndReceiver
             double angleSigma = Math.Max(0.01, rwrRx.Antenna.HalfBeamwidthRad / Math.Sqrt(Math.Max(1.0, 2.0 * snrLin)));
             double az = Math.Atan2(dy, dx) + NextGaussian(ref rng) * angleSigma;
             double el = Math.Atan2(dz, Math.Sqrt((dx * dx) + (dy * dy))) + NextGaussian(ref rng) * angleSigma;
+            bool hasElevation = coverage.HasElevationMeasurement;
 
             if (count >= detections.Length)
             {
@@ -1031,14 +1089,14 @@ public static class FrontEndReceiver
                 Target = e.Emitter,
                 Kind = RfMeasurementKind.AngleOnlyStrobe,
                 Nctr = NctrKind.None,
-                Mask = MeasurementMask.Azimuth | MeasurementMask.Elevation,
+                Mask = hasElevation ? (MeasurementMask.Azimuth | MeasurementMask.Elevation) : MeasurementMask.Azimuth,
                 Band = e.Band,
                 Mode = e.PrfRegime == RfPrfRegime.Cw ? RfRadarMode.Stt : RfRadarMode.Rws,
                 CenterFrequencyHz = e.CenterFrequencyHz,
                 BandwidthHz = e.BandwidthHz,
                 PrfHz = e.PrfHz,
                 AzRad = az,
-                ElRad = el,
+                ElRad = hasElevation ? el : 0.0,
                 AngleSigmaRad = angleSigma,
                 SinrLin = snrLin,
                 SnrLin = snrLin,

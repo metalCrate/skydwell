@@ -656,6 +656,7 @@ public sealed partial class SimWorld
             {
                 ComputeSensorPose(posM, bodyToWorld, in slotEwPodMounts![i], out Vec3d ewPosM, out Quatd ewToWorld);
                 Vec3d ewBoresight = FrameRotation.Rotate(ewToWorld, new Vec3d(1.0, 0.0, 0.0));
+                Vec3d ewUp = FrameRotation.Rotate(ewToWorld, new Vec3d(0.0, 0.0, 1.0));
                 RfReceiverSpec ewRx = ewDef.Receiver;
                 int ewOtherCount = CopyOtherEmissions(busSpan, selfHandle, ewRx.Role, rfFilteredEmissions!);
                 int survCount = RfCulling.FilterEmissionsPrevalidated(
@@ -677,7 +678,9 @@ public sealed partial class SimWorld
                     ewBoresight,
                     rfSurvivingRxPower.AsSpan(0, survCount),
                     ref random[0],
-                    rfDetectionScratch!);
+                    rfDetectionScratch!,
+                    coverage: RwrCoverage.FullSphere,
+                    rwrUpWorld: ewUp);
                 EwJammerKernel.Step(in ewDef, rfDetectionScratch.AsSpan(0, detCount), ewPosM, Dt, ref slotJammerStates![i]);
             }
 
@@ -685,6 +688,7 @@ public sealed partial class SimWorld
             {
                 ComputeSensorPose(posM, bodyToWorld, in slotRwrMounts![i], out Vec3d rwrPosM, out Quatd rwrToWorld);
                 Vec3d rwrBoresight = FrameRotation.Rotate(rwrToWorld, new Vec3d(1.0, 0.0, 0.0));
+                Vec3d rwrUp = FrameRotation.Rotate(rwrToWorld, new Vec3d(0.0, 0.0, 1.0));
                 RfReceiverSpec rwrRx = rwrDef.Receiver;
                 int rwrOtherCount = CopyOtherEmissions(busSpan, selfHandle, rwrRx.Role, rfFilteredEmissions!);
                 int survCount = RfCulling.FilterEmissionsPrevalidated(
@@ -706,7 +710,9 @@ public sealed partial class SimWorld
                     rwrBoresight,
                     rfSurvivingRxPower.AsSpan(0, survCount),
                     ref random[0],
-                    rfDetectionScratch!);
+                    rfDetectionScratch!,
+                    coverage: rwrDef.Coverage,
+                    rwrUpWorld: rwrUp);
                 for (int d = 0; d < detCount; d++)
                 {
                     var evt = new CausalEvent

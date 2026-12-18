@@ -203,7 +203,7 @@ public static class SimDef
                 out ReadOnlySpan<byte> groundEffect, out ReadOnlySpan<byte> gear,
                 out ReadOnlySpan<byte> rcsSection, out ReadOnlySpan<byte> mountsSection, out ReadOnlySpan<byte> peakRcsSection,
                 out ReadOnlySpan<byte> seekerSection, out ReadOnlySpan<byte> chaffObscurationSection,
-                out ReadOnlySpan<byte> unguidedAeroSection);
+                out ReadOnlySpan<byte> unguidedAeroSection, out ReadOnlySpan<byte> rwrCoverageSection);
             try
             {
                 switch (role)
@@ -296,7 +296,23 @@ public static class SimDef
                         radars.Add(pack.Key, ReadRadar(payload));
                         break;
                     case SimDefRole.Rwr:
-                        rwrs.Add(pack.Key, ReadRwr(payload));
+                        RwrDefinition rwr = ReadRwr(payload);
+                        if (!rwrCoverageSection.IsEmpty)
+                        {
+                            if (rwrCoverageSection.Length != (2 * sizeof(double)) + sizeof(byte))
+                            {
+                                throw new InvalidDataException("Incompatible RWR elevation coverage section.");
+                            }
+
+                            ReadOnlySpan<byte> coverageBytes = rwrCoverageSection;
+                            double minEl = ReadDouble(ref coverageBytes);
+                            double maxEl = ReadDouble(ref coverageBytes);
+                            bool hasEl = coverageBytes[0] != 0;
+                            Contracts.RfReceiverSpec rwrReceiver = rwr.Receiver;
+                            rwr = new RwrDefinition(in rwrReceiver, new RwrCoverage(minEl, maxEl, hasEl));
+                        }
+
+                        rwrs.Add(pack.Key, rwr);
                         break;
                     case SimDefRole.EwPod:
                         ewPods.Add(pack.Key, ReadEwPod(payload));
@@ -360,7 +376,7 @@ public static class SimDef
         out ReadOnlySpan<byte> groundEffect, out ReadOnlySpan<byte> gear,
         out ReadOnlySpan<byte> rcsSection, out ReadOnlySpan<byte> mountsSection, out ReadOnlySpan<byte> peakRcsSection,
         out ReadOnlySpan<byte> seekerSection, out ReadOnlySpan<byte> chaffObscurationSection,
-        out ReadOnlySpan<byte> unguidedAeroSection)
+        out ReadOnlySpan<byte> unguidedAeroSection, out ReadOnlySpan<byte> rwrCoverageSection)
     {
         gear = default;
         groundEffect = default;
@@ -370,6 +386,7 @@ public static class SimDef
         seekerSection = default;
         chaffObscurationSection = default;
         unguidedAeroSection = default;
+        rwrCoverageSection = default;
         if (pack.Length < HeaderSize || pack.Length > MaxPackBytes || !pack[..8].SequenceEqual(Magic) ||
             BinaryPrimitives.ReadUInt16LittleEndian(pack[8..]) != 1 ||
             BinaryPrimitives.ReadUInt32LittleEndian(pack[16..]) != pack.Length - HeaderSize)
@@ -495,6 +512,16 @@ public static class SimDef
                 }
 
                 unguidedAeroSection = payload;
+            }
+            else if (id == 9 && role == SimDefRole.Rwr)
+            {
+                // Optional role-local RWR elevation coverage section (flags=0).
+                if (flags != 0 || version != 1 || payload.Length != (2 * sizeof(double)) + sizeof(byte))
+                {
+                    throw new InvalidDataException("Incompatible RWR elevation coverage section.");
+                }
+
+                rwrCoverageSection = payload;
             }
             else if (flags == 1)
             {

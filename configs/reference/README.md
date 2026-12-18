@@ -109,9 +109,12 @@ receiver are the engine's existing `role: rwr` / `role: ew_pod` standalone asset
   agility, LPI waveform, PRI jitter, home-on-jam). The wide bandwidth, hop count,
   power and aperture numbers are illustrative.
 - **RWR/ESM:** one `role: rwr` asset models both warning and ESM with a wide
-  multi-band passband and a full-sphere antenna. The current schema has only a
-  circular half-beamwidth and no era-specific elevation coverage mask or separate
-  ESM role, so those are engine limits, not claimed capabilities.
+  multi-band passband and a full-sphere antenna. The schema now supports an
+  optional `elevation_coverage` mapping (local min/max elevation blind cones and
+  a `has_elevation_measurement` azimuth-only flag), but this reference asset
+  deliberately omits it and remains full-sphere; there is still no separate ESM
+  role or era-specific PDW measurement quality, and EW threat latching is not yet
+  identity-free, so those remain engine limits rather than claimed capabilities.
 - **DRFM pod:** `drfm_repeater` with coherent MPRF emission and illustrative AM,
   range and velocity deception offsets. RGPO/VGPO walk-off rates, maxima and dump
   duration are illustrative; the engine's leading-edge / range-Doppler-consistency

@@ -610,4 +610,28 @@ public sealed class ReferenceConfigTests
         Assert.True(outcomes[1].Accepted);
         Assert.Equal(20_000.0 + ((-2.0 * 120.0) / (RfMath.SpeedOfLightMps / rx.CenterFrequencyHz)), outcomes[1].Detection.DopplerHz, 9);
     }
+
+    [Fact]
+    public void RwrElevationCoverageOptionalSectionBakesAndLoadsLegacyDefaultFullSphere()
+    {
+        string root = RepoConfigRoot();
+        string baseYaml = File.ReadAllText(Path.Combine(root, "reference", "modern", "rwr-esm.yaml"));
+        byte[] legacyPack = ConfigBaker.Bake(baseYaml);
+        string extendedYaml = baseYaml +
+            "\nelevation_coverage:\n  min_elevation_rad: -0.6\n  max_elevation_rad: 0.5\n  has_elevation_measurement: false\n";
+        byte[] extendedPack = ConfigBaker.Bake(extendedYaml);
+        Assert.NotEqual(legacyPack.Length, extendedPack.Length);
+
+        // Load each separately under the canonical rwr.simdef key so role validation applies.
+        SimDefSet legacySet = SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>> { ["rwr.simdef"] = legacyPack });
+        SimDefSet extendedSet = SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>> { ["rwr.simdef"] = extendedPack });
+        RwrDefinition legacyRwr = legacySet.Rwrs["rwr.simdef"];
+        Assert.Equal(RwrCoverage.FullSphere, legacyRwr.Coverage);
+        Assert.True(legacyRwr.Coverage.HasElevationMeasurement);
+        RwrDefinition extendedRwr = extendedSet.Rwrs["rwr.simdef"];
+        Assert.Equal(-0.6, extendedRwr.Coverage.MinElevationRad, 12);
+        Assert.Equal(0.5, extendedRwr.Coverage.MaxElevationRad, 12);
+        Assert.False(extendedRwr.Coverage.HasElevationMeasurement);
+        Assert.Equal(legacyRwr.Receiver.CenterFrequencyHz, extendedRwr.Receiver.CenterFrequencyHz);
+    }
 }
