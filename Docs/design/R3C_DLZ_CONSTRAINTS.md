@@ -63,8 +63,8 @@ velocity bias (`seeker_track_velocity_correlated_bias_sigma_mps`, code/tests/doc
 review #960 approved `5f0354c`, findings none; reviewer report `93508ac`, outcome961/res962).
 B70 adds optional variance-stationary first-order autoregressive colored datalink/INS cue
 velocity noise (`datalink_track_velocity_colored_noise_sigma_mps` and
-`datalink_track_velocity_colored_noise_tau_s`, code/tests/docs this commit; independent review
-pending).
+`datalink_track_velocity_colored_noise_tau_s`, code/tests/docs `c206d0e`; review #963 approved
+`c206d0e`, findings none; reviewer report `1d2d6a9`, outcome964/res965).
 Audit #29 remains **Partial**: DLZ
 baking's seeker lock time is a deterministic continuous in-basket dwell gate only (no acquisition
 probability/track-quality/angle-error model); white per-tick datalink position noise is modeled
@@ -1240,7 +1240,14 @@ omit them and are byte/output identical):
   alloc/timing PASS 860.1 ms; analyzer fixtures pass (PS7-only `#Requires` copy ran under Windows
   PowerShell 5.1 because pwsh 7 is absent); benchmark n=130 on mean 1.101 ms, p50 1.038, p99
   1.791, max 11.917, alloc 15,144 B; off mean 0.136, p50 0.128, p99 0.227, max 0.614, alloc
-  4,640 B, gen0=0. Independent review pending.
+  4,640 B, gen0=0. Review #963 on `c206d0e`: APPROVED, findings none (outcome964/res965; report
+  `1d2d6a9` -> `Docs/Handoffs/review-963-be71469479934114ba9645ae8fd94ebe.md`, sha256
+  `03dfb4f4a707870779589c31a5f7cfd11560d3fe2cfbaf6a1a9dbe5bea3d9bda`). Static tool-enabled
+  reviewer inspection confirmed AR(1) math/zero guard, tick-top advancement and RNG ordering in
+  RunShot/evading TryHit, non-seeker application ordering, validation/units, tests/docs; the
+  reviewer disclosed its export lacked git metadata/restored assets so it did not run builds or
+  tests, and the complete lead gate above on the exact reviewed candidate is the execution basis.
+  B70 closed as a verified partial slice for #29.
 
 ## Still open (#29 Partial)
 
