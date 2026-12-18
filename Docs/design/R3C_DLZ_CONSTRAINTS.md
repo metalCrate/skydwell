@@ -10,12 +10,12 @@ battery-lifetime and lethal-kill constraints. B44 adds the optional datalink/tra
 (`seeker_lock_time_s`, code `0254559` + docs `68e3e9b`; review #859 approved `68e3e9b`,
 findings none). B47 adds optional datalink track position noise (`datalink_track_noise_m`,
 code `6f76eb4` + docs `5d1f857`; review #866 approved `5d1f857`, findings none). B48 adds
-optional active-seeker track position noise (`seeker_track_noise_m`, candidate pending review).
-Audit #29 remains **Partial**: DLZ
+optional active-seeker track position noise (`seeker_track_noise_m`, code `a9066cc` + docs
+`a0f6692`; review #873 approved `a0f6692`, findings none). Audit #29 remains **Partial**: DLZ
 baking's seeker lock time is a deterministic continuous in-basket dwell gate only (no acquisition
 probability/track-quality/angle-error model); white per-tick datalink position noise is modeled
 through `datalink_track_noise_m` and white per-tick active-seeker position noise is modeled
-through `seeker_track_noise_m` (candidate pending review) — no bias/correlation/colored
+through `seeker_track_noise_m` (verified review #873) — no bias/correlation/colored
 drift/loss/dropout/velocity noise, seeker angle/measurement bias or full cue-accuracy model;
 and there is no INS error propagation. Battery/lethal/latency/acquisition-range/lock-time/track-
 noise are optional authored scalar switches rather than a full seeker/datalink/battery
