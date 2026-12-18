@@ -574,6 +574,32 @@ public sealed class DlzTests
             Assert.True(seekerBiasHeadOn.RMaxM != legacyHeadOn.RMaxM || seekerBiasHeadOn.RNeM != legacyHeadOn.RNeM,
                 "Expected active-seeker track bias inside a finite acquisition gate to change the DLZ envelope.");
 
+            // Datalink cue velocity bias: constant world-frame offset on non-seeker cue velocity only, no RNG.
+            Assert.Equal(default, legacyGrid.DatalinkTrackVelocityBiasMps);
+            var cleanVel = new Vec3d(210.0, 0.0, 0.0);
+            Vec3d biasedVel = cleanVel;
+            TerminalLethality.ApplyDatalinkTrackVelocityBias(ref biasedVel, new Vec3d(30.0, -10.0, 5.0));
+            Assert.Equal(new Vec3d(240.0, -10.0, 5.0), biasedVel);
+            Vec3d unbiasedVel = cleanVel;
+            TerminalLethality.ApplyDatalinkTrackVelocityBias(ref unbiasedVel, default);
+            Assert.Equal(cleanVel, unbiasedVel);
+
+            DlzGridConfig zeroVelBiasGrid = DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_velocity_bias_mps: [0.0, 0.0, 0.0]\n");
+            Assert.Equal(default, zeroVelBiasGrid.DatalinkTrackVelocityBiasMps);
+            byte[] zeroVelBiasPack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", zeroVelBiasGrid, parallel: false);
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), zeroVelBiasPack);
+            DlzRangeBracket zeroVelBiasHeadOn = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"].Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            Assert.Equal(legacyHeadOn.RMaxM, zeroVelBiasHeadOn.RMaxM);
+            Assert.Equal(legacyHeadOn.RNeM, zeroVelBiasHeadOn.RNeM);
+
+            DlzGridConfig velBiasGrid = DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_velocity_bias_mps: [30.0, -10.0, 5.0]\n");
+            Assert.Equal(new Vec3d(30.0, -10.0, 5.0), velBiasGrid.DatalinkTrackVelocityBiasMps);
+            byte[] velBiasPack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", velBiasGrid, parallel: false);
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), velBiasPack);
+            DlzRangeBracket velBiasHeadOn = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"].Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            Assert.True(velBiasHeadOn.RMaxM != legacyHeadOn.RMaxM || velBiasHeadOn.RNeM != legacyHeadOn.RNeM,
+                "Expected constant datalink cue velocity bias to change the DLZ envelope versus the unbiased cue velocity.");
+
             // A huge lethal-energy threshold makes proximity detonations non-lethal for the airframe:
             // legacy detonation-only DLZ still reports hits, while require_lethal_kill suppresses all cells.
             string nonLethalYaml = CoarseGridYaml.Replace("lethal_energy_threshold_j: 50000.0", "lethal_energy_threshold_j: 1.0e15");
@@ -620,6 +646,8 @@ public sealed class DlzTests
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_bias_rate_mps: [1.0, Infinity, 0.0]\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_bias_m: [1.0, 2.0]\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_bias_m: [NaN, 0.0, 0.0]\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_velocity_bias_mps: [1.0, 2.0]\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_velocity_bias_mps: [Infinity, 0.0, 0.0]\n"));
         }
         finally
         {

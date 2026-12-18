@@ -309,6 +309,17 @@ public static class TerminalLethality
         trackPosM = new Vec3d(trackPosM.X + biasM.X, trackPosM.Y + biasM.Y, trackPosM.Z + biasM.Z);
     }
 
+    /// <summary>Adds a constant world-frame velocity bias vector to a datalink/INS cue track velocity (no RNG use).</summary>
+    internal static void ApplyDatalinkTrackVelocityBias(ref Vec3d trackVelMps, Vec3d biasMps)
+    {
+        if (biasMps.X == 0.0 && biasMps.Y == 0.0 && biasMps.Z == 0.0)
+        {
+            return;
+        }
+
+        trackVelMps = new Vec3d(trackVelMps.X + biasMps.X, trackVelMps.Y + biasMps.Y, trackVelMps.Z + biasMps.Z);
+    }
+
     public static LethalityOutcome RunShot(
         ref SimWorld world,
         in WarheadParameters warhead,
@@ -325,7 +336,8 @@ public static class TerminalLethality
         double seekerTrackNoiseM = 0.0,
         Vec3d datalinkTrackBiasM = default,
         Vec3d datalinkTrackBiasRateMps = default,
-        Vec3d seekerTrackBiasM = default)
+        Vec3d seekerTrackBiasM = default,
+        Vec3d datalinkTrackVelocityBiasMps = default)
     {
         ArgumentNullException.ThrowIfNull(world);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxSteps);
@@ -370,6 +382,11 @@ public static class TerminalLethality
             throw new ArgumentOutOfRangeException(nameof(seekerTrackBiasM), "Seeker track bias components must be finite.");
         }
 
+        if (!double.IsFinite(datalinkTrackVelocityBiasMps.X) || !double.IsFinite(datalinkTrackVelocityBiasMps.Y) || !double.IsFinite(datalinkTrackVelocityBiasMps.Z))
+        {
+            throw new ArgumentOutOfRangeException(nameof(datalinkTrackVelocityBiasMps), "Datalink track velocity bias components must be finite.");
+        }
+
         double dt = world.Dt;
         double seekerLockElapsedS = 0.0;
         LethalityOutcome bestOutcome = default;
@@ -411,6 +428,7 @@ public static class TerminalLethality
                     ApplyDatalinkTrackBias(ref trackPos, datalinkTrackBiasM);
                     ApplyDatalinkTrackBiasDrift(ref trackPos, datalinkTrackBiasRateMps, Math.Max(0.0, weaponBefore.FlightTimeS));
                     ApplyDatalinkTrackNoise(ref trackPos, datalinkTrackNoiseM, ref rng);
+                    ApplyDatalinkTrackVelocityBias(ref trackVel, datalinkTrackVelocityBiasMps);
                     world.SetOrdnanceTrack(new OrdnanceTrackEstimate(true, trackPos, trackVel, targetAccel));
                 }
             }
