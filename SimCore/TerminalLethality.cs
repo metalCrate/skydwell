@@ -43,6 +43,9 @@ public readonly record struct LethalityOutcome(
 
 public static class TerminalLethality
 {
+    /// <summary>Default explosive fragment ejection speed relative to the weapon body (m/s).</summary>
+    public const double DefaultFragEjectionVelocityMps = 1800.0;
+
     public static SweptCpaResult ComputeSweptCpa(
         Vec3d weaponStartM,
         Vec3d weaponEndM,
@@ -113,17 +116,37 @@ public static class TerminalLethality
             return new LethalityOutcome(armed, false, cpa, 0.0, 0.0, SubsystemKills.None);
         }
 
+        // Linear-segment body/target velocities over this tick give the relative
+        // velocity at CPA (for an interior CPA it is perpendicular to the miss
+        // vector, so tick-start radial closure is not the impact speed). Fall back
+        // to the caller-supplied closing speed only when both segment slopes are
+        // degenerate, preserving legacy stationary-endpoint API calls.
+        Vec3d weaponVelMps = Scale(Subtract(weaponEndM, weaponStartM), 1.0 / dt);
+        Vec3d targetVelMps = Scale(Subtract(targetEndM, targetStartM), 1.0 / dt);
+        Vec3d relVelMps = Subtract(weaponVelMps, targetVelMps);
+        double relSpeedMps = Length(relVelMps);
+        Vec3d fwd = SimMath.SafeNormalize(weaponForwardWorld);
+        if (relSpeedMps <= 1e-9)
+        {
+            relVelMps = Scale(fwd, closingSpeedMps);
+            relSpeedMps = closingSpeedMps;
+        }
+
         Vec3d toTarget = Subtract(cpa.TargetCpaM, cpa.WeaponCpaM);
         double rEff = Math.Max(cpa.MissDistanceM, 0.25);
 
         double coneFactor = 1.0;
         if (!directHit && cpa.MissDistanceM > 1e-6)
         {
-            Vec3d fwd = SimMath.SafeNormalize(weaponForwardWorld);
             Vec3d dir = SimMath.SafeNormalize(toTarget);
             double cosAngle = Dot(fwd, dir);
             double angle = SimMath.SafeAcos(cosAngle);
-            double radialOffset = Math.Abs(angle - Math.PI * 0.5);
+            // In the target frame the radial ejection belt is swept forward by the
+            // weapon's relative velocity: a fragment velocity is v_rel + v_frag.
+            // The belt axis tilts forward from abeam by atan2(v_rel_forward, V_frag).
+            double tiltRad = Math.Atan2(Dot(relVelMps, fwd), DefaultFragEjectionVelocityMps);
+            double beltAxisAngle = (Math.PI * 0.5) - tiltRad;
+            double radialOffset = Math.Abs(angle - beltAxisAngle);
             if (radialOffset > warhead.FragConeHalfAngleRad)
             {
                 return new LethalityOutcome(armed, false, cpa, 0.0, 0.0, SubsystemKills.None);
@@ -138,7 +161,11 @@ public static class TerminalLethality
         double fragDensity = SimMath.SafeDiv(warhead.FragMassKg * coneFactor, areaAtRange, 0.0);
 
         double targetArea = Math.PI * warhead.TargetRadiusM * warhead.TargetRadiusM;
-        double depositedEnergyJ = 0.5 * fragDensity * targetArea * closingSpeedMps * closingSpeedMps;
+        // Mean-square fragment speed relative to the target over the symmetric
+        // annular belt: <|v_rel + V_frag f|^2> = |v_rel|^2 + V_frag^2.
+        double fragSpeedSquared = (relSpeedMps * relSpeedMps) +
+            (DefaultFragEjectionVelocityMps * DefaultFragEjectionVelocityMps);
+        double depositedEnergyJ = 0.5 * fragDensity * targetArea * fragSpeedSquared;
 
         SubsystemKills kills = SubsystemKills.None;
         double ratio = SimMath.SafeDiv(depositedEnergyJ, warhead.LethalEnergyThresholdJ, 0.0);

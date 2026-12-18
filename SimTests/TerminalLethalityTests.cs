@@ -444,6 +444,84 @@ public sealed class TerminalLethalityTests
     }
 
     [Fact]
+    public void TailChaseVfragEnergyIsLethalAndUsesCpaRelativeSpeed()
+    {
+        // Tail chase: weapon +400 m/s, target +100 m/s, so the relative speed is 300 m/s
+        // while tick-start radial closure along the slanted LOS is only ~134 m/s.
+        DtAndTrajectoriesTailChase(out Vec3d w0, out Vec3d w1, out Vec3d t0, out Vec3d t1, out double tickStartClosing);
+        var rng = Xoroshiro128Plus.FromSeed(21);
+        LethalityOutcome outcome = TerminalLethality.Evaluate(
+            in DefaultWarhead, w0, w1, new Vec3d(1, 0, 0), t0, t1,
+            flightTimeStartS: 2.0, dt: 1.0 / 120.0, closingSpeedMps: tickStartClosing, ref rng);
+
+        Assert.True(outcome.Detonated);
+        Assert.True(outcome.Kills.HasFlag(SubsystemKills.AirframeDestroyed));
+        Assert.True(outcome.DepositedEnergyJ > DefaultWarhead.LethalEnergyThresholdJ);
+        double targetArea = Math.PI * DefaultWarhead.TargetRadiusM * DefaultWarhead.TargetRadiusM;
+        double expectedEnergy = 0.5 * outcome.FragDensityPerM2 * targetArea *
+            (300.0 * 300.0 + TerminalLethality.DefaultFragEjectionVelocityMps * TerminalLethality.DefaultFragEjectionVelocityMps);
+        Assert.True(Math.Abs((outcome.DepositedEnergyJ / expectedEnergy) - 1.0) < 1e-9,
+            $"Expected CPA relative speed 300 m/s plus V_frag=1800 m/s; energy {outcome.DepositedEnergyJ:E6}, expected {expectedEnergy:E6}.");
+    }
+
+    [Fact]
+    public void FragBeltTiltsForwardWithClosingSpeed()
+    {
+        // Target at 80 deg from weapon forward, just outside the 0.1 rad annular belt
+        // when unswept (90 +/- 5.73 deg). Fast closure tilts the belt axis forward
+        // enough to include it; slow closure does not.
+        const double halfAngleRad = 0.1;
+        const double dt = 1.0 / 120.0;
+        const double missM = 2.5;
+        double angleRad = 80.0 * Math.PI / 180.0;
+        var targetPos = new Vec3d(missM * Math.Cos(angleRad), missM * Math.Sin(angleRad), 1000.0);
+        var rngFast = Xoroshiro128Plus.FromSeed(31);
+        LethalityOutcome fast = EvaluateSymmetricCrossing(DefaultWarhead with { FragConeHalfAngleRad = halfAngleRad },
+            500.0, dt, targetPos, ref rngFast);
+        var rngSlow = Xoroshiro128Plus.FromSeed(32);
+        LethalityOutcome slow = EvaluateSymmetricCrossing(DefaultWarhead with { FragConeHalfAngleRad = halfAngleRad },
+            100.0, dt, targetPos, ref rngSlow);
+
+        Assert.True(fast.Armed);
+        Assert.True(fast.Detonated, $"Expected fast detonation (armed={fast.Armed}, miss={fast.Cpa.MissDistanceM}, s={fast.Cpa.FractionS}, wcpa={fast.Cpa.WeaponCpaM.X},{fast.Cpa.WeaponCpaM.Y}, tcpa={fast.Cpa.TargetCpaM.X},{fast.Cpa.TargetCpaM.Y})");
+        Assert.False(slow.Detonated, "Expected slow closure to leave the 80-degree target outside the narrow frag belt.");
+        Assert.True(fast.Cpa.MissDistanceM > DefaultWarhead.TargetRadiusM,
+            "Belt-tilt test must not qualify as a direct-hit bypass.");
+    }
+
+    private static void DtAndTrajectoriesTailChase(
+        out Vec3d w0, out Vec3d w1, out Vec3d t0, out Vec3d t1, out double tickStartClosing)
+    {
+        const double dt = 1.0 / 120.0;
+        w0 = new Vec3d(-1.6666666666666667, 0, 1000);
+        w1 = new Vec3d(1.6666666666666667, 0, 1000);
+        t0 = new Vec3d(-0.4166666666666667, 2.5, 1000);
+        t1 = new Vec3d(0.4166666666666667, 2.5, 1000);
+        double lx = t0.X - w0.X;
+        double ly = t0.Y - w0.Y;
+        tickStartClosing = ((lx * 300.0) + (ly * 0.0)) / Math.Sqrt((lx * lx) + (ly * ly));
+        _ = dt;
+    }
+
+    private static LethalityOutcome EvaluateSymmetricCrossing(
+        WarheadParameters warhead, double weaponSpeedMps, double dt, Vec3d targetPos, ref Xoroshiro128Plus rng)
+    {
+        double r = Math.Sqrt((targetPos.X * targetPos.X) + (targetPos.Y * targetPos.Y));
+        var radial = new Vec3d(targetPos.X / r, targetPos.Y / r, 0.0);
+        var velocityDir = new Vec3d(radial.Y, -radial.X, 0.0); // perpendicular to miss vector -> true interior CPA at origin
+        double halfTravelM = 0.5 * weaponSpeedMps * dt;
+        var w0 = new Vec3d(-velocityDir.X * halfTravelM, -velocityDir.Y * halfTravelM, 1000);
+        var w1 = new Vec3d(velocityDir.X * halfTravelM, velocityDir.Y * halfTravelM, 1000);
+        double startX = targetPos.X - w0.X;
+        double startY = targetPos.Y - w0.Y;
+        double tickStartClosing = ((startX * velocityDir.X) + (startY * velocityDir.Y)) * weaponSpeedMps /
+            Math.Sqrt((startX * startX) + (startY * startY));
+        return TerminalLethality.Evaluate(
+            in warhead, w0, w1, new Vec3d(1, 0, 0), targetPos, targetPos,
+            flightTimeStartS: 2.0, dt: dt, closingSpeedMps: tickStartClosing, ref rng);
+    }
+
+    [Fact]
     public void NearZeroMissUsesQuarterMeterSingularityFloorAndUnguidedRunShotWorks()
     {
         // F2: 0.0 m and 0.1 m direct hits both clamp to the 0.25 m range floor, yielding identical finite density/energy.
