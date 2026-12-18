@@ -13,7 +13,8 @@ public static class EwJammerKernel
         ReadOnlySpan<RfDetection> intercepts,
         Vec3d platformPosM,
         double dt,
-        ref EwJammerState state)
+        ref EwJammerState state,
+        Vec3d podBoresightWorld = default)
     {
         ArgumentNullException.ThrowIfNull(ewPod);
         if (!double.IsFinite(dt) || dt <= 0.0)
@@ -26,14 +27,33 @@ public static class EwJammerKernel
             throw new ArgumentOutOfRangeException(nameof(platformPosM));
         }
 
-        // Find highest-SINR in-band and frequency-overlapping intercept (if any).
+        EwPodLimits limits = ewPod.Limits;
+        bool enforceFov = limits.FieldOfViewHalfAngleRad < Math.PI - 1e-9;
+        Vec3d boresight = default;
+        double cosFov = 0.0;
+        if (enforceFov)
+        {
+            boresight = SimMath.SafeNormalize(podBoresightWorld);
+            if ((boresight.X * boresight.X) + (boresight.Y * boresight.Y) + (boresight.Z * boresight.Z) <= 0.5)
+            {
+                throw new ArgumentOutOfRangeException(nameof(podBoresightWorld), "An EW pod with a restricted angular field of view requires a finite nonzero pod boresight.");
+            }
+
+            cosFov = Math.Cos(limits.FieldOfViewHalfAngleRad);
+        }
+
+        // Look-through: when receive-while-transmitting is disabled, the pod cannot receive
+        // during the phases that emit (Capture/WalkOff); Dump/Cooldown are receive-only.
+        bool canReceive = limits.ReceiveWhileTransmitting || state.Phase is not (EwJammerPhase.Capture or EwJammerPhase.WalkOff);
+
+        // Find highest-SINR in-band, frequency-overlapping intercept inside the receive FOR (if any).
         int bestIdx = -1;
         double bestSinr = double.NegativeInfinity;
         double rxHalfBw = ewPod.Receiver.BandwidthHz * 0.5;
         double rxLow = ewPod.Receiver.CenterFrequencyHz - rxHalfBw;
         double rxHigh = ewPod.Receiver.CenterFrequencyHz + rxHalfBw;
 
-        for (int i = 0; i < intercepts.Length; i++)
+        for (int i = 0; i < intercepts.Length && canReceive; i++)
         {
             ref readonly RfDetection det = ref intercepts[i];
             if ((det.Band & ewPod.Waveform.Band) == RfBand.None)
@@ -45,6 +65,15 @@ public static class EwJammerKernel
             {
                 double detHalf = det.BandwidthHz * 0.5;
                 if ((det.CenterFrequencyHz + detHalf) < rxLow || (det.CenterFrequencyHz - detHalf) > rxHigh)
+                {
+                    continue;
+                }
+            }
+
+            if (enforceFov)
+            {
+                Vec3d dir = DirectionFromAzEl(det.AzRad, det.ElRad);
+                if ((dir.X * boresight.X) + (dir.Y * boresight.Y) + (dir.Z * boresight.Z) < cosFov)
                 {
                     continue;
                 }
@@ -96,7 +125,7 @@ public static class EwJammerKernel
                 else
                 {
                     state.TimeSinceInterceptS += dt;
-                    if (state.TimeSinceInterceptS > 0.5)
+                    if (state.TimeSinceInterceptS > limits.HoldTimeoutS)
                     {
                         state = default;
                         break;
@@ -121,7 +150,7 @@ public static class EwJammerKernel
                 else
                 {
                     state.TimeSinceInterceptS += dt;
-                    if (state.TimeSinceInterceptS > 0.5)
+                    if (state.TimeSinceInterceptS > limits.HoldTimeoutS)
                     {
                         state = default;
                         break;
@@ -237,7 +266,7 @@ public static class EwJammerKernel
             HopSetSize = wf.HopSetSize,
             PeakPowerW = wf.PeakPowerW,
             SystemLossLin = wf.SystemLossLin,
-            Antenna = ewPod.Receiver.Antenna,
+            Antenna = ewPod.Limits.TxAntenna,
             Deception = state.ActiveDeception,
         };
         return true;

@@ -135,3 +135,23 @@ jammer:
   max_velocity_offset_mps: 250.0
   dump_duration_s: 0.5
 ```
+
+Optional `pod_limits` mapping (R3-D/E, audit #15; omitted = legacy 360° FOR, simultaneous
+receive/transmit, 0.5 s hold, Tx antenna = receiver antenna):
+
+```yaml
+pod_limits:
+  field_of_view_half_angle_rad: 1.1          # receive FOR half-angle around pod boresight, (0, pi]
+  receive_while_transmitting: false          # false = no receive during emitting phases Capture/WalkOff
+  hold_timeout_s: 1.25                       # configurable intercept-hold timeout (legacy 0.5)
+  tx_antenna:                                # separate transmit pattern; omitted inherits receiver antenna
+    mainlobe_gain_lin: 50.0
+    sidelobe_gain_lin: 1.5
+    half_beamwidth_rad: 0.25
+```
+
+The optional binary section id 12 for `EwPod` (flags=0, version=1, 41 bytes: two `f64`, one
+`u8` look-through flag, three `f64` Tx antenna values) is appended only when `pod_limits` is
+authored; malformed values are rejected at bake. `SimWorld` passes the pod mount/attitude
+boresight to `EwJammerKernel.Step` for FOR gating; the Pk synthetic harness uses legacy full-sphere
+`PkEwPod` definitions. See `Docs/design/R3DE_EW_POD_LIMITS.md`.

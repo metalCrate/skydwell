@@ -731,4 +731,46 @@ public sealed class ReferenceConfigTests
         Assert.Equal(expected, emission.EccmFlags & expected);
         Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(nctrYaml.Replace("nctr_jem]", "nctr_jem, nctr_unknown]", StringComparison.Ordinal)));
     }
+
+    [Fact]
+    public void EwPodLimitsOptionalSectionBakesAndLoadsLegacyAndAuthored()
+    {
+        string root = RepoConfigRoot();
+        string baseYaml = File.ReadAllText(Path.Combine(root, "reference", "modern", "drfm-pod.yaml"));
+        byte[] legacyPack = ConfigBaker.Bake(baseYaml);
+        SimDefSet legacySet = SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>> { ["ew.simdef"] = legacyPack });
+        EwPodDefinition legacyPod = legacySet.EwPods["ew.simdef"];
+        Assert.Equal(Math.PI, legacyPod.Limits.FieldOfViewHalfAngleRad, 12);
+        Assert.True(legacyPod.Limits.ReceiveWhileTransmitting);
+        Assert.Equal(0.5, legacyPod.Limits.HoldTimeoutS, 12);
+        Assert.Equal(legacyPod.Receiver.Antenna, legacyPod.Limits.TxAntenna);
+
+        string authoredYaml = baseYaml +
+            "\npod_limits:\n  field_of_view_half_angle_rad: 1.1\n  receive_while_transmitting: false\n  hold_timeout_s: 1.25\n" +
+            "  tx_antenna:\n    mainlobe_gain_lin: 50.0\n    sidelobe_gain_lin: 1.5\n    half_beamwidth_rad: 0.25\n";
+        byte[] authoredPack = ConfigBaker.Bake(authoredYaml);
+        Assert.NotEqual(legacyPack.Length, authoredPack.Length);
+        SimDefSet authoredSet = SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>> { ["ew.simdef"] = authoredPack });
+        EwPodDefinition authoredPod = authoredSet.EwPods["ew.simdef"];
+        Assert.Equal(1.1, authoredPod.Limits.FieldOfViewHalfAngleRad, 12);
+        Assert.False(authoredPod.Limits.ReceiveWhileTransmitting);
+        Assert.Equal(1.25, authoredPod.Limits.HoldTimeoutS, 12);
+        Assert.Equal(50.0, authoredPod.Limits.TxAntenna.MainlobeGainLin, 12);
+        Assert.Equal(1.5, authoredPod.Limits.TxAntenna.SidelobeGainLin, 12);
+        Assert.Equal(0.25, authoredPod.Limits.TxAntenna.HalfBeamwidthRad, 12);
+        Assert.Equal(legacyPod.Receiver.CenterFrequencyHz, authoredPod.Receiver.CenterFrequencyHz);
+        Assert.Equal(legacyPod.Waveform.WaveformKind, authoredPod.Waveform.WaveformKind);
+
+        // Partial mapping inherits legacy defaults for omitted limits and Tx antenna from receiver.
+        string partialYaml = baseYaml + "\npod_limits:\n  hold_timeout_s: 2.0\n";
+        SimDefSet partialSet = SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>> { ["ew.simdef"] = ConfigBaker.Bake(partialYaml) });
+        EwPodDefinition partialPod = partialSet.EwPods["ew.simdef"];
+        Assert.Equal(Math.PI, partialPod.Limits.FieldOfViewHalfAngleRad, 12);
+        Assert.True(partialPod.Limits.ReceiveWhileTransmitting);
+        Assert.Equal(2.0, partialPod.Limits.HoldTimeoutS, 12);
+        Assert.Equal(partialPod.Receiver.Antenna, partialPod.Limits.TxAntenna);
+
+        Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(baseYaml + "\npod_limits:\n  hold_timeout_s: -1.0\n"));
+        Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(baseYaml + "\npod_limits:\n  field_of_view_half_angle_rad: 4.0\n"));
+    }
 }

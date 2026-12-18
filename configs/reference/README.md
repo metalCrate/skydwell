@@ -126,7 +126,11 @@ receiver are the engine's existing `role: rwr` / `role: ew_pod` standalone asset
 - **DRFM pod:** `drfm_repeater` with coherent MPRF emission and illustrative AM,
   range and velocity deception offsets. The asset omits `measurement_quality` and
   therefore uses the legacy ideal IFM/PDW receiver; authors may add that mapping to
-  model realistic pod intercept errors. RGPO/VGPO walk-off rates, maxima and dump
+  model realistic pod intercept errors. It also omits `pod_limits`, so it keeps the
+  legacy full-360° receive FOR, simultaneous receive/transmit, 0.5 s intercept hold
+  and receiver antenna as transmit pattern; authors may add `pod_limits` for a
+  restricted FOR, no look-through while emitting, a configurable hold timeout and a
+  separate Tx antenna. RGPO/VGPO walk-off rates, maxima and dump
   duration are illustrative; the engine's leading-edge / range-Doppler-consistency
   gates may reject the deception against the AESA radar (burn-through is expected
   from the link budget; the pod still captures and walks off in world tests).

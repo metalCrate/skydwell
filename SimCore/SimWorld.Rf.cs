@@ -689,7 +689,7 @@ public sealed partial class SimWorld
                     rfDetectionScratch![d] = rfDetectionScratch[d] with { Source = default, Target = default };
                 }
 
-                EwJammerKernel.Step(in ewDef, rfDetectionScratch.AsSpan(0, detCount), ewPosM, Dt, ref slotJammerStates![i]);
+                EwJammerKernel.Step(in ewDef, rfDetectionScratch.AsSpan(0, detCount), ewPosM, Dt, ref slotJammerStates![i], ewBoresight);
             }
 
             if (rwrDef is not null && !IsEwDisabled(i))

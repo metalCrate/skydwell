@@ -1919,4 +1919,110 @@ public sealed class FrontEndEccmTests
         RfReceiverSpec rxHrrNarrow = rxHrr with { BandwidthHz = 2.0e6 };
         Assert.Equal(NctrKind.None, Eval(rxHrrNarrow, narrowTx, RfTargetPropulsionKind.Jet, 202));
     }
+
+    [Fact]
+    public void EwPodLimitsGateFieldOfViewLookThroughHoldTimeoutAndTxAntenna()
+    {
+        RfReceiverSpec ewRx = MakeRadarRx() with
+        {
+            Role = RfReceiverRole.OneWayIntercept,
+            Passband = RfBand.X,
+            Coherence = RfCoherenceMode.NonCoherent,
+            CenterFrequencyHz = 10.0e9,
+            BandwidthHz = 2.0e9,
+            NoiseFigureLin = 4.0,
+            MinDetectableSignalW = 1e-20,
+            Antenna = new RfAntennaPattern { MainlobeGainLin = 4.0, HalfBeamwidthRad = Math.PI, SidelobeGainLin = 4.0 },
+        };
+        var waveform = new WaveformConfig
+        {
+            Band = RfBand.X,
+            WaveformKind = RfWaveformKind.DrfmRepeater,
+            Coherence = RfCoherenceMode.CoherentPulseDoppler,
+            PrfRegime = RfPrfRegime.Mprf,
+            CenterFrequencyHz = 10.0e9,
+            BandwidthHz = 2.0e6,
+            PrfHz = 15_000.0,
+            PulseWidthS = 2e-6,
+            PeakPowerW = 1000.0,
+            SystemLossLin = 1.2,
+        };
+        var jammer = new EwJammerParams
+        {
+            CaptureTimeS = 0.1,
+            RangeWalkOffRateMps = 80.0,
+            VelocityWalkOffRateMps2 = 20.0,
+            MaxRangeOffsetM = 1500.0,
+            MaxVelocityOffsetMps = 250.0,
+            DumpDurationS = 0.2,
+        };
+        var legacy = new EwPodDefinition(in ewRx, in waveform, in jammer);
+        Assert.Equal(Math.PI, legacy.Limits.FieldOfViewHalfAngleRad, 12);
+        Assert.True(legacy.Limits.ReceiveWhileTransmitting);
+        Assert.Equal(0.5, legacy.Limits.HoldTimeoutS, 12);
+        Assert.Equal(ewRx.Antenna, legacy.Limits.TxAntenna);
+
+        var txAntenna = new RfAntennaPattern { MainlobeGainLin = 80.0, SidelobeGainLin = 1.5, HalfBeamwidthRad = 0.2 };
+        var limits = new EwPodLimits(0.3, ReceiveWhileTransmitting: false, HoldTimeoutS: 0.05, txAntenna);
+        var restricted = new EwPodDefinition(in ewRx, in waveform, in jammer, RwrMeasurementQuality.Ideal, limits);
+        RfDetection inFov = new()
+        {
+            Kind = RfMeasurementKind.AngleOnlyStrobe,
+            Mask = MeasurementMask.Azimuth | MeasurementMask.Elevation,
+            Band = RfBand.X,
+            CenterFrequencyHz = 10.05e9,
+            BandwidthHz = 3.0e6,
+            PrfHz = 14_700.0,
+            AzRad = 0.1,
+            ElRad = 0.0,
+            SinrLin = 10.0,
+            SnrLin = 10.0,
+        };
+        RfDetection outsideFov = inFov with { AzRad = 0.8 };
+        Vec3d podForward = new(1, 0, 0);
+
+        // In-FOR arrival latches; an out-of-FOR arrival alone never enters Capture.
+        var inState = new EwJammerState();
+        EwJammerKernel.Step(in restricted, [inFov], default, 1.0 / 120.0, ref inState, podForward);
+        Assert.Equal(EwJammerPhase.Capture, inState.Phase);
+        Assert.Equal(10.05e9, inState.LatchedCenterFreqHz, 6);
+        var outState = new EwJammerState();
+        EwJammerKernel.Step(in restricted, [outsideFov], default, 1.0 / 120.0, ref outState, podForward);
+        Assert.Equal(EwJammerPhase.Idle, outState.Phase);
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+        {
+            var missingBoresight = new EwJammerState();
+            EwJammerKernel.Step(in restricted, [inFov], default, 1.0 / 120.0, ref missingBoresight);
+        });
+
+        // No look-through: while emitting (Capture/WalkOff) the pod cannot refresh its latch.
+        RfDetection updatedIntercept = inFov with { CenterFrequencyHz = 10.2e9, SinrLin = 20.0 };
+        EwJammerKernel.Step(in restricted, [updatedIntercept], default, 1.0 / 120.0, ref inState, podForward);
+        Assert.Equal(EwJammerPhase.Capture, inState.Phase);
+        Assert.Equal(10.05e9, inState.LatchedCenterFreqHz, 6);
+        var legacyState = new EwJammerState();
+        EwJammerKernel.Step(in legacy, [inFov], default, 1.0 / 120.0, ref legacyState);
+        EwJammerKernel.Step(in legacy, [updatedIntercept], default, 1.0 / 120.0, ref legacyState);
+        Assert.Equal(EwJammerPhase.Capture, legacyState.Phase);
+        Assert.Equal(10.2e9, legacyState.LatchedCenterFreqHz, 6);
+
+        // Configurable hold timeout: 0.05 s drops before the legacy 0.5 s hold / 0.1 s Capture phase ends.
+        EwJammerKernel.Step(in restricted, [], default, 0.06, ref inState, podForward);
+        Assert.Equal(EwJammerPhase.Idle, inState.Phase);
+        EwJammerKernel.Step(in legacy, [], default, 0.06, ref legacyState);
+        Assert.Equal(EwJammerPhase.Capture, legacyState.Phase);
+
+        // Separate Tx antenna applies to emission only; receiver pattern is untouched.
+        var txState = new EwJammerState();
+        EwJammerKernel.Step(in restricted, [inFov], default, 1.0 / 120.0, ref txState, podForward);
+        Assert.True(EwJammerKernel.TryBuildEmission(in restricted, in txState, EntityHandle.Create(9, 1), default, default, 1.0 / 120.0, out RfEmission txEmission));
+        Assert.Equal(txAntenna, txEmission.Antenna);
+        Assert.NotEqual(ewRx.Antenna, txEmission.Antenna);
+        Assert.True(EwJammerKernel.TryBuildEmission(in legacy, in legacyState, EntityHandle.Create(9, 1), default, default, 1.0 / 120.0, out RfEmission legacyEmission));
+        Assert.Equal(ewRx.Antenna, legacyEmission.Antenna);
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => new EwPodLimits(0.0, true, 0.5, ewRx.Antenna).Validate());
+        Assert.Throws<ArgumentOutOfRangeException>(() => new EwPodLimits(Math.PI + 0.1, true, 0.5, ewRx.Antenna).Validate());
+        Assert.Throws<ArgumentOutOfRangeException>(() => new EwPodLimits(1.0, true, -0.1, ewRx.Antenna).Validate());
+    }
 }

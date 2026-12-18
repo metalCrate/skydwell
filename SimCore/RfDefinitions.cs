@@ -132,9 +132,41 @@ public sealed class RwrDefinition
     public RwrMeasurementQuality Quality { get; }
 }
 
+/// <summary>
+/// Optional EW pod emitter/intercept limits (R3-D/E R3-DE-EW, audit #15): receive angular
+/// field-of-view half-angle around pod boresight, whether the pod can receive while emitting
+/// (look-through), configurable intercept-hold timeout, and a separate transmit antenna pattern.
+/// Legacy defaults are full 360° FOR, simultaneous receive/transmit, 0.5 s hold, and
+/// TxAntenna = Receiver.Antenna.
+/// </summary>
+public readonly record struct EwPodLimits(
+    double FieldOfViewHalfAngleRad,
+    bool ReceiveWhileTransmitting,
+    double HoldTimeoutS,
+    RfAntennaPattern TxAntenna)
+{
+    public static EwPodLimits Legacy(in RfReceiverSpec receiver) => new(Math.PI, true, 0.5, receiver.Antenna);
+
+    public void Validate()
+    {
+        if (!double.IsFinite(FieldOfViewHalfAngleRad) || FieldOfViewHalfAngleRad <= 0.0 ||
+            FieldOfViewHalfAngleRad > Math.PI + 1e-12)
+        {
+            throw new ArgumentOutOfRangeException(nameof(FieldOfViewHalfAngleRad), "EW pod field of view half-angle must be finite and in (0, pi].");
+        }
+
+        if (!double.IsFinite(HoldTimeoutS) || HoldTimeoutS < 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(HoldTimeoutS), "EW pod intercept-hold timeout must be finite and non-negative.");
+        }
+
+        RfCulling.ValidateAntenna(TxAntenna, nameof(TxAntenna));
+    }
+}
+
 public sealed class EwPodDefinition
 {
-    public EwPodDefinition(in RfReceiverSpec receiver, in WaveformConfig waveform, in EwJammerParams jammer, RwrMeasurementQuality quality)
+    public EwPodDefinition(in RfReceiverSpec receiver, in WaveformConfig waveform, in EwJammerParams jammer, RwrMeasurementQuality quality, EwPodLimits limits)
     {
         RfDefinitionValidation.ValidateReceiverSpec(in receiver);
         if (receiver.Role != RfReceiverRole.OneWayIntercept)
@@ -145,10 +177,17 @@ public sealed class EwPodDefinition
         WaveformEmitter.ValidateWaveform(in waveform);
         RfDefinitionValidation.ValidateJammerParams(in jammer);
         quality.Validate();
+        limits.Validate();
         Receiver = receiver;
         Waveform = waveform;
         Jammer = jammer;
         Quality = quality;
+        Limits = limits;
+    }
+
+    public EwPodDefinition(in RfReceiverSpec receiver, in WaveformConfig waveform, in EwJammerParams jammer, RwrMeasurementQuality quality)
+        : this(in receiver, in waveform, in jammer, quality, EwPodLimits.Legacy(in receiver))
+    {
     }
 
     public EwPodDefinition(in RfReceiverSpec receiver, in WaveformConfig waveform, in EwJammerParams jammer)
@@ -160,6 +199,7 @@ public sealed class EwPodDefinition
     public WaveformConfig Waveform { get; }
     public EwJammerParams Jammer { get; }
     public RwrMeasurementQuality Quality { get; }
+    public EwPodLimits Limits { get; }
 }
 
 internal static class RfDefinitionValidation

@@ -204,7 +204,8 @@ public static class SimDef
                 out ReadOnlySpan<byte> rcsSection, out ReadOnlySpan<byte> mountsSection, out ReadOnlySpan<byte> peakRcsSection,
                 out ReadOnlySpan<byte> seekerSection, out ReadOnlySpan<byte> chaffObscurationSection,
                 out ReadOnlySpan<byte> unguidedAeroSection, out ReadOnlySpan<byte> rwrCoverageSection,
-                out ReadOnlySpan<byte> rwrQualitySection, out ReadOnlySpan<byte> airframePropulsionSection);
+                out ReadOnlySpan<byte> rwrQualitySection, out ReadOnlySpan<byte> airframePropulsionSection,
+                out ReadOnlySpan<byte> ewPodLimitsSection);
             try
             {
                 switch (role)
@@ -355,6 +356,7 @@ public static class SimDef
                         break;
                     case SimDefRole.EwPod:
                         EwPodDefinition ewPod = ReadEwPod(payload);
+                        RwrMeasurementQuality ewQuality = RwrMeasurementQuality.Ideal;
                         if (!rwrQualitySection.IsEmpty)
                         {
                             if (rwrQualitySection.Length != 3 * sizeof(double))
@@ -363,14 +365,45 @@ public static class SimDef
                             }
 
                             ReadOnlySpan<byte> ewQualityBytes = rwrQualitySection;
-                            var ewQuality = new RwrMeasurementQuality(
+                            ewQuality = new RwrMeasurementQuality(
                                 ReadDouble(ref ewQualityBytes),
                                 ReadDouble(ref ewQualityBytes),
                                 ReadDouble(ref ewQualityBytes));
-                            Contracts.RfReceiverSpec ewReceiver = ewPod.Receiver;
+                        }
+
+                        Contracts.RfReceiverSpec ewReceiver = ewPod.Receiver;
+                        EwPodLimits ewLimits = EwPodLimits.Legacy(in ewReceiver);
+                        if (!ewPodLimitsSection.IsEmpty)
+                        {
+                            if (ewPodLimitsSection.Length != (2 * sizeof(double)) + sizeof(byte) + (3 * sizeof(double)))
+                            {
+                                throw new InvalidDataException("Incompatible EW pod limits section.");
+                            }
+
+                            ReadOnlySpan<byte> limitBytes = ewPodLimitsSection;
+                            double fovRad = ReadDouble(ref limitBytes);
+                            double holdTimeoutS = ReadDouble(ref limitBytes);
+                            byte rawLookThrough = limitBytes[0];
+                            if (rawLookThrough > 1)
+                            {
+                                throw new InvalidDataException("EW pod receive-while-transmitting flag must be 0 or 1.");
+                            }
+
+                            limitBytes = limitBytes[1..];
+                            var txAntenna = new Contracts.RfAntennaPattern
+                            {
+                                MainlobeGainLin = ReadDouble(ref limitBytes),
+                                SidelobeGainLin = ReadDouble(ref limitBytes),
+                                HalfBeamwidthRad = ReadDouble(ref limitBytes),
+                            };
+                            ewLimits = new EwPodLimits(fovRad, rawLookThrough == 1, holdTimeoutS, txAntenna);
+                        }
+
+                        if (!rwrQualitySection.IsEmpty || !ewPodLimitsSection.IsEmpty)
+                        {
                             WaveformConfig ewWaveform = ewPod.Waveform;
                             EwJammerParams ewJammer = ewPod.Jammer;
-                            ewPod = new EwPodDefinition(in ewReceiver, in ewWaveform, in ewJammer, ewQuality);
+                            ewPod = new EwPodDefinition(in ewReceiver, in ewWaveform, in ewJammer, ewQuality, ewLimits);
                         }
 
                         ewPods.Add(pack.Key, ewPod);
@@ -435,7 +468,8 @@ public static class SimDef
         out ReadOnlySpan<byte> rcsSection, out ReadOnlySpan<byte> mountsSection, out ReadOnlySpan<byte> peakRcsSection,
         out ReadOnlySpan<byte> seekerSection, out ReadOnlySpan<byte> chaffObscurationSection,
         out ReadOnlySpan<byte> unguidedAeroSection, out ReadOnlySpan<byte> rwrCoverageSection,
-        out ReadOnlySpan<byte> rwrQualitySection, out ReadOnlySpan<byte> airframePropulsionSection)
+        out ReadOnlySpan<byte> rwrQualitySection, out ReadOnlySpan<byte> airframePropulsionSection,
+        out ReadOnlySpan<byte> ewPodLimitsSection)
     {
         gear = default;
         groundEffect = default;
@@ -448,6 +482,7 @@ public static class SimDef
         rwrCoverageSection = default;
         rwrQualitySection = default;
         airframePropulsionSection = default;
+        ewPodLimitsSection = default;
         if (pack.Length < HeaderSize || pack.Length > MaxPackBytes || !pack[..8].SequenceEqual(Magic) ||
             BinaryPrimitives.ReadUInt16LittleEndian(pack[8..]) != 1 ||
             BinaryPrimitives.ReadUInt32LittleEndian(pack[16..]) != pack.Length - HeaderSize)
@@ -603,6 +638,17 @@ public static class SimDef
                 }
 
                 airframePropulsionSection = payload;
+            }
+            else if (id == 12 && role == SimDefRole.EwPod)
+            {
+                // Optional role-local EW pod limits section (flags=0): FOR, look-through,
+                // hold timeout, and separate Tx antenna pattern.
+                if (flags != 0 || version != 1 || payload.Length != (2 * sizeof(double)) + sizeof(byte) + (3 * sizeof(double)))
+                {
+                    throw new InvalidDataException("Incompatible EW pod limits section.");
+                }
+
+                ewPodLimitsSection = payload;
             }
             else if (flags == 1)
             {

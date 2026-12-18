@@ -108,6 +108,7 @@ public static class ConfigBaker
         RwrCoverage? rwrCoverage = null;
         RwrMeasurementQuality? rwrQuality = null;
         RfTargetPropulsionKind? propulsionKind = null;
+        EwPodLimits? ewPodLimits = null;
         switch (role)
         {
             case "atmosphere":
@@ -146,6 +147,7 @@ public static class ConfigBaker
                 break;
             case "ew_pod":
                 rwrQuality = ReadOptionalRwrQuality(fields);
+                ewPodLimits = ReadOptionalEwPodLimits(fields, ReadReceiverSpecFields(fields.PeekMapping("receiver")).Antenna);
                 WriteEwPod(encoding, fields);
                 break;
         }
@@ -371,6 +373,28 @@ public static class ConfigBaker
             encoding.Write((ushort)0);
             encoding.Write((uint)sizeof(byte));
             encoding.Write((byte)kind);
+            sectionCount++;
+            pack.Position = 14;
+            encoding.Write(sectionCount);
+            encoding.Write(checked((uint)pack.Length) - SimDef.HeaderSize);
+        }
+
+        if (ewPodLimits is { } limits)
+        {
+            // Optional role-local EW pod limits section 12 (flags=0): receive FOV half-angle,
+            // hold timeout, receive-while-transmitting flag, separate Tx antenna pattern.
+            pack.Position = pack.Length;
+            encoding.Write((ushort)12);
+            encoding.Write((ushort)0);
+            encoding.Write((ushort)1);
+            encoding.Write((ushort)0);
+            encoding.Write((uint)((2 * sizeof(double)) + sizeof(byte) + (3 * sizeof(double))));
+            encoding.Write(limits.FieldOfViewHalfAngleRad);
+            encoding.Write(limits.HoldTimeoutS);
+            encoding.Write((byte)(limits.ReceiveWhileTransmitting ? 1 : 0));
+            encoding.Write(limits.TxAntenna.MainlobeGainLin);
+            encoding.Write(limits.TxAntenna.SidelobeGainLin);
+            encoding.Write(limits.TxAntenna.HalfBeamwidthRad);
             sectionCount++;
             pack.Position = 14;
             encoding.Write(sectionCount);
@@ -1480,6 +1504,38 @@ public static class ConfigBaker
             "none" => RfTargetPropulsionKind.None,
             _ => throw new InvalidDataException($"Unknown airframe propulsion_kind '{text}'."),
         };
+    }
+
+    private static EwPodLimits? ReadOptionalEwPodLimits(Fields fields, in RfAntennaPattern receiverAntenna)
+    {
+        Fields? limitFields = fields.OptionalMapping("pod_limits");
+        if (limitFields is null)
+        {
+            return null;
+        }
+
+        double fovRad = limitFields.OptionalNumber("field_of_view_half_angle_rad") ?? Math.PI;
+        bool receiveWhileTransmitting = limitFields.OptionalBoolean("receive_while_transmitting") ?? true;
+        double holdTimeoutS = limitFields.OptionalNumber("hold_timeout_s") ?? 0.5;
+        RfAntennaPattern txAntenna = receiverAntenna;
+        Fields? txFields = limitFields.OptionalMapping("tx_antenna");
+        if (txFields is not null)
+        {
+            txAntenna = ReadAntennaPatternFields(txFields);
+        }
+
+        limitFields.Finish();
+        var limits = new EwPodLimits(fovRad, receiveWhileTransmitting, holdTimeoutS, txAntenna);
+        try
+        {
+            limits.Validate();
+        }
+        catch (ArgumentException error)
+        {
+            throw new InvalidDataException(error.Message, error);
+        }
+
+        return limits;
     }
 
     private static void WriteEwPod(BinaryWriter writer, Fields fields)
