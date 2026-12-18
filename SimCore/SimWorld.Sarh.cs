@@ -72,8 +72,8 @@ public sealed partial class SimWorld
             {
                 TransmitterPosM = illumination.PositionM,
                 TransmitterVelMps = illumination.VelocityMps,
-                ReceiverPosM = ordnanceStates![w].PositionM,
-                ReceiverVelMps = ordnanceStates[w].VelocityMps,
+                ReceiverPosM = seekerPosM,
+                ReceiverVelMps = seekerVelMps,
                 WavelengthM = RfMath.SpeedOfLightMps / illumination.CenterFrequencyHz,
                 RangeHalfWidthM = 0.5 * RfMath.SpeedOfLightMps / Math.Max(1.0, effectiveBandwidthHz),
                 AngleHalfWidthRad = seekerRx.Antenna.HalfBeamwidthRad,

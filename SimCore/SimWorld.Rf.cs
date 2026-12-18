@@ -369,15 +369,7 @@ public sealed partial class SimWorld
             throw new ArgumentException("Handle does not reference a live entity.", nameof(ownerHandle));
         }
 
-        var error = new OwnShipSensorError(positionErrorM, velocityErrorMps, attitudeErrorRad);
-        try
-        {
-            error.Validate();
-        }
-        catch (ArgumentException exception)
-        {
-            throw new ArgumentOutOfRangeException(nameof(positionErrorM), exception.Message);
-        }
+        OwnShipSensorError.ValidateComponents(positionErrorM, velocityErrorMps, attitudeErrorRad);
 
         int idx = (int)ownerHandle.Index;
         ownShipSensorPositionErrors![idx] = positionErrorM;
@@ -629,6 +621,8 @@ public sealed partial class SimWorld
             }
 
             ComputeSensorPose(posM, bodyToWorld, in slotRadarMounts![i], out Vec3d radarPosM, out Quatd radarToWorld);
+            OwnShipSensorError radarEmitError = GetOwnShipSensorError(i);
+            OwnShipSensorError.Apply(in radarEmitError, ref radarPosM, ref velMps, ref radarToWorld);
 
             ApertureConfig apertureCfg = radar.Aperture;
             if (cmd.OverrideAzimuthHalfWidth || cmd.AzimuthHalfWidthRad > 0.0)
@@ -1073,7 +1067,10 @@ public sealed partial class SimWorld
                 {
                     if (TryGetSlotKinematics((int)sourceOwner.Index, out Vec3d seekerBodyPosM, out _, out Quatd seekerBodyToWorld))
                     {
-                        ComputeSensorPose(seekerBodyPosM, seekerBodyToWorld, in slotRadarMounts![sourceOwner.Index], out Vec3d seekerSensorPosM, out _);
+                        ComputeSensorPose(seekerBodyPosM, seekerBodyToWorld, in slotRadarMounts![sourceOwner.Index], out Vec3d seekerSensorPosM, out Quatd seekerSensorToWorld);
+                        OwnShipSensorError seekerError = GetOwnShipSensorError((int)sourceOwner.Index);
+                        Vec3d seekerSensorVelocityUnused = default;
+                        OwnShipSensorError.Apply(in seekerError, ref seekerSensorPosM, ref seekerSensorVelocityUnused, ref seekerSensorToWorld);
                         var basket = new SeekerAcquisitionBasket(
                             ordnanceSeekerCuePositions![w],
                             ordnanceSeekerCueVelocities![w],

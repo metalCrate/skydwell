@@ -55,8 +55,21 @@ public sealed class SensorErrorTests
         Assert.Equal(new Vec3d(1, 2, 3), velOnly);
         Assert.NotEqual(identity, rotOnly);
 
-        Assert.Throws<ArgumentOutOfRangeException>(() => new OwnShipSensorError(
+        ArgumentOutOfRangeException badPos = Assert.Throws<ArgumentOutOfRangeException>(() => new OwnShipSensorError(
             new Vec3d(double.NaN, 0, 0), default, default).Validate());
+        Assert.Equal("positionErrorM", badPos.ParamName);
+        ArgumentOutOfRangeException badVel = Assert.Throws<ArgumentOutOfRangeException>(() => new OwnShipSensorError(
+            default, new Vec3d(0, double.PositiveInfinity, 0), default).Validate());
+        Assert.Equal("velocityErrorMps", badVel.ParamName);
+        ArgumentOutOfRangeException badAtt = Assert.Throws<ArgumentOutOfRangeException>(() => new OwnShipSensorError(
+            default, default, new Vec3d(0, 0, double.NaN)).Validate());
+        Assert.Equal("attitudeErrorRad", badAtt.ParamName);
         Assert.Throws<ArgumentOutOfRangeException>(() => OwnShipSensorError.AttitudeErrorQuaternion(new Vec3d(double.PositiveInfinity, 0, 0)));
+        // Finite but astronomically large rotation vectors are rejected rather than overflowing to NaN.
+        Assert.Throws<ArgumentOutOfRangeException>(() => OwnShipSensorError.AttitudeErrorQuaternion(new Vec3d(1e200, 0, 0)));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new OwnShipSensorError(default, default, new Vec3d(1e200, 0, 0)).Validate());
+        // A large but usable rotation vector remains finite.
+        Quatd largeQuat = OwnShipSensorError.AttitudeErrorQuaternion(new Vec3d(1000, 0, 0));
+        Assert.True(double.IsFinite(largeQuat.X) && double.IsFinite(largeQuat.W));
     }
 }

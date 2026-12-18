@@ -902,11 +902,20 @@ public sealed class MultiBodyRfCombatTests
         SimWorld.ComputeStateHash(in world, hashWorld);
         SimWorld.ComputeStateHash(in errorScratch, hashScratch);
         Assert.Equal(hashWorld.ToArray(), hashScratch.ToArray());
+        // Exercise radar transmit/receive geometry and ARH basket selection with non-zero error.
+        SimWorld.AdvanceSteps(ref world, default, 1, Dt);
         world.ClearOwnShipSensorError(missile);
         SimWorld.AdvanceSteps(ref world, default, 1, Dt);
         Assert.True(world.GetOrdnanceTrackForTest(missile).Valid);
-        Assert.Throws<ArgumentOutOfRangeException>(() => world.SetOwnShipSensorError(
+        ArgumentOutOfRangeException badErrorMessage = Assert.Throws<ArgumentOutOfRangeException>(() => world.SetOwnShipSensorError(
             missile, new Vec3d(double.NaN, 0, 0), default, default));
+        Assert.Equal("positionErrorM", badErrorMessage.ParamName);
+        ArgumentOutOfRangeException badErrorVelocity = Assert.Throws<ArgumentOutOfRangeException>(() => world.SetOwnShipSensorError(
+            missile, default, new Vec3d(0, double.PositiveInfinity, 0), default));
+        Assert.Equal("velocityErrorMps", badErrorVelocity.ParamName);
+        ArgumentOutOfRangeException badErrorAttitude = Assert.Throws<ArgumentOutOfRangeException>(() => world.SetOwnShipSensorError(
+            missile, default, default, new Vec3d(1e200, 0, 0)));
+        Assert.Equal("attitudeErrorRad", badErrorAttitude.ParamName);
     }
 
     [Fact]

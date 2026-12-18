@@ -1,7 +1,9 @@
 # Own-Ship Sensor Error Injection Hook Note
 
 Status: implemented as a partial slice of audit #13 / R3-D/E (optional own-ship INS/attitude/
-velocity error injection on sensor inputs) in Phase 3E batch B37. Audit #13 remains **Partial**:
+velocity error injection on sensor inputs) in Phase 3E batch B37; review #775 findings F1/F2/F3
+(SARH bistatic cell receiver pose, radar-transmit/ARH-basket sites, diagnostics/overflow) fixed
+in the follow-up commit, independent recheck pending. Audit #13 remains **Partial**:
 the hook is a runtime API with explicit constant per-platform errors; authored INS error
 profiles, time-varying drift/random walk, clock error, separate position/velocity/attitude
 error budgets per sensor mount, and navigation-suite/datalink error models are not added.
@@ -16,9 +18,14 @@ seeking.
 ## Model
 
 - `OwnShipSensorError(Vec3d PositionErrorM, Vec3d VelocityErrorMps, Vec3d AttitudeErrorRad)` is a
-  public value record (`None`/default is exact). `Validate()` requires all nine components finite.
+  public value record (`None`/default is exact). `Validate()`/`ValidateComponents(positionErrorM,
+  velocityErrorMps, attitudeErrorRad)` require all nine components finite and report the offending
+  lower-camel parameter name (`positionErrorM`/`velocityErrorMps`/`attitudeErrorRad`).
   `AttitudeErrorQuaternion(rotationVectorRad)` returns the identity quaternion for a zero vector,
-  otherwise the axis-angle quaternion for the world-frame rotation vector (radians, XYZ).
+  otherwise the axis-angle quaternion for the world-frame rotation vector (radians, XYZ). The
+  magnitude is computed overflow-safely (normalised by the largest component); a non-finite
+  magnitude or one above `1e6` rad is rejected with `ArgumentOutOfRangeException`, so extreme
+  finite vectors such as `(1e200,0,0)` never produce NaN quaternions.
   `Apply(in error, ref sensorPosM, ref sensorVelMps, ref sensorToWorld)` adds the position and
   velocity offsets and composes the world-frame attitude-error quaternion onto the
   sensor-to-world orientation.
@@ -29,6 +36,9 @@ seeking.
   authors them; errors can only be installed through the runtime API.
 - Application points (`SimWorld.Rf` / `SimWorld.Sarh`): the stored error is applied after
   `ComputeSensorPose` for each sensor:
+  - radar barrier 1 (transmit): corrected radar sensor position, platform velocity and
+    radar-to-world attitude feed `ApertureScheduler`/`WaveformEmitter` and the emitted `RfEmission`
+    position/velocity/beam direction;
   - radar barrier 4: corrected radar sensor position, platform velocity passed to target
     evaluation/tracker and corrected radar-to-world attitude feed culling, target evaluation,
     scan-angle computation, the CCM gate and `TrackerAndFusion.Step`;
@@ -37,8 +47,12 @@ seeking.
     intercept kernels;
   - EW-pod emit branch (barrier 2): corrected jammer emission position and platform velocity;
   - passive SARH `UpdateSarhOrdnance`: corrected seeker position/velocity/orientation feed the
-    bistatic chaff-pool build and `EvaluateSarhSeeker` (target pool, LOS, Doppler and track
-    estimate construction).
+    bistatic chaff-pool build (`ChaffBistaticCellSpec.ReceiverPosM/ReceiverVelMps` use the corrected
+    seeker position/velocity, so range-sum, receiver-referenced angle and bistatic path-rate
+    Doppler all see the injected error) and `EvaluateSarhSeeker` (target pool, LOS, Doppler and
+    track estimate construction);
+  - active ARH acquisition-basket selection in barrier 5: the onboard radar sensor pose used for
+    `SelectBasketTrack` is corrected by the seeking missile's stored error.
   Default zero errors leave every calculation bit-identical to legacy.
 - **State/snapshot schema 16:** three per-slot error vectors are allocated, cleared in
   `ClearSoaSlot`, copied in `CopyRfTo`, and written unconditionally in `WriteRfHash`.
@@ -56,17 +70,23 @@ seeking.
   validates/IsZero; a combined error adds position `(10,-5,2.5)` and velocity `(3,4,-1)` and
   rotates the sensor forward from +X to +Y for a +π/2 rotation vector about Z; zero error leaves
   inputs identical; attitude-only error leaves position/velocity untouched but changes
-  orientation; NaN position and non-finite rotation vector throw.
+  orientation; invalid position/velocity/attitude components report `positionErrorM`,
+  `velocityErrorMps`, `attitudeErrorRad`; non-finite and `(1e200,0,0)` rotation vectors throw,
+  while a large usable `(1000,0,0)` vector stays finite.
 - `MultiBodyRfCombatTests.ActiveOnboardSeekerTracksTargetWithoutLauncherBinding` extended: sets a
   non-zero error on the missile, captures a schema-16 snapshot, restores into a cloned scratch
-  world with identical state hash, clears the error, advances one tick and still has a valid
-  ordnance track, and verifies a NaN position error throws `ArgumentOutOfRangeException`.
-- Lead gate on B37 candidate: format pass; Release 0w/0e; SensorErrorTests 1/1 plus active-seeker
-  and SARH snapshot tests pass; full standard 514/510/0/4; SIM_INVARIANTS 516/512/0/4; config
-  hash `0xf2e7be50c99d562e` unchanged; Pk 19 rows digest `0xae489b757e6733c4` unchanged,
-  allocation/timing PASS 916.6 ms; analyzer fixtures pass; benchmark n=130 radars on mean
-  1.081 ms, p50 1.017, p99 1.798, max 8.094, allocation 15,144 B; off mean 0.135, p50 0.127,
-  p99 0.197, allocation 4,640 B, gen0=0.
+  world with identical state hash, advances one tick with the non-zero error (exercising radar
+  transmit/receive geometry and ARH basket selection), clears the error, advances one tick and
+  still has a valid ordnance track; non-finite position/velocity and the extreme `(1e200,0,0)`
+  attitude error report `positionErrorM`/`velocityErrorMps`/`attitudeErrorRad`.
+- Lead gate on the post-review-fix candidate: format pass; Release 0w/0e; SensorErrorTests 1/1
+  plus active-seeker and SARH snapshot tests pass; full standard 514/510/0/4; SIM_INVARIANTS
+  516/512/0/4; config hash `0xf2e7be50c99d562e` unchanged; Pk 19 rows digest
+  `0xae489b757e6733c4` unchanged, allocation/timing PASS 832.9 ms; analyzer fixtures pass;
+  benchmark n=130 radars on mean 1.037 ms, p50 0.989, p99 1.415, max 7.801, allocation
+  15,144 B; off mean 0.131, p50 0.126, p99 0.194, allocation 4,640 B, gen0=0. (Initial
+  candidate b8fb6f7 gate: 514/510, 516/512, Pk 916.6 ms, on 1.081/1.017/1.798 max 8.094, off
+  0.135/0.127/0.197.)
 - Pure math/API/snapshot coverage is direct; world application at each sensor site is wired by
   code inspection plus existing world suites. No new dedicated world test asserts a changed
   detection/tracking outcome under a non-zero injected error (disclosed test-depth gap).

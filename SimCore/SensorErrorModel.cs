@@ -21,11 +21,34 @@ public readonly record struct OwnShipSensorError(Vec3d PositionErrorM, Vec3d Vel
 
     public void Validate()
     {
-        if (!double.IsFinite(PositionErrorM.X) || !double.IsFinite(PositionErrorM.Y) || !double.IsFinite(PositionErrorM.Z) ||
-            !double.IsFinite(VelocityErrorMps.X) || !double.IsFinite(VelocityErrorMps.Y) || !double.IsFinite(VelocityErrorMps.Z) ||
-            !double.IsFinite(AttitudeErrorRad.X) || !double.IsFinite(AttitudeErrorRad.Y) || !double.IsFinite(AttitudeErrorRad.Z))
+        ValidateComponents(PositionErrorM, VelocityErrorMps, AttitudeErrorRad);
+    }
+
+    /// <summary>Validates components with the offending parameter name; also rejects unusably large rotation vectors.</summary>
+    public static void ValidateComponents(Vec3d positionErrorM, Vec3d velocityErrorMps, Vec3d attitudeErrorRad)
+    {
+        if (!double.IsFinite(positionErrorM.X) || !double.IsFinite(positionErrorM.Y) || !double.IsFinite(positionErrorM.Z))
         {
-            throw new ArgumentOutOfRangeException(nameof(AttitudeErrorRad), "Own-ship sensor error injection requires finite position, velocity and attitude errors.");
+            throw new ArgumentOutOfRangeException(nameof(positionErrorM), "Own-ship sensor error injection requires finite position, velocity and attitude errors.");
+        }
+
+        if (!double.IsFinite(velocityErrorMps.X) || !double.IsFinite(velocityErrorMps.Y) || !double.IsFinite(velocityErrorMps.Z))
+        {
+            throw new ArgumentOutOfRangeException(nameof(velocityErrorMps), "Own-ship sensor error injection requires finite position, velocity and attitude errors.");
+        }
+
+        if (!double.IsFinite(attitudeErrorRad.X) || !double.IsFinite(attitudeErrorRad.Y) || !double.IsFinite(attitudeErrorRad.Z))
+        {
+            throw new ArgumentOutOfRangeException(nameof(attitudeErrorRad), "Own-ship sensor error injection requires finite position, velocity and attitude errors.");
+        }
+
+        try
+        {
+            _ = AttitudeErrorQuaternion(attitudeErrorRad);
+        }
+        catch (ArgumentOutOfRangeException exception)
+        {
+            throw new ArgumentOutOfRangeException(nameof(attitudeErrorRad), exception.Message);
         }
     }
 
@@ -37,13 +60,22 @@ public readonly record struct OwnShipSensorError(Vec3d PositionErrorM, Vec3d Vel
             throw new ArgumentOutOfRangeException(nameof(rotationVectorRad));
         }
 
-        double angleSq = (rotationVectorRad.X * rotationVectorRad.X) + (rotationVectorRad.Y * rotationVectorRad.Y) + (rotationVectorRad.Z * rotationVectorRad.Z);
-        if (angleSq <= 0.0)
+        double maxAbs = Math.Max(Math.Abs(rotationVectorRad.X), Math.Max(Math.Abs(rotationVectorRad.Y), Math.Abs(rotationVectorRad.Z)));
+        if (maxAbs <= 0.0)
         {
             return new Quatd(0.0, 0.0, 0.0, 1.0);
         }
 
-        double angle = Math.Sqrt(angleSq);
+        // Overflow-safe magnitude: normalize by the largest component before squaring.
+        double nx = rotationVectorRad.X / maxAbs;
+        double ny = rotationVectorRad.Y / maxAbs;
+        double nz = rotationVectorRad.Z / maxAbs;
+        double angle = maxAbs * Math.Sqrt((nx * nx) + (ny * ny) + (nz * nz));
+        if (!double.IsFinite(angle) || angle > 1.0e6)
+        {
+            throw new ArgumentOutOfRangeException(nameof(rotationVectorRad), "Attitude error rotation vector magnitude must be finite and at most 1e6 radians.");
+        }
+
         double half = 0.5 * angle;
         double sine = Math.Sin(half);
         double scale = sine / angle;
