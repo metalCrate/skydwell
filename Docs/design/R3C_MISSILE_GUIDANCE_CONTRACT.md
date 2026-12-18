@@ -1,6 +1,6 @@
 # Range-free modular missile guidance contract
 
-Status: current implementation contract for Slice 1 (audits #1, #2, #3, #5); verification pending independent review.
+Status: current implementation contract for Slice 1 (audits #1, #2, #3, #5); independently approved in Moldarium review #1010 on `d3179b161ba2ad1ce99bcae0e1a496326ebcd001`, findings none.
 
 This design note fixes the additive contract used to simulate passive, range-free seekers alongside legacy
 INS/GNSS/datalink guided ordnance. It changes no existing default: YAML assets that omit the new keys bake
