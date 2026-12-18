@@ -3,7 +3,7 @@
 Status: **verified partial slice** of audit #8 / R3-X ARH basket work in Phase 3E batch B34
 (review #760 approved `818deba`, findings none), extended by B35 basket hardening (Coasting-track
 eligibility, passive-SARH API rejection, precise exception parameter names and precedence tests;
-awaiting independent review).
+review #764 approved `49cd6bd`, findings none).
 Audit #8 remains **Partial**: the active ARH seeker now has an optional INS/datalink-cued
 acquisition basket that replaces the first-Firm fallback when installed, but it still uses the
 full radar `TrackSlot`/IMM tracks owned by the missile's onboard radar and has no dedicated
@@ -85,7 +85,7 @@ Any Firm track elsewhere in the scan volume could capture the seeker.
   installing an active-seeker acquisition basket on a passive SARH missile throws
   `InvalidOperationException`.
 - `SeekerBasketTests` additionally covers Coasting-track eligibility (a Coasting track at the
-  cue is selected over lower-id alternatives) versus Tentative/Dropped exclusion.
+  cue is selected while Dropped/Tentative alternatives are excluded).
 - B34 lead gate: format pass; Release 0w/0e; SeekerBasketTests 1/1 and active-seeker world test
   pass; full standard 513/509/0/4; SIM_INVARIANTS 515/511/0/4; config hash unchanged
   `0xf2e7be50c99d562e`; Pk digest `0xae489b757e6733c4` unchanged, allocation/timing PASS 844.8 ms;
