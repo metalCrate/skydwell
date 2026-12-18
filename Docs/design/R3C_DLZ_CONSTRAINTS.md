@@ -74,7 +74,10 @@ findings none; first-pass #966 requested docs-only changes B71-F1/B71-F2, both r
 outcome970/res971).
 B72 adds optional cubic-in-time growing datalink/active-seeker velocity scale-error coefficients
 (`datalink_track_velocity_scale_error_cubic_per_s3`, `seeker_track_velocity_scale_error_cubic_per_s3`,
-code/tests/docs this commit; independent review pending).
+functional code/tests/docs `d44fbe3`, docs-only review-fix `223ce50`; review #975 approved
+`223ce50` over functional candidate `d44fbe3`, findings none; first-pass #972 requested
+docs-only changes B72-F1/F2/F3, all resolved `223ce50`; reviewer reports `53b937a`/`aafb284`,
+outcome973/resolved974 and outcome976/res977).
 Audit #29 remains **Partial**: DLZ
 baking's seeker lock time is a deterministic continuous in-basket dwell gate only (no acquisition
 probability/track-quality/angle-error model); white per-tick datalink position noise is modeled
@@ -1382,7 +1385,23 @@ omit them and are byte/output identical):
   (`airframes=3`); Pk digest `0xae489b757e6733c4` unchanged, alloc/timing PASS 846.1 ms;
   analyzer fixtures all eight expected (PS5.1 wrapper); benchmark n=130 on mean 1.139 ms,
   p50 1.070, p99 1.920, max 9.475, alloc 15,144 B; off mean 0.135, p50 0.127, p99 0.192,
-  max 0.216, alloc 4,640 B, gen0=0. Independent review pending.
+  max 0.216, alloc 4,640 B, gen0=0. First-pass independent review #972 on `d44fbe3` (run
+  `7fbf4331cbd04c7ea7183bd9539f9ec5`, 117.3 s): CHANGES_REQUESTED with static code checks all
+  passing (wiring/validation/helper backward compatibility/seeker-datalink ordering/evading
+  parity/36-field count) and three Low docs-only findings — B72-F1 CONTRACTS open scope still
+  listed cubic/higher-order terms unmodeled; B72-F2 design current-scope summary likewise;
+  B72-F3 schema invalid-values enumeration omitted both new cubic keys. First-pass report
+  `Docs/Handoffs/review-972-7fbf4331cbd04c7ea7183bd9539f9ec5.md` @ `53b937a`, sha256
+  `0fcdb2587b966c1d4e54a194c79ccbe48b90934cf1fe3da68a81425286a3f2b4`; outcome973/resolved974.
+  Docs-only fix `223ce50` rewrote CONTRACTS/design/checklist open scope to quartic/higher-order
+  beyond B72 verified cubic terms and added both cubic key names to the schema invalid
+  enumeration; no code/tests changed. Independent recheck #975 on `223ce50` over `d44fbe3`
+  (run `c6151675b14f4edebdb9cf3f379f74e4`, 41.5 s): APPROVED findings none, B72-F1/F2/F3
+  resolved; report `Docs/Handoffs/review-975-c6151675b14f4edebdb9cf3f379f74e4.md` @ `aafb284`,
+  sha256 `5e4cff0febc3226012acad1ccf9ffb5755a0072cef2be35e3519624a416bb7d9`;
+  outcome976/res977. Static tool-enabled inspections because export lacked git metadata/restored
+  assets; complete lead gate on exact functional candidate is execution basis. B72 closed as
+  verified partial slice for #29.
 
 ## Still open (#29 Partial)
 
