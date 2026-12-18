@@ -1,7 +1,8 @@
 # R2-E Seeker CCM and Collocated DRFM Note
 
-Status: implemented as a further **partial slice** of audit #34 / R2-E in Phase 3E batch B27
-(SARH seeker collocated DRFM observable extraction and `CounterCountermeasureGate` processing).
+Status: **verified partial slice** of audit #34 / R2-E in Phase 3E batch B27 (review #717 approved
+`09c43d6`, findings none; SARH seeker collocated DRFM observable extraction and
+`CounterCountermeasureGate` processing).
 Audit #34 remains **Partial**:
 - rear/direct reference reception still ignores noise jamming (and its own noise power),
 - bistatic chaff resolution cell/channel coding (`R2-E` item 3 / #14) is not implemented in this
