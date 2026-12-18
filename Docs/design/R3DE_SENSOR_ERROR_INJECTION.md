@@ -128,7 +128,7 @@ seeking.
   allocation 17,008 B; off mean 0.146, p50 0.141, p99 0.218, allocation 3,712 B, gen0=0
   (allocation counters vary between runs as previously noted; Pk zero-allocation gate authoritative).
 
-## B41 EW-pod emission-input error propagation verification (test/docs only)
+## B41 EW-pod emission-input error propagation verification (test/docs only; verified review #815)
 
 - `FrontEndEccmTests` EW pod limits test now applies `OwnShipSensorError((125,-30,8),(12,0,0),default)`
   to emission inputs `(2000,1000,5000)` / `(210,0,0)` via `OwnShipSensorError.Apply` and passes the
