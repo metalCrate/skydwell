@@ -3,7 +3,10 @@
 Status: implemented as a partial slice of audit #13 / R3-D/E (optional own-ship INS/attitude/
 velocity error injection on sensor inputs) in Phase 3E batch B37; review #775 findings F1/F2/F3
 (SARH bistatic cell receiver pose, radar-transmit/ARH-basket sites, diagnostics/overflow) fixed
-in the follow-up commit, independent recheck pending. Audit #13 remains **Partial**:
+in the follow-up commits; recheck #778 confirmed F1/F2/F3 code fixes resolved and raised one Low
+test/docs coverage claim (basket was cleared before the nonzero-error tick), corrected by
+installing a basket around the predicted cue and asserting a valid track; independent recheck
+pending. Audit #13 remains **Partial**:
 the hook is a runtime API with explicit constant per-platform errors; authored INS error
 profiles, time-varying drift/random walk, clock error, separate position/velocity/attitude
 error budgets per sensor mount, and navigation-suite/datalink error models are not added.
@@ -75,10 +78,12 @@ seeking.
   while a large usable `(1000,0,0)` vector stays finite.
 - `MultiBodyRfCombatTests.ActiveOnboardSeekerTracksTargetWithoutLauncherBinding` extended: sets a
   non-zero error on the missile, captures a schema-16 snapshot, restores into a cloned scratch
-  world with identical state hash, advances one tick with the non-zero error (exercising radar
-  transmit/receive geometry and ARH basket selection), clears the error, advances one tick and
-  still has a valid ordnance track; non-finite position/velocity and the extreme `(1e200,0,0)`
-  attitude error report `positionErrorM`/`velocityErrorMps`/`attitudeErrorRad`.
+  world with identical state hash, installs an acquisition basket around the predicted target
+  cue, advances one tick with the non-zero error installed (exercising corrected radar
+  transmit/receive geometry and the corrected barrier-5 ARH basket-selection branch) and asserts
+  the resulting ordnance track is valid, clears the error, advances one tick and still has a valid
+  ordnance track; non-finite position/velocity and the extreme `(1e200,0,0)` attitude error report
+  `positionErrorM`/`velocityErrorMps`/`attitudeErrorRad`.
 - Lead gate on the post-review-fix candidate: format pass; Release 0w/0e; SensorErrorTests 1/1
   plus active-seeker and SARH snapshot tests pass; full standard 514/510/0/4; SIM_INVARIANTS
   516/512/0/4; config hash `0xf2e7be50c99d562e` unchanged; Pk 19 rows digest

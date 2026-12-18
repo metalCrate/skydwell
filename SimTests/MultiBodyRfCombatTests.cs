@@ -902,8 +902,11 @@ public sealed class MultiBodyRfCombatTests
         SimWorld.ComputeStateHash(in world, hashWorld);
         SimWorld.ComputeStateHash(in errorScratch, hashScratch);
         Assert.Equal(hashWorld.ToArray(), hashScratch.ToArray());
-        // Exercise radar transmit/receive geometry and ARH basket selection with non-zero error.
+        // Exercise corrected radar transmit/receive geometry and the corrected ARH acquisition-basket
+        // selection branch with the non-zero own-ship error installed.
+        world.SetOrdnanceActiveSeekerBasket(missile, new Vec3d(2000, 0, 5000), new Vec3d(-150, 0, 0), 5000.0, 0.3);
         SimWorld.AdvanceSteps(ref world, default, 1, Dt);
+        Assert.True(world.GetOrdnanceTrackForTest(missile).Valid);
         world.ClearOwnShipSensorError(missile);
         SimWorld.AdvanceSteps(ref world, default, 1, Dt);
         Assert.True(world.GetOrdnanceTrackForTest(missile).Valid);
