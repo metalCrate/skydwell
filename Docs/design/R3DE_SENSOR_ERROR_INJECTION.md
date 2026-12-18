@@ -99,11 +99,30 @@ seeking.
   if the stale track is still present/coasting). This is a causal differential assertion: if
   `SetOwnShipSensorError` were neutralized both branches would refresh and the test would fail.
   It demonstrates the hook changes a real radar detection outcome, not only stored state/snapshot
-  hashes. RWR/EW-pod/SARH application sites remain covered by code inspection plus existing world
-  suites rather than individual outcome assertions.
+  hashes. RWR/EW-pod application sites remain covered by code inspection plus existing world
+  suites rather than individual outcome assertions; B39 below adds a SARH seeker differential
+  outcome assertion.
 - B38 lead gate: format pass; Release 0w/0e; focused active-seeker world test pass; full standard
   514/510/0/4; SIM_INVARIANTS 516/512/0/4; config hash `0xf2e7be50c99d562e` unchanged; Pk
   digest `0xae489b757e6733c4` unchanged, allocation/timing PASS 991.5 ms; analyzer fixtures pass;
   benchmark n=130 radars on mean 1.088 ms, p50 1.024, p99 1.776, max 8.092, allocation
   15,144 B; off mean 0.144, p50 0.128, p99 0.235, allocation 4,640 B, gen0=0. No production
   code changed in B38.
+
+## B39 SARH seeker differential outcome verification (test/docs only)
+
+- `SarhSeekerTests.OwnShipSensorErrorSuppressesSarhSeekerLockVersusNoErrorControl`: two identical
+  deterministic SARH worlds (`CreateSarhWorld(606UL)`); the error world installs a 500 km own-ship
+  position error on the missile, both advance 90 ticks, then the no-error control seeker state is
+  `Locked` or `Coasting` while the error-world seeker is neither Locked nor Coasting. This is a
+  causal differential outcome check for the passive SARH application branch (corrected seeker pose
+  drives the target pool, bistatic chaff cell receiver pose and `EvaluateSarhSeeker`), so a
+  neutralized hook/pose correction fails the error-world assertion while the control proves the
+  fixture otherwise locks. RWR/EW-pod individual outcome assertions remain disclosed as absent
+  (covered by code inspection and existing world suites). No production/schema/asset change.
+- B39 lead gate: format pass; Release 0w/0e; focused SARH differential test pass; full standard
+  515/511/0/4 (one new test); SIM_INVARIANTS 517/513/0/4; config hash `0xf2e7be50c99d562e`
+  unchanged; Pk digest `0xae489b757e6733c4` unchanged alloc/timing PASS 828.6 ms; analyzer
+  fixtures pass; benchmark n=130 radars on mean 1.082 ms, p50 1.024, p99 1.762, max 8.271,
+  allocation 17,008 B; off mean 0.146, p50 0.141, p99 0.218, allocation 3,712 B, gen0=0
+  (allocation counters vary between runs as previously noted; Pk zero-allocation gate authoritative).

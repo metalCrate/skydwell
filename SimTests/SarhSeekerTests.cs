@@ -1581,6 +1581,24 @@ public sealed class SarhSeekerTests
         return run;
     }
 
+    [Fact]
+    public void OwnShipSensorErrorSuppressesSarhSeekerLockVersusNoErrorControl()
+    {
+        (SimWorld control, _, _, _, EntityHandle controlMissile, _) = CreateSarhWorld(606UL);
+        (SimWorld errorWorld, _, _, _, EntityHandle errorMissile, _) = CreateSarhWorld(606UL);
+        errorWorld.SetOwnShipSensorError(errorMissile, new Vec3d(500000.0, 0, 0), default, default);
+        for (int i = 0; i < 90; i++)
+        {
+            SimWorld.AdvanceSteps(ref control, default, 1, Dt);
+            SimWorld.AdvanceSteps(ref errorWorld, default, 1, Dt);
+        }
+
+        Assert.True(control.TryGetOrdnanceSeekerState(controlMissile, out SarhSeekerState controlState));
+        Assert.True(controlState.Locked || controlState.Coasting, $"No-error SARH control should track by 90 ticks, got {controlState}.");
+        Assert.True(errorWorld.TryGetOrdnanceSeekerState(errorMissile, out SarhSeekerState errorState));
+        Assert.False(errorState.Locked || errorState.Coasting, $"500 km own-ship sensor error must prevent SARH lock, got {errorState}.");
+    }
+
     private static (SimWorld World, SimDefSet Assets, EntityHandle Shooter, EntityHandle Target, EntityHandle Missile, uint TrackId) CreateSarhWorld(
         ulong seed,
         bool launch = true,
