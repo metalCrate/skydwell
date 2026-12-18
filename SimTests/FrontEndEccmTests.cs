@@ -2031,6 +2031,21 @@ public sealed class FrontEndEccmTests
         Assert.True(EwJammerKernel.TryBuildEmission(in legacy, in legacyState, EntityHandle.Create(9, 1), default, default, 1.0 / 120.0, out RfEmission legacyEmission));
         Assert.Equal(ewRx.Antenna, legacyEmission.Antenna);
 
+        // Own-ship sensor error applied to emission inputs reaches the jammer emission output
+        // (the world passes error-corrected pod position/velocity into TryBuildEmission).
+        var emitError = new OwnShipSensorError(new Vec3d(125.0, -30.0, 8.0), new Vec3d(12.0, 0.0, 0.0), default);
+        Vec3d errorPos = new(2000.0, 1000.0, 5000.0);
+        Vec3d errorVel = new(210.0, 0.0, 0.0);
+        Quatd errorRot = new(0, 0, 0, 1);
+        OwnShipSensorError.Apply(in emitError, ref errorPos, ref errorVel, ref errorRot);
+        Assert.True(EwJammerKernel.TryBuildEmission(in restricted, in txState, EntityHandle.Create(9, 1), errorPos, errorVel, 1.0 / 120.0, out RfEmission errorEmission));
+        Assert.Equal(2125.0, errorEmission.PositionM.X, 12);
+        Assert.Equal(970.0, errorEmission.PositionM.Y, 12);
+        Assert.Equal(5008.0, errorEmission.PositionM.Z, 12);
+        Assert.Equal(222.0, errorEmission.VelocityMps.X, 12);
+        Assert.Equal(0.0, errorEmission.VelocityMps.Y, 12);
+        Assert.Equal(0.0, errorEmission.VelocityMps.Z, 12);
+
         Assert.Throws<ArgumentOutOfRangeException>(() => new EwPodLimits(0.0, true, 0.5, ewRx.Antenna).Validate());
         Assert.Throws<ArgumentOutOfRangeException>(() => new EwPodLimits(Math.PI + 0.1, true, 0.5, ewRx.Antenna).Validate());
         Assert.Throws<ArgumentOutOfRangeException>(() => new EwPodLimits(1.0, true, -0.1, ewRx.Antenna).Validate());

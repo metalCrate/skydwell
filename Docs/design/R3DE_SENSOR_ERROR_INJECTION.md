@@ -128,6 +128,22 @@ seeking.
   allocation 17,008 B; off mean 0.146, p50 0.141, p99 0.218, allocation 3,712 B, gen0=0
   (allocation counters vary between runs as previously noted; Pk zero-allocation gate authoritative).
 
+## B41 EW-pod emission-input error propagation verification (test/docs only)
+
+- `FrontEndEccmTests` EW pod limits test now applies `OwnShipSensorError((125,-30,8),(12,0,0),default)`
+  to emission inputs `(2000,1000,5000)` / `(210,0,0)` via `OwnShipSensorError.Apply` and passes the
+  corrected values to `EwJammerKernel.TryBuildEmission`, asserting the resulting `RfEmission`
+  carries `(2125,970,5008)` and velocity `(222,0,0)`. This verifies the EW-emit error effect at the
+  kernel input/output boundary (the world barrier-2 emit branch passes the error-corrected
+  position/velocity produced by the same `Apply` call). It does not add a nonzero-error world
+  emit-branch scenario (receive/latch outcome verified in B40; world emit wiring remains code
+  inspection/B37/B40). No production/schema/asset change.
+- B41 lead gate: format pass; Release 0w/0e; existing EW pod test passes; full standard
+  516/512/0/4 (no new test); SIM_INVARIANTS 518/514/0/4; config hash unchanged; Pk digest
+  `0xae489b757e6733c4` unchanged alloc/timing PASS 800.5 ms; benchmark run A on mean 1.054 ms
+  (max 8.193, alloc 15,144 B), run B on mean 1.138 ms / p50 1.068 / p99 2.091 / max 8.319; off
+  mean 0.132 ms / p50 0.126 / p99 0.197 / alloc 4,640 B, gen0=0.
+
 ## B40 RWR and EW-pod differential outcome verification (test/docs only; verified review #811)
 
 - `MultiBodyRfCombatTests.OwnShipSensorErrorSuppressesRwrInterceptAndEwPodCaptureVersusNoErrorControl`:
