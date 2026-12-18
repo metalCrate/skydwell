@@ -1,10 +1,11 @@
 # R2-D-4 RWR/ESM Receiver Beam Pattern and Boresight Note
 
-Status: implemented as a further RWR/ESM physical-intercept slice in Phase 3E batch B21.
-Audit #12/#24 remain **Partial**: explicit elevation-coverage limits (`MinElevationRad`/
-`MaxElevationRad` dorsal/ventral blind zones), azimuth-only 4-quadrant flag, noisy IFM/PDW
-frequency/bandwidth/PRI measurements, and identity-free EW latching remain open. Reference RWR/ESM
-and EW-pod assets still author full-sphere patterns (`HalfBeamwidthRad = pi`).
+Status: **verified partial slice** as a further RWR/ESM physical-intercept slice in Phase 3E batch
+B21 (review #675 approved `7640faf`, findings none). Audit #12/#24 remain **Partial**: explicit
+elevation-coverage limits (`MinElevationRad`/`MaxElevationRad` dorsal/ventral blind zones),
+azimuth-only 4-quadrant flag, noisy IFM/PDW frequency/bandwidth/PRI measurements, and
+identity-free EW latching remain open. Reference RWR/ESM and EW-pod assets still author
+full-sphere patterns (`HalfBeamwidthRad = pi`).
 
 ## Problem
 
