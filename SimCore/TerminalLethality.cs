@@ -297,10 +297,14 @@ public static class TerminalLethality
         trackVelMps = new Vec3d(trackVelMps.X * factor, trackVelMps.Y * factor, trackVelMps.Z * factor);
     }
 
-    /// <summary>Multiplies an active-seeker track velocity by (1 + scaleError) (no RNG use).</summary>
-    internal static void ApplySeekerTrackVelocityScaleError(ref Vec3d trackVelMps, double scaleError)
+    /// <summary>Multiplies an active-seeker track velocity by (1 + scaleError + ratePerS * elapsed) (no RNG use).</summary>
+    internal static void ApplySeekerTrackVelocityScaleError(
+        ref Vec3d trackVelMps,
+        double scaleError,
+        double ratePerS = 0.0,
+        double elapsedS = 0.0)
     {
-        ApplyDatalinkTrackVelocityScaleError(ref trackVelMps, scaleError);
+        ApplyDatalinkTrackVelocityScaleError(ref trackVelMps, scaleError, ratePerS, elapsedS);
     }
 
     private static void AddWhiteTrackNoise(ref Vec3d value, double sigma, ref Xoroshiro128Plus rng)
@@ -399,7 +403,8 @@ public static class TerminalLethality
         double seekerTrackVelocityNoiseMps = 0.0,
         double datalinkTrackVelocityScaleError = 0.0,
         double seekerTrackVelocityScaleError = 0.0,
-        double datalinkTrackVelocityScaleErrorRatePerS = 0.0)
+        double datalinkTrackVelocityScaleErrorRatePerS = 0.0,
+        double seekerTrackVelocityScaleErrorRatePerS = 0.0)
     {
         ArgumentNullException.ThrowIfNull(world);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxSteps);
@@ -479,6 +484,11 @@ public static class TerminalLethality
             throw new ArgumentOutOfRangeException(nameof(datalinkTrackVelocityScaleErrorRatePerS), "Datalink track velocity scale error rate must be finite and nonnegative.");
         }
 
+        if (!double.IsFinite(seekerTrackVelocityScaleErrorRatePerS) || seekerTrackVelocityScaleErrorRatePerS < 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(seekerTrackVelocityScaleErrorRatePerS), "Seeker track velocity scale error rate must be finite and nonnegative.");
+        }
+
         double dt = world.Dt;
         double seekerLockElapsedS = 0.0;
         LethalityOutcome bestOutcome = default;
@@ -509,7 +519,11 @@ public static class TerminalLethality
                     ApplySeekerTrackBias(ref seekerPos, seekerTrackBiasM);
                     ApplySeekerTrackNoise(ref seekerPos, seekerTrackNoiseM, ref rng);
                     Vec3d seekerVel = velBefore;
-                    ApplySeekerTrackVelocityScaleError(ref seekerVel, seekerTrackVelocityScaleError);
+                    ApplySeekerTrackVelocityScaleError(
+                        ref seekerVel,
+                        seekerTrackVelocityScaleError,
+                        seekerTrackVelocityScaleErrorRatePerS,
+                        Math.Max(0.0, weaponBefore.FlightTimeS));
                     ApplySeekerTrackVelocityBias(ref seekerVel, seekerTrackVelocityBiasMps);
                     ApplySeekerTrackVelocityNoise(ref seekerVel, seekerTrackVelocityNoiseMps, ref rng);
                     world.SetOrdnanceTrack(new OrdnanceTrackEstimate(true, seekerPos, seekerVel, targetAccel));

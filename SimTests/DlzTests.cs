@@ -823,6 +823,44 @@ public sealed class DlzTests
             Assert.True(velScaleRateHeadOn.RMaxM != legacyHeadOn.RMaxM || velScaleRateHeadOn.RNeM != legacyHeadOn.RNeM,
                 "Expected linear datalink cue velocity scale-error growth to change the DLZ envelope versus the constant-scale cue velocity.");
 
+            // Active-seeker track velocity time-varying scale error: linear growth rate applied as
+            // factor = (1 + constant scale error) + rate * max(0, elapsed flight time), before
+            // additive seeker velocity bias/noise, consuming no RNG; no finite gate leaves legacy.
+            Assert.Equal(0.0, legacyGrid.SeekerTrackVelocityScaleErrorRatePerS);
+            var seekerRateVel = new Vec3d(30.0, 40.0, 0.0);
+            Vec3d rateOnlySeekerVel = seekerRateVel;
+            TerminalLethality.ApplySeekerTrackVelocityScaleError(ref rateOnlySeekerVel, 0.0, 0.05, 10.0);
+            Assert.Equal(new Vec3d(45.0, 60.0, 0.0), rateOnlySeekerVel);
+            Vec3d combinedSeekerRateVel = seekerRateVel;
+            TerminalLethality.ApplySeekerTrackVelocityScaleError(ref combinedSeekerRateVel, 0.2, 0.04, 5.0);
+            Assert.Equal(new Vec3d(42.0, 56.0, 0.0), combinedSeekerRateVel);
+            Vec3d zeroElapsedSeekerRateVel = seekerRateVel;
+            TerminalLethality.ApplySeekerTrackVelocityScaleError(ref zeroElapsedSeekerRateVel, 0.0, 0.05, 0.0);
+            Assert.Equal(seekerRateVel, zeroElapsedSeekerRateVel);
+            Vec3d negativeElapsedSeekerRateVel = seekerRateVel;
+            TerminalLethality.ApplySeekerTrackVelocityScaleError(ref negativeElapsedSeekerRateVel, 0.0, 0.05, -3.0);
+            Assert.Equal(seekerRateVel, negativeElapsedSeekerRateVel);
+            Vec3d rateScaledThenBiasedSeekerVel = seekerRateVel;
+            TerminalLethality.ApplySeekerTrackVelocityScaleError(ref rateScaledThenBiasedSeekerVel, 0.2, 0.04, 5.0);
+            TerminalLethality.ApplySeekerTrackVelocityBias(ref rateScaledThenBiasedSeekerVel, new Vec3d(20.0, -8.0, 2.0));
+            Assert.Equal(new Vec3d(62.0, 48.0, 2.0), rateScaledThenBiasedSeekerVel);
+
+            DlzGridConfig seekerVelScaleRateWithoutGateGrid = DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_velocity_scale_error_rate_per_s: 0.1\n");
+            Assert.Equal(0.1, seekerVelScaleRateWithoutGateGrid.SeekerTrackVelocityScaleErrorRatePerS, 12);
+            byte[] seekerVelScaleRateWithoutGatePack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", seekerVelScaleRateWithoutGateGrid, parallel: false);
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), seekerVelScaleRateWithoutGatePack);
+            DlzRangeBracket seekerVelScaleRateWithoutGateHeadOn = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"].Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            Assert.Equal(legacyHeadOn.RMaxM, seekerVelScaleRateWithoutGateHeadOn.RMaxM);
+            Assert.Equal(legacyHeadOn.RNeM, seekerVelScaleRateWithoutGateHeadOn.RNeM);
+            DlzGridConfig seekerVelScaleRateGrid = DlzBaker.ParseGrid(
+                CoarseGridYaml + "\nseeker_acquisition_range_m: 1500.0\nseeker_track_velocity_scale_error_rate_per_s: 0.1\n");
+            Assert.Equal(0.1, seekerVelScaleRateGrid.SeekerTrackVelocityScaleErrorRatePerS, 12);
+            byte[] seekerVelScaleRatePack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", seekerVelScaleRateGrid, parallel: false);
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), seekerVelScaleRatePack);
+            DlzRangeBracket seekerVelScaleRateHeadOn = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"].Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            Assert.True(seekerVelScaleRateHeadOn.RMaxM != legacyHeadOn.RMaxM || seekerVelScaleRateHeadOn.RNeM != legacyHeadOn.RNeM,
+                "Expected linear active-seeker track velocity scale-error growth inside a finite acquisition gate to change the DLZ envelope.");
+
             // A huge lethal-energy threshold makes proximity detonations non-lethal for the airframe:
             // legacy detonation-only DLZ still reports hits, while require_lethal_kill suppresses all cells.
             string nonLethalYaml = CoarseGridYaml.Replace("lethal_energy_threshold_j: 50000.0", "lethal_energy_threshold_j: 1.0e15");
@@ -883,6 +921,8 @@ public sealed class DlzTests
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_velocity_scale_error: Infinity\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_velocity_scale_error_rate_per_s: -0.01\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_velocity_scale_error_rate_per_s: Infinity\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_velocity_scale_error_rate_per_s: -0.01\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_velocity_scale_error_rate_per_s: Infinity\n"));
         }
         finally
         {
