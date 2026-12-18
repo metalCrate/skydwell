@@ -80,7 +80,10 @@ docs-only changes B72-F1/F2/F3, all resolved `223ce50`; reviewer reports `53b937
 outcome973/resolved974 and outcome976/res977).
 B73 adds optional quartic-in-time growing datalink/active-seeker velocity scale-error coefficients
 (`datalink_track_velocity_scale_error_quartic_per_s4`, `seeker_track_velocity_scale_error_quartic_per_s4`,
-code/tests/docs this commit; independent review pending).
+functional code/tests/docs `41ca7e0`, docs-only review-fix `2fadf36`; review #981 approved
+`2fadf36` over functional candidate `41ca7e0`, findings none; first-pass #978 requested the
+docs-only B73-F1 correction, resolved `2fadf36`; reviewer reports `2fadf36`/closure commit,
+outcome979/resolved980 and outcome982/res983).
 Audit #29 remains **Partial**: DLZ
 baking's seeker lock time is a deterministic continuous in-basket dwell gate only (no acquisition
 probability/track-quality/angle-error model); white per-tick datalink position noise is modeled
@@ -1444,7 +1447,24 @@ omit them and are byte/output identical):
   `0xae489b757e6733c4` unchanged, alloc/timing PASS 985.0 ms; analyzer fixtures all eight
   expected (PS5.1 wrapper); benchmark n=130 on mean 1.095 ms, p50 1.050, p99 1.792, max 2.251,
   alloc 17,008 B; off mean 0.141, p50 0.131, p99 0.257, max 0.653, alloc 3,712 B, gen0=0.
-  Independent review pending.
+  First-pass independent review #978 on `41ca7e0` (run
+  `4fb83f427b4b4ecea77049bd851f8f3e`, 62.6 s): CHANGES_REQUESTED with static code inspection
+  finding no functional defects (quartic factor/math/units/elapsed clamp/early no-op, trailing
+  RunShot validation/order/branching, config/RootKeys/parse/defaults/validation/forwarding,
+  12 required+38 optional=50 unique RootKeys, tests expectations) and sole Low docs finding
+  B73-F1: checklist partials summary line27 still stated quartic/higher beyond B72 candidate
+  cubic instead of quintic/higher beyond B73 quartic. Report
+  `Docs/Handoffs/review-978-4fb83f427b4b4ecea77049bd851f8f3e.md` @ `2fadf36`, sha256
+  `ab830ca00511322800041bc93f00694327c0d583cd0a13b4346144b3ecd5bd6d`; outcome979/resolved980.
+  Docs fix `2fadf36` corrected checklist line27 to quintic/higher beyond B72 verified cubic/B73
+  quartic candidate and recorded the first-pass report unchanged, with no code/test delta.
+  Independent recheck #981 on `2fadf36` over `41ca7e0` (run
+  `6a22bd5e1161417ea43c776897a11711`, 25.9 s): APPROVED findings none, B73-F1 resolved, no new
+  issues; report `Docs/Handoffs/review-981-6a22bd5e1161417ea43c776897a11711.md` @ closure
+  commit, sha256 `f40bad16752984960addd3c6b3915a8da3da33c6f46b1f2604cf84d2b3f704d3`;
+  outcome982/res983. Both tool-enabled reviews were static because exports lacked git metadata/
+  restored assets; lead full gate on identical functional candidate is execution basis. B73
+  closed as verified partial slice for #29.
 
 ## Still open (#29 Partial)
 
