@@ -89,6 +89,9 @@ public static class CounterCountermeasureGate
         for (int i = 0; i < detections.Length; i++)
         {
             RfDetection d = detections[i];
+            // Q_anom is documented in [-pi, pi]; wrap defensively so direct callers supplying
+            // an equivalent unwrapped phase see the same PhaseAnomaly decision as the old gate.
+            double qAnom = WrapAnglePi(d.MonopulseQuadratureAnomalyRad);
 
             RfEccmCapabilities eccm = receiver.EccmFlags | d.EccmFlags;
             bool bypass = config.BypassCcmGates;
@@ -181,12 +184,12 @@ public static class CounterCountermeasureGate
                 {
                     double g = d.CrossEyeGainRatio;
                     // cos(phi) = cos(pi + anomaly) = -cos(anomaly)
-                    double cosPhi = -Math.Cos(d.MonopulseQuadratureAnomalyRad);
+                    double cosPhi = -Math.Cos(qAnom);
                     double denom = 1.0 + (g * g) + (2.0 * g * cosPhi);
                     double crossEyeFactor = SimMath.SafeDiv(1.0 - (g * g), Math.Max(0.05, denom), 0.0);
 
                     if (!bypass && (eccm & RfEccmCapabilities.PhaseAnomaly) != 0 &&
-                        Math.Abs(d.MonopulseQuadratureAnomalyRad) <= config.CrossEyePhaseAnomalyTolRad &&
+                        Math.Abs(qAnom) <= config.CrossEyePhaseAnomalyTolRad &&
                         g > 0.7)
                     {
                         outcomes[i] = new CcmOutcome
@@ -252,5 +255,20 @@ public static class CounterCountermeasureGate
         }
 
         return detections.Length;
+    }
+
+    private static double WrapAnglePi(double angle)
+    {
+        double a = angle % (2.0 * Math.PI);
+        if (a > Math.PI)
+        {
+            a -= 2.0 * Math.PI;
+        }
+        else if (a < -Math.PI)
+        {
+            a += 2.0 * Math.PI;
+        }
+
+        return a;
     }
 }

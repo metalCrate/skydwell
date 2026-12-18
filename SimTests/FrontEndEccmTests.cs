@@ -387,7 +387,21 @@ public sealed class FrontEndEccmTests
         Assert.False(outcomes[0].Accepted);
 
         // 5. SLC improves SINR & HOJ emits AngleOnlyStrobe when jamming denies range/Doppler
-        RfDetection[] jamDet = [baseDet with { HasDeception = false, SinrLin = 0.2, JsRatioLin = 10.0 }];
+        RfDetection[] jamDet =
+        [
+            baseDet with
+            {
+                HasDeception = false,
+                Deception = default,
+                LeadingEdgeOffsetM = 0.0,
+                VelocityGateOffsetMps = 0.0,
+                ConicalScanAmDepth = 0.0,
+                CrossEyeGainRatio = 0.0,
+                MonopulseQuadratureAnomalyRad = 0.0,
+                SinrLin = 0.2,
+                JsRatioLin = 10.0,
+            },
+        ];
         RfReceiverSpec hojRx = MakeRadarRx(eccm: RfEccmCapabilities.HomeOnJam);
         CounterCountermeasureGate.Evaluate(jamDet, in hojRx, in ccmCfg, -300.0, 0.0, outcomes);
         Assert.True(outcomes[0].Accepted);
@@ -1101,7 +1115,7 @@ public sealed class FrontEndEccmTests
         Assert.Equal(1, FrontEndReceiver.EvaluateRadarTargets(offBoreTgt, [offBoreDrfm], in tx, in sensitiveRx, in fe, new Vec3d(0, 0, 5000), default, new Vec3d(1, 0, 0), 0.0, RfRadarMode.Stt, ref rng, dets));
         Assert.False(dets[0].HasDeception);
 
-        // #3 & #11: CCM upfront validation throws before mutating outcomes[0] when outcomes[1] has infinite Deception
+        // #3 & #11: CCM upfront validation throws before mutating outcomes[0] when outcomes[1] has infinite measured LeadingEdgeOffsetM
         var ccmCfg = new CcmConfig { SlbGuardRatioLin = 1.0, SlcNullDepthLin = 0.01, LeadingEdgeRangeGateM = 150.0, RangeRateConsistencyTolMps = 40.0 };
         RfDetection cleanDet = dets[0] with { HasDeception = false, SinrLin = 20.0, JsRatioLin = 0.0 };
         RfDetection[] pair = [cleanDet, cleanDet with { HasDeception = true, LeadingEdgeOffsetM = double.PositiveInfinity }];
@@ -1425,5 +1439,18 @@ public sealed class FrontEndEccmTests
         CounterCountermeasureGate.Evaluate(one, in monoRx, in ccm, -300.0, 0.0, outcomes);
         Assert.True(outcomes[0].Accepted);
         Assert.True(Math.Abs(outcomes[0].InducedAngleBiasRad) > 0.01);
+
+        // Equivalent unwrapped anomaly (2*pi ~ 0) still rejects under PhaseAnomaly, and
+        // boundary Q_anom = +/-pi is accepted (just outside the 0.1 rad tolerance).
+        RfDetection unwrapped = crossEyeOnly with { MonopulseQuadratureAnomalyRad = 2.0 * Math.PI };
+        one[0] = unwrapped;
+        CounterCountermeasureGate.Evaluate(one, in phaseRx, in ccm, -300.0, 0.0, outcomes);
+        Assert.False(outcomes[0].Accepted);
+        Assert.Equal(ReasonCode.SpectralRatioMismatch, outcomes[0].RejectionReason);
+        RfDetection boundary = crossEyeOnly with { MonopulseQuadratureAnomalyRad = Math.PI };
+        one[0] = boundary;
+        CounterCountermeasureGate.Evaluate(one, in phaseRx, in ccm, -300.0, 0.0, outcomes);
+        Assert.True(outcomes[0].Accepted);
+        Assert.True(outcomes[0].InducedAngleBiasRad > 0.0);
     }
 }
