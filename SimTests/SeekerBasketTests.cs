@@ -108,6 +108,17 @@ public sealed class SeekerBasketTests
         ];
         Assert.Equal(11u, TrackerAndFusion.SelectBasketTrack(tied, 1.0, sensorPos, in moving, in config));
 
+        // Coasting tracks remain eligible using the same extrapolation/drop checks; Dropped and
+        // Tentative tracks do not.
+        TrackSlot[] coasting =
+        [
+            Track(13, new Vec3d(1000, 100, 0), zeroVel, 2.0, TrackLifecycleState.Coasting),
+            Track(14, new Vec3d(1000, 100, 0), zeroVel, 2.0, TrackLifecycleState.Dropped),
+        ];
+        Assert.Equal(13u, TrackerAndFusion.SelectBasketTrack(coasting, 2.0, sensorPos, in basket, in config));
+        TrackSlot[] tentativeOnly = [Track(15, new Vec3d(1000, 100, 0), zeroVel, 2.0, TrackLifecycleState.Tentative)];
+        Assert.Equal(0u, TrackerAndFusion.SelectBasketTrack(tentativeOnly, 2.0, sensorPos, in basket, in config));
+
         // Invalid basket geometry or query before cue time is rejected.
         var badRange = moving with { MaxRangeM = 0.0 };
         Assert.Throws<ArgumentOutOfRangeException>(() => TrackerAndFusion.SelectBasketTrack(one, 1.0, sensorPos, in badRange, in config));

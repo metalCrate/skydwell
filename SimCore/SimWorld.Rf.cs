@@ -277,10 +277,11 @@ public sealed partial class SimWorld
 
     /// <summary>
     /// Installs an optional INS/datalink-cued acquisition basket on a live guided ordnance with an
-    /// onboard radar. When the active seeker has no explicit track id, the Firm track closest in
-    /// angle to the sensor-to-cue line of sight inside the range/angle basket is selected instead
-    /// of the legacy first Firm slot. The cue is timestamped at the current tick and propagated
-    /// linearly with its velocity. Calling <see cref="SetOrdnanceActiveSeeker"/> clears the basket.
+    /// onboard radar (passive SARH ordnance is rejected). When the active seeker has no explicit
+    /// track id, the Firm or Coasting track closest in angle to the sensor-to-cue line of sight
+    /// inside the range/angle basket is selected instead of the legacy first Firm slot. The cue is
+    /// timestamped at the current tick and propagated linearly with its velocity. Calling
+    /// <see cref="SetOrdnanceActiveSeeker"/> clears the basket.
     /// </summary>
     public void SetOrdnanceActiveSeekerBasket(
         EntityHandle ordnanceHandle,
@@ -291,19 +292,40 @@ public sealed partial class SimWorld
     {
         EnsureMultiBody();
         if (!Entities.IsAlive(ordnanceHandle) || slotKind![ordnanceHandle.Index] != SimEntityKind.Ordnance ||
-            ordnanceSetups![ordnanceHandle.Index]?.Definition.Guidance is null ||
-            slotRadars![ordnanceHandle.Index] is null)
+            ordnanceSetups![ordnanceHandle.Index]?.Definition.Guidance is null)
         {
-            throw new ArgumentException("Handle does not reference a live guided ordnance with an onboard radar.", nameof(ordnanceHandle));
+            throw new ArgumentException("Handle does not reference a live guided ordnance.", nameof(ordnanceHandle));
+        }
+
+        if (ordnanceSetups![ordnanceHandle.Index]!.Definition.SarhSeeker is not null)
+        {
+            throw new InvalidOperationException("A passive SARH ordnance does not use the active-seeker acquisition basket.");
+        }
+
+        if (slotRadars![ordnanceHandle.Index] is null)
+        {
+            throw new ArgumentException("Ordnance does not have an onboard radar mounted.", nameof(ordnanceHandle));
         }
 
         var basket = new SeekerAcquisitionBasket(cuePositionM, cueVelocityMps, maxRangeM, maxAngleRad, Tick * Dt);
-        if (!double.IsFinite(basket.CuePositionM.X) || !double.IsFinite(basket.CuePositionM.Y) || !double.IsFinite(basket.CuePositionM.Z) ||
-            !double.IsFinite(basket.CueVelocityMps.X) || !double.IsFinite(basket.CueVelocityMps.Y) || !double.IsFinite(basket.CueVelocityMps.Z) ||
-            !double.IsFinite(basket.MaxRangeM) || basket.MaxRangeM <= 0.0 ||
-            !double.IsFinite(basket.MaxAngleRad) || basket.MaxAngleRad <= 0.0 || basket.MaxAngleRad > Math.PI + 1e-12)
+        if (!double.IsFinite(basket.CuePositionM.X) || !double.IsFinite(basket.CuePositionM.Y) || !double.IsFinite(basket.CuePositionM.Z))
         {
-            throw new ArgumentOutOfRangeException(nameof(maxRangeM), "Seeker acquisition basket requires finite cue geometry, positive range and angle in (0, pi].");
+            throw new ArgumentOutOfRangeException(nameof(cuePositionM), "Seeker acquisition basket cue position must be finite.");
+        }
+
+        if (!double.IsFinite(basket.CueVelocityMps.X) || !double.IsFinite(basket.CueVelocityMps.Y) || !double.IsFinite(basket.CueVelocityMps.Z))
+        {
+            throw new ArgumentOutOfRangeException(nameof(cueVelocityMps), "Seeker acquisition basket cue velocity must be finite.");
+        }
+
+        if (!double.IsFinite(basket.MaxRangeM) || basket.MaxRangeM <= 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(maxRangeM), "Seeker acquisition basket range must be finite and positive.");
+        }
+
+        if (!double.IsFinite(basket.MaxAngleRad) || basket.MaxAngleRad <= 0.0 || basket.MaxAngleRad > Math.PI + 1e-12)
+        {
+            throw new ArgumentOutOfRangeException(nameof(maxAngleRad), "Seeker acquisition basket angle must be finite and in (0, pi].");
         }
 
         int idx = (int)ordnanceHandle.Index;

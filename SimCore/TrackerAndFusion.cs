@@ -272,9 +272,11 @@ public static class TrackerAndFusion
 
     /// <summary>
     /// Selects the active-seeker acquisition track inside an optional INS/datalink-cued basket
-    /// (R3-X / audit #8 partial): the Firm track with the smallest angular error from the
-    /// sensor-to-propagated-cue line of sight among tracks within MaxRangeM and MaxAngleRad.
-    /// Returns zero when no track qualifies; lowest index wins exact angle ties.
+    /// (R3-X / audit #8 partial): the Firm or Coasting track with the smallest angular error
+    /// from the sensor-to-propagated-cue line of sight among tracks within MaxRangeM and
+    /// MaxAngleRad. Coasting tracks use the same bounded-decay extrapolation/drop checks as
+    /// weapon queries; Tentative/Dropped tracks are excluded. Returns zero when no track
+    /// qualifies; lowest index wins exact angle ties.
     /// </summary>
     public static uint SelectBasketTrack(
         ReadOnlySpan<TrackSlot> tracks,
@@ -323,7 +325,7 @@ public static class TrackerAndFusion
         for (int i = 0; i < tracks.Length; i++)
         {
             ref readonly TrackSlot trk = ref tracks[i];
-            if (trk.State != TrackLifecycleState.Firm || trk.TrackId == 0)
+            if ((trk.State != TrackLifecycleState.Firm && trk.State != TrackLifecycleState.Coasting) || trk.TrackId == 0)
             {
                 continue;
             }

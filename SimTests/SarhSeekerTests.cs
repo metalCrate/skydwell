@@ -1904,6 +1904,8 @@ public sealed class SarhSeekerTests
         _ = assets;
         _ = shooter;
         _ = target;
+        Assert.Throws<InvalidOperationException>(() => world.SetOrdnanceActiveSeekerBasket(
+            missile, new Vec3d(1000, 0, 5000), default, 5000.0, 0.3));
         // Advance into active lock/terminal guidance.
         for (int i = 0; i < 90; i++)
         {

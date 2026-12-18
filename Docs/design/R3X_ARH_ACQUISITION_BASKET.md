@@ -1,12 +1,17 @@
 # ARH Active-Seeker INS-Cued Acquisition Basket Note
 
 Status: **verified partial slice** of audit #8 / R3-X ARH basket work in Phase 3E batch B34
-(review #760 approved `818deba`, findings none).
+(review #760 approved `818deba`, findings none), extended by B35 basket hardening (Coasting-track
+eligibility, passive-SARH API rejection, precise exception parameter names and precedence tests;
+awaiting independent review).
 Audit #8 remains **Partial**: the active ARH seeker now has an optional INS/datalink-cued
 acquisition basket that replaces the first-Firm fallback when installed, but it still uses the
 full radar `TrackSlot`/IMM tracks owned by the missile's onboard radar and has no dedicated
 lightweight active-seeker tracker, no authored basket/datalink coupling in YAML, and no INS error
-model; cue installation is an explicit runtime API.
+model; cue installation is an explicit runtime API. B35 hardens the implemented basket: Firm
+**or Coasting** tracks are eligible (using the same extrapolation/drop checks), passive SARH
+ordnance is rejected at basket installation with `InvalidOperationException`, and invalid basket
+arguments report their own parameter name.
 
 ## Problem
 
@@ -26,7 +31,8 @@ Any Firm track elsewhere in the scan volume could capture the seeker.
   `TrackId` of the **Firm** track with the smallest angle between the sensor-to-track vector and
   the sensor-to-propagated-cue line of sight, subject to track slant range `<= MaxRangeM` and
   angle `<= MaxAngleRad` (with a `1e-12` rad tolerance). Exact angle ties keep the lowest track
-  index. Tentative/Coasting tracks are excluded. When no track qualifies (or the cue lies at the
+  index. Tentative and Dropped tracks are excluded; Coasting tracks use the same bounded-decay
+  extrapolation and drop checks as weapon queries. When no track qualifies (or the cue lies at the
   sensor), it returns zero. Invalid geometry, non-positive range, angle outside `(0, pi]`,
   non-finite inputs or `queryTimeS < CueTimeS` throw `ArgumentOutOfRangeException`; track
   estimates use the existing `QueryOrdnanceTrackEstimate` extrapolation and drop thresholds.
@@ -34,7 +40,10 @@ Any Firm track elsewhere in the scan volume could capture the seeker.
   - `SetOrdnanceActiveSeekerBasket(EntityHandle ordnance, Vec3d cuePositionM, Vec3d
     cueVelocityMps, double maxRangeM, double maxAngleRad)` validates a live guided ordnance with
     an onboard radar and finite geometry/bounds, timestamps the cue at the current `Tick * Dt`,
-    and stores it for that ordnance.
+    and stores it for that ordnance. Passive SARH ordnance (a SARH seeker) is rejected with
+    `InvalidOperationException` like `SetOrdnanceActiveSeeker`; missing onboard radar is an
+    `ArgumentException`; non-finite cue position/velocity, non-positive range or angle outside
+    `(0, pi]` report `cuePositionM`/`cueVelocityMps`/`maxRangeM`/`maxAngleRad` respectively.
   - `ClearOrdnanceActiveSeekerBasket(EntityHandle ordnance)` removes it.
   - `SetOrdnanceActiveSeeker(...)` always clears any installed basket (install the basket after
     enabling the active seeker).
@@ -52,8 +61,8 @@ Any Firm track elsewhere in the scan volume could capture the seeker.
   check. Reference assets, config hash, Pk digest and all non-basket run behavior are unchanged.
 - **Still open (#8 Partial):** dedicated lightweight active-seeker tracker option (ARH still uses
   the onboard radar's full `TrackerAndFusion` tracks/IMM), authoring/automatic INS cue from
-  datalink/launcher track or INS error injection, and basket behavior for coasting tracks or
-  multi-target cue ambiguity beyond nearest-angle selection.
+  datalink/launcher track or INS error injection, and multi-target cue ambiguity beyond
+  nearest-angle selection (Coasting tracks are now included in basket selection by B35).
 
 ## Verification
 
@@ -69,12 +78,21 @@ Any Firm track elsewhere in the scan volume could capture the seeker.
 - `MultiBodyRfCombatTests.ActiveOnboardSeekerTracksTargetWithoutLauncherBinding` extended: after
   normal active-seeker acquisition, a basket far from the only Firm track suppresses acquisition
   (`Valid=false`), a basket around the predicted target position/velocity restores it, snapshot
-  schema 15 restores into scratch with identical state hash, clearing the basket restores the
-  legacy first-Firm fallback, and a zero-range basket throws.
-- Lead gate on B34 candidate: format pass; Release 0w/0e; SeekerBasketTests 1/1 and active-seeker
-  world test pass; full standard 513/509/0/4; SIM_INVARIANTS 515/511/0/4; config hash
-  `0xf2e7be50c99d562e` unchanged; Pk 19 rows digest `0xae489b757e6733c4` unchanged,
-  allocation/timing PASS 844.8 ms; analyzer fixtures pass; benchmark n=130 radars on mean
-  1.091 ms, p50 1.024, p99 1.828, max 8.168, allocation 17,008 B; off mean 0.133, p50 0.128,
-  p99 0.223, allocation 3,712 B, gen0=0 (alloc counters vary between runs as previously noted;
-  Pk zero-allocation gate is authoritative).
+  schema 15 restores into scratch with identical state hash, explicit `seekerTrackId` and radar
+  `DesignatedTrackId` each take precedence over an installed far basket, clearing the basket
+  restores the legacy first-Firm fallback, and zero-range/zero-angle baskets throw.
+- `SarhSeekerTests.SarhWorldSnapshotScratchHashInvariantsAndZeroAllocation` now also asserts that
+  installing an active-seeker acquisition basket on a passive SARH missile throws
+  `InvalidOperationException`.
+- `SeekerBasketTests` additionally covers Coasting-track eligibility (a Coasting track at the
+  cue is selected over lower-id alternatives) versus Tentative/Dropped exclusion.
+- B34 lead gate: format pass; Release 0w/0e; SeekerBasketTests 1/1 and active-seeker world test
+  pass; full standard 513/509/0/4; SIM_INVARIANTS 515/511/0/4; config hash unchanged
+  `0xf2e7be50c99d562e`; Pk digest `0xae489b757e6733c4` unchanged, allocation/timing PASS 844.8 ms;
+  analyzer fixtures pass; benchmark on mean 1.091 ms, p50 1.024, p99 1.828, allocation
+  17,008 B on / 3,712 B off, gen0=0.
+- B35 lead gate: format pass; Release 0w/0e; SeekerBasketTests, active-seeker world test and
+  SARH snapshot test pass; full standard 513/509/0/4; SIM_INVARIANTS 515/511/0/4; config hash
+  unchanged; Pk digest unchanged, allocation/timing PASS 809.7 ms; analyzer fixtures pass;
+  benchmark n=130 radars on mean 1.073 ms, p50 1.018, p99 1.741, max 7.990, allocation
+  15,144 B; off mean 0.131, p50 0.126, p99 0.203, allocation 4,640 B, gen0=0.

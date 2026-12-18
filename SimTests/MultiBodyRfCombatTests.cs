@@ -857,12 +857,39 @@ public sealed class MultiBodyRfCombatTests
         SimWorld.ComputeStateHash(in scratchWorld, hashScratch);
         Assert.Equal(hashWorld.ToArray(), hashScratch.ToArray());
 
+        // Explicit seekerTrackId and radar DesignatedTrackId take precedence over an installed
+        // basket even when the basket is far from every track.
+        Span<TrackSlot> activeTracks = stackalloc TrackSlot[SimWorld.MaxTracksPerSlot];
+        int activeTrackCount = world.GetActiveRadarTracks(missile, activeTracks);
+        uint firmTrackId = 0;
+        for (int t = 0; t < activeTrackCount; t++)
+        {
+            if (activeTracks[t].State == TrackLifecycleState.Firm)
+            {
+                firmTrackId = activeTracks[t].TrackId;
+                break;
+            }
+        }
+        Assert.NotEqual(0u, firmTrackId);
+        world.SetOrdnanceActiveSeeker(missile, true, seekerTrackId: firmTrackId);
+        world.SetOrdnanceActiveSeekerBasket(missile, new Vec3d(2000, 5000, 0), default, 500.0, 0.1);
+        SimWorld.AdvanceSteps(ref world, default, 1, Dt);
+        Assert.True(world.GetOrdnanceTrackForTest(missile).Valid);
+        world.SetRadarCommand(missile, new RadarCommand { PowerOn = true, Mode = RfRadarMode.Stt, DesignatedTrackId = firmTrackId });
+        world.SetOrdnanceActiveSeeker(missile, true);
+        world.SetOrdnanceActiveSeekerBasket(missile, new Vec3d(2000, 5000, 0), default, 500.0, 0.1);
+        SimWorld.AdvanceSteps(ref world, default, 1, Dt);
+        Assert.True(world.GetOrdnanceTrackForTest(missile).Valid);
+        world.SetRadarCommand(missile, new RadarCommand { PowerOn = true, Mode = RfRadarMode.Stt });
+
         // Clearing the basket restores the legacy first-Firm fallback.
         world.ClearOrdnanceActiveSeekerBasket(missile);
         SimWorld.AdvanceSteps(ref world, default, 1, Dt);
         Assert.True(world.GetOrdnanceTrackForTest(missile).Valid);
         Assert.Throws<ArgumentOutOfRangeException>(() => world.SetOrdnanceActiveSeekerBasket(
             missile, new Vec3d(2000, 0, 5000), default, 0.0, 0.3));
+        Assert.Throws<ArgumentOutOfRangeException>(() => world.SetOrdnanceActiveSeekerBasket(
+            missile, new Vec3d(2000, 0, 5000), default, 5000.0, 0.0));
     }
 
     [Fact]
