@@ -67,8 +67,11 @@ velocity noise (`datalink_track_velocity_colored_noise_sigma_mps` and
 `c206d0e`, findings none; reviewer report `1d2d6a9`, outcome964/res965).
 B71 adds optional variance-stationary first-order autoregressive colored active-seeker track
 velocity noise (`seeker_track_velocity_colored_noise_sigma_mps` and
-`seeker_track_velocity_colored_noise_tau_s`, code/tests/docs this commit; independent review
-pending).
+`seeker_track_velocity_colored_noise_tau_s`, functional code/tests/docs `8f9f1d9`, docs-only
+review-fix `a1e8f11`; review #969 approved `a1e8f11` over functional candidate `8f9f1d9`,
+findings none; first-pass #966 requested docs-only changes B71-F1/B71-F2, both resolved
+`a1e8f11`; reviewer reports `761526d`/`6d9aa25`, outcome967/review-resolved968 and
+outcome970/res971).
 Audit #29 remains **Partial**: DLZ
 baking's seeker lock time is a deterministic continuous in-basket dwell gate only (no acquisition
 probability/track-quality/angle-error model); white per-tick datalink position noise is modeled
@@ -1317,7 +1320,26 @@ omit them and are byte/output identical):
   `0xae489b757e6733c4` unchanged, alloc/timing PASS 1129.1 ms; analyzer fixtures pass (PS7-only
   `#Requires` copy ran under Windows PowerShell 5.1 because pwsh 7 is absent); benchmark n=130
   on mean 1.165 ms, p50 1.119, p99 1.901, max 11.164, alloc 15,144 B; off mean 0.135, p50 0.127,
-  p99 0.207, max 0.809, alloc 4,640 B, gen0=0. Independent review pending.
+  p99 0.207, max 0.809, alloc 4,640 B, gen0=0. First-pass independent review #966 on
+  `8f9f1d9` (run `78a315d5679b46cbbfd2053b9972308b`, 80.9 s): CHANGES_REQUESTED with code no
+  defects and two Low docs-only findings — B71-F1 `Docs/CONTRACTS.md` open-scope wording still
+  listed velocity-colored noise as open; B71-F2 checklist lines still listed velocity-colored
+  temporal stochastic drift as remaining `#29` work. First-pass report
+  `Docs/Handoffs/review-966-78a315d5679b46cbbfd2053b9972308b.md` @ `761526d`, sha256
+  `02f513b075beb9463765e170cd5e55d13c4a94afa2feaa2fb2c2520abddd3993`; outcome967,
+  resolved968. Docs-only fix `a1e8f11` replaced stale open wording in CONTRACTS and all three
+  checklist occurrences to state that B63/B64/B70/B71 first-order autoregressive colored
+  position/velocity noise is verified, leaving only other higher-order/non-exponential
+  colored/temporal processes open; no code/tests changed. Independent recheck #969 on
+  `a1e8f11` over `8f9f1d9` (run `ff9a5360050c4acfa788e4e81d7c9b3f`, 22.1 s): APPROVED,
+  findings none; B71-F1/F2 resolved; report
+  `Docs/Handoffs/review-969-ff9a5360050c4acfa788e4e81d7c9b3f.md` @ `6d9aa25`, sha256
+  `193638c7a69e6cdbad135e5e38a74b718d8ed69abfd2430b7d9a297202f62f5d`; outcome970/res971.
+  Both tool-enabled reviewer runs were static because their export lacked git metadata and
+  restored assets (missing project.assets.json/NuGet path error); the complete lead gate above
+  on the exact functional candidate is the execution basis. B71 closed as a verified partial
+  slice for #29; residual per-batch limitation sentences in the historical/explanatory B63/B64
+  paragraphs were confirmed accurate for their scope.
 
 ## Still open (#29 Partial)
 
