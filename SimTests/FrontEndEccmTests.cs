@@ -1566,4 +1566,37 @@ public sealed class FrontEndEccmTests
         Assert.Equal(1, FrontEndReceiver.EvaluateRwrEsm([missingAim], in rwrRx, in fe, rwrPos, ref rngMissing, det));
         Assert.Equal(sideSinr, det[0].SinrLin, 12);
     }
+
+    [Fact]
+    public void RwrDirectionalReceiverUsesBoresightPatternForIntercept()
+    {
+        RfReceiverSpec rwrRx = MakeRadarRx() with
+        {
+            Role = RfReceiverRole.OneWayIntercept,
+            Passband = RfBand.X,
+            Coherence = RfCoherenceMode.NonCoherent,
+            CenterFrequencyHz = 10.0e9,
+            BandwidthHz = 2.0e9,
+            NoiseFigureLin = 4.0,
+            MinDetectableSignalW = 1e-20,
+            Antenna = new RfAntennaPattern { MainlobeGainLin = 100.0, HalfBeamwidthRad = 0.1, SidelobeGainLin = 1.0 },
+        };
+        RfEmission aimedEmitter = MakeRadarTx(peakPowerW: 1000.0) with
+        {
+            PositionM = new Vec3d(10_000, 0, 2500),
+            BeamDirection = new Vec3d(-1, 0, 0.25), // aimed at the RWR at (0,0,5000)
+        };
+        FrontEndConfig fe = MakeFeConfig();
+        var rwrPos = new Vec3d(0, 0, 5000);
+        Span<RfDetection> det = stackalloc RfDetection[1];
+        Vec3d boresightAtEmitter = SimMath.SafeNormalize(new Vec3d(10_000, 0, -2500));
+        var rngOn = Xoroshiro128Plus.FromSeed(111);
+        Assert.Equal(1, FrontEndReceiver.EvaluateRwrEsm([aimedEmitter], in rwrRx, in fe, rwrPos, boresightAtEmitter, ref rngOn, det));
+        double onAxisSinr = det[0].SinrLin;
+        Vec3d boresightAway = new(0, 1, 0);
+        var rngOff = Xoroshiro128Plus.FromSeed(112);
+        Assert.Equal(1, FrontEndReceiver.EvaluateRwrEsm([aimedEmitter], in rwrRx, in fe, rwrPos, boresightAway, ref rngOff, det));
+        double offAxisSinr = det[0].SinrLin;
+        Assert.Equal(100.0, onAxisSinr / offAxisSinr, 9);
+    }
 }

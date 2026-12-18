@@ -63,6 +63,45 @@ public static class RfCulling
     }
 
     /// <summary>
+    /// Receive antenna gain of <paramref name="receiver"/> toward <paramref name="emitterPosM"/>:
+    /// full-sphere patterns (`HalfBeamwidthRad >= pi - 1e-9`) always use mainlobe gain; directional
+    /// receivers use mainlobe only when the unit receiver→emitter vector lies inside the cone about
+    /// <paramref name="receiverBoresightWorld"/>, otherwise absolute sidelobe gain.
+    /// </summary>
+    public static double ComputeReceiverGainTowardEmitter(
+        in RfReceiverSpec receiver,
+        Vec3d receiverBoresightWorld,
+        Vec3d emitterPosM,
+        Vec3d receiverPosM)
+    {
+        if (receiver.Antenna.HalfBeamwidthRad >= Math.PI - 1e-9)
+        {
+            return receiver.Antenna.MainlobeGainLin;
+        }
+
+        double sidelobeGain = receiver.Antenna.SidelobeGainLin;
+        double dx = emitterPosM.X - receiverPosM.X;
+        double dy = emitterPosM.Y - receiverPosM.Y;
+        double dz = emitterPosM.Z - receiverPosM.Z;
+        double rangeSq = (dx * dx) + (dy * dy) + (dz * dz);
+        if (!double.IsFinite(rangeSq) || rangeSq <= 1e-18)
+        {
+            return sidelobeGain;
+        }
+
+        Vec3d boresight = SimMath.SafeNormalize(receiverBoresightWorld);
+        double boreLenSq = (boresight.X * boresight.X) + (boresight.Y * boresight.Y) + (boresight.Z * boresight.Z);
+        if (!double.IsFinite(boreLenSq) || boreLenSq <= 0.5)
+        {
+            return sidelobeGain;
+        }
+
+        double invRange = 1.0 / Math.Sqrt(rangeSq);
+        double dot = ((boresight.X * dx) + (boresight.Y * dy) + (boresight.Z * dz)) * invRange;
+        return dot >= Math.Cos(receiver.Antenna.HalfBeamwidthRad) ? receiver.Antenna.MainlobeGainLin : sidelobeGain;
+    }
+
+    /// <summary>
     /// Filters 1-way RF bus <paramref name="emissions"/> (RWR/ESM intercepts, 1-way jammers, and passive returns)
     /// at <paramref name="receiverPosM"/> pointing along <paramref name="receiverBoresight"/>.
     /// </summary>
@@ -147,9 +186,7 @@ public static class RfCulling
         }
 
         Vec3d boresight = SimMath.SafeNormalize(receiverBoresight);
-        double cosHalfBeam = Math.Cos(receiver.Antenna.HalfBeamwidthRad);
-        bool fullSphere = receiver.Antenna.HalfBeamwidthRad >= Math.PI - 1e-12;
-        bool hasSidelobeGain = receiver.Antenna.SidelobeGainLin > 0.0;
+        bool fullSphere = receiver.Antenna.HalfBeamwidthRad >= Math.PI - 1e-9;
         double rxAltMsl = receiverPosM.Z + originAltitudeM;
         double rxHalfBw = receiver.BandwidthHz * 0.5;
         double rxLowHz = receiver.CenterFrequencyHz - rxHalfBw;
@@ -245,32 +282,29 @@ public static class RfCulling
                 continue;
             }
 
-            // Step 3: Aperture / FOV dot product + absolute sidelobe gain check.
-            if (!fullSphere)
+            // Step 3: receiver aperture/pattern toward emitter, including absolute sidelobe gain.
+            double rxGainLin = ComputeReceiverGainTowardEmitter(in receiver, boresight, e.PositionM, receiverPosM);
+            double actualRxPowerW = rxGainLin > 0.0 && double.IsFinite(rxGainLin)
+                ? RfMath.ComputeOneWayReceivedPowerW(
+                    erpW,
+                    1.0,
+                    rxGainLin,
+                    wavelengthM,
+                    slantRangeM,
+                    totalLoss)
+                : 0.0;
+            if (!double.IsFinite(actualRxPowerW) || actualRxPowerW < receiver.MinDetectableSignalW)
             {
-                Vec3d toEmitter = SimMath.SafeNormalize(new Vec3d(dx, dy, dz));
-                double dot = (toEmitter.X * boresight.X) + (toEmitter.Y * boresight.Y) + (toEmitter.Z * boresight.Z);
-                if (dot < cosHalfBeam)
+                if (!fullSphere)
                 {
-                    if (!hasSidelobeGain)
-                    {
-                        culledAperture++;
-                        continue;
-                    }
-
-                    double sidelobeRxPowerW = RfMath.ComputeOneWayReceivedPowerW(
-                        erpW,
-                        1.0,
-                        receiver.Antenna.SidelobeGainLin,
-                        wavelengthM,
-                        slantRangeM,
-                        totalLoss);
-                    if (sidelobeRxPowerW < receiver.MinDetectableSignalW)
-                    {
-                        culledAperture++;
-                        continue;
-                    }
+                    culledAperture++;
                 }
+                else
+                {
+                    culledRangeHorizon++;
+                }
+
+                continue;
             }
 
             // Step 4: Terrain LOS raycast (only for candidates surviving steps 1-3).
@@ -289,7 +323,7 @@ public static class RfCulling
 
             if (survivingRxPowerW.Length > 0)
             {
-                survivingRxPowerW[count] = maxRxPowerW;
+                survivingRxPowerW[count] = actualRxPowerW;
             }
 
             survivingIndices[count++] = i;

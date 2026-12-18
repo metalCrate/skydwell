@@ -674,6 +674,7 @@ public sealed partial class SimWorld
                     in ewRx,
                     in DefaultFrontEndConfig,
                     ewPosM,
+                    ewBoresight,
                     rfSurvivingRxPower.AsSpan(0, survCount),
                     ref random[0],
                     rfDetectionScratch!);
@@ -702,6 +703,7 @@ public sealed partial class SimWorld
                     in rwrRx,
                     in DefaultFrontEndConfig,
                     rwrPosM,
+                    rwrBoresight,
                     rfSurvivingRxPower.AsSpan(0, survCount),
                     ref random[0],
                     rfDetectionScratch!);

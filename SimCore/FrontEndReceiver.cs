@@ -879,7 +879,23 @@ public static class FrontEndReceiver
         ref Xoroshiro128Plus rng,
         Span<RfDetection> detections)
     {
-        ValidateCommon(in rwrRx, in config, rwrPosM, default, new Vec3d(1, 0, 0), 0.0);
+        // Legacy direct overload without orientation: local boresight is +X. Full-sphere receiver
+        // patterns (the shipped RWR/ESM assets) are orientation-independent; directional receivers
+        // should call the overload taking rwrBoresightWorld.
+        return EvaluateRwrEsm(busEmissions, in rwrRx, in config, rwrPosM, new Vec3d(1, 0, 0), ref rng, detections);
+    }
+
+    /// <summary>Evaluates 1-way RWR/ESM intercepts with a directional receiver pattern about rwrBoresightWorld.</summary>
+    public static int EvaluateRwrEsm(
+        ReadOnlySpan<RfEmission> busEmissions,
+        in RfReceiverSpec rwrRx,
+        in FrontEndConfig config,
+        Vec3d rwrPosM,
+        Vec3d rwrBoresightWorld,
+        ref Xoroshiro128Plus rng,
+        Span<RfDetection> detections)
+    {
+        ValidateCommon(in rwrRx, in config, rwrPosM, default, rwrBoresightWorld, 0.0);
         if (rwrRx.Role != RfReceiverRole.OneWayIntercept)
         {
             throw new ArgumentOutOfRangeException(nameof(rwrRx));
@@ -895,6 +911,7 @@ public static class FrontEndReceiver
             in rwrRx,
             in config,
             rwrPosM,
+            rwrBoresightWorld,
             ReadOnlySpan<double>.Empty,
             ref rng,
             detections);
@@ -905,11 +922,12 @@ public static class FrontEndReceiver
         in RfReceiverSpec rwrRx,
         in FrontEndConfig config,
         Vec3d rwrPosM,
+        Vec3d rwrBoresightWorld,
         ReadOnlySpan<double> precomputedRxPowerW,
         ref Xoroshiro128Plus rng,
         Span<RfDetection> detections)
     {
-        ValidateCommon(in rwrRx, in config, rwrPosM, default, new Vec3d(1, 0, 0), 0.0);
+        ValidateCommon(in rwrRx, in config, rwrPosM, default, rwrBoresightWorld, 0.0);
         if (rwrRx.Role != RfReceiverRole.OneWayIntercept)
         {
             throw new ArgumentOutOfRangeException(nameof(rwrRx));
@@ -925,6 +943,7 @@ public static class FrontEndReceiver
             in rwrRx,
             in config,
             rwrPosM,
+            rwrBoresightWorld,
             precomputedRxPowerW,
             ref rng,
             detections);
@@ -935,6 +954,7 @@ public static class FrontEndReceiver
         in RfReceiverSpec rwrRx,
         in FrontEndConfig config,
         Vec3d rwrPosM,
+        Vec3d rwrBoresightWorld,
         ReadOnlySpan<double> precomputedRxPowerW,
         ref Xoroshiro128Plus rng,
         Span<RfDetection> detections)
@@ -965,7 +985,9 @@ public static class FrontEndReceiver
                 double avgAlt = 0.5 * (e.PositionM.Z + rwrPosM.Z) + config.OriginAltitudeM;
                 double atmLoss = RfMath.ComputeAtmosphericLossLin(rangeM, e.CenterFrequencyHz, avgAlt, twoWay: false);
                 double emitterGainLin = RfCulling.ComputeEmitterGainTowardReceiver(in e, rwrPosM);
-                if (!double.IsFinite(emitterGainLin) || emitterGainLin <= 0.0)
+                double receiverGainLin = RfCulling.ComputeReceiverGainTowardEmitter(in rwrRx, rwrBoresightWorld, e.PositionM, rwrPosM);
+                if (!double.IsFinite(emitterGainLin) || emitterGainLin <= 0.0 ||
+                    !double.IsFinite(receiverGainLin) || receiverGainLin <= 0.0)
                 {
                     continue;
                 }
@@ -973,7 +995,7 @@ public static class FrontEndReceiver
                 rxPowerW = RfMath.ComputeOneWayReceivedPowerW(
                     e.PeakPowerW,
                     emitterGainLin,
-                    rwrRx.Antenna.MainlobeGainLin,
+                    receiverGainLin,
                     wavelengthM,
                     rangeM,
                     rwrRx.SystemLossLin * atmLoss * e.SystemLossLin);

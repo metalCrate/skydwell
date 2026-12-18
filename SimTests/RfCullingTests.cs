@@ -586,8 +586,8 @@ public sealed class RfCullingTests
         var rngB = Xoroshiro128Plus.FromSeed(424242UL);
         RfDetection[] detA = new RfDetection[bus.Length];
         RfDetection[] detB = new RfDetection[bus.Length];
-        int nDetA = FrontEndReceiver.EvaluateRwrEsm(filtered, in rwrRx, in fe, pos, ref rngA, detA);
-        int nDetB = FrontEndReceiver.EvaluateRwrEsmPrevalidated(filtered, in rwrRx, in fe, pos, powerCache.AsSpan(0, nFast), ref rngB, detB);
+        int nDetA = FrontEndReceiver.EvaluateRwrEsm(filtered, in rwrRx, in fe, pos, bore, ref rngA, detA);
+        int nDetB = FrontEndReceiver.EvaluateRwrEsmPrevalidated(filtered, in rwrRx, in fe, pos, bore, powerCache.AsSpan(0, nFast), ref rngB, detB);
         Assert.Equal(nDetA, nDetB);
         Assert.True(nDetA > 0);
         Assert.True(detA.AsSpan(0, nDetA).SequenceEqual(detB.AsSpan(0, nDetB)));
@@ -597,7 +597,7 @@ public sealed class RfCullingTests
         double[] poisonedCache = new double[nFast];
         var rngC = Xoroshiro128Plus.FromSeed(424242UL);
         RfDetection[] detC = new RfDetection[bus.Length];
-        int nDetC = FrontEndReceiver.EvaluateRwrEsmPrevalidated(filtered, in rwrRx, in fe, pos, poisonedCache, ref rngC, detC);
+        int nDetC = FrontEndReceiver.EvaluateRwrEsmPrevalidated(filtered, in rwrRx, in fe, pos, bore, poisonedCache, ref rngC, detC);
         Assert.Equal(0, nDetC);
     }
 
@@ -864,6 +864,75 @@ public sealed class RfCullingTests
         Assert.Equal(1, awayStats.CulledByRangeHorizonMds);
         Assert.Equal(0, awayStats.Survived);
         Assert.Equal(1, terrain.RaycastCalls);
+    }
+
+    [Fact]
+    public void DirectionalRwrPrevalidatedCacheUsesReceiverBoresightPattern()
+    {
+        var rwrRx = new RfReceiverSpec
+        {
+            Role = RfReceiverRole.OneWayIntercept,
+            Passband = RfBand.X,
+            Coherence = RfCoherenceMode.NonCoherent,
+            AngleTracker = RfAngleTrackerKind.Monopulse,
+            Steering = RfSteeringKind.Esa,
+            CenterFrequencyHz = 10.0e9,
+            BandwidthHz = 2.0e9,
+            NoiseFigureLin = 4.0,
+            MinDetectableSignalW = 1e-20,
+            SystemLossLin = 1.2,
+            Antenna = new RfAntennaPattern { MainlobeGainLin = 100.0, HalfBeamwidthRad = 0.1, SidelobeGainLin = 1.0 },
+        };
+        RfEmission isotropic = new()
+        {
+            Emitter = EntityHandle.Create(1, 1),
+            Band = RfBand.X,
+            WaveformKind = RfWaveformKind.PulseDopplerMprf,
+            CenterFrequencyHz = 10.0e9,
+            BandwidthHz = 2.0e6,
+            PeakPowerW = 1.0,
+            SystemLossLin = 1.0,
+            PositionM = new Vec3d(10_000, 0, 5000),
+            Antenna = new RfAntennaPattern { MainlobeGainLin = 1.0, HalfBeamwidthRad = Math.PI, SidelobeGainLin = 1.0 },
+        };
+        var rwrPos = new Vec3d(0, 0, 5000);
+        var terrain = new CountingTerrainService();
+        int[] surviving = new int[1];
+        double[] onCache = new double[1];
+        double[] offCache = new double[1];
+        int on = RfCulling.FilterEmissionsPrevalidated([isotropic], in rwrRx, rwrPos, new Vec3d(1, 0, 0), terrain,
+            surviving, onCache, out RfCullStats onStats);
+        int off = RfCulling.FilterEmissionsPrevalidated([isotropic], in rwrRx, rwrPos, new Vec3d(0, 1, 0), terrain,
+            surviving, offCache, out RfCullStats offStats);
+        Assert.Equal(1, on);
+        Assert.Equal(1, off);
+        Assert.Equal(1, onStats.Survived);
+        Assert.Equal(1, offStats.Survived);
+        Assert.Equal(100.0, onCache[0] / offCache[0], 9);
+
+        // Direct kernel with the same boresights matches the prevalidated cache's receiver pattern.
+        var fe = new FrontEndConfig
+        {
+            FalseAlarmProbabilityPfa = 1e-6,
+            CfarReferenceCellsHalfN = 8,
+            NonCoherentIntegrationsN = 1,
+            MlcNotchHalfWidthMps = 25.0,
+            BlindSpeedHalfWidthMps = 15.0,
+            MonopulseSlopeKm = 1.5,
+            GlintFactor = 0.10,
+            LookDownClutterSigma0Lin = 0.0,
+            ChaffInCellRcsM2 = 0.0,
+        };
+        RfDetection[] det = new RfDetection[1];
+        var rngOn = Xoroshiro128Plus.FromSeed(77);
+        Assert.Equal(1, FrontEndReceiver.EvaluateRwrEsm([isotropic], in rwrRx, in fe, rwrPos, new Vec3d(1, 0, 0), ref rngOn, det));
+        double directOnSinr = det[0].SinrLin;
+        var rngOff = Xoroshiro128Plus.FromSeed(78);
+        Assert.Equal(1, FrontEndReceiver.EvaluateRwrEsm([isotropic], in rwrRx, in fe, rwrPos, new Vec3d(0, 1, 0), ref rngOff, det));
+        Assert.Equal(100.0, directOnSinr / det[0].SinrLin, 9);
+        var rngCache = Xoroshiro128Plus.FromSeed(77);
+        Assert.Equal(1, FrontEndReceiver.EvaluateRwrEsmPrevalidated([isotropic], in rwrRx, in fe, rwrPos, new Vec3d(1, 0, 0), onCache, ref rngCache, det));
+        Assert.Equal(directOnSinr, det[0].SinrLin, 12);
     }
 
     private static RfTargetDescriptor MakeRadarTarget(Vec3d positionM, Quatd bodyToWorld) => new()
