@@ -247,6 +247,26 @@ public static class TerminalLethality
         return lockElapsedS + 1e-12 >= lockTimeS;
     }
 
+    /// <summary>
+    /// Adds deterministic zero-mean, per-axis uniform(-sqrt(3)*sigma, +sqrt(3)*sigma) position
+    /// noise to a datalink guidance track (variance sigma^2 per axis), consuming three RNG draws.
+    /// Zero sigma is an exact no-op and does not advance the RNG.
+    /// </summary>
+    internal static void ApplyDatalinkTrackNoise(ref Vec3d trackPosM, double sigmaM, ref Xoroshiro128Plus rng)
+    {
+        if (sigmaM <= 0.0)
+        {
+            return;
+        }
+
+        const double unit = 1.0 / 9007199254740992.0;
+        double scale = Math.Sqrt(3.0) * sigmaM;
+        double nx = ((2.0 * ((rng.NextUInt64() >> 11) * unit)) - 1.0) * scale;
+        double ny = ((2.0 * ((rng.NextUInt64() >> 11) * unit)) - 1.0) * scale;
+        double nz = ((2.0 * ((rng.NextUInt64() >> 11) * unit)) - 1.0) * scale;
+        trackPosM = new Vec3d(trackPosM.X + nx, trackPosM.Y + ny, trackPosM.Z + nz);
+    }
+
     public static LethalityOutcome RunShot(
         ref SimWorld world,
         in WarheadParameters warhead,
@@ -258,7 +278,8 @@ public static class TerminalLethality
         Stream? failureReplayStream = null,
         double trackLatencyS = 0.0,
         double seekerAcquisitionRangeM = double.PositiveInfinity,
-        double seekerLockTimeS = 0.0)
+        double seekerLockTimeS = 0.0,
+        double datalinkTrackNoiseM = 0.0)
     {
         ArgumentNullException.ThrowIfNull(world);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxSteps);
@@ -276,6 +297,11 @@ public static class TerminalLethality
         if (!double.IsFinite(seekerLockTimeS) || seekerLockTimeS < 0.0)
         {
             throw new ArgumentOutOfRangeException(nameof(seekerLockTimeS), "Seeker lock time must be finite and nonnegative.");
+        }
+
+        if (!double.IsFinite(datalinkTrackNoiseM) || datalinkTrackNoiseM < 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(datalinkTrackNoiseM), "Datalink track noise must be finite and nonnegative.");
         }
 
         double dt = world.Dt;
@@ -312,6 +338,7 @@ public static class TerminalLethality
                         ? Add(Subtract(targetStart, Scale(velBefore, lagS)), Scale(targetAccel, 0.5 * lagS * lagS))
                         : targetStart;
                     Vec3d trackVel = lagS > 0.0 ? Subtract(velBefore, Scale(targetAccel, lagS)) : velBefore;
+                    ApplyDatalinkTrackNoise(ref trackPos, datalinkTrackNoiseM, ref rng);
                     world.SetOrdnanceTrack(new OrdnanceTrackEstimate(true, trackPos, trackVel, targetAccel));
                 }
             }

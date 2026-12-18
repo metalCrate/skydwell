@@ -442,6 +442,39 @@ public sealed class DlzTests
             Assert.True(seekerLockHeadOn.RMaxM != seekerOnlyHeadOn.RMaxM || seekerLockHeadOn.RNeM != seekerOnlyHeadOn.RNeM,
                 "Expected a 0.5 s seeker lock dwell to delay terminal track acquisition and change the envelope versus immediate lock.");
 
+            // Datalink track noise: zero sigma is an exact no-op that does not advance the RNG;
+            // nonzero sigma adds deterministic, reproducible bounded zero-mean per-axis position noise.
+            Assert.Equal(0.0, legacyGrid.DatalinkTrackNoiseM);
+            var noiseRngZero = Xoroshiro128Plus.FromSeed(777UL);
+            var noiseRngReference = Xoroshiro128Plus.FromSeed(777UL);
+            var cleanCue = new Vec3d(1000.0, 2000.0, 5000.0);
+            Vec3d zeroNoiseCue = cleanCue;
+            TerminalLethality.ApplyDatalinkTrackNoise(ref zeroNoiseCue, 0.0, ref noiseRngZero);
+            Assert.Equal(cleanCue, zeroNoiseCue);
+            Assert.Equal(noiseRngReference.NextUInt64(), noiseRngZero.NextUInt64());
+            var noiseRngA = Xoroshiro128Plus.FromSeed(777UL);
+            var noiseRngB = Xoroshiro128Plus.FromSeed(777UL);
+            Vec3d noisyCueA = cleanCue;
+            Vec3d noisyCueB = cleanCue;
+            TerminalLethality.ApplyDatalinkTrackNoise(ref noisyCueA, 50.0, ref noiseRngA);
+            TerminalLethality.ApplyDatalinkTrackNoise(ref noisyCueB, 50.0, ref noiseRngB);
+            Assert.Equal(noisyCueA, noisyCueB);
+            Assert.NotEqual(cleanCue, noisyCueA);
+            double noiseBoundM = Math.Sqrt(3.0) * 50.0 + 1e-9;
+            Assert.True(Math.Abs(noisyCueA.X - cleanCue.X) <= noiseBoundM);
+            Assert.True(Math.Abs(noisyCueA.Y - cleanCue.Y) <= noiseBoundM);
+            Assert.True(Math.Abs(noisyCueA.Z - cleanCue.Z) <= noiseBoundM);
+
+            DlzGridConfig noiseGrid = DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_noise_m: 50.0\n");
+            Assert.Equal(50.0, noiseGrid.DatalinkTrackNoiseM, 12);
+            byte[] noisePackA = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", noiseGrid, parallel: false);
+            byte[] noisePackB = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", noiseGrid, parallel: false);
+            Assert.True(noisePackA.AsSpan().SequenceEqual(noisePackB), "Noisy DLZ bake should be deterministic for fixed cell seeds.");
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), noisePackA);
+            DlzRangeBracket noiseHeadOn = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"].Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            Assert.True(noiseHeadOn.RMaxM != legacyHeadOn.RMaxM || noiseHeadOn.RNeM != legacyHeadOn.RNeM,
+                "Expected datalink track noise to change the DLZ envelope versus the noiseless cue.");
+
             // A huge lethal-energy threshold makes proximity detonations non-lethal for the airframe:
             // legacy detonation-only DLZ still reports hits, while require_lethal_kill suppresses all cells.
             string nonLethalYaml = CoarseGridYaml.Replace("lethal_energy_threshold_j: 50000.0", "lethal_energy_threshold_j: 1.0e15");
@@ -480,6 +513,7 @@ public sealed class DlzTests
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_acquisition_range_m: 0.0\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_acquisition_range_m: -500.0\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_lock_time_s: -0.1\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_noise_m: -1.0\n"));
         }
         finally
         {
