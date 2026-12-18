@@ -6,7 +6,7 @@ namespace SimCore;
 
 public sealed partial class SimWorld
 {
-    private const uint MultiBodySchemaVersion = 13;
+    private const uint MultiBodySchemaVersion = 14;
     private const int MaxDispenseClouds = 16;
 
     private readonly bool isMultiBody;

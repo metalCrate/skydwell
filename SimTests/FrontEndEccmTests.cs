@@ -1795,4 +1795,76 @@ public sealed class FrontEndEccmTests
         Assert.NotEqual(10.0e9, reEmitted.CenterFrequencyHz);
         Assert.NotEqual(2.0e6, reEmitted.BandwidthHz);
     }
+
+    [Fact]
+    public void EwJammerLatchingIgnoresDetectionIdentityAndUsesMeasuredRfBearing()
+    {
+        RfReceiverSpec ewRx = MakeRadarRx() with
+        {
+            Role = RfReceiverRole.OneWayIntercept,
+            Passband = RfBand.X,
+            Coherence = RfCoherenceMode.NonCoherent,
+            CenterFrequencyHz = 10.0e9,
+            BandwidthHz = 2.0e9,
+            NoiseFigureLin = 4.0,
+            MinDetectableSignalW = 1e-20,
+            Antenna = new RfAntennaPattern { MainlobeGainLin = 4.0, HalfBeamwidthRad = Math.PI, SidelobeGainLin = 4.0 },
+        };
+        var waveform = new WaveformConfig
+        {
+            Band = RfBand.X,
+            WaveformKind = RfWaveformKind.DrfmRepeater,
+            Coherence = RfCoherenceMode.CoherentPulseDoppler,
+            PrfRegime = RfPrfRegime.Mprf,
+            CenterFrequencyHz = 10.0e9,
+            BandwidthHz = 2.0e6,
+            PrfHz = 15_000.0,
+            PulseWidthS = 2e-6,
+            PeakPowerW = 1000.0,
+            SystemLossLin = 1.2,
+        };
+        var jammer = new EwJammerParams
+        {
+            CaptureTimeS = 0.1,
+            RangeWalkOffRateMps = 80.0,
+            VelocityWalkOffRateMps2 = 20.0,
+            MaxRangeOffsetM = 1500.0,
+            MaxVelocityOffsetMps = 250.0,
+            DumpDurationS = 0.2,
+        };
+        var pod = new EwPodDefinition(in ewRx, in waveform, in jammer);
+        RfDetection perSource = new()
+        {
+            Source = EntityHandle.Create(41, 3),
+            Target = EntityHandle.Create(42, 1),
+            Kind = RfMeasurementKind.AngleOnlyStrobe,
+            Mask = MeasurementMask.Azimuth | MeasurementMask.Elevation,
+            Band = RfBand.X,
+            CenterFrequencyHz = 10.05e9,
+            BandwidthHz = 3.0e6,
+            PrfHz = 14_700.0,
+            AzRad = 0.2,
+            ElRad = -0.1,
+            SinrLin = 10.0,
+            SnrLin = 10.0,
+        };
+        RfDetection otherSource = perSource with { Source = EntityHandle.Create(99, 7), Target = default };
+        var stateA = new EwJammerState();
+        var stateB = new EwJammerState();
+        EwJammerKernel.Step(in pod, [perSource], default, 1.0 / 120.0, ref stateA);
+        EwJammerKernel.Step(in pod, [otherSource], default, 1.0 / 120.0, ref stateB);
+        Assert.Equal(EwJammerPhase.Capture, stateA.Phase);
+        Assert.Equal(10.05e9, stateA.LatchedCenterFreqHz, 6);
+        Assert.Equal(3.0e6, stateA.LatchedBandwidthHz, 6);
+        // Different emitter/target handles with identical measured RF/bearing produce identical
+        // EW state: identity is neither stored nor used by the jammer kernel.
+        Assert.Equal(stateA, stateB);
+        Assert.True(EwJammerKernel.TryBuildEmission(in pod, in stateA, EntityHandle.Create(41, 3), default, default, 1.0 / 120.0, out RfEmission emission));
+        Assert.Equal(10.05e9, emission.CenterFrequencyHz, 6);
+        Assert.Equal(3.0e6, emission.BandwidthHz, 6);
+        var dir = emission.BeamDirection;
+        Assert.Equal(Math.Cos(0.2) * Math.Cos(-0.1), dir.X, 9);
+        Assert.Equal(Math.Sin(0.2) * Math.Cos(-0.1), dir.Y, 9);
+        Assert.Equal(Math.Sin(-0.1), dir.Z, 9);
+    }
 }

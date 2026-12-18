@@ -682,6 +682,13 @@ public sealed partial class SimWorld
                     coverage: RwrCoverage.FullSphere,
                     rwrUpWorld: ewUp,
                     quality: ewDef.Quality);
+                // Identity-free EW latching: the pod's intercept receiver never feeds an emitter
+                // EntityHandle into EwJammerKernel; only measured RF/bearing observables are used.
+                for (int d = 0; d < detCount; d++)
+                {
+                    rfDetectionScratch![d] = rfDetectionScratch[d] with { Source = default, Target = default };
+                }
+
                 EwJammerKernel.Step(in ewDef, rfDetectionScratch.AsSpan(0, detCount), ewPosM, Dt, ref slotJammerStates![i]);
             }
 
@@ -1359,7 +1366,6 @@ public sealed partial class SimWorld
             writer.Write((ushort)js.LatchedBand);
             writer.Write(js.LatchedCenterFreqHz);
             writer.Write(js.LatchedBandwidthHz);
-            writer.Write(js.LatchedEmitter.Raw);
             WriteVector(writer, js.LatchedThreatDirWorld);
             writer.Write(js.ActiveDeception.RangeOffsetM);
             writer.Write(js.ActiveDeception.DopplerOffsetMps);

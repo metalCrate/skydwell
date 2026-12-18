@@ -549,7 +549,6 @@ public struct EwJammerState
     public RfBand LatchedBand;
     public double LatchedCenterFreqHz;
     public double LatchedBandwidthHz;
-    public EntityHandle LatchedEmitter;
     public Vec3d LatchedThreatDirWorld;
     public RfDeceptionParams ActiveDeception;
 }

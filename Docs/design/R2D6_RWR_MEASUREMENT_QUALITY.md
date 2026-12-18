@@ -2,11 +2,11 @@
 
 Status: **verified partial slice** as a further RWR/ESM observable slice in Phase 3E batch B23
 (review #689 approved `44065b8`, findings none). With this slice, audit #12's beam/boresight/
-elevation/azimuth-only items are verified complete (B20–B23). Audit #24 remains **Partial**:
-identity-free EW threat-cell latching (removing emitter
-`EntityHandle` from EW state/latching and snapshot schema) and receiver-era calibration profiles
-beyond Gaussian measurement quality remain open. Audit #12's beam/coverage/boresight items were
-completed by B20–B22; PDW noise was the remaining observable part tracked under #24.
+elevation/azimuth-only items are verified complete (B20–B23). Identity-free EW threat-cell latching
+and `LatchedEmitter` removal from EW state/snapshot schema are implemented in B24 (see
+`Docs/design/R2D7_IDENTITY_FREE_EW_LATCHING.md`, snapshot schema 14). Named receiver-era
+calibration profiles beyond authored Gaussian sigmas remain a modeling extension, not required for
+the EW observable path.
 
 ## Problem
 

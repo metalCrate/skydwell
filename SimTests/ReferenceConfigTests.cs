@@ -385,7 +385,6 @@ public sealed class ReferenceConfigTests
         Assert.True(sawCapture, "Expected the modern DRFM pod to enter Capture from the RWR/ESM intercept.");
         Assert.True(sawWalkOff, "Expected the modern DRFM pod to advance to WalkOff.");
         Assert.True(maxRangeOffsetM > 50.0, $"Expected RGPO range walk-off above 50 m, got {maxRangeOffsetM:F1} m.");
-        Assert.Equal(shooter, lastWalkOff.LatchedEmitter);
         Assert.Equal(RfBand.X, lastWalkOff.LatchedBand);
         // The modern AESA radar is frequency-agile: RWR/DRFM latch the actual hopped
         // channel, not the nominal band centre. Channels are guard-spaced across the

@@ -254,7 +254,6 @@ public static class EwJammerKernel
             LatchedBand = det.Band,
             LatchedCenterFreqHz = det.CenterFrequencyHz > 0.0 ? det.CenterFrequencyHz : wf.CenterFrequencyHz,
             LatchedBandwidthHz = det.BandwidthHz > 0.0 ? det.BandwidthHz : wf.BandwidthHz,
-            LatchedEmitter = det.Source,
             LatchedThreatDirWorld = dir,
             ActiveDeception = new RfDeceptionParams
             {
@@ -273,7 +272,6 @@ public static class EwJammerKernel
         state.LatchedBand = det.Band;
         state.LatchedCenterFreqHz = det.CenterFrequencyHz > 0.0 ? det.CenterFrequencyHz : wf.CenterFrequencyHz;
         state.LatchedBandwidthHz = det.BandwidthHz > 0.0 ? det.BandwidthHz : wf.BandwidthHz;
-        state.LatchedEmitter = det.Source;
     }
 
     private static Vec3d DirectionFromAzEl(double azRad, double elRad)

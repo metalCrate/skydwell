@@ -449,6 +449,11 @@ internal sealed class PkEngagement
                     boresight,
                     ref rng,
                     rwrInterceptScratch);
+                for (int i = 0; i < interceptCount; i++)
+                {
+                    rwrInterceptScratch[i] = rwrInterceptScratch[i] with { Source = default, Target = default };
+                }
+
                 EwJammerKernel.Step(
                     ewPod,
                     rwrInterceptScratch.AsSpan(0, interceptCount),

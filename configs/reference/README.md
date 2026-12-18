@@ -115,9 +115,10 @@ receiver are the engine's existing `role: rwr` / `role: ew_pod` standalone asset
   deliberately omits it and remains full-sphere. The schema also supports an
   optional `measurement_quality` mapping (IFM frequency/bandwidth/PRI sigmas), but
   this reference asset omits it and keeps ideal measurements; there is still no
-  separate ESM role or era-calibrated quality profile, and EW threat latching is
-  not yet identity-free, so those remain engine limits rather than claimed
-  capabilities.
+  separate ESM role or built-in era-calibrated quality profiles, but EW threat
+  latching is identity-free (measured RF/bearing cells only; `LatchedEmitter` removed
+  in schema 14), so the remaining reference limits are the full-sphere ideal
+  receiver and illustrative (not calibrated) parameters.
 - **DRFM pod:** `drfm_repeater` with coherent MPRF emission and illustrative AM,
   range and velocity deception offsets. The asset omits `measurement_quality` and
   therefore uses the legacy ideal IFM/PDW receiver; authors may add that mapping to
