@@ -85,9 +85,21 @@ are unchanged (no schema/layout change). Zero values now have explicit physical 
 - `DlzTests.DlzBakeAcceptsContactAndKineticZeroWarheads`: `proximity_radius_m: 0.0` with
   `frag_mass_kg: 4.5` parses and bakes; the loaded table has valid brackets and at least one
   `RMaxM > 0` direct-hit contact-fuzed detonation cell. `proximity_radius_m: 0.0` +
-  `frag_mass_kg: 0.0` kinetic warhead parses and bakes a loadable table with valid brackets.
+  `frag_mass_kg: 0.0` kinetic warhead parses and bakes a loadable table with valid brackets and
+  at least one `RMaxM > 0` direct-hit detonation cell (the kinetic-cell assertion was added in B36).
   Negative `frag_mass_kg: -0.1` is rejected as `InvalidDataException`; the existing negative
   proximity test remains. No layout/schema/replay changes.
 - B32 lead gate: format pass; Release 0w/0e; full standard 511/507/0/4; SIM_INVARIANTS
   513/509/0/4; config hash `0xf2e7be50c99d562e` unchanged; Pk digest
   `0xae489b757e6733c4` unchanged; analyzer fixtures pass; benchmark recorded in checklist.
+
+## B36 kinetic DLZ detonation-cell verification
+
+- `DlzTests.DlzBakeAcceptsContactAndKineticZeroWarheads` now also asserts that the kinetic
+  (`frag_mass_kg: 0.0`, `proximity_radius_m: 0.0`) DLZ table registers at least one direct-hit
+  detonation cell (`RMaxM > 0`) in addition to valid bracket ordering, matching the contact-fuzed
+  assertion already present. This closes the B32/B33 verification-depth observation that kinetic
+  warhead grids were only checked for successful bake/load. No production code, schema, assets or
+  expectations changed; positive/contact/kinetic behavior is unchanged.
+- B36 lead gate: format pass; Release 0w/0e; DlzTests 6/6; full standard 513/509/0/4;
+  SIM_INVARIANTS 515/511/0/4; config hash and Pk digest unchanged; analyzer fixtures pass.

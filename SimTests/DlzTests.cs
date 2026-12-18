@@ -263,10 +263,13 @@ public sealed class DlzTests
             File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), kineticPack);
             SimDefSet kineticLoaded = SimDef.LoadDirectory(tempDir, PackFiles);
             Assert.True(kineticLoaded.DlzTables.ContainsKey("dlz.simdef"));
+            bool anyKineticDetonation = false;
             foreach (DlzRangeBracket cell in kineticLoaded.DlzTables["dlz.simdef"].Cells)
             {
                 Assert.True(cell.RMinM >= 0.0 && cell.RMinM <= cell.RNeM && cell.RNeM <= cell.RMaxM);
+                anyKineticDetonation |= cell.RMaxM > 0.0;
             }
+            Assert.True(anyKineticDetonation, "Expected at least one kinetic DLZ cell to register a direct-hit detonation.");
 
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(
                 CoarseGridYaml.Replace("frag_mass_kg: 4.5", "frag_mass_kg: -0.1")));
