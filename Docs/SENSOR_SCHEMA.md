@@ -118,8 +118,10 @@ Fields omitted inside a present mapping inherit the shown legacy defaults; CFAR/
 must be integers. Both configs are baked together as optional role-local section id 14 for
 `Radar` (flags=0, version=1, 131 bytes, layout in `Docs/CONTRACTS.md`); `SimWorld` evaluates each
 radar's dwell with its own `FrontEnd`/`Ccm`. Reference radar assets omit the mappings and remain
-on legacy defaults; RWR/EW/SARH per-asset stage configs and era-tuned reference profiles remain
-open. See `Docs/design/R3DE_PER_RADAR_STAGE_CONFIG.md`.
+on legacy defaults. RWR, EW-pod and SARH seeker per-asset front-end configs exist (below and
+`ORDNANCE_SCHEMA.md`); reference RWR/EW/SARH assets also omit those optional mappings and inherit
+legacy defaults. Only era-tuned reference profiles remain open. See
+`Docs/design/R3DE_PER_RADAR_STAGE_CONFIG.md`.
 
 ## `role: rwr`
 

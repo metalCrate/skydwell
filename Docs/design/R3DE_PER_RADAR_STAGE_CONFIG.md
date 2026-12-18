@@ -50,8 +50,9 @@ stages.
   Absent mappings leave legacy radar packs byte-identical and default to legacy configs.
 - **World wiring:** `SimWorld.Rf` reads `radar.FrontEnd`/`radar.Ccm` into locals and passes them
   to `FrontEndReceiver.EvaluateRadarTargetsPrevalidated` and `CounterCountermeasureGate.Evaluate`
-  for that radar's dwell instead of the static defaults. RWR/EW/SARH paths keep the existing
-  legacy defaults. Pk synthetic calibration is unchanged. Reference assets omit both mappings, so
+  for that radar's dwell instead of the static defaults. RWR/EW/SARH paths default to
+  `FrontEndConfig.LegacyRadarDefault` unless the optional B33 sections 15/16 are authored
+  (below). Pk synthetic calibration is unchanged. Reference radar assets omit both mappings, so
   config hash and Pk digest are unchanged.
 - **Still open (#14 Partial):** actual era-appropriate reference profiles are not authored (all
   reference assets omit overrides and inherit legacy defaults); reference config tuning will
