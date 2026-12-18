@@ -102,7 +102,9 @@ closure commit, outcome991/resolved992).
 B77 adds optional bounded deterministic oscillatory multiplicative velocity scale error for both
 tracks (`datalink_track_velocity_scale_error_oscillation_amplitude`/`_rad_per_s`,
 `seeker_track_velocity_scale_error_oscillation_amplitude`/`_rad_per_s`, code/tests/docs this
-commit; independent review pending).
+commit; independent review #993 on `541fc0d` requested two Low fixes, both fixed in `7a49e55`,
+and independent re-review #996 approved `7a49e55` with findings none; reports included fix/
+closure commits, outcome994/resolved995 and outcome997/resolved998).
 Audit #29 remains **Partial**: DLZ
 baking's seeker lock time is a deterministic continuous in-basket dwell gate only (no acquisition
 probability/track-quality/angle-error model); white per-tick datalink position noise is modeled
@@ -1406,7 +1408,21 @@ omit them and are byte/output identical):
   `0xae489b757e6733c4` unchanged, alloc/timing PASS 975.2 ms, all eight analyzer fixtures
   expected, benchmark n=130 on mean 1.151 ms p50 1.087 p99 1.914 max 10.440 alloc 15,144 B;
   off mean 0.136 p50 0.129 p99 0.197 max 0.207 alloc 4,640 B gen0=0. Independent re-review
-  pending.
+  pending. Clean re-review #996 on `7a49e55` (run `7089ed063300466da894f1203da3116a`,
+  22.0 s): APPROVED findings none, no regressions. Reviewer confirmed B77-R1 Low resolved:
+  CONTRACTS/design/schema/checklist/log now say only oscillatory factor bounded `[0,2]`,
+  polynomial retains existing unbounded-above behavior for large positive coefficients so
+  total product can exceed2. B77-R2 Low resolved: helper initializes oscillationTerm0 and
+  only computes phase/Sin when amplitude!=0 && frequency!=0 and only uses finite phase;
+  zero amplitude/frequency inert, overflowed phase gives term0/factor1 polynomial intact no
+  NaN; early return still covers polynomial+osc term so legacy callers return before multiply
+  and polynomial-only with zero osc term multiplies by1 exactly; seeker forwards args in
+  correct order; validation/parse/wiring still intact; tests real overflow/zero amp/polynomial/
+  seeker mirror assertions. Report
+  `Docs/Handoffs/review-996-7089ed063300466da894f1203da3116a.md` @ closure commit, sha256
+  `1e222e0a2d335b2f2b54dbca44148875175c46496f0d07605353e4ba2ed0bab2`; outcome997 (prior994)/
+  resolved998. Static-only export restore limitation; lead fixed-candidate gate is execution
+  basis. B77 closed as verified partial slice for #29.
 
 - B66 evader reaction-delay verification: legacy `EvasionReactionDelayS == 0`; direct
   `DlzBaker.ComputeEvaderHeadingDelta` with turn rate `2 rad/s` and `dt = 0.1 s` returns `0` at
