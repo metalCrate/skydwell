@@ -37,6 +37,8 @@ B60 adds optional quadratic-in-time growth of the datalink cue velocity scale er
 (`datalink_track_velocity_scale_error_quadratic_per_s2`, code/docs `51122dc`; review #917 approved `51122dc`, findings none).
 B61 adds optional quadratic-in-time growth of the active-seeker track velocity scale error
 (`seeker_track_velocity_scale_error_quadratic_per_s2`, code/docs `ef7aad8`; review #920 approved `ef7aad8`, findings none).
+B62 adds optional perfectly correlated (constant per shot/flyout) random datalink cue position
+bias (`datalink_track_correlated_bias_sigma_m`, candidate pending independent review).
 Audit #29 remains **Partial**: DLZ
 baking's seeker lock time is a deterministic continuous in-basket dwell gate only (no acquisition
 probability/track-quality/angle-error model); white per-tick datalink position noise is modeled
@@ -50,9 +52,10 @@ constant active-seeker track position bias through `seeker_track_bias_m` (verifi
 active-seeker track velocity bias through `seeker_track_velocity_bias_mps` (verified review #893)
 and B54 adds white per-tick datalink cue velocity noise through `datalink_track_velocity_noise_mps`
 (verified review #897), and B55 adds white per-tick active-seeker track velocity noise through
-`seeker_track_velocity_noise_mps` (verified review #901) — no stochastic/colored drift,
-correlation/loss/dropout, cubic/higher-order scale terms, decaying/oscillatory velocity-error
-models, direction-dependent seeker angle/measurement bias or full cue-accuracy model;
+`seeker_track_velocity_noise_mps` (verified review #901) — no stochastic/colored temporal drift
+with finite correlation time beyond B62's constant-per-shot random datalink bias, no
+loss/dropout, cubic/higher-order scale terms, decaying/oscillatory velocity-error models,
+direction-dependent seeker angle/measurement bias or full cue-accuracy model;
 and there is no INS error propagation. Battery/lethal/latency/acquisition-range/lock-time/track-
 noise are optional authored scalar switches rather than a full seeker/datalink/battery
 simulation. Lethality/EVA still evaluate the true target. B44 models cue
@@ -60,7 +63,7 @@ age only; datalink cue latency is no longer an unmodeled item.
 
 ## Model
 
-`DlzGridConfig` gains twenty optional fields parsed from new optional root YAML keys (legacy grids
+`DlzGridConfig` gains twenty-one optional fields parsed from new optional root YAML keys (legacy grids
 omit them and are byte/output identical):
 
 - `max_battery_s` (default `+Infinity` = legacy `max_flight_s` horizon only): finite positive
@@ -446,6 +449,30 @@ omit them and are byte/output identical):
   shrinking/oscillatory/colored velocity drift, direction-dependent/angle bias or
   geometry-dependent scale error).
 
+- `datalink_track_correlated_bias_sigma_m` (default `0` = legacy no shot-correlated random bias):
+  finite nonnegative per-axis sigma in metres of a perfectly correlated random world-frame
+  datalink/INS cue position bias that is drawn once per shot/flyout and held constant on every
+  non-seeker tick. `TerminalLethality.DrawDatalinkTrackCorrelatedBias(sigmaM, ref rng)` returns
+  the zero vector without advancing the RNG at zero sigma; for positive sigma it draws one
+  zero-mean per-axis `uniform(-sqrt(3)*sigma, +sqrt(3)*sigma)` offset vector (variance
+  `sigma^2` per axis) using the same three-`NextUInt64` white kernel as
+  `ApplyDatalinkTrackNoise`, then that same vector is added to each non-seeker cue position. In
+  `RunShot` the vector is drawn once immediately after input validation, before the flyout loop,
+  and is applied in the non-seeker latency/launch-hold branch after the deterministic constant
+  bias and linear drift and before white per-tick position noise; active-seeker track ticks do
+  not apply it (though a positive sigma still consumes its three launch-time RNG draws, so the
+  shot RNG stream is shifted for any later random effects). In the evading DLZ loop the vector
+  is drawn once per `TryHit` before the tick loop and applied only on `!seekerTrack` ticks at the
+  same point in the ordering; seeker-locked ticks do not apply it. `RunShot` gains trailing
+  optional `double datalinkTrackCorrelatedBiasSigmaM = 0.0` after
+  `seekerTrackVelocityScaleErrorQuadraticPerS2` (validates finite nonnegative; existing callers
+  unchanged). Grid key `datalink_track_correlated_bias_sigma_m` finite `>= 0`;
+  negative/non-finite fails `InvalidDataException`. Because the bias is constant within a shot,
+  it models shot-to-shot (perfectly time-correlated) datalink cue position error only — not a
+  finite-correlation-time/colored stochastic process, per-tick correlated noise, loss/dropout,
+  or seeker-side correlated random bias; the mean across shots is zero and each shot's offset is
+  bounded by `sqrt(3)*sigma` per axis.
+
 ## Verification
 
 - `DlzTests.DlzOptionalBatteryAndLethalKillConstraintsNarrowEngagementEnvelope`: legacy grid has
@@ -713,6 +740,20 @@ omit them and are byte/output identical):
   gen0=0. Review #920 APPROVED, findings none (report `b3d6407`, outcome921/res922); B61 closed
   as verified partial slice for #29.
 
+- B62 shot-correlated datalink position-bias verification: legacy
+  `DatalinkTrackCorrelatedBiasSigmaM == 0`; direct `DrawDatalinkTrackCorrelatedBias` returns the
+  zero vector at sigma `0` and leaves a same-seed RNG reference's next draw unchanged;
+  sigma `50 m` from identical seeds yields identical bias vectors, a nonzero vector, each axis
+  offset bounded by `sqrt(3)*50 m`, and an RNG state matching a reference advanced exactly three
+  draws; baked `datalink_track_correlated_bias_sigma_m: 0.0` reproduces legacy head-on
+  `RMaxM`/`RNeM` exactly; baked correlated sigma `50.0` produces byte-identical packs on two
+  bakes and changes the head-on DLZ bracket versus legacy; invalid `-1.0` and `Infinity` are
+  rejected as `InvalidDataException`. Lead gate: format pass; Release 0w/0e; focused test pass;
+  full standard 518/514/0/4; SIM_INVARIANTS 520/516/0/4; config hash `0xf2e7be50c99d562e`
+  unchanged; Pk digest `0xae489b757e6733c4` unchanged alloc/timing PASS 840.7 ms; benchmark on
+  mean 1.099 ms, p50 1.033, p99 1.845, max 8.114, alloc 15,144 B; off 0.133/0.126/0.204, max
+  0.210, alloc 4,640 B, gen0=0.
+
 ## Still open (#29 Partial)
 
 - B44's `datalink_latency_s` models cue age only, B45's `seeker_acquisition_range_m` models a
@@ -737,9 +778,12 @@ omit them and are byte/output identical):
   `datalink_track_velocity_scale_error_quadratic_per_s2` models quadratic-in-time growing
   datalink cue velocity scale error only, and B61's
   `seeker_track_velocity_scale_error_quadratic_per_s2` models quadratic-in-time growing
-  active-seeker track velocity scale error only. Seeker acquisition probability/track-quality and direction-dependent
-  angle/measurement-bias models, higher-order/stochastic/colored drift, correlation/loss/dropout,
-  datalink/seeker cubic or higher-order scale terms, decaying/oscillatory velocity-error models,
+  active-seeker track velocity scale error only, and B62's `datalink_track_correlated_bias_sigma_m`
+  models a perfectly correlated constant-per-shot random datalink cue position bias only.
+  Seeker acquisition probability/track-quality and direction-dependent
+  angle/measurement-bias models, higher-order/stochastic/colored temporal drift with finite
+  correlation time, loss/dropout, datalink/seeker cubic or higher-order scale terms,
+  decaying/oscillatory velocity-error models,
   INS error propagation into the
   flyout, and battery-dependent guidance quality are not modeled in DLZ baking. Lethality/EVA
   still use true target/EVA; the finite-lag evading back-extrapolation is approximate for long

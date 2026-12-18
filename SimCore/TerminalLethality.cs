@@ -325,6 +325,18 @@ public static class TerminalLethality
         value = new Vec3d(value.X + nx, value.Y + ny, value.Z + nz);
     }
 
+    /// <summary>
+    /// Draws one deterministic zero-mean per-axis uniform(-sqrt(3)*sigma, +sqrt(3)*sigma) world-frame
+    /// position bias vector for a whole shot/flyout (perfectly correlated constant bias), consuming
+    /// three RNG draws for positive sigma. Zero sigma returns the zero vector without advancing the RNG.
+    /// </summary>
+    internal static Vec3d DrawDatalinkTrackCorrelatedBias(double sigmaM, ref Xoroshiro128Plus rng)
+    {
+        Vec3d bias = default;
+        ApplyDatalinkTrackNoise(ref bias, sigmaM, ref rng);
+        return bias;
+    }
+
     /// <summary>Adds a constant world-frame position bias vector to a datalink/INS cue track (no RNG use).</summary>
     internal static void ApplyDatalinkTrackBias(ref Vec3d trackPosM, Vec3d biasM)
     {
@@ -409,7 +421,8 @@ public static class TerminalLethality
         double datalinkTrackVelocityScaleErrorRatePerS = 0.0,
         double seekerTrackVelocityScaleErrorRatePerS = 0.0,
         double datalinkTrackVelocityScaleErrorQuadraticPerS2 = 0.0,
-        double seekerTrackVelocityScaleErrorQuadraticPerS2 = 0.0)
+        double seekerTrackVelocityScaleErrorQuadraticPerS2 = 0.0,
+        double datalinkTrackCorrelatedBiasSigmaM = 0.0)
     {
         ArgumentNullException.ThrowIfNull(world);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxSteps);
@@ -504,6 +517,15 @@ public static class TerminalLethality
             throw new ArgumentOutOfRangeException(nameof(seekerTrackVelocityScaleErrorQuadraticPerS2), "Seeker track velocity scale error quadratic coefficient must be finite and nonnegative.");
         }
 
+        if (!double.IsFinite(datalinkTrackCorrelatedBiasSigmaM) || datalinkTrackCorrelatedBiasSigmaM < 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(datalinkTrackCorrelatedBiasSigmaM), "Datalink track correlated bias sigma must be finite and nonnegative.");
+        }
+
+        // Perfectly correlated (constant per shot) random datalink cue position bias drawn once
+        // before the flyout; zero sigma consumes no RNG and yields the exact legacy zero vector.
+        Vec3d datalinkCorrelatedBiasM = DrawDatalinkTrackCorrelatedBias(datalinkTrackCorrelatedBiasSigmaM, ref rng);
+
         double dt = world.Dt;
         double seekerLockElapsedS = 0.0;
         LethalityOutcome bestOutcome = default;
@@ -559,6 +581,7 @@ public static class TerminalLethality
                         datalinkTrackVelocityScaleErrorQuadraticPerS2);
                     ApplyDatalinkTrackBias(ref trackPos, datalinkTrackBiasM);
                     ApplyDatalinkTrackBiasDrift(ref trackPos, datalinkTrackBiasRateMps, Math.Max(0.0, weaponBefore.FlightTimeS));
+                    ApplyDatalinkTrackBias(ref trackPos, datalinkCorrelatedBiasM);
                     ApplyDatalinkTrackNoise(ref trackPos, datalinkTrackNoiseM, ref rng);
                     ApplyDatalinkTrackVelocityBias(ref trackVel, datalinkTrackVelocityBiasMps);
                     ApplyDatalinkTrackVelocityNoise(ref trackVel, datalinkTrackVelocityNoiseMps, ref rng);

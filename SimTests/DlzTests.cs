@@ -935,6 +935,48 @@ public sealed class DlzTests
             Assert.True(seekerVelScaleQuadraticHeadOn.RMaxM != legacyHeadOn.RMaxM || seekerVelScaleQuadraticHeadOn.RNeM != legacyHeadOn.RNeM,
                 "Expected quadratic active-seeker track velocity scale-error growth inside a finite acquisition gate to change the DLZ envelope.");
 
+            // Shot-correlated datalink cue position bias: one random world-frame bias draw per
+            // shot/flyout held constant on every non-seeker tick (perfectly correlated over time).
+            // Zero sigma is an exact no-op with no RNG advance; positive sigma uses three draws.
+            Assert.Equal(0.0, legacyGrid.DatalinkTrackCorrelatedBiasSigmaM);
+            var corrRngZero = Xoroshiro128Plus.FromSeed(1234UL);
+            var corrRngReference = Xoroshiro128Plus.FromSeed(1234UL);
+            Vec3d zeroCorrBias = TerminalLethality.DrawDatalinkTrackCorrelatedBias(0.0, ref corrRngZero);
+            Assert.Equal(default, zeroCorrBias);
+            Assert.Equal(corrRngReference.NextUInt64(), corrRngZero.NextUInt64());
+            var corrRngA = Xoroshiro128Plus.FromSeed(1234UL);
+            var corrRngB = Xoroshiro128Plus.FromSeed(1234UL);
+            var corrRngThree = Xoroshiro128Plus.FromSeed(1234UL);
+            Vec3d corrBiasA = TerminalLethality.DrawDatalinkTrackCorrelatedBias(50.0, ref corrRngA);
+            Vec3d corrBiasB = TerminalLethality.DrawDatalinkTrackCorrelatedBias(50.0, ref corrRngB);
+            Assert.Equal(corrBiasA, corrBiasB);
+            Assert.NotEqual(default, corrBiasA);
+            double corrBoundM = Math.Sqrt(3.0) * 50.0 + 1e-9;
+            Assert.True(Math.Abs(corrBiasA.X) <= corrBoundM);
+            Assert.True(Math.Abs(corrBiasA.Y) <= corrBoundM);
+            Assert.True(Math.Abs(corrBiasA.Z) <= corrBoundM);
+            corrRngThree.NextUInt64();
+            corrRngThree.NextUInt64();
+            corrRngThree.NextUInt64();
+            Assert.Equal(corrRngThree.NextUInt64(), corrRngA.NextUInt64());
+
+            DlzGridConfig zeroCorrBiasGrid = DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_correlated_bias_sigma_m: 0.0\n");
+            Assert.Equal(0.0, zeroCorrBiasGrid.DatalinkTrackCorrelatedBiasSigmaM);
+            byte[] zeroCorrBiasPack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", zeroCorrBiasGrid, parallel: false);
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), zeroCorrBiasPack);
+            DlzRangeBracket zeroCorrBiasHeadOn = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"].Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            Assert.Equal(legacyHeadOn.RMaxM, zeroCorrBiasHeadOn.RMaxM);
+            Assert.Equal(legacyHeadOn.RNeM, zeroCorrBiasHeadOn.RNeM);
+            DlzGridConfig corrBiasGrid = DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_correlated_bias_sigma_m: 50.0\n");
+            Assert.Equal(50.0, corrBiasGrid.DatalinkTrackCorrelatedBiasSigmaM, 12);
+            byte[] corrBiasPackA = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", corrBiasGrid, parallel: false);
+            byte[] corrBiasPackB = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", corrBiasGrid, parallel: false);
+            Assert.True(corrBiasPackA.AsSpan().SequenceEqual(corrBiasPackB), "Correlated-bias DLZ bake should be deterministic for fixed cell seeds.");
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), corrBiasPackA);
+            DlzRangeBracket corrBiasHeadOn = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"].Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            Assert.True(corrBiasHeadOn.RMaxM != legacyHeadOn.RMaxM || corrBiasHeadOn.RNeM != legacyHeadOn.RNeM,
+                "Expected shot-correlated random datalink cue position bias to change the DLZ envelope versus the legacy zero bias.");
+
             // A huge lethal-energy threshold makes proximity detonations non-lethal for the airframe:
             // legacy detonation-only DLZ still reports hits, while require_lethal_kill suppresses all cells.
             string nonLethalYaml = CoarseGridYaml.Replace("lethal_energy_threshold_j: 50000.0", "lethal_energy_threshold_j: 1.0e15");
@@ -1001,6 +1043,8 @@ public sealed class DlzTests
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_velocity_scale_error_quadratic_per_s2: Infinity\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_velocity_scale_error_quadratic_per_s2: -0.01\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_velocity_scale_error_quadratic_per_s2: Infinity\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_correlated_bias_sigma_m: -1.0\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_correlated_bias_sigma_m: Infinity\n"));
         }
         finally
         {
