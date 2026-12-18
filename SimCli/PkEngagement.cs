@@ -446,6 +446,7 @@ internal sealed class PkEngagement
                     in rwrRx,
                     in frontEndBase,
                     targetPos,
+                    boresight,
                     ref rng,
                     rwrInterceptScratch);
                 EwJammerKernel.Step(

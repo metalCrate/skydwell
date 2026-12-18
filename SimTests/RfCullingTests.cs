@@ -929,10 +929,14 @@ public sealed class RfCullingTests
         double directOnSinr = det[0].SinrLin;
         var rngOff = Xoroshiro128Plus.FromSeed(78);
         Assert.Equal(1, FrontEndReceiver.EvaluateRwrEsm([isotropic], in rwrRx, in fe, rwrPos, new Vec3d(0, 1, 0), ref rngOff, det));
-        Assert.Equal(100.0, directOnSinr / det[0].SinrLin, 9);
+        double directOffSinr = det[0].SinrLin;
+        Assert.Equal(100.0, directOnSinr / directOffSinr, 9);
         var rngCache = Xoroshiro128Plus.FromSeed(77);
         Assert.Equal(1, FrontEndReceiver.EvaluateRwrEsmPrevalidated([isotropic], in rwrRx, in fe, rwrPos, new Vec3d(1, 0, 0), onCache, ref rngCache, det));
         Assert.Equal(directOnSinr, det[0].SinrLin, 12);
+        var rngCacheOff = Xoroshiro128Plus.FromSeed(78);
+        Assert.Equal(1, FrontEndReceiver.EvaluateRwrEsmPrevalidated([isotropic], in rwrRx, in fe, rwrPos, new Vec3d(0, 1, 0), offCache, ref rngCacheOff, det));
+        Assert.Equal(directOffSinr, det[0].SinrLin, 12);
     }
 
     private static RfTargetDescriptor MakeRadarTarget(Vec3d positionM, Quatd bodyToWorld) => new()

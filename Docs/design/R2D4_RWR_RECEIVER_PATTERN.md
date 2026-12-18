@@ -21,8 +21,10 @@ used for culling but not for received power.
   return `MainlobeGainLin`; otherwise the normalized receiver→emitter vector is dotted with the
   normalized receiver boresight and mainlobe gain applies only inside `HalfBeamwidthRad`, else
   absolute `SidelobeGainLin`. Missing/non-finite boresight or coincident positions fall back to
-  sidelobe. Public kernel validation still requires a finite unit boresight for directional
-  evaluation.
+  sidelobe. Public kernel validation requires a finite nonzero boresight; the helper normalizes it
+  before the cone test (non-unit vectors such as `(2,0,0)` are accepted and normalized). The
+  defensive sidelobe fallback applies to direct helper calls with unvalidated zero/non-finite
+  boresight or coincident positions.
 - **RWR/ESM direct kernel:** public `EvaluateRwrEsm` gains an overload taking
   `Vec3d rwrBoresightWorld`; the legacy overload without boresight keeps local `+X` as documented
   default (orientation-independent for full-sphere reference assets). Direct power now uses

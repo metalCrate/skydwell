@@ -755,6 +755,15 @@ public static class RfCulling
         out RfCullStats stats,
         double originAltitudeM = 0.0,
         ReadOnlySpan<ChaffCloudDescriptor> chaffClouds = default);
+
+    /// <summary>Emitter Tx gain toward receiver (full-sphere main; aimed main inside half-beam; else sidelobe).</summary>
+    public static double ComputeEmitterGainTowardReceiver(in RfEmission emission, Vec3d receiverPosM);
+    /// <summary>Receiver Rx gain toward emitter (full-sphere main; directional main inside boresight cone; else sidelobe).</summary>
+    public static double ComputeReceiverGainTowardEmitter(
+        in RfReceiverSpec receiver,
+        Vec3d receiverBoresightWorld,
+        Vec3d emitterPosM,
+        Vec3d receiverPosM);
 }
 ```
 
@@ -937,6 +946,15 @@ public static class FrontEndReceiver
         in RfReceiverSpec rwrRx,
         in FrontEndConfig config,
         Vec3d rwrPosM,
+        ref Xoroshiro128Plus rng,
+        Span<RfDetection> detections);
+    /// <summary>Directional receiver overload; legacy overload above uses local +X as boresight.</summary>
+    public static int EvaluateRwrEsm(
+        ReadOnlySpan<RfEmission> busEmissions,
+        in RfReceiverSpec rwrRx,
+        in FrontEndConfig config,
+        Vec3d rwrPosM,
+        Vec3d rwrBoresightWorld,
         ref Xoroshiro128Plus rng,
         Span<RfDetection> detections);
 }
