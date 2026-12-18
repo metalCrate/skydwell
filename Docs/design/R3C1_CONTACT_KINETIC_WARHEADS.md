@@ -1,7 +1,8 @@
 # R3-C-1a Contact-Fuzed and Kinetic Hit-to-Kill Warheads Note
 
 Status: verified first R3-C warhead slice in Phase 3E batch B17, extended by B32 DLZ grid authoring
-for zero-valued (contact-fuzed/kinetic) warheads. Audit #7 remains **Partial**: distance/G-setback
+for zero-valued (contact-fuzed/kinetic) warheads (review #749 approved `b47ea36`, findings none).
+Audit #7 remains **Partial**: distance/G-setback
 arming, forward-canted fuze beam, per-target vulnerability profile and subsystem masks remain open.
 
 ## Problem
