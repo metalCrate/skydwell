@@ -99,8 +99,10 @@ seeking.
   if the stale track is still present/coasting). This is a causal differential assertion: if
   `SetOwnShipSensorError` were neutralized both branches would refresh and the test would fail.
   It demonstrates the hook changes a real radar detection outcome, not only stored state/snapshot
-  hashes. All five sensor application families now have outcome verification: radar B38, SARH
-  B39, and RWR/EW-pod B40 below (RWR intercept events, EW pod Capture and RGPO WalkOff).
+  hashes. Radar (B38), SARH (B39), and RWR/EW-pod receive/latch (B40 below: RWR intercept
+  events, EW pod Capture and RGPO WalkOff) outcomes now have causal differential verification;
+  the EW-pod *emit* error application site remains covered by code inspection and the B37 API/
+  snapshot tests rather than an isolated non-zero-error outcome assertion.
 - B38 lead gate: format pass; Release 0w/0e; focused active-seeker world test pass; full standard
   514/510/0/4; SIM_INVARIANTS 516/512/0/4; config hash `0xf2e7be50c99d562e` unchanged; Pk
   digest `0xae489b757e6733c4` unchanged, allocation/timing PASS 991.5 ms; analyzer fixtures pass;
