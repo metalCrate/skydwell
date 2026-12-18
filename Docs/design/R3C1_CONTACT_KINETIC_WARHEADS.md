@@ -74,4 +74,4 @@ are unchanged (no schema/layout change). Zero values now have explicit physical 
   (zero values accepted; D2-logged old→new expectation).
 - Full standard 485/481/0/4; `SIM_INVARIANTS` 487/483/0/4; format/build/config/Pk/analyzers pass;
   Pk digest baseline `0xae489b757e6733c4` unchanged; config hash `0xf2e7be50c99d562e` unchanged;
-  timing 825.1 ms PASS; allocation PASS.
+  timing 782.0 ms PASS (candidate455a0c7 was825.1 ms); allocation PASS.
