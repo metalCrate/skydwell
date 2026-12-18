@@ -1,12 +1,8 @@
 # Own-Ship Sensor Error Injection Hook Note
 
-Status: implemented as a partial slice of audit #13 / R3-D/E (optional own-ship INS/attitude/
-velocity error injection on sensor inputs) in Phase 3E batch B37; review #775 findings F1/F2/F3
-(SARH bistatic cell receiver pose, radar-transmit/ARH-basket sites, diagnostics/overflow) fixed
-in the follow-up commits; recheck #778 confirmed F1/F2/F3 code fixes resolved and raised one Low
-test/docs coverage claim (basket was cleared before the nonzero-error tick), corrected by
-installing a basket around the predicted cue and asserting a valid track; independent recheck
-pending. Audit #13 remains **Partial**:
+Status: **verified partial slice** of audit #13 / R3-D/E (optional own-ship INS/attitude/
+velocity error injection on sensor inputs) in Phase 3E batch B37 (review #784 approved `10b926e`,
+findings none; code `b8fb6f7` with fixes `72889e3`/`5c05177`, coverage fix `44bf891`). Audit #13 remains **Partial**:
 the hook is a runtime API with explicit constant per-platform errors; authored INS error
 profiles, time-varying drift/random walk, clock error, separate position/velocity/attitude
 error budgets per sensor mount, and navigation-suite/datalink error models are not added.
