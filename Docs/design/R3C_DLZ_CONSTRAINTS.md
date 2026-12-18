@@ -46,7 +46,8 @@ B64 adds optional colored (variance-stationary first-order autoregressive) activ
 position noise (`seeker_track_colored_noise_sigma_m` and `seeker_track_colored_noise_tau_s`,
 code/docs `241a6c8`; review #929 approved `241a6c8`, findings none).
 B65 adds optional perfectly correlated (constant per shot/flyout) random active-seeker track
-position bias (`seeker_track_correlated_bias_sigma_m`, candidate pending independent review).
+position bias (`seeker_track_correlated_bias_sigma_m`, code/docs `db8c7b7`; review #936 approved
+`db8c7b7`, findings none).
 Audit #29 remains **Partial**: DLZ
 baking's seeker lock time is a deterministic continuous in-basket dwell gate only (no acquisition
 probability/track-quality/angle-error model); white per-tick datalink position noise is modeled
@@ -918,7 +919,11 @@ omit them and are byte/output identical):
   SIM_INVARIANTS 520/516/0/4; config hash `0xf2e7be50c99d562e` unchanged; Pk digest
   `0xae489b757e6733c4` unchanged alloc/timing PASS 871.2 ms; benchmark on mean 1.108 ms, p50
   1.052, p99 1.750, max 8.108, alloc 15,144 B; off 0.133/0.127/0.196, max 0.452, alloc 4,640 B,
-  gen0=0.
+  gen0=0. Review #936 APPROVED, findings none (report `fee7521`, outcome937/res938); reviewer
+  independently reproduced format exit0, focused test 1/1 (43 s), DlzTests 7/7 and
+  TerminalLethalityTests 15/15, and inspected the lazy first-active-tick draw, hold across lock
+  loss/reacquisition, ordering and no-gate no-RNG behavior; B65 closed as verified partial slice
+  for #29.
 
 ## Still open (#29 Partial)
 
