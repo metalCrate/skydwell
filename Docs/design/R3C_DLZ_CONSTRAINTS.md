@@ -91,8 +91,9 @@ review #984 approved `96252ab` on first pass, findings none; report included clo
 outcome985/resolved986).
 B75 adds optional sinusoidal angular frequencies for those deterministic additive
 datalink/active-seeker velocity biases (`datalink_track_velocity_bias_oscillation_rad_per_s`,
-`seeker_track_velocity_bias_oscillation_rad_per_s`, code/tests/docs this commit; independent
-review pending).
+`seeker_track_velocity_bias_oscillation_rad_per_s`, functional code/tests/docs `89793dd`;
+independent review #987 approved `89793dd` on first pass, findings none; report included
+closure commit, outcome988/resolved989).
 Audit #29 remains **Partial**: DLZ
 baking's seeker lock time is a deterministic continuous in-basket dwell gate only (no acquisition
 probability/track-quality/angle-error model); white per-tick datalink position noise is modeled
@@ -1587,7 +1588,28 @@ omit them and are byte/output identical):
   unchanged (`airframes=3`); Pk digest `0xae489b757e6733c4` unchanged, alloc/timing PASS
   894.9 ms; analyzer fixtures all eight expected (PS5.1 wrapper); benchmark n=130 on mean
   1.115 ms, p50 1.050, p99 1.802, max 9.563, alloc 15,888 B; off mean 0.139, p50 0.127, p99
-  0.221, max 0.645, alloc 4,640 B, gen0=0. Independent review pending.
+  0.221, max 0.645, alloc 4,640 B, gen0=0. Independent first-pass review #987 on `89793dd`
+  (run `de0c999ab77446c4bdf0b240006ec8cc`, 40.0 s): APPROVED findings none, no concrete bug,
+  ordering/validation gap, parity divergence, dead helper or misleading test fixture. Reviewer
+  verified sign/scale attenuation `exp(-decay*max(0,elapsed))*cos(omega*max(0,elapsed))`
+  applied only as fixed world-frame additive bias vector with no rotation/position/
+  acceleration/underlying-velocity change; zero decay+zero omega delegates exactly to
+  constant helper and defaulted B74 decay-only calls preserve arithmetic (`cos(0)=1`); zero/
+  negative elapsed full bias; zero bias early no-op, underflow unchanged, no RNG; only
+  deterministic additive biases in RunShot seeker/datalink and evading TryHit seeker/datalink
+  use helpers while correlated/colored remain constant handling; RunShot trailing validation/
+  ordering correct; RootKeys 54 unique=12 required+42 optional, config 54 properties, parse/
+  defaults/validation/forwarding and docs count accurate; tests cover sign flip/full period/
+  damped modulation/elapsed clamp/zero bias/seeker mirror/exact zero-decay-and-omega packs/
+  positive bracket changes/no-gate legacy/invalid rejection; docs/open scope consistently
+  describe scalar cosinusoidal optionally damped deterministic additive-bias modulation with
+  vector rotation/precession, scale-error/multiplicative/stochastic oscillation, chirp and
+  stochastic decay/oscillation open. Report
+  `Docs/Handoffs/review-987-de0c999ab77446c4bdf0b240006ec8cc.md` @ closure commit, sha256
+  `4ea967fe1825559bcfb09628f2de5e8d9dd54603fe94de41379f1622f1f104c4`; outcome988/resolved989.
+  Review static only because export lacked git and NuGet restore failed; lead full gate on
+  exact functional candidate `89793dd` is execution basis. B75 closed as verified partial slice
+  for #29.
 
 ## Still open (#29 Partial)
 
