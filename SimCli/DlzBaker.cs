@@ -56,6 +56,8 @@ public sealed class DlzGridConfig
     public double SeekerTrackVelocityNoiseMps { get; init; }
     /// <summary>Optional dimensionless datalink/INS cue velocity scale error: track velocity is multiplied by (1 + error); zero = legacy exact scale.</summary>
     public double DatalinkTrackVelocityScaleError { get; init; }
+    /// <summary>Optional dimensionless active-seeker track velocity scale error: track velocity is multiplied by (1 + error); zero = legacy exact scale.</summary>
+    public double SeekerTrackVelocityScaleError { get; init; }
 }
 
 public static class DlzBaker
@@ -107,7 +109,8 @@ public static class DlzBaker
         "max_battery_s", "require_lethal_kill", "datalink_latency_s", "seeker_acquisition_range_m", "seeker_lock_time_s",
         "datalink_track_noise_m", "seeker_track_noise_m", "datalink_track_bias_m", "datalink_track_bias_rate_mps",
         "seeker_track_bias_m", "datalink_track_velocity_bias_mps", "seeker_track_velocity_bias_mps",
-        "datalink_track_velocity_noise_mps", "seeker_track_velocity_noise_mps", "datalink_track_velocity_scale_error"
+        "datalink_track_velocity_noise_mps", "seeker_track_velocity_noise_mps", "datalink_track_velocity_scale_error",
+        "seeker_track_velocity_scale_error"
     ];
 
     private static readonly string[] WarheadKeys =
@@ -157,6 +160,7 @@ public static class DlzBaker
         double datalinkTrackVelocityNoiseMps = ReadOptionalNumber(root, "datalink_track_velocity_noise_mps") ?? 0.0;
         double seekerTrackVelocityNoiseMps = ReadOptionalNumber(root, "seeker_track_velocity_noise_mps") ?? 0.0;
         double datalinkTrackVelocityScaleError = ReadOptionalNumber(root, "datalink_track_velocity_scale_error") ?? 0.0;
+        double seekerTrackVelocityScaleError = ReadOptionalNumber(root, "seeker_track_velocity_scale_error") ?? 0.0;
 
         if (!root.Children.TryGetValue(new YamlScalarNode("warhead"), out YamlNode? warheadNode) ||
             warheadNode is not YamlMappingNode warheadMap)
@@ -202,7 +206,8 @@ public static class DlzBaker
             SeekerTrackVelocityBiasMps = seekerTrackVelocityBiasMps,
             DatalinkTrackVelocityNoiseMps = datalinkTrackVelocityNoiseMps,
             SeekerTrackVelocityNoiseMps = seekerTrackVelocityNoiseMps,
-            DatalinkTrackVelocityScaleError = datalinkTrackVelocityScaleError
+            DatalinkTrackVelocityScaleError = datalinkTrackVelocityScaleError,
+            SeekerTrackVelocityScaleError = seekerTrackVelocityScaleError
         };
 
         try
@@ -350,7 +355,8 @@ public static class DlzBaker
             !double.IsFinite(grid.SeekerTrackVelocityBiasMps.X) || !double.IsFinite(grid.SeekerTrackVelocityBiasMps.Y) || !double.IsFinite(grid.SeekerTrackVelocityBiasMps.Z) ||
             !double.IsFinite(grid.DatalinkTrackVelocityNoiseMps) || grid.DatalinkTrackVelocityNoiseMps < 0.0 ||
             !double.IsFinite(grid.SeekerTrackVelocityNoiseMps) || grid.SeekerTrackVelocityNoiseMps < 0.0 ||
-            !double.IsFinite(grid.DatalinkTrackVelocityScaleError) || grid.DatalinkTrackVelocityScaleError <= -1.0)
+            !double.IsFinite(grid.DatalinkTrackVelocityScaleError) || grid.DatalinkTrackVelocityScaleError <= -1.0 ||
+            !double.IsFinite(grid.SeekerTrackVelocityScaleError) || grid.SeekerTrackVelocityScaleError <= -1.0)
         {
             throw new ArgumentOutOfRangeException(nameof(grid), "Invalid DLZ grid search parameters.");
         }
@@ -470,7 +476,8 @@ public static class DlzBaker
                     seekerTrackVelocityBiasMps: grid.SeekerTrackVelocityBiasMps,
                     datalinkTrackVelocityNoiseMps: grid.DatalinkTrackVelocityNoiseMps,
                     seekerTrackVelocityNoiseMps: grid.SeekerTrackVelocityNoiseMps,
-                    datalinkTrackVelocityScaleError: grid.DatalinkTrackVelocityScaleError);
+                    datalinkTrackVelocityScaleError: grid.DatalinkTrackVelocityScaleError,
+                    seekerTrackVelocityScaleError: grid.SeekerTrackVelocityScaleError);
                 return CountsAsHit(in outcome);
             }
 
@@ -524,6 +531,7 @@ public static class DlzBaker
                 {
                     TerminalLethality.ApplySeekerTrackBias(ref trackPos, grid.SeekerTrackBiasM);
                     TerminalLethality.ApplySeekerTrackNoise(ref trackPos, grid.SeekerTrackNoiseM, ref rng);
+                    TerminalLethality.ApplySeekerTrackVelocityScaleError(ref trackVel, grid.SeekerTrackVelocityScaleError);
                     TerminalLethality.ApplySeekerTrackVelocityBias(ref trackVel, grid.SeekerTrackVelocityBiasMps);
                     TerminalLethality.ApplySeekerTrackVelocityNoise(ref trackVel, grid.SeekerTrackVelocityNoiseMps, ref rng);
                 }

@@ -291,6 +291,12 @@ public static class TerminalLethality
         trackVelMps = new Vec3d(trackVelMps.X * factor, trackVelMps.Y * factor, trackVelMps.Z * factor);
     }
 
+    /// <summary>Multiplies an active-seeker track velocity by (1 + scaleError) (no RNG use).</summary>
+    internal static void ApplySeekerTrackVelocityScaleError(ref Vec3d trackVelMps, double scaleError)
+    {
+        ApplyDatalinkTrackVelocityScaleError(ref trackVelMps, scaleError);
+    }
+
     private static void AddWhiteTrackNoise(ref Vec3d value, double sigma, ref Xoroshiro128Plus rng)
     {
         if (sigma <= 0.0)
@@ -385,7 +391,8 @@ public static class TerminalLethality
         Vec3d seekerTrackVelocityBiasMps = default,
         double datalinkTrackVelocityNoiseMps = 0.0,
         double seekerTrackVelocityNoiseMps = 0.0,
-        double datalinkTrackVelocityScaleError = 0.0)
+        double datalinkTrackVelocityScaleError = 0.0,
+        double seekerTrackVelocityScaleError = 0.0)
     {
         ArgumentNullException.ThrowIfNull(world);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxSteps);
@@ -455,6 +462,11 @@ public static class TerminalLethality
             throw new ArgumentOutOfRangeException(nameof(datalinkTrackVelocityScaleError), "Datalink track velocity scale error must be finite and greater than -1.");
         }
 
+        if (!double.IsFinite(seekerTrackVelocityScaleError) || seekerTrackVelocityScaleError <= -1.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(seekerTrackVelocityScaleError), "Seeker track velocity scale error must be finite and greater than -1.");
+        }
+
         double dt = world.Dt;
         double seekerLockElapsedS = 0.0;
         LethalityOutcome bestOutcome = default;
@@ -485,6 +497,7 @@ public static class TerminalLethality
                     ApplySeekerTrackBias(ref seekerPos, seekerTrackBiasM);
                     ApplySeekerTrackNoise(ref seekerPos, seekerTrackNoiseM, ref rng);
                     Vec3d seekerVel = velBefore;
+                    ApplySeekerTrackVelocityScaleError(ref seekerVel, seekerTrackVelocityScaleError);
                     ApplySeekerTrackVelocityBias(ref seekerVel, seekerTrackVelocityBiasMps);
                     ApplySeekerTrackVelocityNoise(ref seekerVel, seekerTrackVelocityNoiseMps, ref rng);
                     world.SetOrdnanceTrack(new OrdnanceTrackEstimate(true, seekerPos, seekerVel, targetAccel));
