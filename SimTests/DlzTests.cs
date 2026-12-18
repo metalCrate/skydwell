@@ -1225,6 +1225,68 @@ public sealed class DlzTests
                 $"Expected a longer reaction delay not to decrease R_ne (0.5 s={evasionDelayHeadOn.RNeM:F3} m, 1000 s={noEvasionTurnHeadOn.RNeM:F3} m).");
             Assert.True(noEvasionTurnHeadOn.RNeM <= noEvasionTurnHeadOn.RMaxM);
 
+            // B67: configurable evader induced-drag energy bleed during the R_ne lateral turn.
+            // The bleed deceleration is proportional to the square of the achieved lateral load
+            // factor and applies only on turning ticks; zero keeps the legacy constant-speed path.
+            Assert.Equal(0.0, legacyGrid.EvasionInducedDragBleedMps2PerG2);
+            const double g0 = 9.80665;
+            // 200 m/s with a 0.01 rad heading change in 0.02 s gives a_lat = 100 m/s^2.
+            // At k = 0.25 m/s^2 per g^2 the decel is 0.25*(100/g0)^2 m/s^2 for one tick.
+            double expectedBleedDecel = 0.25 * Math.Pow(100.0 / g0, 2);
+            double expectedAfterOneTick = 200.0 - (expectedBleedDecel * 0.02);
+            Assert.Equal(expectedAfterOneTick,
+                DlzBaker.ComputeEvaderNextSpeedMps(200.0, -0.01, 0.02, 0.25), 12);
+            // The heading-change sign does not matter, and doubling the lateral acceleration
+            // quadruples the deceleration.
+            Assert.Equal(expectedAfterOneTick,
+                DlzBaker.ComputeEvaderNextSpeedMps(200.0, 0.01, 0.02, 0.25), 12);
+            double expectedAfterDoubledTurn = 200.0 - (0.25 * Math.Pow(200.0 / g0, 2) * 0.02);
+            Assert.Equal(expectedAfterDoubledTurn,
+                DlzBaker.ComputeEvaderNextSpeedMps(200.0, -0.02, 0.02, 0.25), 12);
+            // No bleed for zero coefficient, zero heading change (reaction delay, straight flight
+            // or completed turn), a nonpositive speed, or a nonpositive timestep.
+            Assert.Equal(200.0, DlzBaker.ComputeEvaderNextSpeedMps(200.0, -0.01, 0.02, 0.0));
+            Assert.Equal(200.0, DlzBaker.ComputeEvaderNextSpeedMps(200.0, 0.0, 0.02, 0.5));
+            Assert.Equal(0.0, DlzBaker.ComputeEvaderNextSpeedMps(0.0, -0.01, 0.02, 0.5));
+            Assert.Equal(200.0, DlzBaker.ComputeEvaderNextSpeedMps(200.0, -0.01, 0.0, 0.5));
+            // Extreme bleed floors speed at zero instead of reversing it.
+            Assert.Equal(0.0, DlzBaker.ComputeEvaderNextSpeedMps(200.0, -0.01, 0.02, 1.0e9));
+
+            DlzGridConfig zeroInducedDragGrid = DlzBaker.ParseGrid(
+                CoarseGridYaml + "\nevasion_induced_drag_bleed_mps2_per_g2: 0.0\n");
+            Assert.Equal(0.0, zeroInducedDragGrid.EvasionInducedDragBleedMps2PerG2);
+            byte[] zeroInducedDragPack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", zeroInducedDragGrid, parallel: false);
+            Assert.True(zeroInducedDragPack.AsSpan().SequenceEqual(legacyPack),
+                "A zero induced-drag bleed coefficient should reproduce legacy DLZ pack bytes exactly.");
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), zeroInducedDragPack);
+            DlzRangeBracket zeroInducedDragHeadOn = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"].Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            Assert.Equal(legacyHeadOn.RMaxM, zeroInducedDragHeadOn.RMaxM);
+            Assert.Equal(legacyHeadOn.RNeM, zeroInducedDragHeadOn.RNeM);
+            DlzGridConfig inducedDragGrid = DlzBaker.ParseGrid(
+                CoarseGridYaml + "\nevasion_induced_drag_bleed_mps2_per_g2: 0.5\n");
+            Assert.Equal(0.5, inducedDragGrid.EvasionInducedDragBleedMps2PerG2, 12);
+            byte[] inducedDragPackA = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", inducedDragGrid, parallel: false);
+            byte[] inducedDragPackB = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", inducedDragGrid, parallel: false);
+            Assert.True(inducedDragPackA.AsSpan().SequenceEqual(inducedDragPackB),
+                "Induced-drag bleed DLZ bake should be deterministic for fixed cell seeds.");
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), inducedDragPackA);
+            DlzRangeBracket inducedDragHeadOn = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"].Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            Assert.Equal(legacyHeadOn.RMaxM, inducedDragHeadOn.RMaxM);
+            Assert.True(inducedDragHeadOn.RNeM < legacyHeadOn.RNeM,
+                $"Expected evader induced-drag speed bleed to reduce head-on R_ne (legacy={legacyHeadOn.RNeM:F3} m, bled={inducedDragHeadOn.RNeM:F3} m).");
+            Assert.True(inducedDragHeadOn.RNeM >= 0.0 && inducedDragHeadOn.RNeM <= inducedDragHeadOn.RMaxM);
+            // A reaction delay covering the whole flyout means no lateral acceleration, so the
+            // bleed coefficient stays inactive and reproduces the no-turn (1000 s) envelope exactly.
+            DlzGridConfig noTurnBleedGrid = DlzBaker.ParseGrid(
+                CoarseGridYaml + "\nevasion_reaction_delay_s: 1000.0\nevasion_induced_drag_bleed_mps2_per_g2: 0.5\n");
+            Assert.Equal(1000.0, noTurnBleedGrid.EvasionReactionDelayS);
+            Assert.Equal(0.5, noTurnBleedGrid.EvasionInducedDragBleedMps2PerG2);
+            byte[] noTurnBleedPack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", noTurnBleedGrid, parallel: false);
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), noTurnBleedPack);
+            DlzRangeBracket noTurnBleedHeadOn = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"].Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            Assert.Equal(noEvasionTurnHeadOn.RMaxM, noTurnBleedHeadOn.RMaxM);
+            Assert.Equal(noEvasionTurnHeadOn.RNeM, noTurnBleedHeadOn.RNeM);
+
             // A huge lethal-energy threshold makes proximity detonations non-lethal for the airframe:
             // legacy detonation-only DLZ still reports hits, while require_lethal_kill suppresses all cells.
             string nonLethalYaml = CoarseGridYaml.Replace("lethal_energy_threshold_j: 50000.0", "lethal_energy_threshold_j: 1.0e15");
@@ -1307,6 +1369,9 @@ public sealed class DlzTests
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_correlated_bias_sigma_m: Infinity\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nevasion_reaction_delay_s: -0.5\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nevasion_reaction_delay_s: Infinity\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nevasion_induced_drag_bleed_mps2_per_g2: -0.01\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nevasion_induced_drag_bleed_mps2_per_g2: NaN\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nevasion_induced_drag_bleed_mps2_per_g2: Infinity\n"));
         }
         finally
         {

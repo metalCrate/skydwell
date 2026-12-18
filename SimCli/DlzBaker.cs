@@ -80,6 +80,8 @@ public sealed class DlzGridConfig
     public double SeekerTrackCorrelatedBiasSigmaM { get; init; }
     /// <summary>Optional evader reaction delay (s) before the target starts its lateral cold turn in R_ne flyouts; finite nonnegative, default 0 = legacy immediate turn.</summary>
     public double EvasionReactionDelayS { get; init; }
+    /// <summary>Optional effective excess induced-drag deceleration (m/s^2 per squared lateral g) while the evader turns in R_ne flyouts; finite nonnegative, default 0 = legacy constant-speed turn.</summary>
+    public double EvasionInducedDragBleedMps2PerG2 { get; init; }
 }
 
 public static class DlzBaker
@@ -157,6 +159,31 @@ public static class DlzBaker
         return Math.Clamp(err, -maxDeltaH, maxDeltaH);
     }
 
+    /// <summary>
+    /// Advances the evading target's speed by one tick of manoeuvre-induced drag bleed.
+    /// The achieved lateral acceleration is speedMps * |headingDeltaRad| / dtS, its magnitude in
+    /// lateral g is that acceleration divided by g0, and the deceleration is
+    /// inducedDragBleedMps2PerG2 * (lateral g)^2. Speed is integrated explicitly over one tick and
+    /// floored at zero. Zero coefficient, zero heading change (reaction delay or straight flight),
+    /// nonpositive speed or nonpositive timestep leaves speed unchanged.
+    /// </summary>
+    internal static double ComputeEvaderNextSpeedMps(
+        double speedMps,
+        double headingDeltaRad,
+        double dtS,
+        double inducedDragBleedMps2PerG2)
+    {
+        if (inducedDragBleedMps2PerG2 <= 0.0 || headingDeltaRad == 0.0 || speedMps <= 0.0 || dtS <= 0.0)
+        {
+            return speedMps;
+        }
+
+        double lateralAccelMps2 = speedMps * Math.Abs(headingDeltaRad) / dtS;
+        double lateralG = lateralAccelMps2 / GravityMps2;
+        double nextSpeedMps = speedMps - (inducedDragBleedMps2PerG2 * lateralG * lateralG * dtS);
+        return nextSpeedMps > 0.0 ? nextSpeedMps : 0.0;
+    }
+
     private static readonly string[] RootKeys =
     [
         "launch_altitudes_m", "launch_machs", "target_altitudes_m", "target_machs", "target_aspects_rad",
@@ -170,7 +197,8 @@ public static class DlzBaker
         "seeker_track_velocity_scale_error_quadratic_per_s2", "datalink_track_correlated_bias_sigma_m",
         "datalink_track_colored_noise_sigma_m", "datalink_track_colored_noise_tau_s",
         "seeker_track_colored_noise_sigma_m", "seeker_track_colored_noise_tau_s",
-        "seeker_track_correlated_bias_sigma_m", "evasion_reaction_delay_s"
+        "seeker_track_correlated_bias_sigma_m", "evasion_reaction_delay_s",
+        "evasion_induced_drag_bleed_mps2_per_g2"
     ];
 
     private static readonly string[] WarheadKeys =
@@ -232,6 +260,7 @@ public static class DlzBaker
         double seekerTrackColoredNoiseTauS = ReadOptionalNumber(root, "seeker_track_colored_noise_tau_s") ?? 1.0;
         double seekerTrackCorrelatedBiasSigmaM = ReadOptionalNumber(root, "seeker_track_correlated_bias_sigma_m") ?? 0.0;
         double evasionReactionDelayS = ReadOptionalNumber(root, "evasion_reaction_delay_s") ?? 0.0;
+        double evasionInducedDragBleedMps2PerG2 = ReadOptionalNumber(root, "evasion_induced_drag_bleed_mps2_per_g2") ?? 0.0;
 
         if (!root.Children.TryGetValue(new YamlScalarNode("warhead"), out YamlNode? warheadNode) ||
             warheadNode is not YamlMappingNode warheadMap)
@@ -289,7 +318,8 @@ public static class DlzBaker
             SeekerTrackColoredNoiseSigmaM = seekerTrackColoredNoiseSigmaM,
             SeekerTrackColoredNoiseTauS = seekerTrackColoredNoiseTauS,
             SeekerTrackCorrelatedBiasSigmaM = seekerTrackCorrelatedBiasSigmaM,
-            EvasionReactionDelayS = evasionReactionDelayS
+            EvasionReactionDelayS = evasionReactionDelayS,
+            EvasionInducedDragBleedMps2PerG2 = evasionInducedDragBleedMps2PerG2
         };
 
         try
@@ -449,7 +479,8 @@ public static class DlzBaker
             !double.IsFinite(grid.SeekerTrackColoredNoiseSigmaM) || grid.SeekerTrackColoredNoiseSigmaM < 0.0 ||
             !double.IsFinite(grid.SeekerTrackColoredNoiseTauS) || grid.SeekerTrackColoredNoiseTauS <= 0.0 ||
             !double.IsFinite(grid.SeekerTrackCorrelatedBiasSigmaM) || grid.SeekerTrackCorrelatedBiasSigmaM < 0.0 ||
-            !double.IsFinite(grid.EvasionReactionDelayS) || grid.EvasionReactionDelayS < 0.0)
+            !double.IsFinite(grid.EvasionReactionDelayS) || grid.EvasionReactionDelayS < 0.0 ||
+            !double.IsFinite(grid.EvasionInducedDragBleedMps2PerG2) || grid.EvasionInducedDragBleedMps2PerG2 < 0.0)
         {
             throw new ArgumentOutOfRangeException(nameof(grid), "Invalid DLZ grid search parameters.");
         }
@@ -584,11 +615,12 @@ public static class DlzBaker
                 return CountsAsHit(in outcome);
             }
 
-            // Evading target starts with its true aspect velocity and executes a constant-speed lateral turn toward cold (+X).
+            // Evading target starts with its true aspect velocity and turns toward cold (+X); optional
+            // manoeuvre-induced drag bleed reduces its speed while it is actually turning.
             double dt = grid.Dt;
             double maxTurnAccel = grid.EvasionAccelG * GravityMps2;
             double headingRad = Math.Atan2(nominalTargetVel.Y, nominalTargetVel.X);
-            double turnRateMax = targetSpeed > 1.0 ? maxTurnAccel / targetSpeed : 0.0;
+            double speed = targetSpeed;
             Vec3d initialEvaderPos = targetPos;
             Vec3d initialEvaderVel = nominalTargetVel;
             double evaderSeekerLockElapsedS = 0.0;
@@ -617,16 +649,19 @@ public static class DlzBaker
                 }
 
                 (double sinH, double cosH) = Math.SinCos(headingRad);
-                var vel = new Vec3d(targetSpeed * cosH, targetSpeed * sinH, 0.0);
+                var vel = new Vec3d(speed * cosH, speed * sinH, 0.0);
 
                 // The evader turns toward cold (+X, heading = 0) only once its reaction delay
-                // has elapsed; during the delay the heading and velocity stay constant.
+                // has elapsed; during the delay the heading, velocity and speed stay constant.
                 double elapsedS = step * dt;
+                double turnRateMax = speed > 1.0 ? maxTurnAccel / speed : 0.0;
                 double deltaH = ComputeEvaderHeadingDelta(
                     headingRad, turnRateMax, dt, elapsedS, grid.EvasionReactionDelayS);
+                double nextSpeed = ComputeEvaderNextSpeedMps(
+                    speed, deltaH, dt, grid.EvasionInducedDragBleedMps2PerG2);
                 double nextHeading = headingRad + deltaH;
                 (double sinN, double cosN) = Math.SinCos(nextHeading);
-                var nextVel = new Vec3d(targetSpeed * cosN, targetSpeed * sinN, 0.0);
+                var nextVel = new Vec3d(nextSpeed * cosN, nextSpeed * sinN, 0.0);
                 var accel = new Vec3d((nextVel.X - vel.X) / dt, (nextVel.Y - vel.Y) / dt, 0.0);
 
                 OrdnanceState wBefore = world.OrdnanceState;
@@ -708,6 +743,7 @@ public static class DlzBaker
                     tStart.Z);
                 targetPos = tEnd;
                 headingRad = nextHeading;
+                speed = nextSpeed;
 
                 var los = new Vec3d(tStart.X - wBefore.PositionM.X, tStart.Y - wBefore.PositionM.Y, tStart.Z - wBefore.PositionM.Z);
                 double range = Math.Sqrt(los.X * los.X + los.Y * los.Y + los.Z * los.Z);
