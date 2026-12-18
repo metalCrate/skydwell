@@ -897,6 +897,44 @@ public sealed class DlzTests
             Assert.True(velScaleQuadraticHeadOn.RMaxM != legacyHeadOn.RMaxM || velScaleQuadraticHeadOn.RNeM != legacyHeadOn.RNeM,
                 "Expected quadratic datalink cue velocity scale-error growth to change the DLZ envelope versus the legacy constant-scale cue velocity.");
 
+            // Active-seeker track velocity quadratic scale-error growth: factor includes
+            // + quadratic * elapsed^2 on seeker velocity before additive seeker bias/noise;
+            // without a finite acquisition gate the seeker never activates so legacy is unchanged.
+            Assert.Equal(0.0, legacyGrid.SeekerTrackVelocityScaleErrorQuadraticPerS2);
+            var seekerQuadVel = new Vec3d(30.0, 40.0, 0.0);
+            Vec3d quadraticOnlySeekerVel = seekerQuadVel;
+            TerminalLethality.ApplySeekerTrackVelocityScaleError(ref quadraticOnlySeekerVel, 0.0, 0.0, 8.0, 0.03125);
+            Assert.Equal(new Vec3d(90.0, 120.0, 0.0), quadraticOnlySeekerVel);
+            Vec3d combinedSeekerQuadVel = seekerQuadVel;
+            TerminalLethality.ApplySeekerTrackVelocityScaleError(ref combinedSeekerQuadVel, 0.25, 0.125, 4.0, 0.03125);
+            Assert.Equal(new Vec3d(67.5, 90.0, 0.0), combinedSeekerQuadVel);
+            Vec3d zeroElapsedSeekerQuadVel = seekerQuadVel;
+            TerminalLethality.ApplySeekerTrackVelocityScaleError(ref zeroElapsedSeekerQuadVel, 0.0, 0.125, 0.0, 0.03125);
+            Assert.Equal(seekerQuadVel, zeroElapsedSeekerQuadVel);
+            Vec3d negativeElapsedSeekerQuadVel = seekerQuadVel;
+            TerminalLethality.ApplySeekerTrackVelocityScaleError(ref negativeElapsedSeekerQuadVel, 0.0, 0.125, -4.0, 0.03125);
+            Assert.Equal(seekerQuadVel, negativeElapsedSeekerQuadVel);
+            Vec3d quadScaledThenBiasedSeekerVel = seekerQuadVel;
+            TerminalLethality.ApplySeekerTrackVelocityScaleError(ref quadScaledThenBiasedSeekerVel, 0.25, 0.125, 4.0, 0.03125);
+            TerminalLethality.ApplySeekerTrackVelocityBias(ref quadScaledThenBiasedSeekerVel, new Vec3d(20.0, -8.0, 2.0));
+            Assert.Equal(new Vec3d(87.5, 82.0, 2.0), quadScaledThenBiasedSeekerVel);
+
+            DlzGridConfig seekerVelScaleQuadraticWithoutGateGrid = DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_velocity_scale_error_quadratic_per_s2: 0.03125\n");
+            Assert.Equal(0.03125, seekerVelScaleQuadraticWithoutGateGrid.SeekerTrackVelocityScaleErrorQuadraticPerS2, 12);
+            byte[] seekerVelScaleQuadraticWithoutGatePack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", seekerVelScaleQuadraticWithoutGateGrid, parallel: false);
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), seekerVelScaleQuadraticWithoutGatePack);
+            DlzRangeBracket seekerVelScaleQuadraticWithoutGateHeadOn = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"].Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            Assert.Equal(legacyHeadOn.RMaxM, seekerVelScaleQuadraticWithoutGateHeadOn.RMaxM);
+            Assert.Equal(legacyHeadOn.RNeM, seekerVelScaleQuadraticWithoutGateHeadOn.RNeM);
+            DlzGridConfig seekerVelScaleQuadraticGrid = DlzBaker.ParseGrid(
+                CoarseGridYaml + "\nseeker_acquisition_range_m: 1500.0\nseeker_track_velocity_scale_error_quadratic_per_s2: 0.03125\n");
+            Assert.Equal(0.03125, seekerVelScaleQuadraticGrid.SeekerTrackVelocityScaleErrorQuadraticPerS2, 12);
+            byte[] seekerVelScaleQuadraticPack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", seekerVelScaleQuadraticGrid, parallel: false);
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), seekerVelScaleQuadraticPack);
+            DlzRangeBracket seekerVelScaleQuadraticHeadOn = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"].Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            Assert.True(seekerVelScaleQuadraticHeadOn.RMaxM != legacyHeadOn.RMaxM || seekerVelScaleQuadraticHeadOn.RNeM != legacyHeadOn.RNeM,
+                "Expected quadratic active-seeker track velocity scale-error growth inside a finite acquisition gate to change the DLZ envelope.");
+
             // A huge lethal-energy threshold makes proximity detonations non-lethal for the airframe:
             // legacy detonation-only DLZ still reports hits, while require_lethal_kill suppresses all cells.
             string nonLethalYaml = CoarseGridYaml.Replace("lethal_energy_threshold_j: 50000.0", "lethal_energy_threshold_j: 1.0e15");
@@ -961,6 +999,8 @@ public sealed class DlzTests
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_velocity_scale_error_rate_per_s: Infinity\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_velocity_scale_error_quadratic_per_s2: -0.01\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_velocity_scale_error_quadratic_per_s2: Infinity\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_velocity_scale_error_quadratic_per_s2: -0.01\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_velocity_scale_error_quadratic_per_s2: Infinity\n"));
         }
         finally
         {

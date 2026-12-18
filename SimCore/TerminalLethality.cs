@@ -299,14 +299,15 @@ public static class TerminalLethality
         trackVelMps = new Vec3d(trackVelMps.X * factor, trackVelMps.Y * factor, trackVelMps.Z * factor);
     }
 
-    /// <summary>Multiplies an active-seeker track velocity by (1 + scaleError + ratePerS * elapsed) (no RNG use).</summary>
+    /// <summary>Multiplies an active-seeker track velocity by (1 + scaleError + ratePerS * elapsed + quadraticPerS2 * elapsed^2) (no RNG use).</summary>
     internal static void ApplySeekerTrackVelocityScaleError(
         ref Vec3d trackVelMps,
         double scaleError,
         double ratePerS = 0.0,
-        double elapsedS = 0.0)
+        double elapsedS = 0.0,
+        double quadraticPerS2 = 0.0)
     {
-        ApplyDatalinkTrackVelocityScaleError(ref trackVelMps, scaleError, ratePerS, elapsedS);
+        ApplyDatalinkTrackVelocityScaleError(ref trackVelMps, scaleError, ratePerS, elapsedS, quadraticPerS2);
     }
 
     private static void AddWhiteTrackNoise(ref Vec3d value, double sigma, ref Xoroshiro128Plus rng)
@@ -407,7 +408,8 @@ public static class TerminalLethality
         double seekerTrackVelocityScaleError = 0.0,
         double datalinkTrackVelocityScaleErrorRatePerS = 0.0,
         double seekerTrackVelocityScaleErrorRatePerS = 0.0,
-        double datalinkTrackVelocityScaleErrorQuadraticPerS2 = 0.0)
+        double datalinkTrackVelocityScaleErrorQuadraticPerS2 = 0.0,
+        double seekerTrackVelocityScaleErrorQuadraticPerS2 = 0.0)
     {
         ArgumentNullException.ThrowIfNull(world);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxSteps);
@@ -497,6 +499,11 @@ public static class TerminalLethality
             throw new ArgumentOutOfRangeException(nameof(datalinkTrackVelocityScaleErrorQuadraticPerS2), "Datalink track velocity scale error quadratic coefficient must be finite and nonnegative.");
         }
 
+        if (!double.IsFinite(seekerTrackVelocityScaleErrorQuadraticPerS2) || seekerTrackVelocityScaleErrorQuadraticPerS2 < 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(seekerTrackVelocityScaleErrorQuadraticPerS2), "Seeker track velocity scale error quadratic coefficient must be finite and nonnegative.");
+        }
+
         double dt = world.Dt;
         double seekerLockElapsedS = 0.0;
         LethalityOutcome bestOutcome = default;
@@ -531,7 +538,8 @@ public static class TerminalLethality
                         ref seekerVel,
                         seekerTrackVelocityScaleError,
                         seekerTrackVelocityScaleErrorRatePerS,
-                        Math.Max(0.0, weaponBefore.FlightTimeS));
+                        Math.Max(0.0, weaponBefore.FlightTimeS),
+                        seekerTrackVelocityScaleErrorQuadraticPerS2);
                     ApplySeekerTrackVelocityBias(ref seekerVel, seekerTrackVelocityBiasMps);
                     ApplySeekerTrackVelocityNoise(ref seekerVel, seekerTrackVelocityNoiseMps, ref rng);
                     world.SetOrdnanceTrack(new OrdnanceTrackEstimate(true, seekerPos, seekerVel, targetAccel));
