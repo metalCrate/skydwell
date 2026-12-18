@@ -133,7 +133,7 @@ flowchart LR
 - **Addresses:** `#21`, `#6`, `#12-track (EntityHandle hygiene)`
 - **Implementation Requirements:**
   1. **Physical Proximity Fuze (`SimCore/SimWorld.Soa.cs:632-641` — `#21`):**
-     - Remove the `slotFaction[t] == slotFaction[w]` IFF bypass in `ResolveMultiBodyFuzesAndLethality`. Proximity fuzes detonate on any airframe entering the proximity envelope after `ArmingDelayS` (retain owner safety only during arming/separation distance).
+     - Remove the `slotFaction[t] == slotFaction[w]` IFF bypass in `ResolveMultiBodyFuzesAndLethality`. Proximity fuzes detonate on any airframe entering the proximity envelope after `ArmingDelayS` (retain only the existing live owning-aircraft `owner` handle skip; time/distance-limited arming/separation gating remains #7/R3-C).
   2. **Physical Midcourse Datalink (`SimCore/SimWorld.Rf.cs:864-911`, `SimCore/SimWorld.Sarh.cs:98-136` — `#6`):**
      - Publish midcourse datalink updates as explicit `RfEmission` messages (or dedicated datalink bus packets) with launcher transmit cone, missile rear-datalink receive cone, range/4/3-Earth horizon/terrain LOS/chaff/jamming link check, finite update cadence (e.g., 1–5 Hz), and 1-tick causal latency.
   3. **Telemetry vs. Sensor Identity Separation (`#12`):**
