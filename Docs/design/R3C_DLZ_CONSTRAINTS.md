@@ -31,11 +31,25 @@ omit them and are byte/output identical):
   `require_lethal_kill: false` returns `outcome.Detonated` exactly as before; DLZ pack
   format/digest for legacy grids is unchanged.
 
+- `datalink_latency_s` (default 0 = legacy perfect real-time truth cue): finite nonnegative
+  seconds of track cue latency. The flyout still uses the true target for lethality/EVA, but the
+  guidance track injected into the weapon is stale by up to the latency. In `RunShot` each tick's
+  track position/velocity is back-propagated from target truth by `lag = min(latency,
+  weapon flight time)` using the known target acceleration (`pos - v*lag + 0.5*a*lag^2`,
+  `v - a*lag`); before flight time reaches the latency the track is held at the initial target
+  state. In the evading DLZ loop the same lag is applied to the turning target's instantaneous
+  velocity/acceleration before `SetOrdnanceTrack`. `RunShot` gains optional trailing
+  `double trackLatencyS = 0.0` (validated finite nonnegative), so existing callers are unchanged.
+  Invalid negative/non-finite latency fails `InvalidDataException` at grid parse. This models cue
+  age/latency, not seeker lock, datalink noise/loss or INS error.
+
 ## Verification
 
 - `DlzTests.DlzOptionalBatteryAndLethalKillConstraintsNarrowEngagementEnvelope`: legacy grid has
   `MaxBatteryS = +Infinity`, `RequireLethalKill = false`, head-on M1.2/5000 m `RMaxM > 2000 m`;
-  `max_battery_s: 0.15` makes every cell `RMaxM == 0`; a sub-timestep `max_battery_s: 0.001`
+  `max_battery_s: 0.15` makes every cell `RMaxM == 0`; `datalink_latency_s: 0.8` changes the
+  head-on DLZ bracket versus zero-latency legacy while zero latency is identical; invalid
+  `datalink_latency_s: -0.1` is rejected; a sub-timestep `max_battery_s: 0.001`
   also yields all-zero cells; an intermediate `max_battery_s: 1.2` keeps a positive head-on
   `RMaxM` strictly below the legacy envelope and exercises the evading branch; a huge finite battery `1.0e300`
   (step quotient overflowing `int`) keeps the legacy head-on `RMaxM > 2000 m` because the step

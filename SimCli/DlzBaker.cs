@@ -30,6 +30,8 @@ public sealed class DlzGridConfig
     public double MaxBatteryS { get; init; } = double.PositiveInfinity;
     /// <summary>When true, DLZ cells count only detonations that destroy the target airframe (lethal kill), not any detonation.</summary>
     public bool RequireLethalKill { get; init; }
+    /// <summary>Optional datalink/track cue latency from launch; zero is the legacy perfect real-time truth cue.</summary>
+    public double DatalinkLatencyS { get; init; }
 }
 
 public static class DlzBaker
@@ -45,7 +47,7 @@ public static class DlzBaker
     [
         "launch_altitudes_m", "launch_machs", "target_altitudes_m", "target_machs", "target_aspects_rad",
         "min_range_m", "max_range_m", "search_steps", "max_flight_s", "dt", "evasion_accel_g", "warhead",
-        "max_battery_s", "require_lethal_kill"
+        "max_battery_s", "require_lethal_kill", "datalink_latency_s"
     ];
 
     private static readonly string[] WarheadKeys =
@@ -82,6 +84,7 @@ public static class DlzBaker
         double evasionG = ReadNumber(root, "evasion_accel_g");
         double maxBatteryS = ReadOptionalNumber(root, "max_battery_s") ?? double.PositiveInfinity;
         bool requireLethalKill = ReadOptionalBool(root, "require_lethal_kill") ?? false;
+        double datalinkLatencyS = ReadOptionalNumber(root, "datalink_latency_s") ?? 0.0;
 
         if (!root.Children.TryGetValue(new YamlScalarNode("warhead"), out YamlNode? warheadNode) ||
             warheadNode is not YamlMappingNode warheadMap)
@@ -114,7 +117,8 @@ public static class DlzBaker
             EvasionAccelG = evasionG,
             Warhead = warhead,
             MaxBatteryS = maxBatteryS,
-            RequireLethalKill = requireLethalKill
+            RequireLethalKill = requireLethalKill,
+            DatalinkLatencyS = datalinkLatencyS
         };
 
         try
@@ -249,7 +253,8 @@ public static class DlzBaker
             !double.IsFinite(grid.MaxFlightS) || grid.MaxFlightS <= 0 ||
             !double.IsFinite(grid.Dt) || grid.Dt <= 0 ||
             !double.IsFinite(grid.EvasionAccelG) || grid.EvasionAccelG < 0 ||
-            double.IsNaN(grid.MaxBatteryS) || grid.MaxBatteryS <= 0.0)
+            double.IsNaN(grid.MaxBatteryS) || grid.MaxBatteryS <= 0.0 ||
+            !double.IsFinite(grid.DatalinkLatencyS) || grid.DatalinkLatencyS < 0.0)
         {
             throw new ArgumentOutOfRangeException(nameof(grid), "Invalid DLZ grid search parameters.");
         }
@@ -356,7 +361,8 @@ public static class DlzBaker
             if (!evading)
             {
                 LethalityOutcome outcome = TerminalLethality.RunShot(
-                    ref world, in warhead, targetPos, nominalTargetVel, default, effectiveMaxSteps, ref rng);
+                    ref world, in warhead, targetPos, nominalTargetVel, default, effectiveMaxSteps, ref rng,
+                    failureReplayStream: null, trackLatencyS: grid.DatalinkLatencyS);
                 return CountsAsHit(in outcome);
             }
 
@@ -392,7 +398,16 @@ public static class DlzBaker
 
                 OrdnanceState wBefore = world.OrdnanceState;
                 Vec3d tStart = targetPos;
-                world.SetOrdnanceTrack(new OrdnanceTrackEstimate(true, tStart, vel, accel));
+                double lagS = Math.Min(grid.DatalinkLatencyS, Math.Max(0.0, wBefore.FlightTimeS));
+                Vec3d trackPos = lagS > 0.0
+                    ? new Vec3d(tStart.X - (vel.X * lagS) + (accel.X * 0.5 * lagS * lagS),
+                        tStart.Y - (vel.Y * lagS) + (accel.Y * 0.5 * lagS * lagS),
+                        tStart.Z - (vel.Z * lagS) + (accel.Z * 0.5 * lagS * lagS))
+                    : tStart;
+                Vec3d trackVel = lagS > 0.0
+                    ? new Vec3d(vel.X - (accel.X * lagS), vel.Y - (accel.Y * lagS), vel.Z - (accel.Z * lagS))
+                    : vel;
+                world.SetOrdnanceTrack(new OrdnanceTrackEstimate(true, trackPos, trackVel, accel));
                 SimWorld.AdvanceSteps(ref world, default, 1, dt);
                 OrdnanceState wAfter = world.OrdnanceState;
 

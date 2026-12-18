@@ -291,6 +291,7 @@ public sealed class DlzTests
             DlzGridConfig legacyGrid = DlzBaker.ParseGrid(CoarseGridYaml);
             Assert.True(double.IsPositiveInfinity(legacyGrid.MaxBatteryS));
             Assert.False(legacyGrid.RequireLethalKill);
+            Assert.Equal(0.0, legacyGrid.DatalinkLatencyS);
             byte[] legacyPack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", legacyGrid, parallel: false);
             File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), legacyPack);
             DlzTable legacyTable = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"];
@@ -335,6 +336,17 @@ public sealed class DlzTests
             DlzTable hugeBatteryTable = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"];
             Assert.True(hugeBatteryTable.Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0).RMaxM > 2000.0);
 
+            // Datalink/track cue latency feeds a stale track into the guided flyout: the resulting
+            // envelope must differ from the zero-latency legacy grid, while zero latency stays identical.
+            DlzGridConfig latencyGrid = DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_latency_s: 0.8\n");
+            Assert.Equal(0.8, latencyGrid.DatalinkLatencyS, 12);
+            byte[] latencyPack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", latencyGrid, parallel: false);
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), latencyPack);
+            DlzTable latencyTable = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"];
+            DlzRangeBracket latencyHeadOn = latencyTable.Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            Assert.True(latencyHeadOn.RMaxM != legacyHeadOn.RMaxM || latencyHeadOn.RNeM != legacyHeadOn.RNeM,
+                "Expected datalink cue latency to change the DLZ envelope versus zero-latency truth cue.");
+
             // A huge lethal-energy threshold makes proximity detonations non-lethal for the airframe:
             // legacy detonation-only DLZ still reports hits, while require_lethal_kill suppresses all cells.
             string nonLethalYaml = CoarseGridYaml.Replace("lethal_energy_threshold_j: 50000.0", "lethal_energy_threshold_j: 1.0e15");
@@ -369,6 +381,7 @@ public sealed class DlzTests
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nmax_battery_s: 0.0\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nmax_battery_s: -1.0\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nrequire_lethal_kill: maybe\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_latency_s: -0.1\n"));
         }
         finally
         {

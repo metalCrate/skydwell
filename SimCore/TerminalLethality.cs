@@ -225,11 +225,16 @@ public static class TerminalLethality
         Vec3d targetAccel,
         int maxSteps,
         ref Xoroshiro128Plus rng,
-        Stream? failureReplayStream = null)
+        Stream? failureReplayStream = null,
+        double trackLatencyS = 0.0)
     {
         ArgumentNullException.ThrowIfNull(world);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxSteps);
         ValidateWarhead(in warhead);
+        if (!double.IsFinite(trackLatencyS) || trackLatencyS < 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(trackLatencyS), "Track cue latency must be finite and nonnegative.");
+        }
 
         double dt = world.Dt;
         LethalityOutcome bestOutcome = default;
@@ -249,7 +254,12 @@ public static class TerminalLethality
             Vec3d velBefore = targetVel;
             if (world.HasGuidedOrdnance)
             {
-                world.SetOrdnanceTrack(new OrdnanceTrackEstimate(true, targetStart, velBefore, targetAccel));
+                double lagS = Math.Min(trackLatencyS, Math.Max(0.0, weaponBefore.FlightTimeS));
+                Vec3d trackPos = lagS > 0.0
+                    ? Add(Subtract(targetStart, Scale(velBefore, lagS)), Scale(targetAccel, 0.5 * lagS * lagS))
+                    : targetStart;
+                Vec3d trackVel = lagS > 0.0 ? Subtract(velBefore, Scale(targetAccel, lagS)) : velBefore;
+                world.SetOrdnanceTrack(new OrdnanceTrackEstimate(true, trackPos, trackVel, targetAccel));
             }
             SimWorld.AdvanceSteps(ref world, default, 1, dt);
             OrdnanceState weaponAfter = world.OrdnanceState;
