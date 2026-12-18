@@ -1387,7 +1387,15 @@ public static class ConfigBaker
         bool hasEl = coverageFields.OptionalBoolean("has_elevation_measurement") ?? true;
         coverageFields.Finish();
         var coverage = new RwrCoverage(minEl, maxEl, hasEl);
-        coverage.Validate();
+        try
+        {
+            coverage.Validate();
+        }
+        catch (ArgumentException error)
+        {
+            throw new InvalidDataException(error.Message, error);
+        }
+
         return coverage;
     }
 

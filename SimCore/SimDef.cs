@@ -307,7 +307,13 @@ public static class SimDef
                             ReadOnlySpan<byte> coverageBytes = rwrCoverageSection;
                             double minEl = ReadDouble(ref coverageBytes);
                             double maxEl = ReadDouble(ref coverageBytes);
-                            bool hasEl = coverageBytes[0] != 0;
+                            byte rawHasEl = coverageBytes[0];
+                            if (rawHasEl > 1)
+                            {
+                                throw new InvalidDataException("RWR elevation coverage has-elevation flag must be 0 or 1.");
+                            }
+
+                            bool hasEl = rawHasEl == 1;
                             Contracts.RfReceiverSpec rwrReceiver = rwr.Receiver;
                             rwr = new RwrDefinition(in rwrReceiver, new RwrCoverage(minEl, maxEl, hasEl));
                         }

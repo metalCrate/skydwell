@@ -28,7 +28,7 @@ detections always reported both azimuth and elevation.
   `rwrUpWorld` and `in RwrCoverage`; the boresight-only overload uses full-sphere coverage and
   up `+Z`. Internal `EvaluateRwrEsmPrevalidated` accepts optional `RwrCoverage coverage` and
   `Vec3d rwrUpWorld` (default full-sphere/+Z). For every candidate emission the receiver-local
-  elevation is `asin(dot(unit emitter->receiver, unit up))`; when
+  elevation is `asin(dot(unit receiver->emitter, unit up))`; when
   `HasElevationMeasurement == true`, arrivals with `localEl < MinElevationRad` or
   `localEl > MaxElevationRad` are rejected before power detection/LPI processing (and before the
   precomputed cache is consumed), so dorsal/ventral blind cones and rolled receiver attitude

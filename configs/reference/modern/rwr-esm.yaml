@@ -3,8 +3,9 @@
 # ILLUSTRATIVE / SYNTHETIC VALUES ONLY. No historical calibration, primary-source
 # provenance or real-system performance is claimed. The single `role: rwr` asset is
 # the engine's one-way intercept sensor for both radar warning (RWR) and electronic
-# support measures (ESM); the current schema has one full-sphere beam pattern and no
-# elevation-coverage mask. See configs/reference/README.md for scope and limits.
+# support measures (ESM); the schema supports an optional elevation_coverage mapping
+# (local elevation blind cones and an azimuth-only flag), but this reference asset
+# deliberately omits it and remains full-sphere. See configs/reference/README.md for scope and limits.
 role: rwr
 receiver:
   role: one_way_intercept

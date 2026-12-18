@@ -89,7 +89,8 @@ elevation_coverage:
 
 When `has_elevation_measurement` is true (default), arrivals outside the local elevation cone are
 not detected. Elevation is measured about the receiver mount's local +Z up axis (attitude/mount
-aware in `SimWorld`). The optional binary section id 9 (flags=0, version 1, 17 bytes: `f64`
+aware in `SimWorld`), using the receiver-to-emitter line of sight (positive when the
+emitter is above the local horizon). The optional binary section id 9 (flags=0, version 1, 17 bytes: `f64`
 min, `f64` max, `u8` flag) is appended only when authored; see
 `Docs/design/R2D5_RWR_ELEVATION_COVERAGE.md`.
 
