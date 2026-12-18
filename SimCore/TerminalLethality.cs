@@ -337,6 +337,35 @@ public static class TerminalLethality
         return bias;
     }
 
+    /// <summary>
+    /// Advances a stationary first-order autoregressive (colored) datalink track position noise
+    /// process: previous*exp(-dt/tau) + sqrt(1-exp(-2*dt/tau))*innovation, where innovation is
+    /// drawn with the same zero-mean uniform(-sqrt(3)*sigma,+sqrt(3)*sigma) kernel (variance
+    /// sigma^2 per axis), consuming three RNG draws. Zero sigma returns the zero vector without
+    /// advancing the RNG. The stationary per-axis variance is sigma^2 and the lag-m correlation
+    /// factor is exp(-m*dt/tau).
+    /// </summary>
+    internal static Vec3d AdvanceDatalinkTrackColoredNoise(
+        Vec3d previous,
+        double sigmaM,
+        double tauS,
+        double dtS,
+        ref Xoroshiro128Plus rng)
+    {
+        if (sigmaM <= 0.0)
+        {
+            return default;
+        }
+
+        Vec3d innovation = DrawDatalinkTrackCorrelatedBias(sigmaM, ref rng);
+        double decay = Math.Exp(-dtS / tauS);
+        double gain = Math.Sqrt(Math.Max(0.0, 1.0 - (decay * decay)));
+        return new Vec3d(
+            (decay * previous.X) + (gain * innovation.X),
+            (decay * previous.Y) + (gain * innovation.Y),
+            (decay * previous.Z) + (gain * innovation.Z));
+    }
+
     /// <summary>Adds a constant world-frame position bias vector to a datalink/INS cue track (no RNG use).</summary>
     internal static void ApplyDatalinkTrackBias(ref Vec3d trackPosM, Vec3d biasM)
     {
@@ -422,7 +451,9 @@ public static class TerminalLethality
         double seekerTrackVelocityScaleErrorRatePerS = 0.0,
         double datalinkTrackVelocityScaleErrorQuadraticPerS2 = 0.0,
         double seekerTrackVelocityScaleErrorQuadraticPerS2 = 0.0,
-        double datalinkTrackCorrelatedBiasSigmaM = 0.0)
+        double datalinkTrackCorrelatedBiasSigmaM = 0.0,
+        double datalinkTrackColoredNoiseSigmaM = 0.0,
+        double datalinkTrackColoredNoiseTauS = 1.0)
     {
         ArgumentNullException.ThrowIfNull(world);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxSteps);
@@ -522,9 +553,21 @@ public static class TerminalLethality
             throw new ArgumentOutOfRangeException(nameof(datalinkTrackCorrelatedBiasSigmaM), "Datalink track correlated bias sigma must be finite and nonnegative.");
         }
 
+        if (!double.IsFinite(datalinkTrackColoredNoiseSigmaM) || datalinkTrackColoredNoiseSigmaM < 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(datalinkTrackColoredNoiseSigmaM), "Datalink track colored noise sigma must be finite and nonnegative.");
+        }
+
+        if (!double.IsFinite(datalinkTrackColoredNoiseTauS) || datalinkTrackColoredNoiseTauS <= 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(datalinkTrackColoredNoiseTauS), "Datalink track colored noise correlation time must be finite and positive.");
+        }
+
         // Perfectly correlated (constant per shot) random datalink cue position bias drawn once
         // before the flyout; zero sigma consumes no RNG and yields the exact legacy zero vector.
         Vec3d datalinkCorrelatedBiasM = DrawDatalinkTrackCorrelatedBias(datalinkTrackCorrelatedBiasSigmaM, ref rng);
+        Vec3d datalinkColoredNoiseM = default;
+        bool datalinkColoredFirst = true;
 
         double dt = world.Dt;
         double seekerLockElapsedS = 0.0;
@@ -539,6 +582,19 @@ public static class TerminalLethality
 
         for (int i = 0; i < maxSteps; i++)
         {
+            if (datalinkTrackColoredNoiseSigmaM > 0.0)
+            {
+                datalinkColoredNoiseM = datalinkColoredFirst
+                    ? DrawDatalinkTrackCorrelatedBias(datalinkTrackColoredNoiseSigmaM, ref rng)
+                    : AdvanceDatalinkTrackColoredNoise(
+                        datalinkColoredNoiseM,
+                        datalinkTrackColoredNoiseSigmaM,
+                        datalinkTrackColoredNoiseTauS,
+                        dt,
+                        ref rng);
+                datalinkColoredFirst = false;
+            }
+
             ulong tickBefore = world.Tick;
             OrdnanceState weaponBefore = world.OrdnanceState;
             Vec3d targetStart = targetPos;
@@ -582,6 +638,7 @@ public static class TerminalLethality
                     ApplyDatalinkTrackBias(ref trackPos, datalinkTrackBiasM);
                     ApplyDatalinkTrackBiasDrift(ref trackPos, datalinkTrackBiasRateMps, Math.Max(0.0, weaponBefore.FlightTimeS));
                     ApplyDatalinkTrackBias(ref trackPos, datalinkCorrelatedBiasM);
+                    ApplyDatalinkTrackBias(ref trackPos, datalinkColoredNoiseM);
                     ApplyDatalinkTrackNoise(ref trackPos, datalinkTrackNoiseM, ref rng);
                     ApplyDatalinkTrackVelocityBias(ref trackVel, datalinkTrackVelocityBiasMps);
                     ApplyDatalinkTrackVelocityNoise(ref trackVel, datalinkTrackVelocityNoiseMps, ref rng);
