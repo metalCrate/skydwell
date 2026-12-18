@@ -62,6 +62,8 @@ public sealed class DlzGridConfig
     public double DatalinkTrackVelocityScaleErrorRatePerS { get; init; }
     /// <summary>Optional linear growth rate (1/s) of the active-seeker track velocity scale error with elapsed flight time; zero = legacy constant scale error.</summary>
     public double SeekerTrackVelocityScaleErrorRatePerS { get; init; }
+    /// <summary>Optional quadratic growth coefficient (1/s^2) of the datalink/INS cue velocity scale error with elapsed flight time; zero = legacy linear-only scale error.</summary>
+    public double DatalinkTrackVelocityScaleErrorQuadraticPerS2 { get; init; }
 }
 
 public static class DlzBaker
@@ -115,7 +117,7 @@ public static class DlzBaker
         "seeker_track_bias_m", "datalink_track_velocity_bias_mps", "seeker_track_velocity_bias_mps",
         "datalink_track_velocity_noise_mps", "seeker_track_velocity_noise_mps", "datalink_track_velocity_scale_error",
         "seeker_track_velocity_scale_error", "datalink_track_velocity_scale_error_rate_per_s",
-        "seeker_track_velocity_scale_error_rate_per_s"
+        "seeker_track_velocity_scale_error_rate_per_s", "datalink_track_velocity_scale_error_quadratic_per_s2"
     ];
 
     private static readonly string[] WarheadKeys =
@@ -168,6 +170,7 @@ public static class DlzBaker
         double seekerTrackVelocityScaleError = ReadOptionalNumber(root, "seeker_track_velocity_scale_error") ?? 0.0;
         double datalinkTrackVelocityScaleErrorRatePerS = ReadOptionalNumber(root, "datalink_track_velocity_scale_error_rate_per_s") ?? 0.0;
         double seekerTrackVelocityScaleErrorRatePerS = ReadOptionalNumber(root, "seeker_track_velocity_scale_error_rate_per_s") ?? 0.0;
+        double datalinkTrackVelocityScaleErrorQuadraticPerS2 = ReadOptionalNumber(root, "datalink_track_velocity_scale_error_quadratic_per_s2") ?? 0.0;
 
         if (!root.Children.TryGetValue(new YamlScalarNode("warhead"), out YamlNode? warheadNode) ||
             warheadNode is not YamlMappingNode warheadMap)
@@ -216,7 +219,8 @@ public static class DlzBaker
             DatalinkTrackVelocityScaleError = datalinkTrackVelocityScaleError,
             SeekerTrackVelocityScaleError = seekerTrackVelocityScaleError,
             DatalinkTrackVelocityScaleErrorRatePerS = datalinkTrackVelocityScaleErrorRatePerS,
-            SeekerTrackVelocityScaleErrorRatePerS = seekerTrackVelocityScaleErrorRatePerS
+            SeekerTrackVelocityScaleErrorRatePerS = seekerTrackVelocityScaleErrorRatePerS,
+            DatalinkTrackVelocityScaleErrorQuadraticPerS2 = datalinkTrackVelocityScaleErrorQuadraticPerS2
         };
 
         try
@@ -367,7 +371,8 @@ public static class DlzBaker
             !double.IsFinite(grid.DatalinkTrackVelocityScaleError) || grid.DatalinkTrackVelocityScaleError <= -1.0 ||
             !double.IsFinite(grid.SeekerTrackVelocityScaleError) || grid.SeekerTrackVelocityScaleError <= -1.0 ||
             !double.IsFinite(grid.DatalinkTrackVelocityScaleErrorRatePerS) || grid.DatalinkTrackVelocityScaleErrorRatePerS < 0.0 ||
-            !double.IsFinite(grid.SeekerTrackVelocityScaleErrorRatePerS) || grid.SeekerTrackVelocityScaleErrorRatePerS < 0.0)
+            !double.IsFinite(grid.SeekerTrackVelocityScaleErrorRatePerS) || grid.SeekerTrackVelocityScaleErrorRatePerS < 0.0 ||
+            !double.IsFinite(grid.DatalinkTrackVelocityScaleErrorQuadraticPerS2) || grid.DatalinkTrackVelocityScaleErrorQuadraticPerS2 < 0.0)
         {
             throw new ArgumentOutOfRangeException(nameof(grid), "Invalid DLZ grid search parameters.");
         }
@@ -490,7 +495,8 @@ public static class DlzBaker
                     datalinkTrackVelocityScaleError: grid.DatalinkTrackVelocityScaleError,
                     seekerTrackVelocityScaleError: grid.SeekerTrackVelocityScaleError,
                     datalinkTrackVelocityScaleErrorRatePerS: grid.DatalinkTrackVelocityScaleErrorRatePerS,
-                    seekerTrackVelocityScaleErrorRatePerS: grid.SeekerTrackVelocityScaleErrorRatePerS);
+                    seekerTrackVelocityScaleErrorRatePerS: grid.SeekerTrackVelocityScaleErrorRatePerS,
+                    datalinkTrackVelocityScaleErrorQuadraticPerS2: grid.DatalinkTrackVelocityScaleErrorQuadraticPerS2);
                 return CountsAsHit(in outcome);
             }
 
@@ -558,7 +564,8 @@ public static class DlzBaker
                         ref trackVel,
                         grid.DatalinkTrackVelocityScaleError,
                         grid.DatalinkTrackVelocityScaleErrorRatePerS,
-                        flightTimeBefore);
+                        flightTimeBefore,
+                        grid.DatalinkTrackVelocityScaleErrorQuadraticPerS2);
                     TerminalLethality.ApplyDatalinkTrackBias(ref trackPos, grid.DatalinkTrackBiasM);
                     TerminalLethality.ApplyDatalinkTrackBiasDrift(ref trackPos, grid.DatalinkTrackBiasRateMps, flightTimeBefore);
                     TerminalLethality.ApplyDatalinkTrackNoise(ref trackPos, grid.DatalinkTrackNoiseM, ref rng);

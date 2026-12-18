@@ -279,21 +279,23 @@ public static class TerminalLethality
         ApplyDatalinkTrackVelocityNoise(ref trackVelMps, sigmaMps, ref rng);
     }
 
-    /// <summary>Multiplies a datalink/INS cue track velocity by (1 + scaleError + ratePerS * elapsed) (no RNG use).</summary>
+    /// <summary>Multiplies a datalink/INS cue track velocity by (1 + scaleError + ratePerS * elapsed + quadraticPerS2 * elapsed^2) (no RNG use).</summary>
     internal static void ApplyDatalinkTrackVelocityScaleError(
         ref Vec3d trackVelMps,
         double scaleError,
         double ratePerS = 0.0,
-        double elapsedS = 0.0)
+        double elapsedS = 0.0,
+        double quadraticPerS2 = 0.0)
     {
         double elapsed = elapsedS > 0.0 ? elapsedS : 0.0;
         double rateTerm = ratePerS * elapsed;
-        if (scaleError == 0.0 && rateTerm == 0.0)
+        double quadraticTerm = quadraticPerS2 * elapsed * elapsed;
+        if (scaleError == 0.0 && rateTerm == 0.0 && quadraticTerm == 0.0)
         {
             return;
         }
 
-        double factor = (1.0 + scaleError) + rateTerm;
+        double factor = (1.0 + scaleError) + rateTerm + quadraticTerm;
         trackVelMps = new Vec3d(trackVelMps.X * factor, trackVelMps.Y * factor, trackVelMps.Z * factor);
     }
 
@@ -404,7 +406,8 @@ public static class TerminalLethality
         double datalinkTrackVelocityScaleError = 0.0,
         double seekerTrackVelocityScaleError = 0.0,
         double datalinkTrackVelocityScaleErrorRatePerS = 0.0,
-        double seekerTrackVelocityScaleErrorRatePerS = 0.0)
+        double seekerTrackVelocityScaleErrorRatePerS = 0.0,
+        double datalinkTrackVelocityScaleErrorQuadraticPerS2 = 0.0)
     {
         ArgumentNullException.ThrowIfNull(world);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxSteps);
@@ -489,6 +492,11 @@ public static class TerminalLethality
             throw new ArgumentOutOfRangeException(nameof(seekerTrackVelocityScaleErrorRatePerS), "Seeker track velocity scale error rate must be finite and nonnegative.");
         }
 
+        if (!double.IsFinite(datalinkTrackVelocityScaleErrorQuadraticPerS2) || datalinkTrackVelocityScaleErrorQuadraticPerS2 < 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(datalinkTrackVelocityScaleErrorQuadraticPerS2), "Datalink track velocity scale error quadratic coefficient must be finite and nonnegative.");
+        }
+
         double dt = world.Dt;
         double seekerLockElapsedS = 0.0;
         LethalityOutcome bestOutcome = default;
@@ -539,7 +547,8 @@ public static class TerminalLethality
                         ref trackVel,
                         datalinkTrackVelocityScaleError,
                         datalinkTrackVelocityScaleErrorRatePerS,
-                        Math.Max(0.0, weaponBefore.FlightTimeS));
+                        Math.Max(0.0, weaponBefore.FlightTimeS),
+                        datalinkTrackVelocityScaleErrorQuadraticPerS2);
                     ApplyDatalinkTrackBias(ref trackPos, datalinkTrackBiasM);
                     ApplyDatalinkTrackBiasDrift(ref trackPos, datalinkTrackBiasRateMps, Math.Max(0.0, weaponBefore.FlightTimeS));
                     ApplyDatalinkTrackNoise(ref trackPos, datalinkTrackNoiseM, ref rng);

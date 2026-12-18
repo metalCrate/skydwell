@@ -861,6 +861,42 @@ public sealed class DlzTests
             Assert.True(seekerVelScaleRateHeadOn.RMaxM != legacyHeadOn.RMaxM || seekerVelScaleRateHeadOn.RNeM != legacyHeadOn.RNeM,
                 "Expected linear active-seeker track velocity scale-error growth inside a finite acquisition gate to change the DLZ envelope.");
 
+            // Datalink cue velocity quadratic scale-error growth: factor includes
+            // + quadratic * elapsed^2 on non-seeker cue velocity before additive bias/noise.
+            Assert.Equal(0.0, legacyGrid.DatalinkTrackVelocityScaleErrorQuadraticPerS2);
+            var quadScaleCueVel = new Vec3d(210.0, 40.0, 0.0);
+            Vec3d quadraticOnlyCueVel = quadScaleCueVel;
+            TerminalLethality.ApplyDatalinkTrackVelocityScaleError(ref quadraticOnlyCueVel, 0.0, 0.0, 8.0, 0.03125);
+            Assert.Equal(new Vec3d(630.0, 120.0, 0.0), quadraticOnlyCueVel);
+            Vec3d combinedQuadCueVel = quadScaleCueVel;
+            TerminalLethality.ApplyDatalinkTrackVelocityScaleError(ref combinedQuadCueVel, 0.25, 0.125, 4.0, 0.03125);
+            Assert.Equal(new Vec3d(472.5, 90.0, 0.0), combinedQuadCueVel);
+            Vec3d zeroElapsedQuadCueVel = quadScaleCueVel;
+            TerminalLethality.ApplyDatalinkTrackVelocityScaleError(ref zeroElapsedQuadCueVel, 0.0, 0.125, 0.0, 0.03125);
+            Assert.Equal(quadScaleCueVel, zeroElapsedQuadCueVel);
+            Vec3d negativeElapsedQuadCueVel = quadScaleCueVel;
+            TerminalLethality.ApplyDatalinkTrackVelocityScaleError(ref negativeElapsedQuadCueVel, 0.0, 0.125, -4.0, 0.03125);
+            Assert.Equal(quadScaleCueVel, negativeElapsedQuadCueVel);
+            Vec3d quadScaledThenBiasedCueVel = quadScaleCueVel;
+            TerminalLethality.ApplyDatalinkTrackVelocityScaleError(ref quadScaledThenBiasedCueVel, 0.25, 0.125, 4.0, 0.03125);
+            TerminalLethality.ApplyDatalinkTrackVelocityBias(ref quadScaledThenBiasedCueVel, new Vec3d(30.0, -10.0, 5.0));
+            Assert.Equal(new Vec3d(502.5, 80.0, 5.0), quadScaledThenBiasedCueVel);
+
+            DlzGridConfig zeroVelScaleQuadraticGrid = DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_velocity_scale_error_quadratic_per_s2: 0.0\n");
+            Assert.Equal(0.0, zeroVelScaleQuadraticGrid.DatalinkTrackVelocityScaleErrorQuadraticPerS2);
+            byte[] zeroVelScaleQuadraticPack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", zeroVelScaleQuadraticGrid, parallel: false);
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), zeroVelScaleQuadraticPack);
+            DlzRangeBracket zeroVelScaleQuadraticHeadOn = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"].Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            Assert.Equal(legacyHeadOn.RMaxM, zeroVelScaleQuadraticHeadOn.RMaxM);
+            Assert.Equal(legacyHeadOn.RNeM, zeroVelScaleQuadraticHeadOn.RNeM);
+            DlzGridConfig velScaleQuadraticGrid = DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_velocity_scale_error_quadratic_per_s2: 0.03125\n");
+            Assert.Equal(0.03125, velScaleQuadraticGrid.DatalinkTrackVelocityScaleErrorQuadraticPerS2, 12);
+            byte[] velScaleQuadraticPack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", velScaleQuadraticGrid, parallel: false);
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), velScaleQuadraticPack);
+            DlzRangeBracket velScaleQuadraticHeadOn = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"].Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            Assert.True(velScaleQuadraticHeadOn.RMaxM != legacyHeadOn.RMaxM || velScaleQuadraticHeadOn.RNeM != legacyHeadOn.RNeM,
+                "Expected quadratic datalink cue velocity scale-error growth to change the DLZ envelope versus the legacy constant-scale cue velocity.");
+
             // A huge lethal-energy threshold makes proximity detonations non-lethal for the airframe:
             // legacy detonation-only DLZ still reports hits, while require_lethal_kill suppresses all cells.
             string nonLethalYaml = CoarseGridYaml.Replace("lethal_energy_threshold_j: 50000.0", "lethal_energy_threshold_j: 1.0e15");
@@ -923,6 +959,8 @@ public sealed class DlzTests
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_velocity_scale_error_rate_per_s: Infinity\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_velocity_scale_error_rate_per_s: -0.01\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_velocity_scale_error_rate_per_s: Infinity\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_velocity_scale_error_quadratic_per_s2: -0.01\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_velocity_scale_error_quadratic_per_s2: Infinity\n"));
         }
         finally
         {
