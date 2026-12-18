@@ -14,13 +14,14 @@
   One search per slice is enough; skip it for pure bookkeeping.
 - Use `rg`/`Select-String` for exact lookups: a known identifier, a table row, a line in a
   known file. Moldarium search is for "was this decided or tried before?", not for grep.
+- Before creating, replacing or restructuring a document in `Docs/`, read `Docs/WRITING-DOCS.md`.
 
 ## Skydwell review rule — no self-approval
 
 - Anyone who wrote or changed the work under review may explain it and fix findings. Only an independent reviewer may sign off that revision or verify those fixes. Starting another session under the same identity does not establish independence.
 - Keep the review report in Git under `Docs/Handoffs/`. Record the reviewer, reviewed Git commit, scope, evidence, verdict and outstanding finding IDs. Preserve earlier rounds.
-- Publish each review and recheck in Moldarium with the ticket, reviewer identity and session, full reviewed Git SHA, report path and report commit, verdict and all open IDs with severity and owner. Use explicit "none" for an empty list. Record pending review separately from a completed review.
-- Changes to reviewed content require a new review of the affected scope. A report-only commit can cite the original reviewed SHA. Resolve discrepancies between Git and Moldarium before closure. Only the user accepts Moldarium knowledge records.
+- A Pi review (`review_run`) records its own outcome when it completes: confirm `outcome_id` in the `review_wait` result. If it shows `outcome_error` instead, record the outcome yourself with that `run_id`. Record a manual review or recheck in Moldarium with the ticket, reviewer identity and session, full reviewed Git SHA, report path, verdict and all open IDs with severity and owner, and pass `run_id` whenever the report came from a Pi run. Use explicit "none" for an empty list. Record pending review separately from a completed review.
+- Changes to reviewed content require a new review of the affected scope. Commit a review report with the next change, not in a commit of its own; the report cites the reviewed SHA. Resolve discrepancies between Git and Moldarium before closure. Only the user accepts Moldarium knowledge records.
 
 ## MilSim implementation checklist
 
