@@ -529,6 +529,7 @@ public sealed class ReferenceConfigTests
                 SinrLin = 50.0,
                 SnrLin = 50.0,
                 HasDeception = true,
+                ConicalScanAmDepth = 0.8,
                 Deception = new RfDeceptionParams { AmModDepth = 0.8 },
             },
         ];

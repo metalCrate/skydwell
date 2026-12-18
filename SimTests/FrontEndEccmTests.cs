@@ -329,6 +329,11 @@ public sealed class FrontEndEccmTests
             SinrLin = 50.0,
             SnrLin = 50.0,
             HasDeception = true,
+            LeadingEdgeOffsetM = 500.0,
+            VelocityGateOffsetMps = 120.0,
+            ConicalScanAmDepth = 0.8,
+            CrossEyeGainRatio = 0.9,
+            MonopulseQuadratureAnomalyRad = 0.0,
             Deception = new RfDeceptionParams
             {
                 RangeOffsetM = 500.0,
@@ -355,14 +360,14 @@ public sealed class FrontEndEccmTests
         Assert.Equal(ReasonCode.KinematicGateMismatch, outcomes[0].RejectionReason);
 
         // 3. VGPO range-rate consistency rejects DopplerOffsetMps = 120
-        RfDetection[] vgpoDet = [baseDet with { Deception = baseDet.Deception with { RangeOffsetM = 0.0 } }];
+        RfDetection[] vgpoDet = [baseDet with { LeadingEdgeOffsetM = 0.0 }];
         RfReceiverSpec rdRx = MakeRadarRx(eccm: RfEccmCapabilities.RangeDopplerConsistency);
         CounterCountermeasureGate.Evaluate(vgpoDet, in rdRx, in ccmCfg, -300.0, auxGuardPowerRatioLin: 0.0, outcomes);
         Assert.False(outcomes[0].Accepted);
         Assert.Equal(ReasonCode.KinematicGateMismatch, outcomes[0].RejectionReason);
 
         // 4. ConicalScan suffers AM bias; Monopulse is immune to AM; CrossEye biases Monopulse unless PhaseAnomaly rejects
-        RfDetection[] amDet = [baseDet with { Deception = new RfDeceptionParams { AmModDepth = 0.8 } }];
+        RfDetection[] amDet = [baseDet with { LeadingEdgeOffsetM = 0.0, VelocityGateOffsetMps = 0.0, ConicalScanAmDepth = 0.8, CrossEyeGainRatio = 0.0, MonopulseQuadratureAnomalyRad = 0.0 }];
         RfReceiverSpec conScanRx = MakeRadarRx(tracker: RfAngleTrackerKind.ConicalScan);
         CounterCountermeasureGate.Evaluate(amDet, in conScanRx, in ccmCfg, -300.0, 0.0, outcomes);
         Assert.True(outcomes[0].Accepted);
@@ -372,7 +377,7 @@ public sealed class FrontEndEccmTests
         CounterCountermeasureGate.Evaluate(amDet, in monoRx, in ccmCfg, -300.0, 0.0, outcomes);
         Assert.Equal(0.0, outcomes[0].InducedAngleBiasRad, 9);
 
-        RfDetection[] ceDet = [baseDet with { Deception = new RfDeceptionParams { CrossEyeGainRatio = 0.9, CrossEyePhaseRad = Math.PI } }];
+        RfDetection[] ceDet = [baseDet with { LeadingEdgeOffsetM = 0.0, VelocityGateOffsetMps = 0.0, ConicalScanAmDepth = 0.0, CrossEyeGainRatio = 0.9, MonopulseQuadratureAnomalyRad = 0.0 }];
         CounterCountermeasureGate.Evaluate(ceDet, in monoRx, in ccmCfg, -300.0, 0.0, outcomes);
         Assert.True(outcomes[0].Accepted);
         Assert.True(Math.Abs(outcomes[0].InducedAngleBiasRad) > 0.01);
@@ -665,6 +670,11 @@ public sealed class FrontEndEccmTests
         Assert.Equal(500.0, dets[0].Deception.RangeOffsetM, 12);
         Assert.Equal(100.0, dets[0].Deception.DopplerOffsetMps, 12);
         Assert.Equal(0.5, dets[0].Deception.AmModDepth, 12);
+        Assert.Equal(500.0, dets[0].LeadingEdgeOffsetM, 12);
+        Assert.Equal(100.0, dets[0].VelocityGateOffsetMps, 12);
+        Assert.Equal(0.5, dets[0].ConicalScanAmDepth, 12);
+        Assert.Equal(0.3, dets[0].CrossEyeGainRatio, 12);
+        Assert.Equal(1.0 - Math.PI, dets[0].MonopulseQuadratureAnomalyRad, 12);
 
         // A different-handle noise jammer in the same angular cell also supplies AM/CrossEye
         // (with RGPO/VGPO stripped), again without any identity match.
@@ -682,6 +692,11 @@ public sealed class FrontEndEccmTests
         Assert.Equal(0.0, dets[0].Deception.RangeOffsetM, 12);
         Assert.Equal(0.0, dets[0].Deception.DopplerOffsetMps, 12);
         Assert.Equal(0.4, dets[0].Deception.AmModDepth, 12);
+        Assert.Equal(0.0, dets[0].LeadingEdgeOffsetM, 12);
+        Assert.Equal(0.0, dets[0].VelocityGateOffsetMps, 12);
+        Assert.Equal(0.4, dets[0].ConicalScanAmDepth, 12);
+        Assert.Equal(0.2, dets[0].CrossEyeGainRatio, 12);
+        Assert.Equal(0.7 - Math.PI, dets[0].MonopulseQuadratureAnomalyRad, 12);
 
         // Identity equality cannot buy deception when the emitter is angularly separated
         // from the target by more than the receive half-beam. Target is in the sidelobe but
@@ -844,7 +859,11 @@ public sealed class FrontEndEccmTests
             SinrLin = 20.0,
             JsRatioLin = 0.0,
             HasDeception = true,
-            Deception = new RfDeceptionParams { RangeOffsetM = 50.0 },
+            LeadingEdgeOffsetM = 50.0,
+            VelocityGateOffsetMps = 0.0,
+            ConicalScanAmDepth = 0.0,
+            CrossEyeGainRatio = 0.0,
+            MonopulseQuadratureAnomalyRad = 0.0,
         };
         CounterCountermeasureGate.Evaluate([smallRgpo], in plainRx, in ccmCfg, -300.0, 0.0, outcomes);
         Assert.True(outcomes[0].Accepted);
@@ -855,7 +874,7 @@ public sealed class FrontEndEccmTests
             Kind = RfMeasurementKind.VelocityAngleOnly,
             Mask = MeasurementMask.Azimuth | MeasurementMask.Elevation | MeasurementMask.Doppler,
             RangeM = 0.0,
-            Deception = new RfDeceptionParams { RangeOffsetM = 500.0 },
+            LeadingEdgeOffsetM = 500.0,
         };
         CounterCountermeasureGate.Evaluate([velOnlyDeception], in plainRx, in ccmCfg, -300.0, 0.0, outcomes);
         Assert.True(outcomes[0].Accepted);
@@ -1085,7 +1104,7 @@ public sealed class FrontEndEccmTests
         // #3 & #11: CCM upfront validation throws before mutating outcomes[0] when outcomes[1] has infinite Deception
         var ccmCfg = new CcmConfig { SlbGuardRatioLin = 1.0, SlcNullDepthLin = 0.01, LeadingEdgeRangeGateM = 150.0, RangeRateConsistencyTolMps = 40.0 };
         RfDetection cleanDet = dets[0] with { HasDeception = false, SinrLin = 20.0, JsRatioLin = 0.0 };
-        RfDetection[] pair = [cleanDet, cleanDet with { HasDeception = true, Deception = new RfDeceptionParams { RangeOffsetM = double.PositiveInfinity } }];
+        RfDetection[] pair = [cleanDet, cleanDet with { HasDeception = true, LeadingEdgeOffsetM = double.PositiveInfinity }];
         var outcomesArr = new CcmOutcome[2];
         Assert.Throws<ArgumentOutOfRangeException>(() => CounterCountermeasureGate.Evaluate(pair, in rx, in ccmCfg, 0.0, 0.0, outcomesArr));
         Assert.Equal(default, outcomesArr[0]);
@@ -1300,5 +1319,111 @@ public sealed class FrontEndEccmTests
             new Vec3d(0, 0, 5000), default, new Vec3d(1, 0, 0), 0.0, RfRadarMode.Stt, ref rngHalf, det));
         double ratio = det[0].SinrLin / fullSinr;
         Assert.Equal(fraction * fraction * fraction, ratio, 9);
+    }
+
+    [Fact]
+    public void CcmGatesUseMeasuredObservablesNotEmitterDeceptionDiagnostic()
+    {
+        var ccm = new CcmConfig
+        {
+            SlbGuardRatioLin = 1.0,
+            SlcNullDepthLin = 0.01,
+            LeadingEdgeRangeGateM = 150.0,
+            RangeRateConsistencyTolMps = 40.0,
+            ConicalScanAmSensitivityRad = 0.2,
+            CrossEyeAngleScaleRad = 0.1,
+            CrossEyePhaseAnomalyTolRad = 0.1,
+        };
+        var clean = new RfDetection
+        {
+            Source = EntityHandle.Create(1, 1),
+            Target = EntityHandle.Create(2, 1),
+            Kind = RfMeasurementKind.Full3D,
+            Mask = MeasurementMask.Range | MeasurementMask.Azimuth | MeasurementMask.Elevation | MeasurementMask.Doppler,
+            Band = RfBand.X,
+            Mode = RfRadarMode.Stt,
+            PrfHz = 15_000.0,
+            RangeM = 20_000.0,
+            DopplerHz = 20_000.0,
+            SinrLin = 50.0,
+            SnrLin = 50.0,
+        };
+        Span<RfDetection> one = stackalloc RfDetection[1];
+        Span<CcmOutcome> outcomes = stackalloc CcmOutcome[1];
+        RfReceiverSpec conRx = MakeRadarRx(tracker: RfAngleTrackerKind.ConicalScan,
+            eccm: RfEccmCapabilities.LeadingEdge | RfEccmCapabilities.RangeDopplerConsistency | RfEccmCapabilities.PhaseAnomaly);
+
+        // Emitter-truth diagnostic is populated with large RGPO/VGPO/AM/cross-eye values, but
+        // the receiver measured no observables: gates must accept and apply no bias/shift.
+        RfDetection contaminatedDiagnostic = clean with
+        {
+            HasDeception = true,
+            Deception = new RfDeceptionParams
+            {
+                RangeOffsetM = 5000.0,
+                DopplerOffsetMps = 1000.0,
+                AmModDepth = 0.9,
+                CrossEyeGainRatio = 0.95,
+                CrossEyePhaseRad = Math.PI,
+            },
+        };
+        one[0] = contaminatedDiagnostic;
+        CounterCountermeasureGate.Evaluate(one, in conRx, in ccm, -300.0, 0.0, outcomes);
+        Assert.True(outcomes[0].Accepted);
+        Assert.Equal(20_000.0, outcomes[0].Detection.RangeM, 9);
+        Assert.Equal(20_000.0, outcomes[0].Detection.DopplerHz, 9);
+        Assert.Equal(0.0, outcomes[0].InducedAngleBiasRad, 12);
+
+        // Conversely, Deception diagnostic is default/zero, but physical observables are present:
+        // gates must reject/bias strictly from the measured observables.
+        RfDetection observed = clean with
+        {
+            HasDeception = true,
+            LeadingEdgeOffsetM = 500.0,
+            VelocityGateOffsetMps = 120.0,
+            ConicalScanAmDepth = 0.8,
+            CrossEyeGainRatio = 0.9,
+            MonopulseQuadratureAnomalyRad = 0.0,
+        };
+        one[0] = observed;
+        CounterCountermeasureGate.Evaluate(one, in conRx, in ccm, -300.0, 0.0, outcomes);
+        Assert.False(outcomes[0].Accepted);
+        Assert.Equal(ReasonCode.KinematicGateMismatch, outcomes[0].RejectionReason);
+
+        // Gates are driven by measured observables themselves, even if a caller leaves the
+        // legacy HasDeception convenience flag false.
+        one[0] = observed with { HasDeception = false };
+        CounterCountermeasureGate.Evaluate(one, in conRx, in ccm, -300.0, 0.0, outcomes);
+        Assert.False(outcomes[0].Accepted);
+        Assert.Equal(ReasonCode.KinematicGateMismatch, outcomes[0].RejectionReason);
+
+        RfDetection velocityOnly = observed with { LeadingEdgeOffsetM = 0.0 };
+        one[0] = velocityOnly;
+        CounterCountermeasureGate.Evaluate(one, in conRx, in ccm, -300.0, 0.0, outcomes);
+        Assert.False(outcomes[0].Accepted);
+        Assert.Equal(ReasonCode.KinematicGateMismatch, outcomes[0].RejectionReason);
+
+        // Monopulse is immune to AM; conical-scan angle bias reads measured ConicalScanAmDepth.
+        RfDetection amOnly = observed with { LeadingEdgeOffsetM = 0.0, VelocityGateOffsetMps = 0.0, CrossEyeGainRatio = 0.0 };
+        one[0] = amOnly;
+        RfReceiverSpec conScanRx = MakeRadarRx(tracker: RfAngleTrackerKind.ConicalScan);
+        CounterCountermeasureGate.Evaluate(one, in conScanRx, in ccm, -300.0, 0.0, outcomes);
+        Assert.True(outcomes[0].Accepted);
+        Assert.True(outcomes[0].InducedAngleBiasRad > 0.1);
+        RfReceiverSpec monoRx = MakeRadarRx(tracker: RfAngleTrackerKind.Monopulse);
+        CounterCountermeasureGate.Evaluate(one, in monoRx, in ccm, -300.0, 0.0, outcomes);
+        Assert.True(outcomes[0].Accepted);
+        Assert.Equal(0.0, outcomes[0].InducedAngleBiasRad, 12);
+
+        // Cross-eye phase anomaly (Q_anom ~ 0 means phase ~ pi) rejects under PhaseAnomaly + gain>0.7.
+        RfDetection crossEyeOnly = observed with { LeadingEdgeOffsetM = 0.0, VelocityGateOffsetMps = 0.0, ConicalScanAmDepth = 0.0 };
+        one[0] = crossEyeOnly;
+        RfReceiverSpec phaseRx = MakeRadarRx(tracker: RfAngleTrackerKind.Monopulse, eccm: RfEccmCapabilities.PhaseAnomaly);
+        CounterCountermeasureGate.Evaluate(one, in phaseRx, in ccm, -300.0, 0.0, outcomes);
+        Assert.False(outcomes[0].Accepted);
+        Assert.Equal(ReasonCode.SpectralRatioMismatch, outcomes[0].RejectionReason);
+        CounterCountermeasureGate.Evaluate(one, in monoRx, in ccm, -300.0, 0.0, outcomes);
+        Assert.True(outcomes[0].Accepted);
+        Assert.True(Math.Abs(outcomes[0].InducedAngleBiasRad) > 0.01);
     }
 }

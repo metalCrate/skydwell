@@ -708,6 +708,24 @@ public static class FrontEndReceiver
                 }
             }
 
+            // Physical observable extraction for CCM (#26): the receiver reports what it can
+            // measure (pulse leading-edge walk, Doppler-gate shift, scan AM depth, cross-eye
+            // gain/quadrature anomaly), never the jammer's internal deception configuration.
+            double measuredQAnomalyRad = 0.0;
+            if (hasDeception && deception.CrossEyeGainRatio > 0.0)
+            {
+                measuredQAnomalyRad = deception.CrossEyePhaseRad - Math.PI;
+                measuredQAnomalyRad %= 2.0 * Math.PI;
+                if (measuredQAnomalyRad > Math.PI)
+                {
+                    measuredQAnomalyRad -= 2.0 * Math.PI;
+                }
+                else if (measuredQAnomalyRad < -Math.PI)
+                {
+                    measuredQAnomalyRad += 2.0 * Math.PI;
+                }
+            }
+
             // 4. Detection draw (skin return only; HOJ strobes are emitted toward the strongest jammer below)
             double pd = config.BypassCfarThreshold
                 ? 1.0
@@ -809,6 +827,11 @@ public static class FrontEndReceiver
                 SidelobeJsRatioLin = sidelobeJsRatioLin,
                 EccmFlags = rxEffective.EccmFlags,
                 HasDeception = hasDeception,
+                LeadingEdgeOffsetM = hasDeception ? deception.RangeOffsetM : 0.0,
+                VelocityGateOffsetMps = hasDeception ? deception.DopplerOffsetMps : 0.0,
+                ConicalScanAmDepth = hasDeception ? deception.AmModDepth : 0.0,
+                CrossEyeGainRatio = hasDeception ? deception.CrossEyeGainRatio : 0.0,
+                MonopulseQuadratureAnomalyRad = measuredQAnomalyRad,
                 Deception = deception,
             };
         }

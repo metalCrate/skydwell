@@ -74,12 +74,11 @@ public static class CounterCountermeasureGate
                 !double.IsFinite(chk.SinrLin) || !double.IsFinite(chk.SnrLin) || !double.IsFinite(chk.JsRatioLin) ||
                 !double.IsFinite(chk.MainlobeJsRatioLin) || chk.MainlobeJsRatioLin < 0.0 ||
                 !double.IsFinite(chk.SidelobeJsRatioLin) || chk.SidelobeJsRatioLin < 0.0 ||
-                (chk.HasDeception &&
-                 (!double.IsFinite(chk.Deception.RangeOffsetM) ||
-                  !double.IsFinite(chk.Deception.DopplerOffsetMps) ||
-                  !double.IsFinite(chk.Deception.AmModDepth) || chk.Deception.AmModDepth < 0.0 ||
-                  !double.IsFinite(chk.Deception.CrossEyeGainRatio) || chk.Deception.CrossEyeGainRatio < 0.0 ||
-                  !double.IsFinite(chk.Deception.CrossEyePhaseRad))))
+                !double.IsFinite(chk.LeadingEdgeOffsetM) ||
+                !double.IsFinite(chk.VelocityGateOffsetMps) ||
+                !double.IsFinite(chk.ConicalScanAmDepth) || chk.ConicalScanAmDepth < 0.0 ||
+                !double.IsFinite(chk.CrossEyeGainRatio) || chk.CrossEyeGainRatio < 0.0 ||
+                !double.IsFinite(chk.MonopulseQuadratureAnomalyRad))
             {
                 throw new ArgumentOutOfRangeException(nameof(detections));
             }
@@ -133,9 +132,9 @@ public static class CounterCountermeasureGate
             }
 
             // 3. RGPO walk-off vs Leading-Edge rejection.
-            if (d.HasDeception && (d.Mask & MeasurementMask.Range) != 0 && Math.Abs(d.Deception.RangeOffsetM) > 0.0)
+            if ((d.Mask & MeasurementMask.Range) != 0 && Math.Abs(d.LeadingEdgeOffsetM) > 0.0)
             {
-                if (!bypass && (eccm & RfEccmCapabilities.LeadingEdge) != 0 && Math.Abs(d.Deception.RangeOffsetM) > config.LeadingEdgeRangeGateM)
+                if (!bypass && (eccm & RfEccmCapabilities.LeadingEdge) != 0 && Math.Abs(d.LeadingEdgeOffsetM) > config.LeadingEdgeRangeGateM)
                 {
                     outcomes[i] = new CcmOutcome
                     {
@@ -146,13 +145,13 @@ public static class CounterCountermeasureGate
                     continue;
                 }
 
-                d = d with { RangeM = Math.Max(1.0, d.RangeM + d.Deception.RangeOffsetM) };
+                d = d with { RangeM = Math.Max(1.0, d.RangeM + d.LeadingEdgeOffsetM) };
             }
 
             // 4. VGPO walk-off vs Range-Rate / Doppler consistency check.
-            if (d.HasDeception && Math.Abs(d.Deception.DopplerOffsetMps) > 0.0 && (d.Mask & MeasurementMask.Doppler) != 0)
+            if (Math.Abs(d.VelocityGateOffsetMps) > 0.0 && (d.Mask & MeasurementMask.Doppler) != 0)
             {
-                double measuredRangeRate = (-0.5 * d.DopplerHz * wavelengthM) + d.Deception.DopplerOffsetMps;
+                double measuredRangeRate = (-0.5 * d.DopplerHz * wavelengthM) + d.VelocityGateOffsetMps;
                 if (!bypass && (eccm & RfEccmCapabilities.RangeDopplerConsistency) != 0 &&
                     Math.Abs(measuredRangeRate - expectedTrackRangeRateMps) > config.RangeRateConsistencyTolMps)
                 {
@@ -165,28 +164,29 @@ public static class CounterCountermeasureGate
                     continue;
                 }
 
-                double dopplerShiftHz = (-2.0 * d.Deception.DopplerOffsetMps) / wavelengthM;
+                double dopplerShiftHz = (-2.0 * d.VelocityGateOffsetMps) / wavelengthM;
                 d = d with { DopplerHz = d.DopplerHz + dopplerShiftHz };
             }
 
             // 5. Angle tracker vulnerability: Conical-Scan AM vs Monopulse immunity + Cross-Eye.
             double angleBiasRad = 0.0;
-            if (d.HasDeception)
+            if (d.ConicalScanAmDepth > 0.0 || d.CrossEyeGainRatio > 0.0)
             {
-                if (receiver.AngleTracker == RfAngleTrackerKind.ConicalScan && d.Deception.AmModDepth > 0.0)
+                if (receiver.AngleTracker == RfAngleTrackerKind.ConicalScan && d.ConicalScanAmDepth > 0.0)
                 {
-                    angleBiasRad += d.Deception.AmModDepth * config.ConicalScanAmSensitivityRad;
+                    angleBiasRad += d.ConicalScanAmDepth * config.ConicalScanAmSensitivityRad;
                 }
 
-                if (d.Deception.CrossEyeGainRatio > 0.0)
+                if (d.CrossEyeGainRatio > 0.0)
                 {
-                    double g = d.Deception.CrossEyeGainRatio;
-                    double phi = d.Deception.CrossEyePhaseRad;
-                    double denom = 1.0 + (g * g) + (2.0 * g * Math.Cos(phi));
+                    double g = d.CrossEyeGainRatio;
+                    // cos(phi) = cos(pi + anomaly) = -cos(anomaly)
+                    double cosPhi = -Math.Cos(d.MonopulseQuadratureAnomalyRad);
+                    double denom = 1.0 + (g * g) + (2.0 * g * cosPhi);
                     double crossEyeFactor = SimMath.SafeDiv(1.0 - (g * g), Math.Max(0.05, denom), 0.0);
 
                     if (!bypass && (eccm & RfEccmCapabilities.PhaseAnomaly) != 0 &&
-                        Math.Abs(WrapAnglePi(phi - Math.PI)) <= config.CrossEyePhaseAnomalyTolRad &&
+                        Math.Abs(d.MonopulseQuadratureAnomalyRad) <= config.CrossEyePhaseAnomalyTolRad &&
                         g > 0.7)
                     {
                         outcomes[i] = new CcmOutcome
@@ -252,20 +252,5 @@ public static class CounterCountermeasureGate
         }
 
         return detections.Length;
-    }
-
-    private static double WrapAnglePi(double angle)
-    {
-        double a = angle % (2.0 * Math.PI);
-        if (a > Math.PI)
-        {
-            a -= 2.0 * Math.PI;
-        }
-        else if (a < -Math.PI)
-        {
-            a += 2.0 * Math.PI;
-        }
-
-        return a;
     }
 }

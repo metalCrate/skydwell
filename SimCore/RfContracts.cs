@@ -420,6 +420,18 @@ public readonly struct RfDetection
 
     public RfEccmCapabilities EccmFlags { get; init; }
     public bool HasDeception { get; init; }
+    /// <summary>
+    /// Physical waveform observables measured by the receiver (R2-D #26). CCM gates consume
+    /// these fields rather than inspecting the emitter's internal <see cref="Deception"/> truth.
+    /// Zero on clean/un-deceived detections.
+    /// </summary>
+    public double LeadingEdgeOffsetM { get; init; }
+    public double VelocityGateOffsetMps { get; init; }
+    public double ConicalScanAmDepth { get; init; }
+    public double CrossEyeGainRatio { get; init; }
+    /// <summary>Monopulse quadrature phase anomaly Q_anom = wrap(CrossEyePhaseRad - pi).</summary>
+    public double MonopulseQuadratureAnomalyRad { get; init; }
+    /// <summary>Legacy diagnostic copy of the emitter deception parameters; CCM gates must not read this.</summary>
     public RfDeceptionParams Deception { get; init; }
 }
 
