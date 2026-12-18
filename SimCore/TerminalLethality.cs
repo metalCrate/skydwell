@@ -284,6 +284,20 @@ public static class TerminalLethality
         trackPosM = new Vec3d(trackPosM.X + biasM.X, trackPosM.Y + biasM.Y, trackPosM.Z + biasM.Z);
     }
 
+    /// <summary>Adds a constant world-frame drift rate times elapsed flight time to a datalink/INS cue position (no RNG use).</summary>
+    internal static void ApplyDatalinkTrackBiasDrift(ref Vec3d trackPosM, Vec3d driftMps, double elapsedS)
+    {
+        if (elapsedS <= 0.0 || (driftMps.X == 0.0 && driftMps.Y == 0.0 && driftMps.Z == 0.0))
+        {
+            return;
+        }
+
+        trackPosM = new Vec3d(
+            trackPosM.X + (driftMps.X * elapsedS),
+            trackPosM.Y + (driftMps.Y * elapsedS),
+            trackPosM.Z + (driftMps.Z * elapsedS));
+    }
+
     public static LethalityOutcome RunShot(
         ref SimWorld world,
         in WarheadParameters warhead,
@@ -298,7 +312,8 @@ public static class TerminalLethality
         double seekerLockTimeS = 0.0,
         double datalinkTrackNoiseM = 0.0,
         double seekerTrackNoiseM = 0.0,
-        Vec3d datalinkTrackBiasM = default)
+        Vec3d datalinkTrackBiasM = default,
+        Vec3d datalinkTrackBiasRateMps = default)
     {
         ArgumentNullException.ThrowIfNull(world);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxSteps);
@@ -331,6 +346,11 @@ public static class TerminalLethality
         if (!double.IsFinite(datalinkTrackBiasM.X) || !double.IsFinite(datalinkTrackBiasM.Y) || !double.IsFinite(datalinkTrackBiasM.Z))
         {
             throw new ArgumentOutOfRangeException(nameof(datalinkTrackBiasM), "Datalink track bias components must be finite.");
+        }
+
+        if (!double.IsFinite(datalinkTrackBiasRateMps.X) || !double.IsFinite(datalinkTrackBiasRateMps.Y) || !double.IsFinite(datalinkTrackBiasRateMps.Z))
+        {
+            throw new ArgumentOutOfRangeException(nameof(datalinkTrackBiasRateMps), "Datalink track bias drift components must be finite.");
         }
 
         double dt = world.Dt;
@@ -371,6 +391,7 @@ public static class TerminalLethality
                         : targetStart;
                     Vec3d trackVel = lagS > 0.0 ? Subtract(velBefore, Scale(targetAccel, lagS)) : velBefore;
                     ApplyDatalinkTrackBias(ref trackPos, datalinkTrackBiasM);
+                    ApplyDatalinkTrackBiasDrift(ref trackPos, datalinkTrackBiasRateMps, Math.Max(0.0, weaponBefore.FlightTimeS));
                     ApplyDatalinkTrackNoise(ref trackPos, datalinkTrackNoiseM, ref rng);
                     world.SetOrdnanceTrack(new OrdnanceTrackEstimate(true, trackPos, trackVel, targetAccel));
                 }

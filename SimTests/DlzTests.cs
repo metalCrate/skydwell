@@ -521,6 +521,34 @@ public sealed class DlzTests
             Assert.True(biasHeadOn.RMaxM != legacyHeadOn.RMaxM || biasHeadOn.RNeM != legacyHeadOn.RNeM,
                 "Expected constant datalink cue bias to change the DLZ envelope versus the unbiased cue.");
 
+            // Datalink cue bias drift: constant world-frame rate times elapsed flight time, no RNG.
+            Assert.Equal(default, legacyGrid.DatalinkTrackBiasRateMps);
+            Vec3d driftCue = biasCue;
+            TerminalLethality.ApplyDatalinkTrackBiasDrift(ref driftCue, new Vec3d(20.0, -10.0, 2.0), 2.5);
+            Assert.Equal(new Vec3d(1050.0, 1975.0, 5005.0), driftCue);
+            Vec3d zeroDriftCue = biasCue;
+            TerminalLethality.ApplyDatalinkTrackBiasDrift(ref zeroDriftCue, default, 2.5);
+            Assert.Equal(biasCue, zeroDriftCue);
+            Vec3d timeZeroCue = biasCue;
+            TerminalLethality.ApplyDatalinkTrackBiasDrift(ref timeZeroCue, new Vec3d(20.0, -10.0, 2.0), 0.0);
+            Assert.Equal(biasCue, timeZeroCue);
+
+            DlzGridConfig zeroDriftGrid = DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_bias_rate_mps: [0.0, 0.0, 0.0]\n");
+            Assert.Equal(default, zeroDriftGrid.DatalinkTrackBiasRateMps);
+            byte[] zeroDriftPack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", zeroDriftGrid, parallel: false);
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), zeroDriftPack);
+            DlzRangeBracket zeroDriftHeadOn = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"].Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            Assert.Equal(legacyHeadOn.RMaxM, zeroDriftHeadOn.RMaxM);
+            Assert.Equal(legacyHeadOn.RNeM, zeroDriftHeadOn.RNeM);
+
+            DlzGridConfig driftGrid = DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_bias_rate_mps: [20.0, -5.0, 2.0]\n");
+            Assert.Equal(new Vec3d(20.0, -5.0, 2.0), driftGrid.DatalinkTrackBiasRateMps);
+            byte[] driftPack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", driftGrid, parallel: false);
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), driftPack);
+            DlzRangeBracket driftHeadOn = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"].Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            Assert.True(driftHeadOn.RMaxM != legacyHeadOn.RMaxM || driftHeadOn.RNeM != legacyHeadOn.RNeM,
+                "Expected linearly drifting datalink cue bias to change the DLZ envelope versus the undrifted cue.");
+
             // A huge lethal-energy threshold makes proximity detonations non-lethal for the airframe:
             // legacy detonation-only DLZ still reports hits, while require_lethal_kill suppresses all cells.
             string nonLethalYaml = CoarseGridYaml.Replace("lethal_energy_threshold_j: 50000.0", "lethal_energy_threshold_j: 1.0e15");
@@ -563,6 +591,8 @@ public sealed class DlzTests
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_noise_m: -0.5\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_bias_m: [1.0, 2.0]\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_bias_m: [1.0, NaN, 0.0]\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_bias_rate_mps: [1.0, 2.0]\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_bias_rate_mps: [1.0, Infinity, 0.0]\n"));
         }
         finally
         {
