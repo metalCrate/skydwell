@@ -78,6 +78,8 @@ public sealed class DlzGridConfig
     public double SeekerTrackColoredNoiseTauS { get; init; } = 1.0;
     /// <summary>Optional per-axis sigma (m) of a perfectly correlated constant-per-shot random active-seeker track position bias; zero = legacy no shot-correlated seeker bias.</summary>
     public double SeekerTrackCorrelatedBiasSigmaM { get; init; }
+    /// <summary>Optional evader reaction delay (s) before the target starts its lateral cold turn in R_ne flyouts; finite nonnegative, default 0 = legacy immediate turn.</summary>
+    public double EvasionReactionDelayS { get; init; }
 }
 
 public static class DlzBaker
@@ -122,6 +124,39 @@ public static class DlzBaker
         return (pos, vel, currentAccel);
     }
 
+    /// <summary>
+    /// Computes the clamped heading change (rad) for one evading-target tick toward cold (+X).
+    /// Returns zero while elapsedS + 1e-12 &lt; reactionDelayS (target has not started reacting);
+    /// otherwise returns the wrapped shortest signed heading error clamped to
+    /// +/- maxTurnRateRadPerS*dtS.
+    /// </summary>
+    internal static double ComputeEvaderHeadingDelta(
+        double headingRad,
+        double maxTurnRateRadPerS,
+        double dtS,
+        double elapsedS,
+        double reactionDelayS)
+    {
+        if (elapsedS + 1e-12 < reactionDelayS)
+        {
+            return 0.0;
+        }
+
+        double err = -headingRad;
+        while (err > Math.PI)
+        {
+            err -= 2.0 * Math.PI;
+        }
+
+        while (err < -Math.PI)
+        {
+            err += 2.0 * Math.PI;
+        }
+
+        double maxDeltaH = maxTurnRateRadPerS * dtS;
+        return Math.Clamp(err, -maxDeltaH, maxDeltaH);
+    }
+
     private static readonly string[] RootKeys =
     [
         "launch_altitudes_m", "launch_machs", "target_altitudes_m", "target_machs", "target_aspects_rad",
@@ -135,7 +170,7 @@ public static class DlzBaker
         "seeker_track_velocity_scale_error_quadratic_per_s2", "datalink_track_correlated_bias_sigma_m",
         "datalink_track_colored_noise_sigma_m", "datalink_track_colored_noise_tau_s",
         "seeker_track_colored_noise_sigma_m", "seeker_track_colored_noise_tau_s",
-        "seeker_track_correlated_bias_sigma_m"
+        "seeker_track_correlated_bias_sigma_m", "evasion_reaction_delay_s"
     ];
 
     private static readonly string[] WarheadKeys =
@@ -196,6 +231,7 @@ public static class DlzBaker
         double seekerTrackColoredNoiseSigmaM = ReadOptionalNumber(root, "seeker_track_colored_noise_sigma_m") ?? 0.0;
         double seekerTrackColoredNoiseTauS = ReadOptionalNumber(root, "seeker_track_colored_noise_tau_s") ?? 1.0;
         double seekerTrackCorrelatedBiasSigmaM = ReadOptionalNumber(root, "seeker_track_correlated_bias_sigma_m") ?? 0.0;
+        double evasionReactionDelayS = ReadOptionalNumber(root, "evasion_reaction_delay_s") ?? 0.0;
 
         if (!root.Children.TryGetValue(new YamlScalarNode("warhead"), out YamlNode? warheadNode) ||
             warheadNode is not YamlMappingNode warheadMap)
@@ -252,7 +288,8 @@ public static class DlzBaker
             DatalinkTrackColoredNoiseTauS = datalinkTrackColoredNoiseTauS,
             SeekerTrackColoredNoiseSigmaM = seekerTrackColoredNoiseSigmaM,
             SeekerTrackColoredNoiseTauS = seekerTrackColoredNoiseTauS,
-            SeekerTrackCorrelatedBiasSigmaM = seekerTrackCorrelatedBiasSigmaM
+            SeekerTrackCorrelatedBiasSigmaM = seekerTrackCorrelatedBiasSigmaM,
+            EvasionReactionDelayS = evasionReactionDelayS
         };
 
         try
@@ -411,7 +448,8 @@ public static class DlzBaker
             !double.IsFinite(grid.DatalinkTrackColoredNoiseTauS) || grid.DatalinkTrackColoredNoiseTauS <= 0.0 ||
             !double.IsFinite(grid.SeekerTrackColoredNoiseSigmaM) || grid.SeekerTrackColoredNoiseSigmaM < 0.0 ||
             !double.IsFinite(grid.SeekerTrackColoredNoiseTauS) || grid.SeekerTrackColoredNoiseTauS <= 0.0 ||
-            !double.IsFinite(grid.SeekerTrackCorrelatedBiasSigmaM) || grid.SeekerTrackCorrelatedBiasSigmaM < 0.0)
+            !double.IsFinite(grid.SeekerTrackCorrelatedBiasSigmaM) || grid.SeekerTrackCorrelatedBiasSigmaM < 0.0 ||
+            !double.IsFinite(grid.EvasionReactionDelayS) || grid.EvasionReactionDelayS < 0.0)
         {
             throw new ArgumentOutOfRangeException(nameof(grid), "Invalid DLZ grid search parameters.");
         }
@@ -581,20 +619,11 @@ public static class DlzBaker
                 (double sinH, double cosH) = Math.SinCos(headingRad);
                 var vel = new Vec3d(targetSpeed * cosH, targetSpeed * sinH, 0.0);
 
-                // Shortest angular error to cold (+X, heading = 0 rad): -headingRad wrapped to [-pi, pi].
-                double err = -headingRad;
-                while (err > Math.PI)
-                {
-                    err -= 2.0 * Math.PI;
-                }
-
-                while (err < -Math.PI)
-                {
-                    err += 2.0 * Math.PI;
-                }
-
-                double maxDeltaH = turnRateMax * dt;
-                double deltaH = Math.Clamp(err, -maxDeltaH, maxDeltaH);
+                // The evader turns toward cold (+X, heading = 0) only once its reaction delay
+                // has elapsed; during the delay the heading and velocity stay constant.
+                double elapsedS = step * dt;
+                double deltaH = ComputeEvaderHeadingDelta(
+                    headingRad, turnRateMax, dt, elapsedS, grid.EvasionReactionDelayS);
                 double nextHeading = headingRad + deltaH;
                 (double sinN, double cosN) = Math.SinCos(nextHeading);
                 var nextVel = new Vec3d(targetSpeed * cosN, targetSpeed * sinN, 0.0);

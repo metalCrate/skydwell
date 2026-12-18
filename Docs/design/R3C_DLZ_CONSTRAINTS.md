@@ -48,6 +48,8 @@ code/docs `241a6c8`; review #929 approved `241a6c8`, findings none).
 B65 adds optional perfectly correlated (constant per shot/flyout) random active-seeker track
 position bias (`seeker_track_correlated_bias_sigma_m`, code/docs `db8c7b7`; review #936 approved
 `db8c7b7`, findings none).
+B66 adds an optional configurable evading-target reaction delay before the cold turn in `R_ne`
+flyouts (`evasion_reaction_delay_s`, candidate pending independent review).
 Audit #29 remains **Partial**: DLZ
 baking's seeker lock time is a deterministic continuous in-basket dwell gate only (no acquisition
 probability/track-quality/angle-error model); white per-tick datalink position noise is modeled
@@ -63,18 +65,19 @@ and B54 adds white per-tick datalink cue velocity noise through `datalink_track_
 (verified review #897), and B55 adds white per-tick active-seeker track velocity noise through
 `seeker_track_velocity_noise_mps` (verified review #901) — beyond B62's constant-per-shot random
 datalink bias, B63/B64 first-order autoregressive colored datalink/seeker position noise, and
-B65's constant-per-shot random active-seeker track position bias, no further
+B65's constant-per-shot random active-seeker track position bias, and B66 adds a configurable
+evader reaction delay for `R_ne` cold-turn flyouts, no further
 stochastic/colored temporal drift, loss/dropout, cubic/higher-order scale terms,
 decaying/oscillatory velocity-error models, direction-dependent seeker angle/measurement bias
-or full cue-accuracy model;
-and there is no INS error propagation. Battery/lethal/latency/acquisition-range/lock-time/track-
+or full cue-accuracy model; evader induced-drag energy bleed/speed loss and diving or 3D
+evasion are not modeled; and there is no INS error propagation. Battery/lethal/latency/acquisition-range/lock-time/track-
 noise are optional authored scalar switches rather than a full seeker/datalink/battery
 simulation. Lethality/EVA still evaluate the true target. B44 models cue
 age only; datalink cue latency is no longer an unmodeled item.
 
 ## Model
 
-`DlzGridConfig` gains twenty-six optional fields parsed from new optional root YAML keys (legacy grids
+`DlzGridConfig` gains twenty-seven optional fields parsed from new optional root YAML keys (legacy grids
 omit them and are byte/output identical):
 
 - `max_battery_s` (default `+Infinity` = legacy `max_flight_s` horizon only): finite positive
@@ -582,6 +585,27 @@ omit them and are byte/output identical):
   datalink-cue correlated bias; the mean across shots is zero and each shot's offset is
   bounded by `sqrt(3)*sigma` per axis.
 
+- `evasion_reaction_delay_s` (default `0` = legacy immediate turn): optional finite nonnegative
+  reaction delay in seconds for the evading target used by the `R_ne` flyout in `TryHit`. The
+  evader starts at its nominal aspect velocity and, once reacting, performs a constant-speed
+  lateral turn toward cold (`+X`, heading `0 rad`) by clamping the wrapped shortest signed
+  heading error to `+/- (evasion_accel_g * 9.80665 / targetSpeed) * dt` per tick; this legacy
+  turn law is unchanged for zero delay. With positive delay, during the first
+  `evasion_reaction_delay_s` seconds of flyout elapsed time the evader keeps its initial heading
+  and velocity constant (zero turn and zero target acceleration), continuing straight along its
+  nominal aspect. The first tick whose start-of-tick elapsed time reaches the delay (within
+  `1e-12 s` tolerance) resumes the legacy turn. `DlzBaker.ComputeEvaderHeadingDelta(headingRad,
+  maxTurnRateRadPerS, dtS, elapsedS, reactionDelayS)` returns `0` while
+  `elapsedS + 1e-12 < reactionDelayS` and otherwise the wrapped clamped heading delta toward
+  cold; the evading loop calls it with `elapsedS = step * dt` and `turnRateMax = maxTurnAccel /
+  targetSpeed` (zero when target speed is `<= 1 m/s`). This changes only evading-target
+  kinematics used for `R_ne` (and the true target geometry for cues/lethality/EVA in the evading
+  loop); non-evading `RunShot`, guidance laws and all other DLZ fields are unchanged. Root key
+  `evasion_reaction_delay_s` finite `>= 0`; negative/non-finite fails `InvalidDataException`.
+  This models a deterministic pre-turn reaction delay only (no random/variable reaction-time
+  distribution, induced-drag energy bleed/speed loss, diving or 3D evasion, or turn-rate/accel
+  limits beyond the existing constant-speed lateral turn).
+
 ## Verification
 
 - `DlzTests.DlzOptionalBatteryAndLethalKillConstraintsNarrowEngagementEnvelope`: legacy grid has
@@ -925,6 +949,22 @@ omit them and are byte/output identical):
   loss/reacquisition, ordering and no-gate no-RNG behavior; B65 closed as verified partial slice
   for #29.
 
+- B66 evader reaction-delay verification: legacy `EvasionReactionDelayS == 0`; direct
+  `DlzBaker.ComputeEvaderHeadingDelta` with turn rate `2 rad/s` and `dt = 0.1 s` returns `0` at
+  elapsed `0`/`0.499 s` for a `0.5 s` delay, `-0.2 rad` at elapsed `0.5 s` and for immediate
+  turn (`delay 0`) at elapsed `1.0 s`, returns the small unclamped wrapped errors `-0.05`/`+0.05`
+  for headings `+0.05`/`-0.05` (and `+0.05` for `-0.05 + 2*pi`), and clamps heading `1.0 rad`
+  to the maximum per-tick turn; baked `evasion_reaction_delay_s: 0.0` reproduces legacy head-on
+  `RMaxM`/`RNeM` exactly; baked `evasion_reaction_delay_s: 0.5` produces byte-identical packs
+  on two bakes, leaves head-on `RMaxM` equal to legacy and strictly increases `RNeM` versus
+  legacy (still `<= RMaxM`); baked `evasion_reaction_delay_s: 1000.0` (no turn within the
+  flyout) yields `RNeM` at least the `0.5 s` value and `<= RMaxM`; invalid `-0.5`/`Infinity`
+  are rejected as `InvalidDataException`. Lead gate: format pass; Release 0w/0e; focused test
+  pass (1/1, 47.952 s); full standard 518/514/0/4; SIM_INVARIANTS 520/516/0/4; config hash
+  `0xf2e7be50c99d562e` unchanged; Pk digest `0xae489b757e6733c4` unchanged alloc/timing PASS
+  915.0 ms; benchmark on mean 1.116 ms, p50 1.034, p99 1.866, max 8.214, alloc 15,144 B; off
+  0.135/0.127/0.201, max 0.569, alloc 4,640 B, gen0=0.
+
 ## Still open (#29 Partial)
 
 - B44's `datalink_latency_s` models cue age only, B45's `seeker_acquisition_range_m` models a
@@ -959,7 +999,8 @@ omit them and are byte/output identical):
   direction-dependent angle/measurement-bias models, other colored/temporal stochastic processes
   (higher-order or non-exponential correlation, velocity-colored noise),
   loss/dropout, datalink/seeker cubic or higher-order scale terms, decaying/oscillatory
-  velocity-error models,
+  velocity-error models, evader induced-drag energy bleed/speed loss and diving or 3D evasion
+  (B66's `evasion_reaction_delay_s` models a deterministic pre-turn reaction delay only),
   INS error propagation into the
   flyout, and battery-dependent guidance quality are not modeled in DLZ baking. Lethality/EVA
   still use true target/EVA; the finite-lag evading back-extrapolation is approximate for long

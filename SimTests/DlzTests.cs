@@ -1185,6 +1185,46 @@ public sealed class DlzTests
             Assert.True(seekerCorrHeadOn.RMaxM != legacyHeadOn.RMaxM || seekerCorrHeadOn.RNeM != legacyHeadOn.RNeM,
                 "Expected shot-correlated active-seeker track position bias inside a finite acquisition gate to change the DLZ envelope.");
 
+            // B66: configurable evader reaction delay before the R_ne target starts its lateral
+            // turn toward cold (+X). Default 0 keeps the legacy immediate turn; before the delay
+            // elapses heading and velocity stay constant, so the target flies straight.
+            Assert.Equal(0.0, legacyGrid.EvasionReactionDelayS);
+            const double evaderTurnRateRadPerS = 2.0;
+            Assert.Equal(0.0, DlzBaker.ComputeEvaderHeadingDelta(1.0, evaderTurnRateRadPerS, 0.1, 0.0, 0.5));
+            Assert.Equal(0.0, DlzBaker.ComputeEvaderHeadingDelta(1.0, evaderTurnRateRadPerS, 0.1, 0.499, 0.5));
+            Assert.Equal(-0.2, DlzBaker.ComputeEvaderHeadingDelta(1.0, evaderTurnRateRadPerS, 0.1, 0.5, 0.5), 12);
+            Assert.Equal(-0.2, DlzBaker.ComputeEvaderHeadingDelta(1.0, evaderTurnRateRadPerS, 0.1, 1.0, 0.0), 12);
+            Assert.Equal(-0.05, DlzBaker.ComputeEvaderHeadingDelta(0.05, evaderTurnRateRadPerS, 0.1, 0.0, 0.0), 12);
+            Assert.Equal(0.05, DlzBaker.ComputeEvaderHeadingDelta(-0.05, evaderTurnRateRadPerS, 0.1, 0.0, 0.0), 12);
+            Assert.Equal(0.05, DlzBaker.ComputeEvaderHeadingDelta((-0.05) + (2.0 * Math.PI), evaderTurnRateRadPerS, 0.1, 1.0, 0.0), 12);
+
+            DlzGridConfig zeroEvasionDelayGrid = DlzBaker.ParseGrid(CoarseGridYaml + "\nevasion_reaction_delay_s: 0.0\n");
+            Assert.Equal(0.0, zeroEvasionDelayGrid.EvasionReactionDelayS);
+            byte[] zeroEvasionDelayPack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", zeroEvasionDelayGrid, parallel: false);
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), zeroEvasionDelayPack);
+            DlzRangeBracket zeroEvasionDelayHeadOn = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"].Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            Assert.Equal(legacyHeadOn.RMaxM, zeroEvasionDelayHeadOn.RMaxM);
+            Assert.Equal(legacyHeadOn.RNeM, zeroEvasionDelayHeadOn.RNeM);
+            DlzGridConfig evasionDelayGrid = DlzBaker.ParseGrid(CoarseGridYaml + "\nevasion_reaction_delay_s: 0.5\n");
+            Assert.Equal(0.5, evasionDelayGrid.EvasionReactionDelayS, 12);
+            byte[] evasionDelayPackA = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", evasionDelayGrid, parallel: false);
+            byte[] evasionDelayPackB = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", evasionDelayGrid, parallel: false);
+            Assert.True(evasionDelayPackA.AsSpan().SequenceEqual(evasionDelayPackB), "Reaction-delay DLZ bake should be deterministic for fixed cell seeds.");
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), evasionDelayPackA);
+            DlzRangeBracket evasionDelayHeadOn = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"].Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            Assert.Equal(legacyHeadOn.RMaxM, evasionDelayHeadOn.RMaxM);
+            Assert.True(evasionDelayHeadOn.RNeM > legacyHeadOn.RNeM,
+                $"Expected a 0.5 s evader reaction delay to increase head-on R_ne (legacy={legacyHeadOn.RNeM:F3} m, delayed={evasionDelayHeadOn.RNeM:F3} m).");
+            Assert.True(evasionDelayHeadOn.RNeM <= evasionDelayHeadOn.RMaxM);
+            DlzGridConfig noEvasionTurnGrid = DlzBaker.ParseGrid(CoarseGridYaml + "\nevasion_reaction_delay_s: 1000.0\n");
+            Assert.Equal(1000.0, noEvasionTurnGrid.EvasionReactionDelayS, 12);
+            byte[] noEvasionTurnPack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", noEvasionTurnGrid, parallel: false);
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), noEvasionTurnPack);
+            DlzRangeBracket noEvasionTurnHeadOn = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"].Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            Assert.True(noEvasionTurnHeadOn.RNeM >= evasionDelayHeadOn.RNeM,
+                $"Expected a longer reaction delay not to decrease R_ne (0.5 s={evasionDelayHeadOn.RNeM:F3} m, 1000 s={noEvasionTurnHeadOn.RNeM:F3} m).");
+            Assert.True(noEvasionTurnHeadOn.RNeM <= noEvasionTurnHeadOn.RMaxM);
+
             // A huge lethal-energy threshold makes proximity detonations non-lethal for the airframe:
             // legacy detonation-only DLZ still reports hits, while require_lethal_kill suppresses all cells.
             string nonLethalYaml = CoarseGridYaml.Replace("lethal_energy_threshold_j: 50000.0", "lethal_energy_threshold_j: 1.0e15");
@@ -1265,6 +1305,8 @@ public sealed class DlzTests
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_colored_noise_tau_s: Infinity\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_correlated_bias_sigma_m: -1.0\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_correlated_bias_sigma_m: Infinity\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nevasion_reaction_delay_s: -0.5\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nevasion_reaction_delay_s: Infinity\n"));
         }
         finally
         {
