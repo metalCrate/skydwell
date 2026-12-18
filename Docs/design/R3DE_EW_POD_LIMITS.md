@@ -1,7 +1,7 @@
 # R3-D/E EW Pod Limits Note
 
-Status: implemented in Phase 3E batch B26 for audit #15 / roadmap R3-D/E item 3 ("EW pod has
-360° steering, simultaneous Tx/Rx, and hardcoded 0.5 s drop timer"). All four pod-limit
+Status: **verified** in Phase 3E batch B26 (review #710 approved `d1be5cf`, findings none);
+**audit #15 is fully verified (18/35).** All four pod-limit
 requirements are authored optionally; legacy pods keep full-sphere, simultaneous receive/transmit,
 0.5 s hold and receiver antenna as transmit antenna, so reference/Pk behavior is unchanged.
 
