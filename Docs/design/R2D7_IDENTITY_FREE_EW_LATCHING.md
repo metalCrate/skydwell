@@ -1,7 +1,8 @@
 # R2-D-7 Identity-Free EW Threat-Cell Latching Note
 
-Status: implemented in Phase 3E batch B24, completing the remaining EW-side requirement of audit
-#24/R2-D item1. RWR detection/event `Source`/`Target` handles remain world telemetry fields;
+Status: **verified** in Phase 3E batch B24 (review #696 approved `43171ab`, findings none),
+completing the remaining EW-side requirement of audit #24/R2-D item1; **audit #24 is fully
+verified (16/35).** RWR detection/event `Source`/`Target` handles remain world telemetry fields;
 per-entity telemetry identity separation (`#12-track`) is a separate R2-X enabler, not part of EW
 jamming decisions.
 
