@@ -137,7 +137,7 @@ public static class ApertureScheduler
             ref readonly DwellRequest stt = ref requests[bestSttIdx];
 
             double maxSlew = config.MechanicalSlewRateRadps * dt;
-            state.AzimuthLocalRad = MoveToward(state.AzimuthLocalRad, sttTargetAz, maxSlew);
+            state.AzimuthLocalRad = MoveAzimuthWithinFor(in config, state.AzimuthLocalRad, sttTargetAz, maxSlew);
             state.ElevationLocalRad = MoveToward(state.ElevationLocalRad, sttTargetEl, maxSlew);
 
             double dAz = WrapAnglePi(state.AzimuthLocalRad - sttTargetAz);
@@ -178,7 +178,7 @@ public static class ApertureScheduler
                 double targetAz = samTargetAz;
                 double targetEl = samTargetEl;
                 double maxSlew = config.MechanicalSlewRateRadps * dt;
-                state.AzimuthLocalRad = MoveToward(state.AzimuthLocalRad, targetAz, maxSlew);
+                state.AzimuthLocalRad = MoveAzimuthWithinFor(in config, state.AzimuthLocalRad, targetAz, maxSlew);
                 state.ElevationLocalRad = MoveToward(state.ElevationLocalRad, targetEl, maxSlew);
 
                 double dAz = WrapAnglePi(state.AzimuthLocalRad - targetAz);
@@ -297,6 +297,12 @@ public static class ApertureScheduler
             double rateHz = Math.Max(0.1, r.DesiredRateHz > 0.0 ? r.DesiredRateHz : defaultHz);
             if (Math.Floor(tPrev * rateHz + 1e-12) < Math.Floor(tNext * rateHz + 1e-12))
             {
+                ComputeLocalAngles(platformPosM, platformBodyToWorld, r.TargetPosM, out double dueAz, out double dueEl, out _);
+                if (!IsWithinFieldOfRegard(in config, dueAz, dueEl))
+                {
+                    continue;
+                }
+
                 if (isHigh)
                 {
                     dueHighCount++;
@@ -407,6 +413,19 @@ public static class ApertureScheduler
     private static bool IsWithinFieldOfRegard(in ApertureConfig config, double azRad, double elRad) =>
         Math.Abs(azRad) <= config.AzimuthHalfWidthRad + 1e-12 &&
         Math.Abs(elRad) <= config.ElevationHalfWidthRad + 1e-12;
+
+    private static double MoveAzimuthWithinFor(in ApertureConfig config, double currentAzRad, double targetAzRad, double maxSlewRad)
+    {
+        // For sectors narrower than a full sphere, both endpoints lie in the same
+        // unwrapped [-width, +width] interval: take the direct path so the dish
+        // never exits the sector or crosses the rear seam. Full-sphere steering
+        // may use the wrapped shortest path across the +/-pi seam.
+        double delta = config.AzimuthHalfWidthRad >= Math.PI - 1e-12
+            ? WrapAnglePi(targetAzRad - currentAzRad)
+            : targetAzRad - currentAzRad;
+        double next = currentAzRad + Math.Clamp(delta, -maxSlewRad, maxSlewRad);
+        return Math.Clamp(next, -config.AzimuthHalfWidthRad, config.AzimuthHalfWidthRad);
+    }
 
     private static int FindHighestPriorityIndexWithinFor(
         in ApertureConfig config,

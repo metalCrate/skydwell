@@ -713,6 +713,72 @@ public sealed class ApertureWaveformTests
         Assert.Equal(0, m);
         Assert.Equal(0.0, onlyOutState.AzimuthLocalRad, 12);
         Assert.Equal(0.0, onlyOutState.ElevationLocalRad, 12);
+
+        // Same-class mixed pair: an out-of-FOR high-priority STT must not dilute the
+        // sole in-FOR STT's T/R allocation (it receives all 600 modules, full gain).
+        ApertureConfig esaMixed = MakeEsaConfig() with { DwellBudgetSPerSec = 1.0, TotalTrModules = 600 };
+        EntityHandle inForStt = EntityHandle.Create(54, 1);
+        DwellRequest[] mixedStt =
+        [
+            requests[0],
+            new DwellRequest
+            {
+                Target = inForStt,
+                TargetPosM = Scaled(RotateLocal(identity, 0.06, 0.02), 10_000.0),
+                RequestedMode = RfRadarMode.Stt,
+                Priority = 10,
+            },
+        ];
+        var mixedState = new ApertureState();
+        int mixedCount = ApertureScheduler.Step(in esaMixed, ref mixedState, mixedStt, default, identity, 0.1, dwells);
+        Assert.Equal(1, mixedCount);
+        Assert.Equal(inForStt, dwells[0].Target);
+        Assert.Equal(1.0, dwells[0].AllocatedTrFraction, 12);
+        Assert.Equal(esaMixed.Antenna.MainlobeGainLin, dwells[0].EffectiveGainLin, 12);
+    }
+
+    [Fact]
+    public void MsaWideSectorSlewStaysInsideFieldOfRegard()
+    {
+        // Width 2.0 rad > pi/2: moving from +1.9 to -1.9 rad must take the direct path
+        // through 0, not the wrapped shortest arc through the rear (+2.483 rad).
+        ApertureConfig msa = MakeEsaConfig() with
+        {
+            Steering = RfSteeringKind.Msa,
+            Antenna = MakeEsaConfig().Antenna with { HalfBeamwidthRad = 0.04, MainlobeGainLin = 2000.0 },
+            AzimuthHalfWidthRad = 2.0,
+            ElevationHalfWidthRad = 0.5,
+            MechanicalSlewRateRadps = 1.5,
+            DwellBudgetSPerSec = 1.0,
+            BarCount = 1,
+            SearchRateHz = 10.0,
+            TerminalSttRateHz = 40.0,
+        };
+        var identity = new Quatd(0, 0, 0, 1);
+        EntityHandle target = EntityHandle.Create(61, 1);
+        DwellRequest[] requests =
+        [
+            new DwellRequest
+            {
+                Target = target,
+                TargetPosM = Scaled(RotateLocal(identity, -1.9, 0.0), 10_000.0),
+                RequestedMode = RfRadarMode.Stt,
+                Priority = 10,
+                DesiredRateHz = 60.0,
+            },
+        ];
+        var state = new ApertureState { AzimuthLocalRad = 1.9, ElevationLocalRad = 0.0 };
+        Span<ScheduledDwell> dwells = stackalloc ScheduledDwell[1];
+        int emitted = 0;
+        for (int i = 0; i < 80; i++)
+        {
+            emitted += ApertureScheduler.Step(in msa, ref state, requests, default, identity, 0.1, dwells);
+            Assert.InRange(state.AzimuthLocalRad, -msa.AzimuthHalfWidthRad - 1e-12, msa.AzimuthHalfWidthRad + 1e-12);
+        }
+
+        Assert.True(state.AzimuthLocalRad < -1.85 && state.AzimuthLocalRad > -1.95,
+            $"Expected dish to reach the in-FOR target at -1.9 rad, got {state.AzimuthLocalRad:E4} rad.");
+        Assert.True(emitted > 0);
     }
 
     [Fact]

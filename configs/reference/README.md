@@ -59,7 +59,10 @@ Simplifications are deliberate and illustrative:
   `elevation_half_width_rad: 0.0`), i.e. they search/track in the azimuth plane.
   The engine's MSA raster has no separate track-while-scan elevation pattern beyond
   `bar_count`; real lobe-switching / conical-scan mechanics are not a detailed
-  servo model.
+  servo model. Under the R1-D5 FOR rule, zero elevation width is an exact-boresight
+  steering limit: these radars cannot designate off-plane STT/SAM targets unless
+  `elevation_half_width_rad` is widened or a dedicated elevation gimbal is modeled
+  in R3-D/E. Co-altitude/boresight-elevation tracks are unaffected.
 - WWII package assets are radar definitions only. No fake ground-station airframe
   is shipped; world tests mount them on a clearly synthetic test carrier platform
   defined inline in `SimTests/ReferenceConfigTests.cs`.
@@ -71,7 +74,10 @@ Simplifications are deliberate and illustrative:
 with an MSA, coherent MPRF pulse-Doppler X-band radar using monopulse angle
 tracking and limited ECCM (`slb`, `leading_edge`). The radar is tracked in world
 tests and is distinguishable from the modern AESA/LPI set and the WWII
-non-coherent sets.
+non-coherent sets. Its aperture also declares `elevation_half_width_rad: 0.0`
+(single elevation bar): under R1-D5 it can designate only targets at boresight
+elevation; off-plane STT/SAM requires widening that width or the R3-D/E dedicated
+elevation gimbal.
 
 `cold-war/sarh-missile.yaml` provides the matching passive semi-active radar
 homing missile. It is a guided `role: ordnance` body with an inline `seeker:`
