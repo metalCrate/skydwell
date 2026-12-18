@@ -44,7 +44,7 @@ noise (`datalink_track_colored_noise_sigma_m` and `datalink_track_colored_noise_
 code/docs `dad3a28`; review #926 approved `dad3a28`, findings none).
 B64 adds optional colored (variance-stationary first-order autoregressive) active-seeker track
 position noise (`seeker_track_colored_noise_sigma_m` and `seeker_track_colored_noise_tau_s`,
-candidate pending independent review).
+code/docs `241a6c8`; review #929 approved `241a6c8`, findings none).
 Audit #29 remains **Partial**: DLZ
 baking's seeker lock time is a deterministic continuous in-basket dwell gate only (no acquisition
 probability/track-quality/angle-error model); white per-tick datalink position noise is modeled
@@ -867,7 +867,8 @@ omit them and are byte/output identical):
   518/514/0/4; SIM_INVARIANTS 520/516/0/4; config hash `0xf2e7be50c99d562e` unchanged; Pk digest
   `0xae489b757e6733c4` unchanged alloc/timing PASS 836.7 ms; benchmark on mean 1.121 ms, p50
   1.071, p99 1.741, max 8.340, alloc 16,632 B; off 0.135/0.128/0.211, max 0.329, alloc 4,640 B,
-  gen0=0.
+  gen0=0. Review #929 APPROVED, findings none (report `67d5f45`, outcome933/res934); B64 closed
+  as verified partial slice for #29.
 
 ## Still open (#29 Partial)
 
