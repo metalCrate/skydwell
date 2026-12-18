@@ -407,6 +407,92 @@ public static class FrontEndReceiver
 
         double totalJamNoiseW = mainlobeJamNoiseW + sidelobeJamNoiseW;
 
+        // Flat-ground mainlobe clutter geometry (R1-D7 / #36). The illuminated
+        // ground patch is where the downward mainlobe ray (boresight when it points
+        // below the horizon, otherwise the lower cone edge) meets the horizontal
+        // ground plane z=0. Clutter power uses that ground-intercept slant range and
+        // its own atmosphere/chaff path loss instead of the target slant range and
+        // loss, and exists only when the mainlobe cone reaches ground within radio
+        // horizon. Sloped/heightfield terrain geometry is deferred R4 work.
+        bool hasGroundClutterPatch = false;
+        double groundClutterRangeM = 0.0;
+        double rawGroundClutterW = 0.0;
+        double radarAglM = radarPosM.Z;
+        if (!config.BypassCoherentFilter && config.LookDownClutterSigma0Lin > 0.0 && radarAglM > 0.0)
+        {
+            double boresightElRad = Math.Asin(Math.Clamp(boresight.Z, -1.0, 1.0));
+            double coneHalfRad = Math.Min(radarTx.Antenna.HalfBeamwidthRad, radarRx.Antenna.HalfBeamwidthRad);
+            double lowestConeElRad = boresightElRad - coneHalfRad;
+            if (lowestConeElRad < -1e-9)
+            {
+                Vec3d groundRayDir;
+                if (boresightElRad < -1e-9)
+                {
+                    groundRayDir = boresight;
+                }
+                else
+                {
+                    double azX = boresight.X;
+                    double azY = boresight.Y;
+                    double azLen = Math.Sqrt((azX * azX) + (azY * azY));
+                    if (azLen <= 1e-12)
+                    {
+                        azX = 1.0;
+                        azY = 0.0;
+                    }
+                    else
+                    {
+                        azX /= azLen;
+                        azY /= azLen;
+                    }
+
+                    double cosLow = Math.Cos(lowestConeElRad);
+                    groundRayDir = new Vec3d(cosLow * azX, cosLow * azY, Math.Sin(lowestConeElRad));
+                }
+
+                double downwardSin = -groundRayDir.Z;
+                if (downwardSin > 1e-9)
+                {
+                    double candidateRangeM = radarAglM / downwardSin;
+                    double radarSeaAltM = radarAglM + config.OriginAltitudeM;
+                    double horizonM = RfMath.ComputeRadioHorizonM(radarSeaAltM, config.OriginAltitudeM);
+                    if (double.IsFinite(candidateRangeM) && candidateRangeM > 0.0 && candidateRangeM <= horizonM)
+                    {
+                        Vec3d groundPoint = new(
+                            radarPosM.X + (groundRayDir.X * candidateRangeM),
+                            radarPosM.Y + (groundRayDir.Y * candidateRangeM),
+                            radarPosM.Z + (groundRayDir.Z * candidateRangeM));
+                        double rangeCellM = 0.5 * RfMath.SpeedOfLightMps / effBwHz;
+                        double patchRcs = config.LookDownClutterSigma0Lin *
+                            (2.0 * candidateRangeM * radarRx.Antenna.HalfBeamwidthRad) * rangeCellM;
+                        double groundChaffLoss = ChaffObscuration.ComputeChaffPathAttenuationLin(
+                            radarPosM,
+                            groundPoint,
+                            radarTx.CenterFrequencyHz,
+                            chaffClouds,
+                            ChaffObscuration.DefaultMaxOpticalDepth);
+                        double groundAtmTwoWay = RfMath.ComputeAtmosphericLossLin(
+                            candidateRangeM,
+                            radarTx.CenterFrequencyHz,
+                            0.5 * radarAglM + config.OriginAltitudeM,
+                            twoWay: true);
+                        double groundTotalLoss = radarTx.SystemLossLin * radarRx.SystemLossLin *
+                            groundAtmTwoWay * groundChaffLoss * groundChaffLoss;
+                        rawGroundClutterW = RfMath.ComputeTwoWayReceivedPowerW(
+                            radarTx.PeakPowerW,
+                            radarTx.Antenna.MainlobeGainLin * esaScanGainScale,
+                            radarRx.Antenna.MainlobeGainLin * esaScanGainScale,
+                            wavelengthM,
+                            patchRcs,
+                            candidateRangeM,
+                            groundTotalLoss);
+                        hasGroundClutterPatch = double.IsFinite(rawGroundClutterW) && rawGroundClutterW > 0.0;
+                        groundClutterRangeM = candidateRangeM;
+                    }
+                }
+            }
+        }
+
         // Chaff in cell acts as additive interference power at the target's range: per-target partitioned RCS
         // from the unified chaff cell kernel plus the legacy caller-supplied scalar (SimWorld keeps the scalar 0).
         int outCount = 0;
@@ -464,25 +550,18 @@ public static class FrontEndReceiver
                                 ((t.VelocityMps.Z - radarVelMps.Z) * losUnit.Z);
             double trueDopplerHz = (-2.0 * relRadialV) / wavelengthM;
 
-            // 3. Look-down clutter, MLC notch, HPRF eclipsing, LPRF blind speeds
-            bool lookDown = losUnit.Z < -1e-4;
+            // 3. Ground-intersection clutter, MLC notch, HPRF eclipsing, LPRF blind speeds
             double clutterPowerW = 0.0;
-            if (lookDown && !config.BypassCoherentFilter && config.LookDownClutterSigma0Lin > 0.0)
+            if (hasGroundClutterPatch && !config.BypassCoherentFilter && config.LookDownClutterSigma0Lin > 0.0)
             {
-                double rangeCellM = 0.5 * RfMath.SpeedOfLightMps / effBwHz;
-                double patchRcs = config.LookDownClutterSigma0Lin * (2.0 * rangeM * radarRx.Antenna.HalfBeamwidthRad) * rangeCellM;
-                double rawGroundClutterW = RfMath.ComputeTwoWayReceivedPowerW(
-                    radarTx.PeakPowerW,
-                    radarTx.Antenna.MainlobeGainLin * esaScanGainScale,
-                    radarRx.Antenna.MainlobeGainLin * esaScanGainScale,
-                    wavelengthM,
-                    patchRcs,
-                    rangeM,
-                    totalLoss);
-
+                double clutterCellWidthM = 0.5 * RfMath.SpeedOfLightMps / effBwHz;
+                bool sameRangeCell = Math.Abs(rangeM - groundClutterRangeM) <= clutterCellWidthM;
                 if (radarRx.Coherence == RfCoherenceMode.NonCoherent)
                 {
-                    clutterPowerW += rawGroundClutterW * processingGain;
+                    if (sameRangeCell)
+                    {
+                        clutterPowerW += rawGroundClutterW * processingGain;
+                    }
                 }
                 else
                 {
@@ -492,8 +571,11 @@ public static class FrontEndReceiver
                         continue; // Target is in the MLC Doppler notch
                     }
 
-                    // SLC floor (sidelobe clutter spreads across N_pulses Doppler bins, receiving pulseCompGain)
-                    clutterPowerW += rawGroundClutterW * (radarRx.Antenna.SidelobeGainLin / radarRx.Antenna.MainlobeGainLin) * pulseCompGain;
+                    // Sidelobe clutter floor for a target return in the ground patch's range cell.
+                    if (sameRangeCell)
+                    {
+                        clutterPowerW += rawGroundClutterW * (radarRx.Antenna.SidelobeGainLin / radarRx.Antenna.MainlobeGainLin) * pulseCompGain;
+                    }
                 }
             }
 

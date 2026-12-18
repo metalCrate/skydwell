@@ -741,6 +741,56 @@ public sealed class FrontEndEccmTests
     }
 
     [Fact]
+    public void GroundClutterUsesConeGroundIntersectionAndRangeCell()
+    {
+        RfReceiverSpec nonCohRx = MakeRadarRx(coherence: RfCoherenceMode.NonCoherent);
+        RfEmission nonCohTx = MakeRadarTx() with { Coherence = RfCoherenceMode.NonCoherent, WaveformKind = RfWaveformKind.NonCoherentPulse };
+        FrontEndConfig feClutter = MakeFeConfig() with { BypassCfarThreshold = true, LookDownClutterSigma0Lin = 0.02 };
+        FrontEndConfig feNoClutter = feClutter with { LookDownClutterSigma0Lin = 0.0 };
+        Span<RfDetection> dets = stackalloc RfDetection[1];
+
+        // High (10 km) radar looking only 10 m downward at a 1 km target: the boresight
+        // ray would meet flat ground ~1000 km away, beyond radio horizon. No clutter may
+        // be injected merely because losUnit.Z < 0.
+        var highRadarPos = new Vec3d(0, 0, 10_000);
+        var highTarget = MakeTarget(new Vec3d(1000, 0, 9990), new Vec3d(-250, 0, 0));
+        Vec3d highBoresight = SimMath.SafeNormalize(new Vec3d(1000, 0, -10));
+        var rngHighClutter = Xoroshiro128Plus.FromSeed(81);
+        int highClutterCount = FrontEndReceiver.EvaluateRadarTargets(
+            [highTarget], [], in nonCohTx, in nonCohRx, in feClutter, highRadarPos, default, highBoresight,
+            0.0, RfRadarMode.Rws, ref rngHighClutter, dets);
+        Assert.Equal(1, highClutterCount);
+        double highClutterSinr = dets[0].SinrLin;
+        var rngHighClear = Xoroshiro128Plus.FromSeed(81);
+        int highClearCount = FrontEndReceiver.EvaluateRadarTargets(
+            [highTarget], [], in nonCohTx, in nonCohRx, in feNoClutter, highRadarPos, default, highBoresight,
+            0.0, RfRadarMode.Rws, ref rngHighClear, dets);
+        Assert.Equal(1, highClearCount);
+        Assert.True(Math.Abs((highClutterSinr / dets[0].SinrLin) - 1.0) < 1e-9,
+            $"Near-level high-altitude target should see no ground clutter (clutter SINR {highClutterSinr:E6}, clear {dets[0].SinrLin:E6}).");
+
+        // Low radar (10 m) with boresight slightly above horizon (+0.02 rad) and 0.05 rad
+        // half-beam: lower cone edge (-0.03 rad) hits ground at ~333 m. A target in that
+        // same range cell (~333 m, +0.01 rad elevation) must receive strong ground clutter.
+        var lowRadarPos = new Vec3d(0, 0, 10);
+        var lowTarget = MakeTarget(new Vec3d(333.0, 0, 13.33), new Vec3d(-50, 0, 0));
+        Vec3d lowBoresight = SimMath.SafeNormalize(new Vec3d(1000, 0, 20));
+        var rngLowClutter = Xoroshiro128Plus.FromSeed(82);
+        int lowClutterCount = FrontEndReceiver.EvaluateRadarTargets(
+            [lowTarget], [], in nonCohTx, in nonCohRx, in feClutter, lowRadarPos, default, lowBoresight,
+            0.0, RfRadarMode.Rws, ref rngLowClutter, dets);
+        Assert.Equal(1, lowClutterCount);
+        double lowClutterSinr = dets[0].SinrLin;
+        var rngLowClear = Xoroshiro128Plus.FromSeed(82);
+        int lowClearCount = FrontEndReceiver.EvaluateRadarTargets(
+            [lowTarget], [], in nonCohTx, in nonCohRx, in feNoClutter, lowRadarPos, default, lowBoresight,
+            0.0, RfRadarMode.Rws, ref rngLowClear, dets);
+        Assert.Equal(1, lowClearCount);
+        Assert.True(lowClutterSinr < dets[0].SinrLin * 1e-3,
+            $"Grazing upward mainlobe cone should illuminate ground at ~333 m and swamp a same-cell target (clutter SINR {lowClutterSinr:E6}, clear {dets[0].SinrLin:E6}).");
+    }
+
+    [Fact]
     public void Review349FixesHoldAcrossEccmHojSidelobeDrfmClutterAndFrequencyOverlap()
     {
         var ccmCfg = new CcmConfig

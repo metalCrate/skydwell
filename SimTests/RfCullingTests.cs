@@ -731,7 +731,10 @@ public sealed class RfCullingTests
             BlindSpeedHalfWidthMps = 5.0,
             MonopulseSlopeKm = 1.6,
             GlintFactor = 0.25,
-            LookDownClutterSigma0Lin = 1e-3,
+            // Culling parity fixture: stationary targets at low altitude would all fall in
+            // the MLC notch once the 10 m-high horizontal beam's mainlobe cone is recognized
+            // as illuminating ground; clutter geometry is covered by FrontEndEccmTests.
+            LookDownClutterSigma0Lin = 0.0,
             ChaffInCellRcsM2 = 0.0,
             OriginAltitudeM = 0.0,
             BypassCfarThreshold = true,
