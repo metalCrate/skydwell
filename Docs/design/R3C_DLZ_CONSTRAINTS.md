@@ -84,6 +84,9 @@ functional code/tests/docs `41ca7e0`, docs-only review-fix `2fadf36`; review #98
 `2fadf36` over functional candidate `41ca7e0`, findings none; first-pass #978 requested the
 docs-only B73-F1 correction, resolved `2fadf36`; reviewer reports `2fadf36`/closure commit,
 outcome979/resolved980 and outcome982/res983).
+B74 adds optional exponential decay rates for the deterministic additive datalink/active-seeker
+track velocity biases (`datalink_track_velocity_bias_decay_per_s`,
+`seeker_track_velocity_bias_decay_per_s`, code/tests/docs this commit; independent review pending).
 Audit #29 remains **Partial**: DLZ
 baking's seeker lock time is a deterministic continuous in-basket dwell gate only (no acquisition
 probability/track-quality/angle-error model); white per-tick datalink position noise is modeled
@@ -113,7 +116,8 @@ B65's constant-per-shot random active-seeker track position bias, and B66 adds a
   term `cubic_per_s3 * elapsed^3`, and B73 adds a quartic term
   `quartic_per_s4 * elapsed^4` for datalink and active-seeker tracks, no further
   stochastic/colored temporal drift, loss/dropout, quintic/higher-order velocity scale-error
-  terms beyond the B73 quartic extension, decaying/oscillatory velocity-error models, direction-dependent seeker angle/measurement bias
+  terms beyond the B73 quartic extension, oscillatory velocity-error models or decay of
+  correlated/stochastic error components, direction-dependent seeker angle/measurement bias
 or full cue-accuracy model; diving or 3D evasion, speed-dependent drag polar/thrust, stall,
 altitude loss or energy recovery are not modeled; and there is no INS error propagation. Battery/lethal/latency/acquisition-range/lock-time/track-
 noise are optional authored scalar switches rather than a full seeker/datalink/battery
@@ -122,7 +126,7 @@ age only; datalink cue latency is no longer an unmodeled item.
 
 ## Model
 
-`DlzGridConfig` gains thirty-eight optional fields parsed from new optional root YAML keys (legacy grids
+`DlzGridConfig` gains forty optional fields parsed from new optional root YAML keys (legacy grids
 omit them and are byte/output identical):
 
 - `max_battery_s` (default `+Infinity` = legacy `max_flight_s` horizon only): finite positive
@@ -874,6 +878,29 @@ omit them and are byte/output identical):
   growth; it does not model shrinking/oscillatory/decaying/colored scaling, quintic or
   higher-order powers, or geometry/range-dependent scaling.
 
+- `datalink_track_velocity_bias_decay_per_s` and `seeker_track_velocity_bias_decay_per_s`
+  (default `0.0`, finite `>= 0`, units `1/s`): optional exponential decay rates for the existing
+  deterministic constant world-frame additive velocity biases `datalink_track_velocity_bias_mps`
+  and `seeker_track_velocity_bias_mps`. The deterministic bias contribution becomes
+  `biasMps * exp(-decayPerS * t)` with `t = max(0, elapsed flight time)`; it does not scale or
+  rotate the underlying track velocity and does not affect the separately added correlated or
+  colored velocity biases/noise. `ApplyDatalinkTrackVelocityBiasWithDecay` and
+  `ApplySeekerTrackVelocityBiasWithDecay` (no RNG) delegate zero decay exactly to the existing
+  constant-bias helpers and otherwise add the exponentially attenuated vector (underflow to
+  zero leaves track velocity unchanged; zero bias remains exact no-op). `RunShot` gains trailing
+  optional `double datalinkTrackVelocityBiasDecayPerS = 0.0` and
+  `double seekerTrackVelocityBiasDecayPerS = 0.0` after the quartic pair, validates finite
+  nonnegative (`ArgumentOutOfRangeException`), and replaces only the deterministic additive
+  bias call in each RunShot branch with its decaying helper at elapsed weapon flight time;
+  correlated and colored velocity terms remain on the constant-bias helper. Evading `TryHit`
+  likewise applies decay only to the deterministic grid velocity bias in each branch. Grid
+  validation rejects negative/non-finite decay rates as `InvalidDataException`. Datalink decay
+  affects only non-seeker cue ticks; seeker decay only active-seeker ticks (positive seeker
+  decay/bias without a finite acquisition gate never affects ticks and preserves legacy).
+  This models only monotone exponential decay of deterministic additive velocity biases; it does
+  not model oscillation, growth, decay/gating of correlated or colored stochastic error
+  components, position biases, or scale-error terms.
+
 ## Verification
 
 - `DlzTests.DlzOptionalBatteryAndLethalKillConstraintsNarrowEngagementEnvelope`: legacy grid has
@@ -1466,6 +1493,27 @@ omit them and are byte/output identical):
   restored assets; lead full gate on identical functional candidate is execution basis. B73
   closed as verified partial slice for #29.
 
+- B74 exponentially decaying deterministic velocity bias verification: legacy decay fields
+  default `0.0`; for base velocity `(100,20,5)`, bias `(30,-10,5)`, decay `ln2 /s`: zero decay
+  at `t=2` and zero/negative elapsed with `ln2` add full bias giving `(130,10,10)`; positive
+  decay gives `(115,15,7.5)` at `t=1 s` and `(107.5,17.5,6.25)` at `t=2 s` (underlying
+  velocity unscaled/unrotated); extreme decay `1000 /s` at `t=1 s` underflows attenuation to
+  zero leaving `(100,20,5)`; zero bias remains `(100,20,5)`. Seeker decaying helper equals
+  datalink helper for positive and zero decay. Parsed/baked zero datalink decay with bias
+  `[30,-10,5]` reproduces equal-amplitude constant-bias pack bytes exactly (`velBiasPack`);
+  positive decay `0.6931471805599453 /s` parsed and changes head-on bracket versus equal-amplitude
+  constant bias. Zero seeker decay with gate `1500 m` and bias `[20,-8,2]` reproduces
+  equal-amplitude constant-bias seeker pack bytes exactly (`seekerVelBiasPack`); positive seeker
+  decay with bias but no gate reproduces legacy pack bytes exactly; gate `1500 m` plus positive
+  decay changes head-on bracket versus equal-amplitude constant seeker bias. Negative and
+  `Infinity` decay rates rejected as `InvalidDataException` for both tracks. Lead gate on B74
+  candidate: format pass; Release 0 warn/0 err; focused 1/1 (78.070 s); standard 518/514/0/4;
+  invariants 520/516/0/4; config hash `0xf2e7be50c99d562e` unchanged (`airframes=3`); Pk digest
+  `0xae489b757e6733c4` unchanged, alloc/timing PASS 864.3 ms; analyzer fixtures all eight
+  expected (PS5.1 wrapper); benchmark n=130 on mean 1.097 ms, p50 1.053, p99 1.816, max 2.295,
+  alloc 15,144 B; off mean 0.128, p50 0.120, p99 0.194, max 0.250, alloc 4,640 B, gen0=0.
+  Independent review pending.
+
 ## Still open (#29 Partial)
 
 - B44's `datalink_latency_s` models cue age only, B45's `seeker_acquisition_range_m` models a
@@ -1521,15 +1569,21 @@ omit them and are byte/output identical):
   decaying/oscillatory error), and B72's datalink/seeker cubic velocity scale-error coefficients
   model only nonnegative cubic-in-time growth added to the deterministic multiplicative factor
   (not quartic/higher-order powers, shrinking/oscillatory/decaying/colored scaling or
-  geometry-dependent scale error), and B73's datalink/seeker quartic velocity scale-error
+  geometry-dependent scale error), B73's datalink/seeker quartic velocity scale-error
   coefficients model only nonnegative quartic-in-time growth added to that factor (not
   quintic/higher-order powers, shrinking/oscillatory/decaying/colored scaling or
-  geometry-dependent scale error).
+  geometry-dependent scale error), and B74's
+  `datalink_track_velocity_bias_decay_per_s`/`seeker_track_velocity_bias_decay_per_s` model
+  only monotone exponential decay `exp(-lambda*t)` of the deterministic additive world-frame
+  velocity biases in active ticks of their own track (not oscillation, growing error, decay or
+  gating of correlated/colored stochastic velocity components, position biases, or velocity
+  scale-error terms).
   Seeker acquisition probability/track-quality and
   direction-dependent angle/measurement-bias models, other colored/temporal stochastic processes
   (higher-order or non-exponential correlation beyond first-order autoregression),
-  loss/dropout, quintic or higher-order scale terms beyond B73's quartic, decaying/oscillatory
-  velocity-error models, evader diving or 3D evasion, speed-dependent drag polar/thrust, stall,
+  loss/dropout, quintic or higher-order scale terms beyond B73's quartic, oscillatory
+  velocity-error models or decay beyond B74's deterministic additive velocity-bias decay,
+  evader diving or 3D evasion, speed-dependent drag polar/thrust, stall,
   altitude loss or energy recovery, INS error propagation into the
   flyout, and battery-dependent guidance quality are not modeled in DLZ baking. Lethality/EVA
   still use true target/EVA; the finite-lag evading back-extrapolation is approximate for long

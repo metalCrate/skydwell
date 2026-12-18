@@ -1069,6 +1069,78 @@ public sealed class DlzTests
             Assert.True(seekerVelScaleQuarticHeadOn.RMaxM != legacyHeadOn.RMaxM || seekerVelScaleQuarticHeadOn.RNeM != legacyHeadOn.RNeM,
                 "Expected quartic active-seeker track velocity scale-error growth inside a finite acquisition gate to change the DLZ envelope.");
 
+            // B74: deterministic datalink/active-seeker additive velocity biases can decay
+            // exponentially with elapsed flight time, attenuation exp(-decayPerS * max(0,t)).
+            // Zero decay is exactly the prior constant-bias helper; bias amplitude does not scale
+            // the underlying track velocity.
+            Assert.Equal(0.0, legacyGrid.DatalinkTrackVelocityBiasDecayPerS);
+            Assert.Equal(0.0, legacyGrid.SeekerTrackVelocityBiasDecayPerS);
+            var decayCleanVel = new Vec3d(100.0, 20.0, 5.0);
+            var decayBiasVel = new Vec3d(30.0, -10.0, 5.0);
+            Vec3d zeroDecayVel = decayCleanVel;
+            TerminalLethality.ApplyDatalinkTrackVelocityBiasWithDecay(ref zeroDecayVel, decayBiasVel, 0.0, 2.0);
+            Assert.Equal(new Vec3d(130.0, 10.0, 10.0), zeroDecayVel);
+            Vec3d halfDecayVel = decayCleanVel;
+            TerminalLethality.ApplyDatalinkTrackVelocityBiasWithDecay(ref halfDecayVel, decayBiasVel, Math.Log(2.0), 1.0);
+            Assert.Equal(new Vec3d(115.0, 15.0, 7.5), halfDecayVel);
+            Vec3d quarterDecayVel = decayCleanVel;
+            TerminalLethality.ApplyDatalinkTrackVelocityBiasWithDecay(ref quarterDecayVel, decayBiasVel, Math.Log(2.0), 2.0);
+            Assert.Equal(new Vec3d(107.5, 17.5, 6.25), quarterDecayVel);
+            Vec3d zeroElapsedDecayVel = decayCleanVel;
+            TerminalLethality.ApplyDatalinkTrackVelocityBiasWithDecay(ref zeroElapsedDecayVel, decayBiasVel, Math.Log(2.0), 0.0);
+            Assert.Equal(new Vec3d(130.0, 10.0, 10.0), zeroElapsedDecayVel);
+            Vec3d negativeElapsedDecayVel = decayCleanVel;
+            TerminalLethality.ApplyDatalinkTrackVelocityBiasWithDecay(ref negativeElapsedDecayVel, decayBiasVel, Math.Log(2.0), -2.0);
+            Assert.Equal(new Vec3d(130.0, 10.0, 10.0), negativeElapsedDecayVel);
+            Vec3d extremeDecayVel = decayCleanVel;
+            TerminalLethality.ApplyDatalinkTrackVelocityBiasWithDecay(ref extremeDecayVel, decayBiasVel, 1000.0, 1.0);
+            Assert.Equal(decayCleanVel, extremeDecayVel);
+            Vec3d zeroBiasDecayVel = decayCleanVel;
+            TerminalLethality.ApplyDatalinkTrackVelocityBiasWithDecay(ref zeroBiasDecayVel, default, Math.Log(2.0), 1.0);
+            Assert.Equal(decayCleanVel, zeroBiasDecayVel);
+            Vec3d halfDecaySeekerVel = decayCleanVel;
+            TerminalLethality.ApplySeekerTrackVelocityBiasWithDecay(ref halfDecaySeekerVel, decayBiasVel, Math.Log(2.0), 1.0);
+            Assert.Equal(new Vec3d(115.0, 15.0, 7.5), halfDecaySeekerVel);
+            Vec3d zeroDecaySeekerVel = decayCleanVel;
+            TerminalLethality.ApplySeekerTrackVelocityBiasWithDecay(ref zeroDecaySeekerVel, decayBiasVel, 0.0, 2.0);
+            Assert.Equal(new Vec3d(130.0, 10.0, 10.0), zeroDecaySeekerVel);
+
+            DlzGridConfig zeroVelBiasDecayGrid = DlzBaker.ParseGrid(
+                CoarseGridYaml + "\ndatalink_track_velocity_bias_mps: [30.0, -10.0, 5.0]\ndatalink_track_velocity_bias_decay_per_s: 0.0\n");
+            Assert.Equal(0.0, zeroVelBiasDecayGrid.DatalinkTrackVelocityBiasDecayPerS);
+            byte[] zeroVelBiasDecayPack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", zeroVelBiasDecayGrid, parallel: false);
+            Assert.True(zeroVelBiasDecayPack.AsSpan().SequenceEqual(velBiasPack),
+                "Zero datalink velocity bias decay rate should reproduce the constant-bias DLZ pack bytes exactly.");
+            DlzGridConfig velBiasDecayGrid = DlzBaker.ParseGrid(
+                CoarseGridYaml + "\ndatalink_track_velocity_bias_mps: [30.0, -10.0, 5.0]\ndatalink_track_velocity_bias_decay_per_s: 0.6931471805599453\n");
+            Assert.Equal(0.6931471805599453, velBiasDecayGrid.DatalinkTrackVelocityBiasDecayPerS, 12);
+            byte[] velBiasDecayPack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", velBiasDecayGrid, parallel: false);
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), velBiasDecayPack);
+            DlzRangeBracket velBiasDecayHeadOn = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"].Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            Assert.True(velBiasDecayHeadOn.RMaxM != velBiasHeadOn.RMaxM || velBiasDecayHeadOn.RNeM != velBiasHeadOn.RNeM,
+                "Expected exponentially decaying datalink cue velocity bias to change the DLZ envelope versus the equal-amplitude constant bias.");
+
+            DlzGridConfig zeroSeekerVelBiasDecayGrid = DlzBaker.ParseGrid(
+                CoarseGridYaml + "\nseeker_acquisition_range_m: 1500.0\nseeker_track_velocity_bias_mps: [20.0, -8.0, 2.0]\nseeker_track_velocity_bias_decay_per_s: 0.0\n");
+            Assert.Equal(0.0, zeroSeekerVelBiasDecayGrid.SeekerTrackVelocityBiasDecayPerS);
+            byte[] zeroSeekerVelBiasDecayPack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", zeroSeekerVelBiasDecayGrid, parallel: false);
+            Assert.True(zeroSeekerVelBiasDecayPack.AsSpan().SequenceEqual(seekerVelBiasPack),
+                "Zero seeker velocity bias decay rate should reproduce the constant-bias DLZ pack bytes exactly.");
+            DlzGridConfig seekerVelBiasDecayNoGateGrid = DlzBaker.ParseGrid(
+                CoarseGridYaml + "\nseeker_track_velocity_bias_mps: [20.0, -8.0, 2.0]\nseeker_track_velocity_bias_decay_per_s: 0.6931471805599453\n");
+            Assert.Equal(0.6931471805599453, seekerVelBiasDecayNoGateGrid.SeekerTrackVelocityBiasDecayPerS, 12);
+            byte[] seekerVelBiasDecayNoGatePack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", seekerVelBiasDecayNoGateGrid, parallel: false);
+            Assert.True(seekerVelBiasDecayNoGatePack.AsSpan().SequenceEqual(legacyPack),
+                "Positive seeker velocity bias decay without a finite acquisition gate should reproduce legacy pack bytes exactly (seeker never activates).");
+            DlzGridConfig seekerVelBiasDecayGrid = DlzBaker.ParseGrid(
+                CoarseGridYaml + "\nseeker_acquisition_range_m: 1500.0\nseeker_track_velocity_bias_mps: [20.0, -8.0, 2.0]\nseeker_track_velocity_bias_decay_per_s: 0.6931471805599453\n");
+            Assert.Equal(0.6931471805599453, seekerVelBiasDecayGrid.SeekerTrackVelocityBiasDecayPerS, 12);
+            byte[] seekerVelBiasDecayPack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", seekerVelBiasDecayGrid, parallel: false);
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), seekerVelBiasDecayPack);
+            DlzRangeBracket seekerVelBiasDecayHeadOn = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"].Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            Assert.True(seekerVelBiasDecayHeadOn.RMaxM != seekerVelBiasHeadOn.RMaxM || seekerVelBiasDecayHeadOn.RNeM != seekerVelBiasHeadOn.RNeM,
+                "Expected exponentially decaying active-seeker velocity bias inside a finite acquisition gate to change the DLZ envelope versus the equal-amplitude constant bias.");
+
             // Shot-correlated datalink cue position bias: one random world-frame bias draw per
             // shot/flyout held constant on every non-seeker tick (perfectly correlated over time).
             // Zero sigma is an exact no-op with no RNG advance; positive sigma uses three draws.
@@ -1794,6 +1866,10 @@ public sealed class DlzTests
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_velocity_scale_error_quartic_per_s4: Infinity\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_velocity_scale_error_quartic_per_s4: -0.01\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_velocity_scale_error_quartic_per_s4: Infinity\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_velocity_bias_decay_per_s: -0.01\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_velocity_bias_decay_per_s: Infinity\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_velocity_bias_decay_per_s: -0.01\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_velocity_bias_decay_per_s: Infinity\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_correlated_bias_sigma_m: -1.0\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_correlated_bias_sigma_m: Infinity\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_colored_noise_sigma_m: -1.0\n"));

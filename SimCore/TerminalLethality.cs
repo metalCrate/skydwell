@@ -502,6 +502,31 @@ public static class TerminalLethality
         trackVelMps = new Vec3d(trackVelMps.X + biasMps.X, trackVelMps.Y + biasMps.Y, trackVelMps.Z + biasMps.Z);
     }
 
+    /// <summary>Adds a world-frame velocity bias vector exponentially attenuated by exp(-decayPerS * max(0, elapsedS)) to a datalink/INS cue track velocity (no RNG use; zero decay delegates to the constant-bias helper exactly).</summary>
+    internal static void ApplyDatalinkTrackVelocityBiasWithDecay(ref Vec3d trackVelMps, Vec3d biasMps, double decayPerS, double elapsedS)
+    {
+        if (decayPerS == 0.0)
+        {
+            ApplyDatalinkTrackVelocityBias(ref trackVelMps, biasMps);
+            return;
+        }
+
+        if (biasMps.X == 0.0 && biasMps.Y == 0.0 && biasMps.Z == 0.0)
+        {
+            return;
+        }
+
+        double elapsed = elapsedS > 0.0 ? elapsedS : 0.0;
+        double attenuation = Math.Exp(-decayPerS * elapsed);
+        ApplyDatalinkTrackVelocityBias(ref trackVelMps, new Vec3d(biasMps.X * attenuation, biasMps.Y * attenuation, biasMps.Z * attenuation));
+    }
+
+    /// <summary>Adds a world-frame velocity bias vector exponentially attenuated by exp(-decayPerS * max(0, elapsedS)) to an active-seeker track velocity (no RNG use; zero decay delegates to the constant-bias helper exactly).</summary>
+    internal static void ApplySeekerTrackVelocityBiasWithDecay(ref Vec3d trackVelMps, Vec3d biasMps, double decayPerS, double elapsedS)
+    {
+        ApplyDatalinkTrackVelocityBiasWithDecay(ref trackVelMps, biasMps, decayPerS, elapsedS);
+    }
+
     public static LethalityOutcome RunShot(
         ref SimWorld world,
         in WarheadParameters warhead,
@@ -544,7 +569,9 @@ public static class TerminalLethality
         double datalinkTrackVelocityScaleErrorCubicPerS3 = 0.0,
         double seekerTrackVelocityScaleErrorCubicPerS3 = 0.0,
         double datalinkTrackVelocityScaleErrorQuarticPerS4 = 0.0,
-        double seekerTrackVelocityScaleErrorQuarticPerS4 = 0.0)
+        double seekerTrackVelocityScaleErrorQuarticPerS4 = 0.0,
+        double datalinkTrackVelocityBiasDecayPerS = 0.0,
+        double seekerTrackVelocityBiasDecayPerS = 0.0)
     {
         ArgumentNullException.ThrowIfNull(world);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxSteps);
@@ -719,6 +746,16 @@ public static class TerminalLethality
             throw new ArgumentOutOfRangeException(nameof(seekerTrackVelocityScaleErrorQuarticPerS4), "Seeker track velocity scale error quartic coefficient must be finite and nonnegative.");
         }
 
+        if (!double.IsFinite(datalinkTrackVelocityBiasDecayPerS) || datalinkTrackVelocityBiasDecayPerS < 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(datalinkTrackVelocityBiasDecayPerS), "Datalink track velocity bias decay rate must be finite and nonnegative.");
+        }
+
+        if (!double.IsFinite(seekerTrackVelocityBiasDecayPerS) || seekerTrackVelocityBiasDecayPerS < 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(seekerTrackVelocityBiasDecayPerS), "Seeker track velocity bias decay rate must be finite and nonnegative.");
+        }
+
         // Perfectly correlated (constant per shot) random datalink cue position bias drawn once
         // before the flyout; zero sigma consumes no RNG and yields the exact legacy zero vector.
         Vec3d datalinkCorrelatedBiasM = DrawDatalinkTrackCorrelatedBias(datalinkTrackCorrelatedBiasSigmaM, ref rng);
@@ -832,7 +869,8 @@ public static class TerminalLethality
                         seekerTrackVelocityScaleErrorQuadraticPerS2,
                         seekerTrackVelocityScaleErrorCubicPerS3,
                         seekerTrackVelocityScaleErrorQuarticPerS4);
-                    ApplySeekerTrackVelocityBias(ref seekerVel, seekerTrackVelocityBiasMps);
+                    ApplySeekerTrackVelocityBiasWithDecay(
+                        ref seekerVel, seekerTrackVelocityBiasMps, seekerTrackVelocityBiasDecayPerS, Math.Max(0.0, weaponBefore.FlightTimeS));
                     if (seekerTrackVelocityCorrelatedBiasSigmaMps > 0.0)
                     {
                         if (!seekerCorrelatedVelocityDrawn)
@@ -886,7 +924,8 @@ public static class TerminalLethality
                     ApplyDatalinkTrackBias(ref trackPos, datalinkCorrelatedBiasM);
                     ApplyDatalinkTrackBias(ref trackPos, datalinkColoredNoiseM);
                     ApplyDatalinkTrackNoise(ref trackPos, datalinkTrackNoiseM, ref rng);
-                    ApplyDatalinkTrackVelocityBias(ref trackVel, datalinkTrackVelocityBiasMps);
+                    ApplyDatalinkTrackVelocityBiasWithDecay(
+                        ref trackVel, datalinkTrackVelocityBiasMps, datalinkTrackVelocityBiasDecayPerS, Math.Max(0.0, weaponBefore.FlightTimeS));
                     ApplyDatalinkTrackVelocityBias(ref trackVel, datalinkCorrelatedVelocityBiasMps);
                     ApplyDatalinkTrackVelocityBias(ref trackVel, datalinkVelocityColoredNoiseMps);
                     ApplyDatalinkTrackVelocityNoise(ref trackVel, datalinkTrackVelocityNoiseMps, ref rng);

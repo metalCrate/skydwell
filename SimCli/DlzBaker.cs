@@ -50,6 +50,10 @@ public sealed class DlzGridConfig
     public Vec3d DatalinkTrackVelocityBiasMps { get; init; }
     /// <summary>Optional constant world-frame velocity bias (m/s) on active-seeker track velocity; zero = legacy true target velocity.</summary>
     public Vec3d SeekerTrackVelocityBiasMps { get; init; }
+    /// <summary>Optional exponential decay rate (1/s) of the deterministic world-frame datalink cue velocity bias with elapsed flight time; zero = legacy constant bias (no decay).</summary>
+    public double DatalinkTrackVelocityBiasDecayPerS { get; init; }
+    /// <summary>Optional exponential decay rate (1/s) of the deterministic world-frame active-seeker velocity bias with elapsed flight time; zero = legacy constant bias (no decay).</summary>
+    public double SeekerTrackVelocityBiasDecayPerS { get; init; }
     /// <summary>Optional per-axis velocity noise sigma (m/s) on the datalink/INS cue track velocity; zero = legacy noiseless cue velocity.</summary>
     public double DatalinkTrackVelocityNoiseMps { get; init; }
     /// <summary>Optional per-axis velocity noise sigma (m/s) on active-seeker track velocity; zero = legacy noiseless seeker track velocity.</summary>
@@ -223,6 +227,7 @@ public static class DlzBaker
         "seeker_track_velocity_colored_noise_sigma_mps", "seeker_track_velocity_colored_noise_tau_s",
         "datalink_track_velocity_scale_error_cubic_per_s3", "seeker_track_velocity_scale_error_cubic_per_s3",
         "datalink_track_velocity_scale_error_quartic_per_s4", "seeker_track_velocity_scale_error_quartic_per_s4",
+        "datalink_track_velocity_bias_decay_per_s", "seeker_track_velocity_bias_decay_per_s",
         "evasion_reaction_delay_s",
         "evasion_induced_drag_bleed_mps2_per_g2"
     ];
@@ -305,6 +310,10 @@ public static class DlzBaker
             ReadOptionalNumber(root, "datalink_track_velocity_scale_error_quartic_per_s4") ?? 0.0;
         double seekerTrackVelocityScaleErrorQuarticPerS4 =
             ReadOptionalNumber(root, "seeker_track_velocity_scale_error_quartic_per_s4") ?? 0.0;
+        double datalinkTrackVelocityBiasDecayPerS =
+            ReadOptionalNumber(root, "datalink_track_velocity_bias_decay_per_s") ?? 0.0;
+        double seekerTrackVelocityBiasDecayPerS =
+            ReadOptionalNumber(root, "seeker_track_velocity_bias_decay_per_s") ?? 0.0;
         double evasionReactionDelayS = ReadOptionalNumber(root, "evasion_reaction_delay_s") ?? 0.0;
         double evasionInducedDragBleedMps2PerG2 = ReadOptionalNumber(root, "evasion_induced_drag_bleed_mps2_per_g2") ?? 0.0;
 
@@ -350,6 +359,8 @@ public static class DlzBaker
             SeekerTrackBiasM = seekerTrackBiasM,
             DatalinkTrackVelocityBiasMps = datalinkTrackVelocityBiasMps,
             SeekerTrackVelocityBiasMps = seekerTrackVelocityBiasMps,
+            DatalinkTrackVelocityBiasDecayPerS = datalinkTrackVelocityBiasDecayPerS,
+            SeekerTrackVelocityBiasDecayPerS = seekerTrackVelocityBiasDecayPerS,
             DatalinkTrackVelocityNoiseMps = datalinkTrackVelocityNoiseMps,
             SeekerTrackVelocityNoiseMps = seekerTrackVelocityNoiseMps,
             DatalinkTrackVelocityScaleError = datalinkTrackVelocityScaleError,
@@ -533,6 +544,8 @@ public static class DlzBaker
             !double.IsFinite(grid.SeekerTrackVelocityScaleErrorCubicPerS3) || grid.SeekerTrackVelocityScaleErrorCubicPerS3 < 0.0 ||
             !double.IsFinite(grid.DatalinkTrackVelocityScaleErrorQuarticPerS4) || grid.DatalinkTrackVelocityScaleErrorQuarticPerS4 < 0.0 ||
             !double.IsFinite(grid.SeekerTrackVelocityScaleErrorQuarticPerS4) || grid.SeekerTrackVelocityScaleErrorQuarticPerS4 < 0.0 ||
+            !double.IsFinite(grid.DatalinkTrackVelocityBiasDecayPerS) || grid.DatalinkTrackVelocityBiasDecayPerS < 0.0 ||
+            !double.IsFinite(grid.SeekerTrackVelocityBiasDecayPerS) || grid.SeekerTrackVelocityBiasDecayPerS < 0.0 ||
             !double.IsFinite(grid.DatalinkTrackCorrelatedBiasSigmaM) || grid.DatalinkTrackCorrelatedBiasSigmaM < 0.0 ||
             !double.IsFinite(grid.DatalinkTrackColoredNoiseSigmaM) || grid.DatalinkTrackColoredNoiseSigmaM < 0.0 ||
             !double.IsFinite(grid.DatalinkTrackColoredNoiseTauS) || grid.DatalinkTrackColoredNoiseTauS <= 0.0 ||
@@ -687,7 +700,9 @@ public static class DlzBaker
                     datalinkTrackVelocityScaleErrorCubicPerS3: grid.DatalinkTrackVelocityScaleErrorCubicPerS3,
                     seekerTrackVelocityScaleErrorCubicPerS3: grid.SeekerTrackVelocityScaleErrorCubicPerS3,
                     datalinkTrackVelocityScaleErrorQuarticPerS4: grid.DatalinkTrackVelocityScaleErrorQuarticPerS4,
-                    seekerTrackVelocityScaleErrorQuarticPerS4: grid.SeekerTrackVelocityScaleErrorQuarticPerS4);
+                    seekerTrackVelocityScaleErrorQuarticPerS4: grid.SeekerTrackVelocityScaleErrorQuarticPerS4,
+                    datalinkTrackVelocityBiasDecayPerS: grid.DatalinkTrackVelocityBiasDecayPerS,
+                    seekerTrackVelocityBiasDecayPerS: grid.SeekerTrackVelocityBiasDecayPerS);
                 return CountsAsHit(in outcome);
             }
 
@@ -812,7 +827,8 @@ public static class DlzBaker
                         grid.SeekerTrackVelocityScaleErrorQuadraticPerS2,
                         grid.SeekerTrackVelocityScaleErrorCubicPerS3,
                         grid.SeekerTrackVelocityScaleErrorQuarticPerS4);
-                    TerminalLethality.ApplySeekerTrackVelocityBias(ref trackVel, grid.SeekerTrackVelocityBiasMps);
+                    TerminalLethality.ApplySeekerTrackVelocityBiasWithDecay(
+                        ref trackVel, grid.SeekerTrackVelocityBiasMps, grid.SeekerTrackVelocityBiasDecayPerS, flightTimeBefore);
                     if (grid.SeekerTrackVelocityCorrelatedBiasSigmaMps > 0.0)
                     {
                         if (!seekerCorrelatedVelocityDrawn)
@@ -861,7 +877,8 @@ public static class DlzBaker
                     TerminalLethality.ApplyDatalinkTrackBias(ref trackPos, datalinkCorrelatedBiasM);
                     TerminalLethality.ApplyDatalinkTrackBias(ref trackPos, datalinkColoredNoiseM);
                     TerminalLethality.ApplyDatalinkTrackNoise(ref trackPos, grid.DatalinkTrackNoiseM, ref rng);
-                    TerminalLethality.ApplyDatalinkTrackVelocityBias(ref trackVel, grid.DatalinkTrackVelocityBiasMps);
+                    TerminalLethality.ApplyDatalinkTrackVelocityBiasWithDecay(
+                        ref trackVel, grid.DatalinkTrackVelocityBiasMps, grid.DatalinkTrackVelocityBiasDecayPerS, flightTimeBefore);
                     TerminalLethality.ApplyDatalinkTrackVelocityBias(ref trackVel, datalinkCorrelatedVelocityBiasMps);
                     TerminalLethality.ApplyDatalinkTrackVelocityBias(ref trackVel, datalinkVelocityColoredNoiseMps);
                     TerminalLethality.ApplyDatalinkTrackVelocityNoise(ref trackVel, grid.DatalinkTrackVelocityNoiseMps, ref rng);
