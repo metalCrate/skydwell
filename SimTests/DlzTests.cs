@@ -347,6 +347,16 @@ public sealed class DlzTests
             Assert.True(latencyHeadOn.RMaxM != legacyHeadOn.RMaxM || latencyHeadOn.RNeM != legacyHeadOn.RNeM,
                 "Expected datalink cue latency to change the DLZ envelope versus zero-latency truth cue.");
 
+            // Latency covering the whole flight holds the launch-time target state (RunShot and
+            // evading-loop launch-state hold) instead of extrapolating the turning target backward.
+            DlzGridConfig longLatencyGrid = DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_latency_s: 100.0\n");
+            byte[] longLatencyPack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", longLatencyGrid, parallel: false);
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), longLatencyPack);
+            DlzTable longLatencyTable = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"];
+            DlzRangeBracket longLatencyHeadOn = longLatencyTable.Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            Assert.True(longLatencyHeadOn.RMaxM > 0.0, "Expected launch-state-held cue to retain a positive head-on DLZ envelope.");
+            Assert.True(longLatencyHeadOn.RNeM > 0.0, "Expected launch-state-held cue to exercise a positive evading R_ne.");
+
             // A huge lethal-energy threshold makes proximity detonations non-lethal for the airframe:
             // legacy detonation-only DLZ still reports hits, while require_lethal_kill suppresses all cells.
             string nonLethalYaml = CoarseGridYaml.Replace("lethal_energy_threshold_j: 50000.0", "lethal_energy_threshold_j: 1.0e15");

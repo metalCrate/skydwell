@@ -371,6 +371,8 @@ public static class DlzBaker
             double maxTurnAccel = grid.EvasionAccelG * GravityMps2;
             double headingRad = Math.Atan2(nominalTargetVel.Y, nominalTargetVel.X);
             double turnRateMax = targetSpeed > 1.0 ? maxTurnAccel / targetSpeed : 0.0;
+            Vec3d initialEvaderPos = targetPos;
+            Vec3d initialEvaderVel = nominalTargetVel;
 
             for (int step = 0; step < effectiveMaxSteps; step++)
             {
@@ -398,16 +400,32 @@ public static class DlzBaker
 
                 OrdnanceState wBefore = world.OrdnanceState;
                 Vec3d tStart = targetPos;
-                double lagS = Math.Min(grid.DatalinkLatencyS, Math.Max(0.0, wBefore.FlightTimeS));
-                Vec3d trackPos = lagS > 0.0
-                    ? new Vec3d(tStart.X - (vel.X * lagS) + (accel.X * 0.5 * lagS * lagS),
-                        tStart.Y - (vel.Y * lagS) + (accel.Y * 0.5 * lagS * lagS),
-                        tStart.Z - (vel.Z * lagS) + (accel.Z * 0.5 * lagS * lagS))
-                    : tStart;
-                Vec3d trackVel = lagS > 0.0
-                    ? new Vec3d(vel.X - (accel.X * lagS), vel.Y - (accel.Y * lagS), vel.Z - (accel.Z * lagS))
-                    : vel;
-                world.SetOrdnanceTrack(new OrdnanceTrackEstimate(true, trackPos, trackVel, accel));
+                double flightTimeBefore = Math.Max(0.0, wBefore.FlightTimeS);
+                Vec3d trackPos;
+                Vec3d trackVel;
+                Vec3d trackAccel;
+                if (grid.DatalinkLatencyS >= flightTimeBefore && grid.DatalinkLatencyS > 0.0)
+                {
+                    // Latency covers the whole elapsed flight: hold the launch-time target state and
+                    // velocity, matching RunShot's constant-acceleration clamp (no extrapolated turn).
+                    trackPos = initialEvaderPos;
+                    trackVel = initialEvaderVel;
+                    trackAccel = default;
+                }
+                else
+                {
+                    double lagS = grid.DatalinkLatencyS;
+                    trackPos = lagS > 0.0
+                        ? new Vec3d(tStart.X - (vel.X * lagS) + (accel.X * 0.5 * lagS * lagS),
+                            tStart.Y - (vel.Y * lagS) + (accel.Y * 0.5 * lagS * lagS),
+                            tStart.Z - (vel.Z * lagS) + (accel.Z * 0.5 * lagS * lagS))
+                        : tStart;
+                    trackVel = lagS > 0.0
+                        ? new Vec3d(vel.X - (accel.X * lagS), vel.Y - (accel.Y * lagS), vel.Z - (accel.Z * lagS))
+                        : vel;
+                    trackAccel = accel;
+                }
+                world.SetOrdnanceTrack(new OrdnanceTrackEstimate(true, trackPos, trackVel, trackAccel));
                 SimWorld.AdvanceSteps(ref world, default, 1, dt);
                 OrdnanceState wAfter = world.OrdnanceState;
 

@@ -8,7 +8,7 @@ seeker/datalink/battery simulation.
 
 ## Model
 
-`DlzGridConfig` gains two optional fields parsed from new optional root YAML keys (legacy grids
+`DlzGridConfig` gains three optional fields parsed from new optional root YAML keys (legacy grids
 omit them and are byte/output identical):
 
 - `max_battery_s` (default `+Infinity` = legacy `max_flight_s` horizon only): finite positive
@@ -37,19 +37,22 @@ omit them and are byte/output identical):
   track position/velocity is back-propagated from target truth by `lag = min(latency,
   weapon flight time)` using the known target acceleration (`pos - v*lag + 0.5*a*lag^2`,
   `v - a*lag`); before flight time reaches the latency the track is held at the initial target
-  state. In the evading DLZ loop the same lag is applied to the turning target's instantaneous
-  velocity/acceleration before `SetOrdnanceTrack`. `RunShot` gains optional trailing
+  state. In the evading DLZ loop, if the latency covers the whole elapsed flight
+  (`latency >= flightTime`) the cue is held at the launch-time evader position/velocity with zero
+  cue acceleration (matching `RunShot`'s launch-state hold); once `flightTime > latency`, the
+  cue uses the turning target's instantaneous velocity/acceleration over the finite lag. That
+  finite-lag evading approximation is constant-acceleration over the lag (O(turn-rate·a·lag³)
+  error for long turning arcs) and is disclosed below. `RunShot` gains optional trailing
   `double trackLatencyS = 0.0` (validated finite nonnegative), so existing callers are unchanged.
   Invalid negative/non-finite latency fails `InvalidDataException` at grid parse. This models cue
-  age/latency, not seeker lock, datalink noise/loss or INS error.
+  age/latency, not seeker lock, datalink noise/loss/accuracy or INS error.
 
 ## Verification
 
 - `DlzTests.DlzOptionalBatteryAndLethalKillConstraintsNarrowEngagementEnvelope`: legacy grid has
   `MaxBatteryS = +Infinity`, `RequireLethalKill = false`, head-on M1.2/5000 m `RMaxM > 2000 m`;
   `max_battery_s: 0.15` makes every cell `RMaxM == 0`; `datalink_latency_s: 0.8` changes the
-  head-on DLZ bracket versus zero-latency legacy while zero latency is identical; invalid
-  `datalink_latency_s: -0.1` is rejected; a sub-timestep `max_battery_s: 0.001`
+  head-on DLZ bracket versus zero-latency legacy while zero latency is identical; `datalink_latency_s: 100.0` holds the launch-time cue and retains positive head-on `RMax` and evading `RNe` (exercising the launch-state hold branch); invalid `datalink_latency_s: -0.1` is rejected; a sub-timestep `max_battery_s: 0.001`
   also yields all-zero cells; an intermediate `max_battery_s: 1.2` keeps a positive head-on
   `RMaxM` strictly below the legacy envelope and exercises the evading branch; a huge finite battery `1.0e300`
   (step quotient overflowing `int`) keeps the legacy head-on `RMaxM > 2000 m` because the step
@@ -67,9 +70,11 @@ omit them and are byte/output identical):
 
 ## Still open (#29 Partial)
 
-- Seeker acquisition/lock and track-quality constraints, datalink cue latency/accuracy, INS error
-  propagation into the flyout, and battery-dependent guidance quality are not modeled in DLZ
-  baking; the flyout still uses perfect target state every tick.
+- Seeker acquisition/lock and track-quality constraints, datalink cue accuracy/noise/loss and INS
+  error propagation into the flyout, and battery-dependent guidance quality are not modeled in
+  DLZ baking. B44's `datalink_latency_s` models cue age only (stale guidance track; lethality/EVA
+  still use true target/EVA); the finite-lag evading back-extrapolation is approximate for long
+  turning arcs as noted above.
 - Battery lifetime is a single scalar cutoff (no energy management/thrust tail-off); lethal-kill
   uses the existing fragment-energy/AirframeDestroyed outcome rather than a per-target
   vulnerability profile (#7/#39).
