@@ -279,6 +279,18 @@ public static class TerminalLethality
         ApplyDatalinkTrackVelocityNoise(ref trackVelMps, sigmaMps, ref rng);
     }
 
+    /// <summary>Multiplies a datalink/INS cue track velocity by (1 + scaleError) (no RNG use).</summary>
+    internal static void ApplyDatalinkTrackVelocityScaleError(ref Vec3d trackVelMps, double scaleError)
+    {
+        if (scaleError == 0.0)
+        {
+            return;
+        }
+
+        double factor = 1.0 + scaleError;
+        trackVelMps = new Vec3d(trackVelMps.X * factor, trackVelMps.Y * factor, trackVelMps.Z * factor);
+    }
+
     private static void AddWhiteTrackNoise(ref Vec3d value, double sigma, ref Xoroshiro128Plus rng)
     {
         if (sigma <= 0.0)
@@ -372,7 +384,8 @@ public static class TerminalLethality
         Vec3d datalinkTrackVelocityBiasMps = default,
         Vec3d seekerTrackVelocityBiasMps = default,
         double datalinkTrackVelocityNoiseMps = 0.0,
-        double seekerTrackVelocityNoiseMps = 0.0)
+        double seekerTrackVelocityNoiseMps = 0.0,
+        double datalinkTrackVelocityScaleError = 0.0)
     {
         ArgumentNullException.ThrowIfNull(world);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxSteps);
@@ -437,6 +450,11 @@ public static class TerminalLethality
             throw new ArgumentOutOfRangeException(nameof(seekerTrackVelocityNoiseMps), "Seeker track velocity noise sigma must be finite and nonnegative.");
         }
 
+        if (!double.IsFinite(datalinkTrackVelocityScaleError) || datalinkTrackVelocityScaleError <= -1.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(datalinkTrackVelocityScaleError), "Datalink track velocity scale error must be finite and greater than -1.");
+        }
+
         double dt = world.Dt;
         double seekerLockElapsedS = 0.0;
         LethalityOutcome bestOutcome = default;
@@ -478,6 +496,7 @@ public static class TerminalLethality
                         ? Add(Subtract(targetStart, Scale(velBefore, lagS)), Scale(targetAccel, 0.5 * lagS * lagS))
                         : targetStart;
                     Vec3d trackVel = lagS > 0.0 ? Subtract(velBefore, Scale(targetAccel, lagS)) : velBefore;
+                    ApplyDatalinkTrackVelocityScaleError(ref trackVel, datalinkTrackVelocityScaleError);
                     ApplyDatalinkTrackBias(ref trackPos, datalinkTrackBiasM);
                     ApplyDatalinkTrackBiasDrift(ref trackPos, datalinkTrackBiasRateMps, Math.Max(0.0, weaponBefore.FlightTimeS));
                     ApplyDatalinkTrackNoise(ref trackPos, datalinkTrackNoiseM, ref rng);

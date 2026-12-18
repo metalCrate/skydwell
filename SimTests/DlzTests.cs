@@ -718,6 +718,39 @@ public sealed class DlzTests
             Assert.True(seekerVelNoiseHeadOn.RMaxM != legacyHeadOn.RMaxM || seekerVelNoiseHeadOn.RNeM != legacyHeadOn.RNeM,
                 "Expected active-seeker track velocity noise inside a finite acquisition gate to change the DLZ envelope.");
 
+            // Datalink cue velocity scale error: multiplicative (1 + error) factor on non-seeker cue
+            // velocity before additive velocity bias/noise; zero error is exact legacy and no RNG.
+            Assert.Equal(0.0, legacyGrid.DatalinkTrackVelocityScaleError);
+            var scaleCueVel = new Vec3d(210.0, 40.0, 0.0);
+            Vec3d scaledCueVel = scaleCueVel;
+            TerminalLethality.ApplyDatalinkTrackVelocityScaleError(ref scaledCueVel, 0.2);
+            Assert.Equal(new Vec3d(252.0, 48.0, 0.0), scaledCueVel);
+            Vec3d zeroScaleCueVel = scaleCueVel;
+            TerminalLethality.ApplyDatalinkTrackVelocityScaleError(ref zeroScaleCueVel, 0.0);
+            Assert.Equal(scaleCueVel, zeroScaleCueVel);
+            Vec3d reducedCueVel = scaleCueVel;
+            TerminalLethality.ApplyDatalinkTrackVelocityScaleError(ref reducedCueVel, -0.5);
+            Assert.Equal(new Vec3d(105.0, 20.0, 0.0), reducedCueVel);
+            Vec3d scaledThenBiasedCueVel = scaleCueVel;
+            TerminalLethality.ApplyDatalinkTrackVelocityScaleError(ref scaledThenBiasedCueVel, 0.2);
+            TerminalLethality.ApplyDatalinkTrackVelocityBias(ref scaledThenBiasedCueVel, new Vec3d(30.0, -10.0, 5.0));
+            Assert.Equal(new Vec3d(282.0, 38.0, 5.0), scaledThenBiasedCueVel);
+
+            DlzGridConfig zeroVelScaleGrid = DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_velocity_scale_error: 0.0\n");
+            Assert.Equal(0.0, zeroVelScaleGrid.DatalinkTrackVelocityScaleError);
+            byte[] zeroVelScalePack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", zeroVelScaleGrid, parallel: false);
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), zeroVelScalePack);
+            DlzRangeBracket zeroVelScaleHeadOn = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"].Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            Assert.Equal(legacyHeadOn.RMaxM, zeroVelScaleHeadOn.RMaxM);
+            Assert.Equal(legacyHeadOn.RNeM, zeroVelScaleHeadOn.RNeM);
+            DlzGridConfig velScaleGrid = DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_velocity_scale_error: 0.25\n");
+            Assert.Equal(0.25, velScaleGrid.DatalinkTrackVelocityScaleError, 12);
+            byte[] velScalePack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", velScaleGrid, parallel: false);
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), velScalePack);
+            DlzRangeBracket velScaleHeadOn = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"].Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            Assert.True(velScaleHeadOn.RMaxM != legacyHeadOn.RMaxM || velScaleHeadOn.RNeM != legacyHeadOn.RNeM,
+                "Expected datalink cue velocity scale error to change the DLZ envelope versus the exact-scale cue velocity.");
+
             // A huge lethal-energy threshold makes proximity detonations non-lethal for the airframe:
             // legacy detonation-only DLZ still reports hits, while require_lethal_kill suppresses all cells.
             string nonLethalYaml = CoarseGridYaml.Replace("lethal_energy_threshold_j: 50000.0", "lethal_energy_threshold_j: 1.0e15");
@@ -772,6 +805,8 @@ public sealed class DlzTests
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_velocity_noise_mps: Infinity\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_velocity_noise_mps: -1.0\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_velocity_noise_mps: Infinity\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_velocity_scale_error: -1.0\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_velocity_scale_error: Infinity\n"));
         }
         finally
         {
