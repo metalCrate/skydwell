@@ -3,7 +3,8 @@
 Status: **verified partial slice** of audit #13 / R3-D/E (optional own-ship INS/attitude/
 velocity error injection on sensor inputs) in Phase 3E batch B37 (review #784 approved `10b926e`,
 findings none; code `b8fb6f7` with fixes `72889e3`/`5c05177`, coverage fix `44bf891`), extended
-by B38 with a causal differential radar-detection world assertion (test/docs only). Audit #13 remains **Partial**:
+by B38 with a causal differential radar-detection world assertion (test/docs only; review #794
+approved `f7c57d5`, findings none after differential test `3c809e1` and docs/perf-row fixes). Audit #13 remains **Partial**:
 the hook is a runtime API with explicit constant per-platform errors; authored INS error
 profiles, time-varying drift/random walk, clock error, separate position/velocity/attitude
 error budgets per sensor mount, and navigation-suite/datalink error models are not added.
