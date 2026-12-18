@@ -29,6 +29,8 @@ B56 adds optional constant datalink cue velocity scale-factor error
 (`datalink_track_velocity_scale_error`, code/docs `8780bc5`; review #905 approved `8780bc5`, findings none).
 B57 adds optional constant active-seeker track velocity scale-factor error
 (`seeker_track_velocity_scale_error`, code/docs `31ef7ce`; review #908 approved `31ef7ce`, findings none).
+B58 adds optional linear time-varying growth of the datalink cue velocity scale error
+(`datalink_track_velocity_scale_error_rate_per_s`, candidate pending independent review).
 Audit #29 remains **Partial**: DLZ
 baking's seeker lock time is a deterministic continuous in-basket dwell gate only (no acquisition
 probability/track-quality/angle-error model); white per-tick datalink position noise is modeled
@@ -43,8 +45,9 @@ active-seeker track velocity bias through `seeker_track_velocity_bias_mps` (veri
 and B54 adds white per-tick datalink cue velocity noise through `datalink_track_velocity_noise_mps`
 (verified review #897), and B55 adds white per-tick active-seeker track velocity noise through
 `seeker_track_velocity_noise_mps` (verified review #901) — no higher-order or
-stochastic/colored drift, correlation/loss/dropout, time-varying velocity error or scale drift,
-direction-dependent seeker angle/measurement bias or full cue-accuracy model;
+stochastic/colored drift, correlation/loss/dropout, seeker time-varying velocity/scale error or
+nonlinear/higher-order velocity-error models, direction-dependent seeker angle/measurement bias
+or full cue-accuracy model;
 and there is no INS error propagation. Battery/lethal/latency/acquisition-range/lock-time/track-
 noise are optional authored scalar switches rather than a full seeker/datalink/battery
 simulation. Lethality/EVA still evaluate the true target. B44 models cue
@@ -52,7 +55,7 @@ age only; datalink cue latency is no longer an unmodeled item.
 
 ## Model
 
-`DlzGridConfig` gains sixteen optional fields parsed from new optional root YAML keys (legacy grids
+`DlzGridConfig` gains seventeen optional fields parsed from new optional root YAML keys (legacy grids
 omit them and are byte/output identical):
 
 - `max_battery_s` (default `+Infinity` = legacy `max_flight_s` horizon only): finite positive
@@ -327,6 +330,30 @@ omit them and are byte/output identical):
   seeker track only (no time-varying/rate scale drift, direction-dependent/angle bias,
   range/geometry-dependent scale error, colored velocity drift or dropout/loss).
 
+- `datalink_track_velocity_scale_error_rate_per_s` (default `0.0` = legacy constant scale error
+  only): finite nonnegative linear growth rate in `1/s` of the datalink/INS cue velocity scale
+  error with elapsed flight time. The active factor is
+  `(1 + datalink_track_velocity_scale_error) + rate * max(0, elapsedS)`; because the constant
+  error must be `> -1.0` and the rate is `>= 0`, the factor stays positive for all elapsed times
+  `>= 0`. `TerminalLethality.ApplyDatalinkTrackVelocityScaleError(ref trackVelMps, scaleError,
+  ratePerS = 0.0, elapsedS = 0.0)` extends the B56 helper: negative elapsed is treated as `0`,
+  `rateTerm = ratePerS * elapsed`, and the helper is an exact no-op when both `scaleError == 0`
+  and `rateTerm == 0` (so two-argument callers and zero rate remain exact legacy); otherwise it
+  multiplies each cue velocity component by the factor. It consumes no RNG and does not alter
+  cue position or acceleration. In `RunShot` the non-seeker latency/launch-hold branch uses
+  `elapsed = max(0, weaponBefore.FlightTimeS)` and applies the factor before additive cue
+  velocity bias/noise and before position bias/drift/noise; the seeker branch is unaffected
+  (active-seeker velocity uses only `seeker_track_velocity_scale_error`, with no seeker rate
+  term). In the evading DLZ loop the `!seekerTrack` branch uses `elapsed = flightTimeBefore` and
+  applies the same factor before cue velocity bias/noise; seeker-locked ticks are unaffected.
+  Existing position/velocity noise draw ordering is unchanged because no RNG is consumed.
+  `RunShot` gains trailing optional `double datalinkTrackVelocityScaleErrorRatePerS = 0.0`
+  after `seekerTrackVelocityScaleError` (validates finite nonnegative; existing callers
+  unchanged). Grid key `datalink_track_velocity_scale_error_rate_per_s` finite `>= 0`;
+  negative/non-finite fails `InvalidDataException`. This models linear-in-time growing datalink
+  cue velocity scale error only (rate `>= 0` only; no shrinking-rate/oscillatory/colored velocity
+  drift or geometry-dependent scale error, and no time-varying seeker scale error).
+
 ## Verification
 
 - `DlzTests.DlzOptionalBatteryAndLethalKillConstraintsNarrowEngagementEnvelope`: legacy grid has
@@ -525,6 +552,21 @@ omit them and are byte/output identical):
   4,640 B, gen0=0. Review #908 APPROVED, findings none (report `952870f`, outcome909/res910);
   B57 closed as verified partial slice for #29.
 
+- B58 datalink cue velocity scale-error growth-rate verification: legacy
+  `DatalinkTrackVelocityScaleErrorRatePerS == 0`; direct rate-only
+  `ApplyDatalinkTrackVelocityScaleError((210,40,0), 0.0, 0.05, 10.0) == (315,60,0)` (factor
+  `1.5`); combined constant error `0.2` + rate `0.04/s` at `5 s` gives factor `1.4` and
+  `(294,56,0)`; zero elapsed and negative elapsed are exact no-ops for the rate term; rate-based
+  scaling then adding cue velocity bias `(30,-10,5)` yields `(324,46,5)` confirming bias is
+  applied after the multiplicative factor; baked `datalink_track_velocity_scale_error_rate_per_s:
+  0.0` reproduces legacy head-on `RMaxM`/`RNeM` exactly; baked rate `0.1/s` (constant error
+  default `0`) changes the head-on DLZ bracket versus legacy; invalid `-0.01` and `Infinity` are
+  rejected as `InvalidDataException`. Lead gate: format pass; Release 0w/0e; focused test pass;
+  full standard 518/514/0/4; SIM_INVARIANTS 520/516/0/4; config hash `0xf2e7be50c99d562e`
+  unchanged; Pk digest `0xae489b757e6733c4` unchanged alloc/timing PASS 989.4 ms; benchmark on
+  mean 1.378 ms, p50 1.317, p99 2.236, max 10.237, alloc 15,144 B; off 0.169/0.174/0.221, max
+  0.462, alloc 4,640 B, gen0=0.
+
 ## Still open (#29 Partial)
 
 - B44's `datalink_latency_s` models cue age only, B45's `seeker_acquisition_range_m` models a
@@ -542,9 +584,11 @@ omit them and are byte/output identical):
   per-tick active-seeker track velocity noise only, and B56's
   `datalink_track_velocity_scale_error` models a constant datalink cue velocity scale-factor
   error only, and B57's `seeker_track_velocity_scale_error` models a constant active-seeker
-  track velocity scale-factor error only. Seeker acquisition probability/track-quality and direction-dependent
+  track velocity scale-factor error only, and B58's
+  `datalink_track_velocity_scale_error_rate_per_s` models linear-in-time growing datalink cue
+  velocity scale error only. Seeker acquisition probability/track-quality and direction-dependent
   angle/measurement-bias models, higher-order/stochastic/colored drift, correlation/loss/dropout,
-  time-varying/rate velocity or scale-error models, INS error propagation into the
+  time-varying seeker velocity/scale-error or nonlinear/higher-order velocity-error models, INS error propagation into the
   flyout, and battery-dependent guidance quality are not modeled in DLZ baking. Lethality/EVA
   still use true target/EVA; the finite-lag evading back-extrapolation is approximate for long
   turning arcs as noted above.
