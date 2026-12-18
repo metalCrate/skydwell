@@ -93,7 +93,10 @@ are unchanged (no schema/layout change). Zero values now have explicit physical 
   513/509/0/4; config hash `0xf2e7be50c99d562e` unchanged; Pk digest
   `0xae489b757e6733c4` unchanged; analyzer fixtures pass; benchmark recorded in checklist.
 
-## B36 kinetic DLZ detonation-cell verification
+## B36 kinetic DLZ detonation-cell verification (verified, review #771)
+
+Status: verified test-only verification slice (review #771 approved `2c242db`, findings none after
+fixing a Low Performance-log recording finding; code candidate `670383a`).
 
 - `DlzTests.DlzBakeAcceptsContactAndKineticZeroWarheads` now also asserts that the kinetic
   (`frag_mass_kg: 0.0`, `proximity_radius_m: 0.0`) DLZ table registers at least one direct-hit
