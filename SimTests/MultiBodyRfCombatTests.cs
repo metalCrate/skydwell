@@ -920,13 +920,52 @@ public sealed class MultiBodyRfCombatTests
             missile, default, default, new Vec3d(1e200, 0, 0)));
         Assert.Equal("attitudeErrorRad", badErrorAttitude.ParamName);
 
-        // Behavioural effect of the injected error: a very large own-ship position error moves
-        // the onboard radar away from the target, so no new detections arrive and the Firm track
-        // coasts then drops after the radar's 5 s drop threshold (no error was active above).
+        // Behavioural differential: with the acquisition basket removed, a very large own-ship
+        // position error displaces the onboard radar sensor away from the target so the radar stops
+        // producing fresh detections; an identical no-error control keeps refreshing its Firm track.
+        world.ClearOrdnanceActiveSeekerBasket(missile);
+        Span<TrackSlot> baselineTracks = stackalloc TrackSlot[SimWorld.MaxTracksPerSlot];
+        int baselineCount = world.GetActiveRadarTracks(missile, baselineTracks);
+        uint observedTrackId = 0;
+        double baselineDetectionTimeS = 0.0;
+        for (int t = 0; t < baselineCount; t++)
+        {
+            if (baselineTracks[t].State == TrackLifecycleState.Firm)
+            {
+                observedTrackId = baselineTracks[t].TrackId;
+                baselineDetectionTimeS = baselineTracks[t].LastDetectionTimeS;
+                break;
+            }
+        }
+        Assert.NotEqual(0u, observedTrackId);
+        SimWorld controlWorld = SimWorld.CreateMultiBody(Dt, 0UL, 8, 32, world.ConfigSetHash);
+        SimWorld.CloneForScratch(in world, ref controlWorld);
         world.SetOwnShipSensorError(missile, new Vec3d(500000.0, 0, 0), default, default);
-        // At Dt = 1/120 s, 700 ticks span 5.83 s, beyond the radar fixture's 5 s drop threshold.
-        SimWorld.AdvanceSteps(ref world, default, 700, Dt);
-        Assert.False(world.GetOrdnanceTrackForTest(missile).Valid);
+        SimWorld.AdvanceSteps(ref world, default, 10, Dt);
+        SimWorld.AdvanceSteps(ref controlWorld, default, 10, Dt);
+        Span<TrackSlot> controlAfter = stackalloc TrackSlot[SimWorld.MaxTracksPerSlot];
+        Span<TrackSlot> errorAfter = stackalloc TrackSlot[SimWorld.MaxTracksPerSlot];
+        int controlCount = controlWorld.GetActiveRadarTracks(missile, controlAfter);
+        int errorCount = world.GetActiveRadarTracks(missile, errorAfter);
+        bool controlRefreshed = false;
+        for (int t = 0; t < controlCount; t++)
+        {
+            if (controlAfter[t].TrackId == observedTrackId && controlAfter[t].State == TrackLifecycleState.Firm &&
+                controlAfter[t].LastDetectionTimeS > baselineDetectionTimeS)
+            {
+                controlRefreshed = true;
+            }
+        }
+        bool errorRefreshed = false;
+        for (int t = 0; t < errorCount; t++)
+        {
+            if (errorAfter[t].TrackId == observedTrackId && errorAfter[t].LastDetectionTimeS > baselineDetectionTimeS)
+            {
+                errorRefreshed = true;
+            }
+        }
+        Assert.True(controlRefreshed, "No-error control should keep producing fresh radar detections for the Firm track.");
+        Assert.False(errorRefreshed, "500 km own-ship position error must stop fresh onboard radar detections for the track.");
     }
 
     [Fact]
