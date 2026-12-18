@@ -11,9 +11,11 @@ battery-lifetime and lethal-kill constraints. B44 adds the optional datalink/tra
 findings none). B47 adds optional datalink track position noise (`datalink_track_noise_m`,
 candidate pending review). Audit #29 remains **Partial**: DLZ
 baking's seeker lock time is a deterministic continuous in-basket dwell gate only (no acquisition
-probability/track-quality/angle-error model), there is no datalink cue accuracy/noise/loss model,
-and no INS error propagation; battery/lethal/latency/acquisition-range/lock-time are optional
-authored scalar switches rather than a full seeker/datalink/battery simulation. Lethality/EVA still evaluate the true target. B44 models cue
+probability/track-quality/angle-error model); white per-tick datalink position noise is modeled
+through `datalink_track_noise_m` (no bias/correlation/colored drift/loss/dropout/velocity noise or
+full cue-accuracy model); and there is no INS error propagation. Battery/lethal/latency/acquisition-
+range/lock-time/track-noise are optional authored scalar switches rather than a full
+seeker/datalink/battery simulation. Lethality/EVA still evaluate the true target. B44 models cue
 age only; datalink cue latency is no longer an unmodeled item.
 
 ## Model
