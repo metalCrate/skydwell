@@ -540,6 +540,26 @@ public sealed class FrontEndEccmTests
         double chaffRatio = screened.JsRatioLin / jsAimed;
         Assert.True(Math.Abs(chaffRatio - Math.Exp(-0.5)) < 1e-6,
             $"Jammer link through chaff should be attenuated by exp(-0.5) (got {chaffRatio:E6}).");
+
+        // A malformed chaff descriptor is rejected by the public chaff-aware overload up front,
+        // even when the bus has no qualifying noise jammer that would consume the cloud.
+        Span<RfDetection> invalidDets = stackalloc RfDetection[1];
+        var invalidRng = Xoroshiro128Plus.FromSeed(6);
+        ChaffCloudDescriptor invalidScreen = screen with { RadiusM = -1.0 };
+        bool threwOnInvalidCloud = false;
+        try
+        {
+            FrontEndReceiver.EvaluateRadarTargets(
+                [target], ReadOnlySpan<RfEmission>.Empty, in tx, in rx, in fe,
+                new Vec3d(0, 0, 5000), default, new Vec3d(1, 0, 0), 0.0, RfRadarMode.Stt,
+                [invalidScreen], ref invalidRng, invalidDets);
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            threwOnInvalidCloud = true;
+        }
+
+        Assert.True(threwOnInvalidCloud, "Public chaff-aware overload must validate chaff descriptors even with an empty jammer bus.");
     }
 
     [Fact]

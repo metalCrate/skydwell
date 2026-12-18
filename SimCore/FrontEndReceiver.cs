@@ -133,7 +133,9 @@ public static class FrontEndReceiver
             detections);
 
     /// <summary>
-    /// Evaluates radar detections with chaff-cloud path extinction applied to noise-jammer links as well as targets.
+    /// Evaluates radar detections with chaff-cloud path extinction applied to noise-jammer links only.
+    /// Target skin-path chaff extinction is not computed from this span; callers that need it must supply
+    /// cached total losses (as SimWorld does via RfCulling) or apply it outside the kernel.
     /// </summary>
     public static int EvaluateRadarTargets(
         ReadOnlySpan<RfTargetDescriptor> targets,
@@ -170,6 +172,11 @@ public static class FrontEndReceiver
         for (int i = 0; i < busEmissions.Length; i++)
         {
             ValidateEmissionBasic(in busEmissions[i], nameof(busEmissions));
+        }
+
+        for (int i = 0; i < chaffClouds.Length; i++)
+        {
+            ChaffObscuration.ValidateCloud(in chaffClouds[i]);
         }
 
         return EvaluateRadarTargetsCore(
