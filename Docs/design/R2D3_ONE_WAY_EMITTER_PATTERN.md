@@ -1,9 +1,9 @@
 # R2-D-3 One-Way Emitter Beam Pattern Note
 
-Status: implemented as the first RWR/ESM physical-intercept slice in Phase 3E batch B20.
-Audit #12 and #24 remain **Partial**: RWR receiver boresight/attitude and elevation blind cones,
-4-quadrant azimuth-only flag, noisy IFM/PDW frequency/bandwidth/PRI measurements and identity-free
-EW cell latching remain open.
+Status: **verified partial slice** as the first RWR/ESM physical-intercept slice in Phase 3E batch
+B20 (review #668 approved `8eee96c`, findings none). Audit #12 and #24 remain **Partial**: RWR
+receiver boresight/attitude and elevation blind cones, 4-quadrant azimuth-only flag, noisy
+IFM/PDW frequency/bandwidth/PRI measurements and identity-free EW cell latching remain open.
 
 ## Problem
 
