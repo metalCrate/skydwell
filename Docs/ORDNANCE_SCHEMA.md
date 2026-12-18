@@ -316,7 +316,7 @@ warhead:
 - `search_steps`: binary-search iteration count in `[1, 32]`.
 - `max_flight_s`, `dt`: positive finite flyout horizon and simulation timestep.
 - `evasion_accel_g`: nonnegative finite lateral turn G-load for the $R_{\text{ne}}$ cold-turning target.
-- `warhead`: `arming_delay_s >= 0`, `proximity_radius_m > 0`, `0 < frag_cone_half_angle_rad <= pi/2`, `frag_mass_kg > 0`, `lethal_energy_threshold_j > 0`, `target_radius_m > 0`.
+- `warhead`: `arming_delay_s >= 0`, `proximity_radius_m >= 0`, `0 < frag_cone_half_angle_rad <= pi/2`, `frag_mass_kg >= 0`, `lethal_energy_threshold_j > 0`, `target_radius_m > 0`. Zero `proximity_radius_m` denotes a contact-fuzed warhead (direct hit only); zero `frag_mass_kg` denotes a kinetic hit-to-kill warhead (direct hit only, no fragment/blast charge); negative values are rejected. DLZ grids use `TerminalLethality` detonation outcomes, so contact/kinetic cells register direct-hit detonations only.
 
 ## Optional RF & Sensor Mount Sections
 

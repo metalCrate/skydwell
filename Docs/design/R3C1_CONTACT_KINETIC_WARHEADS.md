@@ -1,8 +1,8 @@
 # R3-C-1a Contact-Fuzed and Kinetic Hit-to-Kill Warheads Note
 
-Status: implemented as the first R3-C warhead slice in Phase 3E batch B17. Audit #7 remains
-**Partial**: distance/G-setback arming, forward-canted fuze beam, per-target vulnerability profile
-and subsystem masks remain open.
+Status: verified first R3-C warhead slice in Phase 3E batch B17, extended by B32 DLZ grid authoring
+for zero-valued (contact-fuzed/kinetic) warheads. Audit #7 remains **Partial**: distance/G-setback
+arming, forward-canted fuze beam, per-target vulnerability profile and subsystem masks remain open.
 
 ## Problem
 
@@ -52,9 +52,12 @@ are unchanged (no schema/layout change). Zero values now have explicit physical 
 - Forward-canted RF/optical fuze beam trigger and fuze delay.
 - Moving `TargetRadiusM` and aspect-dependent projected area/subsystem vulnerability masks onto a
   per-target `TargetVulnerabilityProfile` (drones/fighters/bombers/missiles distinct).
-- DLZ grid YAML authoring (`DlzBaker.ValidateGrid`) still requires positive
-  `proximity_radius_m` and `frag_mass_kg`; zero-valued warheads are supported by the
-  `TerminalLethality` API and multi-body `SimWorld.SpawnOrdnance`, not yet by `bake-dlz` grids.
+- DLZ grid YAML authoring: **implemented in B32** (`DlzBaker.ValidateGrid` now accepts
+  nonnegative `proximity_radius_m` and `frag_mass_kg`, matching `TerminalLethality` and
+  `SpawnOrdnance`; negative values remain rejected, other bounds unchanged). `bake-dlz` grids
+  with `proximity_radius_m: 0` (contact-fuzed fragmentation) and/or `frag_mass_kg: 0` (kinetic
+  hit-to-kill) are accepted and baked; the DLZ solver still uses `TerminalLethality.RunShot`
+  detonation outcomes, so contact/kinetic cells register only direct-hit detonations.
 - Blast overpressure and aspect-dependent sphere/vulnerability (#39 R3-C remainder).
 
 ## Verification
@@ -75,3 +78,15 @@ are unchanged (no schema/layout change). Zero values now have explicit physical 
 - Full standard 485/481/0/4; `SIM_INVARIANTS` 487/483/0/4; format/build/config/Pk/analyzers pass;
   Pk digest baseline `0xae489b757e6733c4` unchanged; config hash `0xf2e7be50c99d562e` unchanged;
   timing 782.0 ms PASS (candidate455a0c7 was825.1 ms); allocation PASS.
+
+## B32 DLZ zero-warhead authoring verification
+
+- `DlzTests.DlzBakeAcceptsContactAndKineticZeroWarheads`: `proximity_radius_m: 0.0` with
+  `frag_mass_kg: 4.5` parses and bakes; the loaded table has valid brackets and at least one
+  `RMaxM > 0` direct-hit contact-fuzed detonation cell. `proximity_radius_m: 0.0` +
+  `frag_mass_kg: 0.0` kinetic warhead parses and bakes a loadable table with valid brackets.
+  Negative `frag_mass_kg: -0.1` is rejected as `InvalidDataException`; the existing negative
+  proximity test remains. No layout/schema/replay changes.
+- B32 lead gate: format pass; Release 0w/0e; full standard 511/507/0/4; SIM_INVARIANTS
+  513/509/0/4; config hash `0xf2e7be50c99d562e` unchanged; Pk digest
+  `0xae489b757e6733c4` unchanged; analyzer fixtures pass; benchmark recorded in checklist.

@@ -252,13 +252,13 @@ public static class DlzBaker
 
         WarheadParameters w = grid.Warhead;
         if (!double.IsFinite(w.ArmingDelayS) || w.ArmingDelayS < 0 ||
-            !double.IsFinite(w.ProximityRadiusM) || w.ProximityRadiusM <= 0 ||
+            !double.IsFinite(w.ProximityRadiusM) || w.ProximityRadiusM < 0 ||
             !double.IsFinite(w.FragConeHalfAngleRad) || w.FragConeHalfAngleRad <= 0 || w.FragConeHalfAngleRad > Math.PI * 0.5 ||
-            !double.IsFinite(w.FragMassKg) || w.FragMassKg <= 0 ||
+            !double.IsFinite(w.FragMassKg) || w.FragMassKg < 0 ||
             !double.IsFinite(w.LethalEnergyThresholdJ) || w.LethalEnergyThresholdJ <= 0 ||
             !double.IsFinite(w.TargetRadiusM) || w.TargetRadiusM <= 0)
         {
-            throw new ArgumentOutOfRangeException(nameof(grid), "Invalid DLZ warhead parameters.");
+            throw new ArgumentOutOfRangeException(nameof(grid), "Invalid DLZ warhead parameters (proximity radius and fragment mass must be finite and nonnegative; zero denotes contact-fuzed or kinetic hit-to-kill warheads).");
         }
     }
 

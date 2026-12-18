@@ -227,6 +227,56 @@ public sealed class DlzTests
         }
     }
 
+    [Fact]
+    public void DlzBakeAcceptsContactAndKineticZeroWarheads()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"skydwell-dlz-zero-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            SimDefSet baseAssets = BuildSyntheticGuidedAssets(tempDir);
+            string contactYaml = CoarseGridYaml.Replace("proximity_radius_m: 12.0", "proximity_radius_m: 0.0");
+            DlzGridConfig contactGrid = DlzBaker.ParseGrid(contactYaml);
+            Assert.Equal(0.0, contactGrid.Warhead.ProximityRadiusM);
+            Assert.True(contactGrid.Warhead.FragMassKg > 0.0);
+            byte[] contactPack = DlzBaker.Bake(baseAssets, "ord.simdef", "air.simdef", contactGrid, parallel: false);
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), contactPack);
+            SimDefSet contactLoaded = SimDef.LoadDirectory(tempDir, PackFiles);
+            Assert.True(contactLoaded.DlzTables.TryGetValue("dlz.simdef", out DlzTable? contactTable));
+            Assert.NotNull(contactTable);
+            bool anyContactDetonation = false;
+            foreach (DlzRangeBracket cell in contactTable!.Cells)
+            {
+                Assert.True(cell.RMinM >= 0.0 && cell.RMinM <= cell.RNeM && cell.RNeM <= cell.RMaxM);
+                anyContactDetonation |= cell.RMaxM > 0.0;
+            }
+            Assert.True(anyContactDetonation, "Expected at least one contact-fuzed DLZ cell to register a direct-hit detonation.");
+
+            string kineticYaml = CoarseGridYaml
+                .Replace("proximity_radius_m: 12.0", "proximity_radius_m: 0.0")
+                .Replace("frag_mass_kg: 4.5", "frag_mass_kg: 0.0");
+            DlzGridConfig kineticGrid = DlzBaker.ParseGrid(kineticYaml);
+            Assert.Equal(0.0, kineticGrid.Warhead.FragMassKg);
+            Assert.Equal(0.0, kineticGrid.Warhead.ProximityRadiusM);
+            byte[] kineticPack = DlzBaker.Bake(baseAssets, "ord.simdef", "air.simdef", kineticGrid, parallel: false);
+            Assert.True(kineticPack.Length > 0);
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), kineticPack);
+            SimDefSet kineticLoaded = SimDef.LoadDirectory(tempDir, PackFiles);
+            Assert.True(kineticLoaded.DlzTables.ContainsKey("dlz.simdef"));
+            foreach (DlzRangeBracket cell in kineticLoaded.DlzTables["dlz.simdef"].Cells)
+            {
+                Assert.True(cell.RMinM >= 0.0 && cell.RMinM <= cell.RNeM && cell.RNeM <= cell.RMaxM);
+            }
+
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(
+                CoarseGridYaml.Replace("frag_mass_kg: 4.5", "frag_mass_kg: -0.1")));
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
     private static SimDefSet BuildSyntheticGuidedAssets(string tempDir, double cxK = 1.0)
     {
         string airYaml = Path.Combine(AppContext.BaseDirectory, "FlightFixtures", "air.yaml");
