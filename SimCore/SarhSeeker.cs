@@ -200,4 +200,8 @@ public readonly record struct SarhSeekerDiagnostics(
     double BistaticRangeM,
     bool RangeValid,
     double AngleSigmaRad,
-    double DopplerSigmaHz);
+    double DopplerSigmaHz,
+    double CcmInducedAngleBiasRad,
+    bool CcmRejected,
+    ReasonCode CcmRejectionReason,
+    bool CcmDeceptionObserved);

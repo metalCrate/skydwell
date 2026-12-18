@@ -41,6 +41,18 @@ public static class SarhSeekerKernel
         OriginAltitudeM = 0.0,
     };
 
+    /// <summary>CCM thresholds used when seeker detections are passed through CounterCountermeasureGate (R2-E seeker CCM/DRFM).</summary>
+    public static readonly CcmConfig DefaultCcmConfig = new()
+    {
+        SlbGuardRatioLin = 4.0,
+        SlcNullDepthLin = 0.01,
+        LeadingEdgeRangeGateM = 75.0,
+        RangeRateConsistencyTolMps = 40.0,
+        ConicalScanAmSensitivityRad = 0.1,
+        CrossEyeAngleScaleRad = 0.05,
+        CrossEyePhaseAnomalyTolRad = 0.3,
+    };
+
     /// <summary>True for waveform/mode combinations that can illuminate a SARH target.</summary>
     public static bool IsIlluminatorEligible(in RfEmission emission, RfRadarMode mode, in RfReceiverSpec seekerReceiver)
     {
@@ -748,6 +760,121 @@ public static class SarhSeekerKernel
         double azMeasured = trueAz + (NextGaussian(ref rng) * sigmaTheta);
         double elMeasured = trueEl + (NextGaussian(ref rng) * sigmaTheta);
         double dopplerMeasured = trueDopplerHz + (NextGaussian(ref rng) * sigmaDoppler);
+        bool rangeValid = emission.PrfRegime is RfPrfRegime.Lprf or RfPrfRegime.Mprf;
+        bool dopplerValid = spec.Receiver.Coherence == RfCoherenceMode.CoherentPulseDoppler;
+
+        // R2-E seeker CCM/DRFM: consume collocated repeater/noise-jammer deception only as
+        // measured observables, then run the resulting seeker detection through the shared
+        // CounterCountermeasureGate. Emitter identity is never consulted; association is by
+        // in-band arrival inside the seeker receive mainlobe and collocated with the target return.
+        bool ccmDeceptionObserved = false;
+        RfDeceptionParams ccmDeception = default;
+        double cosRxHalfBeam = Math.Cos(rxHalfBeam);
+        for (int j = 0; j < busEmissions.Length; j++)
+        {
+            ref readonly RfEmission jam = ref busEmissions[j];
+            if (jam.WaveformKind is not (RfWaveformKind.DrfmRepeater or RfWaveformKind.NoiseJammer) ||
+                !HasFrequencyOverlap(in jam, spec.Receiver))
+            {
+                continue;
+            }
+
+            double jdx = jam.PositionM.X - missilePosM.X;
+            double jdy = jam.PositionM.Y - missilePosM.Y;
+            double jdz = jam.PositionM.Z - missilePosM.Z;
+            double jLenSq = (jdx * jdx) + (jdy * jdy) + (jdz * jdz);
+            if (jLenSq <= 1e-6)
+            {
+                continue;
+            }
+
+            Vec3d jDir = Scale(new Vec3d(jdx, jdy, jdz), 1.0 / Math.Sqrt(jLenSq));
+            if (Dot(jDir, receiveBoresightWorld) < cosRxHalfBeam || Dot(jDir, u2) < cosRxHalfBeam)
+            {
+                continue;
+            }
+
+            ccmDeceptionObserved = true;
+            ccmDeception = jam.WaveformKind == RfWaveformKind.DrfmRepeater
+                ? jam.Deception
+                : jam.Deception with { RangeOffsetM = 0.0, DopplerOffsetMps = 0.0 };
+            break;
+        }
+
+        double measuredQAnomalyRad = 0.0;
+        if (ccmDeceptionObserved && ccmDeception.CrossEyeGainRatio > 0.0)
+        {
+            measuredQAnomalyRad = ccmDeception.CrossEyePhaseRad - Math.PI;
+            measuredQAnomalyRad %= 2.0 * Math.PI;
+            if (measuredQAnomalyRad > Math.PI)
+            {
+                measuredQAnomalyRad -= 2.0 * Math.PI;
+            }
+            else if (measuredQAnomalyRad < -Math.PI)
+            {
+                measuredQAnomalyRad += 2.0 * Math.PI;
+            }
+        }
+
+        Span<RfDetection> ccmDetections = stackalloc RfDetection[1];
+        Span<CcmOutcome> ccmOutcomes = stackalloc CcmOutcome[1];
+        ccmDetections[0] = new RfDetection
+        {
+            Kind = rangeValid ? RfMeasurementKind.Full3D : RfMeasurementKind.AngleOnlyStrobe,
+            Mask = MeasurementMask.Azimuth | MeasurementMask.Elevation |
+                (rangeValid ? MeasurementMask.Range : MeasurementMask.None) |
+                (dopplerValid ? MeasurementMask.Doppler : MeasurementMask.None),
+            Band = emission.Band,
+            Mode = RfRadarMode.Stt,
+            CenterFrequencyHz = emission.CenterFrequencyHz,
+            BandwidthHz = emission.BandwidthHz,
+            PrfHz = emission.PrfHz,
+            RangeM = rangeValid ? r1 + r2 : 0.0,
+            AzRad = azMeasured,
+            ElRad = elMeasured,
+            DopplerHz = dopplerMeasured,
+            RangeSigmaM = 0.0,
+            AngleSigmaRad = sigmaTheta,
+            DopplerSigmaHz = sigmaDoppler,
+            SinrLin = sinrLin,
+            SnrLin = snrLin,
+            JsRatioLin = 0.0,
+            MainlobeJsRatioLin = 0.0,
+            SidelobeJsRatioLin = 0.0,
+            EccmFlags = spec.Receiver.EccmFlags,
+            LeadingEdgeOffsetM = ccmDeceptionObserved ? ccmDeception.RangeOffsetM : 0.0,
+            VelocityGateOffsetMps = ccmDeceptionObserved ? ccmDeception.DopplerOffsetMps : 0.0,
+            ConicalScanAmDepth = ccmDeceptionObserved ? ccmDeception.AmModDepth : 0.0,
+            CrossEyeGainRatio = ccmDeceptionObserved ? ccmDeception.CrossEyeGainRatio : 0.0,
+            MonopulseQuadratureAnomalyRad = measuredQAnomalyRad,
+            AuxGuardPowerRatioLin = 0.0,
+            ExpectedTrackRangeRateMps = 0.0,
+            HasExpectedTrackRangeRate = false,
+        };
+        RfReceiverSpec ccmReceiver = spec.Receiver;
+        CounterCountermeasureGate.Evaluate(ccmDetections, in ccmReceiver, in DefaultCcmConfig, ccmOutcomes);
+        CcmOutcome ccmOutcome = ccmOutcomes[0];
+        if (!ccmOutcome.Accepted)
+        {
+            return diag with
+            {
+                RangeValid = rangeValid,
+                BistaticRangeM = r1 + r2,
+                Detected = false,
+                CcmDeceptionObserved = ccmDeceptionObserved,
+                CcmRejected = true,
+                CcmRejectionReason = ccmOutcome.RejectionReason,
+            };
+        }
+
+        azMeasured = ccmOutcome.Detection.AzRad;
+        elMeasured = ccmOutcome.Detection.ElRad;
+        dopplerMeasured = ccmOutcome.Detection.DopplerHz;
+        diag = diag with
+        {
+            CcmDeceptionObserved = ccmDeceptionObserved,
+            CcmInducedAngleBiasRad = ccmOutcome.InducedAngleBiasRad,
+        };
         double cosEl = Math.Cos(elMeasured);
         Vec3d measuredLos = new(cosEl * Math.Cos(azMeasured), cosEl * Math.Sin(azMeasured), Math.Sin(elMeasured));
         if (!IsFinite(measuredLos) || LengthSq(measuredLos) <= 0.5)
@@ -759,7 +886,6 @@ public static class SarhSeekerKernel
             measuredLos = Normalize(measuredLos);
         }
 
-        bool rangeValid = emission.PrfRegime is RfPrfRegime.Lprf or RfPrfRegime.Mprf;
         diag = diag with { RangeValid = rangeValid, BistaticRangeM = r1 + r2 };
         ret = new SarhTargetReturn
         {

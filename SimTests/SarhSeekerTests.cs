@@ -354,9 +354,10 @@ public sealed class SarhSeekerTests
         bool requireRearReference = false,
         bool midcourseDatalinkEnabled = false,
         double handoffRangeM = 1500.0,
-        RfAntennaPattern? rearAntenna = null)
+        RfAntennaPattern? rearAntenna = null,
+        RfReceiverSpec? receiver = null)
     {
-        RfReceiverSpec rx = new()
+        RfReceiverSpec rx = receiver ?? new()
         {
             Role = RfReceiverRole.OneWayIntercept,
             Passband = RfBand.X,
@@ -1954,5 +1955,105 @@ public sealed class SarhSeekerTests
         int gen0Delta = GC.CollectionCount(0) - gen0Before;
         Assert.Equal(0L, allocBytes);
         Assert.Equal(0, gen0Delta);
+    }
+
+    [Fact]
+    public void SeekerCcmConsumesCollocatedDrfmObservablesAndAppliesAngleTrackerGates()
+    {
+        var terrain = new ClearTerrain();
+        var targetPos = new Vec3d(3000.0, 0.0, 5000.0);
+        var targetVel = new Vec3d(-160.0, 0.0, 0.0);
+        var txPos = new Vec3d(0.0, 0.0, 5000.0);
+        var txVel = new Vec3d(220.0, 0.0, 0.0);
+        var mslPos = new Vec3d(20.0, 500.0, 5000.0);
+        Vec3d los = Sub(targetPos, mslPos);
+        Vec3d u2 = Unit(los);
+        var mslVel = new Vec3d(520.0, 0.0, 0.0);
+        Quatd mslBody = QuatZ(0.0);
+        Vec3d u1 = Unit(Sub(targetPos, txPos));
+        RfEmission emission = MakeEmission(txPos, txVel, u1, targetPos);
+        RfTargetDescriptor target = MakeTarget(targetPos, targetVel, QuatZ(Pi), handle: EntityHandle.Create(2, 1));
+        FrontEndConfig fe = SarhSeekerKernel.DefaultFrontEndConfig with { BypassCfarThreshold = true };
+        SarhSeekerSpec monopulseSpec = MakeSpec();
+        RfReceiverSpec conicalRx = monopulseSpec.Receiver with { AngleTracker = RfAngleTrackerKind.ConicalScan };
+        SarhSeekerSpec conicalSpec = MakeSpec(receiver: conicalRx);
+        RfEmission drfmAm = MakeEmission(targetPos, targetVel, u2, targetPos,
+            waveformKind: RfWaveformKind.DrfmRepeater, emitter: EntityHandle.Create(3, 1)) with
+        {
+            Deception = new RfDeceptionParams { AmModDepth = 0.5 },
+        };
+
+        (bool Detected, SarhSeekerState State, SarhSeekerDiagnostics Diag) Run(SarhSeekerSpec spec, RfEmission[] bus, ulong seed)
+        {
+            RfRadarMode[] modes = new RfRadarMode[bus.Length];
+            for (int i = 0; i < modes.Length; i++)
+            {
+                modes[i] = RfRadarMode.Stt;
+            }
+
+            Xoroshiro128Plus rng = SeededRng(seed);
+            bool detected = SarhSeekerKernel.EvaluateSarhSeeker(
+                bus, modes, [target], terrain, spec, default, mslPos, mslVel, mslBody, 0.0, Dt, fe,
+                ReadOnlySpan<ChaffCloudDescriptor>.Empty, default, ref rng, out SarhSeekerState next,
+                out OrdnanceTrackEstimate estimate, out SarhSeekerDiagnostics diag);
+            _ = estimate;
+            return (detected, next, diag);
+        }
+
+        var monoBaseline = Run(monopulseSpec, [emission], 1234);
+        var monoAm = Run(monopulseSpec, [emission, drfmAm], 1234);
+        Assert.True(monoAm.Detected);
+        Assert.True(monoAm.Diag.CcmDeceptionObserved);
+        Assert.False(monoAm.Diag.CcmRejected);
+        Assert.Equal(0.0, monoAm.Diag.CcmInducedAngleBiasRad, 12);
+        // Monopulse is immune to conical-scan AM: measured LOS is unchanged.
+        Assert.Equal(monoBaseline.State.LosDirWorld.X, monoAm.State.LosDirWorld.X, 12);
+        Assert.Equal(monoBaseline.State.LosDirWorld.Y, monoAm.State.LosDirWorld.Y, 12);
+        Assert.Equal(monoBaseline.State.LosDirWorld.Z, monoAm.State.LosDirWorld.Z, 12);
+
+        var conicalBaseline = Run(conicalSpec, [emission], 1234);
+        var conicalAm = Run(conicalSpec, [emission, drfmAm], 1234);
+        Assert.True(conicalAm.Detected);
+        Assert.True(conicalAm.Diag.CcmDeceptionObserved);
+        Assert.Equal(0.5 * SarhSeekerKernel.DefaultCcmConfig.ConicalScanAmSensitivityRad, conicalAm.Diag.CcmInducedAngleBiasRad, 12);
+        double conicalDot = Dot(conicalBaseline.State.LosDirWorld, conicalAm.State.LosDirWorld);
+        Assert.True(conicalDot < Math.Cos(0.02), $"Conical-scan AM should bias seeker LOS; dot={conicalDot:F6}.");
+
+        // Non-collocated DRFM is not associated with this target return.
+        RfEmission drfmOff = drfmAm with { PositionM = Add(mslPos, new Vec3d(0, 0, 1000)) };
+        var monoOff = Run(monopulseSpec, [emission, drfmOff], 1234);
+        Assert.True(monoOff.Detected);
+        Assert.False(monoOff.Diag.CcmDeceptionObserved);
+        Assert.Equal(monoBaseline.State.LosDirWorld.X, monoOff.State.LosDirWorld.X, 12);
+
+        // RGPO leading-edge rejection requires the receiver's LeadingEdge capability; unprotected
+        // seekers still see the shifted range but do not reject the return.
+        RfEmission drfmRange = drfmAm with { Deception = new RfDeceptionParams { RangeOffsetM = 500 } };
+        var monoRange = Run(monopulseSpec, [emission, drfmRange], 1234);
+        Assert.True(monoRange.Detected);
+        Assert.False(monoRange.Diag.CcmRejected);
+        RfReceiverSpec leadingRx = monopulseSpec.Receiver with { EccmFlags = RfEccmCapabilities.LeadingEdge };
+        var leadingSpec = MakeSpec(receiver: leadingRx);
+        var leadingRange = Run(leadingSpec, [emission, drfmRange], 1234);
+        Assert.False(leadingRange.Detected);
+        Assert.True(leadingRange.Diag.CcmRejected);
+        Assert.Equal(ReasonCode.KinematicGateMismatch, leadingRange.Diag.CcmRejectionReason);
+
+        // Cross-eye deception biases an unprotected monopulse seeker; PhaseAnomaly capability
+        // rejects the same high-gain, near-anti-phase repeater return.
+        RfEmission drfmCrossEye = drfmAm with
+        {
+            Deception = new RfDeceptionParams { CrossEyeGainRatio = 0.9, CrossEyePhaseRad = Math.PI + 0.05 },
+        };
+        var monoCrossEye = Run(monopulseSpec, [emission, drfmCrossEye], 1234);
+        Assert.True(monoCrossEye.Detected);
+        Assert.False(monoCrossEye.Diag.CcmRejected);
+        Assert.NotEqual(0.0, monoCrossEye.Diag.CcmInducedAngleBiasRad);
+        RfReceiverSpec phaseRx = monopulseSpec.Receiver with { EccmFlags = RfEccmCapabilities.PhaseAnomaly };
+        var phaseSpec = MakeSpec(receiver: phaseRx);
+        var phaseCrossEye = Run(phaseSpec, [emission, drfmCrossEye], 1234);
+        Assert.False(phaseCrossEye.Detected);
+        Assert.True(phaseCrossEye.Diag.CcmRejected);
+        Assert.Equal(ReasonCode.SpectralRatioMismatch, phaseCrossEye.Diag.CcmRejectionReason);
     }
 }
