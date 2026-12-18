@@ -2,7 +2,8 @@
 
 Status: **verified partial slice** of audit #13 / R3-D/E (optional own-ship INS/attitude/
 velocity error injection on sensor inputs) in Phase 3E batch B37 (review #784 approved `10b926e`,
-findings none; code `b8fb6f7` with fixes `72889e3`/`5c05177`, coverage fix `44bf891`). Audit #13 remains **Partial**:
+findings none; code `b8fb6f7` with fixes `72889e3`/`5c05177`, coverage fix `44bf891`), extended
+by B38 with a behavioural-effect world assertion (test/docs only). Audit #13 remains **Partial**:
 the hook is a runtime API with explicit constant per-platform errors; authored INS error
 profiles, time-varying drift/random walk, clock error, separate position/velocity/attitude
 error budgets per sensor mount, and navigation-suite/datalink error models are not added.
@@ -88,6 +89,17 @@ seeking.
   15,144 B; off mean 0.131, p50 0.126, p99 0.194, allocation 4,640 B, gen0=0. (Initial
   candidate b8fb6f7 gate: 514/510, 516/512, Pk 916.6 ms, on 1.081/1.017/1.798 max 8.094, off
   0.135/0.127/0.197.)
-- Pure math/API/snapshot coverage is direct; world application at each sensor site is wired by
-  code inspection plus existing world suites. No new dedicated world test asserts a changed
-  detection/tracking outcome under a non-zero injected error (disclosed test-depth gap).
+- B38 behavioural-effect verification: `MultiBodyRfCombatTests.ActiveOnboardSeekerTracksTargetWithoutLauncherBinding`
+  now also injects a very large own-ship position error on the missile (`(500000,0,0)` m) after
+  the zero-error/precedence assertions, advances 700 ticks at `Dt = 1/120 s` (5.83 s, beyond the radar fixture's 5 s drop
+  threshold) and asserts the onboard radar's ordnance track is no longer valid: the displaced
+  radar produces no new detections, so the Firm track coasts and drops. This demonstrates the
+  hook changes a real sensor outcome, not only stored state/snapshot hashes. RWR/EW-pod/SARH
+  application sites remain covered by code inspection plus existing world suites rather than
+  individual outcome assertions.
+- B38 lead gate: format pass; Release 0w/0e; focused active-seeker world test pass; full standard
+  514/510/0/4; SIM_INVARIANTS 516/512/0/4; config hash `0xf2e7be50c99d562e` unchanged; Pk
+  digest `0xae489b757e6733c4` unchanged, allocation/timing PASS 991.5 ms; analyzer fixtures pass;
+  benchmark n=130 radars on mean 1.088 ms, p50 1.024, p99 1.776, max 8.092, allocation
+  15,144 B; off mean 0.144, p50 0.128, p99 0.235, allocation 4,640 B, gen0=0. No production
+  code changed in B38.

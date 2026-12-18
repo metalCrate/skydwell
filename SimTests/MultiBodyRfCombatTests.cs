@@ -919,6 +919,14 @@ public sealed class MultiBodyRfCombatTests
         ArgumentOutOfRangeException badErrorAttitude = Assert.Throws<ArgumentOutOfRangeException>(() => world.SetOwnShipSensorError(
             missile, default, default, new Vec3d(1e200, 0, 0)));
         Assert.Equal("attitudeErrorRad", badErrorAttitude.ParamName);
+
+        // Behavioural effect of the injected error: a very large own-ship position error moves
+        // the onboard radar away from the target, so no new detections arrive and the Firm track
+        // coasts then drops after the radar's 5 s drop threshold (no error was active above).
+        world.SetOwnShipSensorError(missile, new Vec3d(500000.0, 0, 0), default, default);
+        // At Dt = 1/120 s, 700 ticks span 5.83 s, beyond the radar fixture's 5 s drop threshold.
+        SimWorld.AdvanceSteps(ref world, default, 700, Dt);
+        Assert.False(world.GetOrdnanceTrackForTest(missile).Valid);
     }
 
     [Fact]
