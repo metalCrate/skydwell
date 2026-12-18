@@ -835,4 +835,59 @@ public sealed class ReferenceConfigTests
         Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(baseYaml.Replace("seeker:\n",
             "seeker:\n  flood_illumination: maybe\n", StringComparison.Ordinal)));
     }
+
+    [Fact]
+    public void RadarStageConfigsOptionalSectionBakesAndLoadsLegacyAndAuthored()
+    {
+        string root = RepoConfigRoot();
+        string baseYaml = File.ReadAllText(Path.Combine(root, "reference", "modern", "aesa-radar.yaml"));
+        byte[] legacyPack = ConfigBaker.Bake(baseYaml);
+        SimDefSet legacySet = SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>> { ["radar.simdef"] = legacyPack });
+        RadarDefinition legacyRadar = legacySet.Radars["radar.simdef"];
+        FrontEndConfig legacyFe = legacyRadar.FrontEnd;
+        CcmConfig legacyCcm = legacyRadar.Ccm;
+        Assert.Equal(1e-6, legacyFe.FalseAlarmProbabilityPfa, 15);
+        Assert.Equal(8, legacyFe.CfarReferenceCellsHalfN);
+        Assert.Equal(25.0, legacyFe.MlcNotchHalfWidthMps, 12);
+        Assert.Equal(1.6, legacyFe.MonopulseSlopeKm, 12);
+        Assert.Equal(4.0, legacyCcm.SlbGuardRatioLin, 12);
+        Assert.Equal(75.0, legacyCcm.LeadingEdgeRangeGateM, 12);
+        Assert.False(legacyCcm.BypassCcmGates);
+
+        string authoredYaml = baseYaml +
+            "\nfront_end:\n  false_alarm_probability_pfa: 1.0e-4\n  cfar_reference_cells_half_n: 4\n  non_coherent_integrations_n: 3\n  origin_altitude_m: 250.0\n  bypass_cfar_threshold: true\n" +
+            "ccm:\n  slb_guard_ratio_lin: 6.0\n  range_rate_consistency_tol_mps: 55.0\n  bypass_ccm_gates: true\n";
+        byte[] authoredPack = ConfigBaker.Bake(authoredYaml);
+        Assert.NotEqual(legacyPack.Length, authoredPack.Length);
+        SimDefSet authoredSet = SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>> { ["radar.simdef"] = authoredPack });
+        RadarDefinition authoredRadar = authoredSet.Radars["radar.simdef"];
+        FrontEndConfig authoredFe = authoredRadar.FrontEnd;
+        CcmConfig authoredCcm = authoredRadar.Ccm;
+        Assert.Equal(1.0e-4, authoredFe.FalseAlarmProbabilityPfa, 15);
+        Assert.Equal(4, authoredFe.CfarReferenceCellsHalfN);
+        Assert.Equal(3, authoredFe.NonCoherentIntegrationsN);
+        Assert.Equal(250.0, authoredFe.OriginAltitudeM, 12);
+        Assert.True(authoredFe.BypassCfarThreshold);
+        Assert.Equal(25.0, authoredFe.MlcNotchHalfWidthMps, 12);
+        Assert.Equal(1.6, authoredFe.MonopulseSlopeKm, 12);
+        Assert.Equal(6.0, authoredCcm.SlbGuardRatioLin, 12);
+        Assert.Equal(55.0, authoredCcm.RangeRateConsistencyTolMps, 12);
+        Assert.True(authoredCcm.BypassCcmGates);
+        Assert.Equal(75.0, authoredCcm.LeadingEdgeRangeGateM, 12);
+        Assert.Equal(legacyRadar.Receiver.CenterFrequencyHz, authoredRadar.Receiver.CenterFrequencyHz, 6);
+        Assert.Equal(legacyRadar.Waveform.PeakPowerW, authoredRadar.Waveform.PeakPowerW, 6);
+        Assert.Equal(legacyRadar.Aperture.TotalTrModules, authoredRadar.Aperture.TotalTrModules);
+
+        // Front-end-only authoring leaves CCM at legacy defaults.
+        string frontOnlyYaml = baseYaml + "\nfront_end:\n  glint_factor: 0.1\n";
+        SimDefSet frontOnlySet = SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>> { ["radar.simdef"] = ConfigBaker.Bake(frontOnlyYaml) });
+        RadarDefinition frontOnlyRadar = frontOnlySet.Radars["radar.simdef"];
+        Assert.Equal(0.1, frontOnlyRadar.FrontEnd.GlintFactor, 12);
+        Assert.Equal(legacyCcm.SlbGuardRatioLin, frontOnlyRadar.Ccm.SlbGuardRatioLin, 12);
+        Assert.Equal(legacyFe.OriginAltitudeM, frontOnlyRadar.FrontEnd.OriginAltitudeM, 12);
+
+        Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(baseYaml + "\nfront_end:\n  false_alarm_probability_pfa: 0.0\n"));
+        Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(baseYaml + "\nfront_end:\n  cfar_reference_cells_half_n: 1.5\n"));
+        Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(baseYaml + "\nccm:\n  unknown_gate: 1.0\n"));
+    }
 }

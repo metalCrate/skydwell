@@ -30,7 +30,8 @@ public readonly struct EwJammerParams
 
 public sealed class RadarDefinition
 {
-    public RadarDefinition(in ApertureConfig aperture, in WaveformConfig waveform, in RfReceiverSpec receiver, in TrackerConfig tracker)
+    public RadarDefinition(in ApertureConfig aperture, in WaveformConfig waveform, in RfReceiverSpec receiver, in TrackerConfig tracker,
+        FrontEndConfig? frontEnd = null, CcmConfig? ccm = null)
     {
         ApertureScheduler.ValidateConfig(in aperture);
         WaveformEmitter.ValidateWaveform(in waveform);
@@ -41,16 +42,24 @@ public sealed class RadarDefinition
         }
 
         TrackerAndFusion.ValidateConfig(in tracker);
+        FrontEndConfig effectiveFrontEnd = frontEnd ?? FrontEndConfig.LegacyRadarDefault;
+        CcmConfig effectiveCcm = ccm ?? CcmConfig.LegacyRadarDefault;
+        FrontEndConfig.ValidateConfig(in effectiveFrontEnd);
+        CounterCountermeasureGate.ValidateConfig(in effectiveCcm);
         Aperture = aperture;
         Waveform = waveform;
         Receiver = receiver;
         Tracker = tracker;
+        FrontEnd = effectiveFrontEnd;
+        Ccm = effectiveCcm;
     }
 
     public ApertureConfig Aperture { get; }
     public WaveformConfig Waveform { get; }
     public RfReceiverSpec Receiver { get; }
     public TrackerConfig Tracker { get; }
+    public FrontEndConfig FrontEnd { get; }
+    public CcmConfig Ccm { get; }
 }
 
 /// <summary>

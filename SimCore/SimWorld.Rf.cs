@@ -757,6 +757,8 @@ public sealed partial class SimWorld
             Span<TrackSlot> tracks = slotTracks.AsSpan(trackBase, MaxTracksPerSlot);
             RfReceiverSpec radarRx = radar.Receiver;
             TrackerConfig trackerCfg = radar.Tracker;
+            FrontEndConfig radarFrontEnd = radar.FrontEnd;
+            CcmConfig radarCcm = radar.Ccm;
             bool emittedThisTick = false;
 
             if (!IsRadarDisabled(i))
@@ -823,7 +825,7 @@ public sealed partial class SimWorld
                         rfSurvivingEmissions.AsSpan(0, survEmissionCount),
                         in radarTx,
                         in radarRx,
-                        in DefaultFrontEndConfig,
+                        in radarFrontEnd,
                         radarPosM,
                         velMps,
                         dwell.BeamDirectionWorld,
@@ -852,7 +854,7 @@ public sealed partial class SimWorld
                     int outCount = CounterCountermeasureGate.Evaluate(
                         rfDetectionScratch.AsSpan(0, detCount),
                         in dwellRx,
-                        in DefaultCcmConfig,
+                        in radarCcm,
                         rfCcmOutcomeScratch!);
 
                     TrackerAndFusion.Step(

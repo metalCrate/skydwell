@@ -205,7 +205,8 @@ public static class SimDef
                 out ReadOnlySpan<byte> seekerSection, out ReadOnlySpan<byte> chaffObscurationSection,
                 out ReadOnlySpan<byte> unguidedAeroSection, out ReadOnlySpan<byte> rwrCoverageSection,
                 out ReadOnlySpan<byte> rwrQualitySection, out ReadOnlySpan<byte> airframePropulsionSection,
-                out ReadOnlySpan<byte> ewPodLimitsSection, out ReadOnlySpan<byte> seekerCcmSection);
+                out ReadOnlySpan<byte> ewPodLimitsSection, out ReadOnlySpan<byte> seekerCcmSection,
+                out ReadOnlySpan<byte> radarStageSection);
             try
             {
                 switch (role)
@@ -347,7 +348,82 @@ public static class SimDef
                         dlzTables.Add(pack.Key, ReadDlz(payload));
                         break;
                     case SimDefRole.Radar:
-                        radars.Add(pack.Key, ReadRadar(payload));
+                        RadarDefinition radar = ReadRadar(payload);
+                        if (!radarStageSection.IsEmpty)
+                        {
+                            const int StageBytes = (8 * sizeof(double)) + (2 * sizeof(int)) + 2 + (7 * sizeof(double)) + 1;
+                            if (radarStageSection.Length != StageBytes)
+                            {
+                                throw new InvalidDataException("Incompatible radar front-end/CCM stage section.");
+                            }
+
+                            ReadOnlySpan<byte> stage = radarStageSection;
+                            double pfa = ReadDouble(ref stage);
+                            double mlcHalf = ReadDouble(ref stage);
+                            double blindHalf = ReadDouble(ref stage);
+                            double slope = ReadDouble(ref stage);
+                            double glint = ReadDouble(ref stage);
+                            double lookDown = ReadDouble(ref stage);
+                            double chaffInCell = ReadDouble(ref stage);
+                            double originAlt = ReadDouble(ref stage);
+                            int cfarHalfN = BinaryPrimitives.ReadInt32LittleEndian(stage);
+                            int nonCohN = BinaryPrimitives.ReadInt32LittleEndian(stage[4..]);
+                            stage = stage[8..];
+                            byte bypassCoherent = stage[0];
+                            byte bypassCfar = stage[1];
+                            if (bypassCoherent > 1 || bypassCfar > 1)
+                            {
+                                throw new InvalidDataException("Radar front-end bypass flags must be 0 or 1.");
+                            }
+
+                            stage = stage[2..];
+                            var frontEnd = new FrontEndConfig
+                            {
+                                FalseAlarmProbabilityPfa = pfa,
+                                CfarReferenceCellsHalfN = cfarHalfN,
+                                NonCoherentIntegrationsN = nonCohN,
+                                MlcNotchHalfWidthMps = mlcHalf,
+                                BlindSpeedHalfWidthMps = blindHalf,
+                                MonopulseSlopeKm = slope,
+                                GlintFactor = glint,
+                                LookDownClutterSigma0Lin = lookDown,
+                                ChaffInCellRcsM2 = chaffInCell,
+                                OriginAltitudeM = originAlt,
+                                BypassCoherentFilter = bypassCoherent == 1,
+                                BypassCfarThreshold = bypassCfar == 1,
+                            };
+                            double slb = ReadDouble(ref stage);
+                            double slc = ReadDouble(ref stage);
+                            double leadingEdgeGate = ReadDouble(ref stage);
+                            double rangeRateTol = ReadDouble(ref stage);
+                            double amSensitivity = ReadDouble(ref stage);
+                            double crossEyeScale = ReadDouble(ref stage);
+                            double phaseTol = ReadDouble(ref stage);
+                            byte bypassCcm = stage[0];
+                            if (bypassCcm > 1)
+                            {
+                                throw new InvalidDataException("Radar CCM bypass flag must be 0 or 1.");
+                            }
+
+                            var ccm = new CcmConfig
+                            {
+                                SlbGuardRatioLin = slb,
+                                SlcNullDepthLin = slc,
+                                LeadingEdgeRangeGateM = leadingEdgeGate,
+                                RangeRateConsistencyTolMps = rangeRateTol,
+                                ConicalScanAmSensitivityRad = amSensitivity,
+                                CrossEyeAngleScaleRad = crossEyeScale,
+                                CrossEyePhaseAnomalyTolRad = phaseTol,
+                                BypassCcmGates = bypassCcm == 1,
+                            };
+                            Contracts.ApertureConfig aperture = radar.Aperture;
+                            WaveformConfig waveform = radar.Waveform;
+                            Contracts.RfReceiverSpec receiver = radar.Receiver;
+                            Contracts.TrackerConfig tracker = radar.Tracker;
+                            radar = new RadarDefinition(in aperture, in waveform, in receiver, in tracker, frontEnd, ccm);
+                        }
+
+                        radars.Add(pack.Key, radar);
                         break;
                     case SimDefRole.Rwr:
                         RwrDefinition rwr = ReadRwr(payload);
@@ -510,7 +586,8 @@ public static class SimDef
         out ReadOnlySpan<byte> seekerSection, out ReadOnlySpan<byte> chaffObscurationSection,
         out ReadOnlySpan<byte> unguidedAeroSection, out ReadOnlySpan<byte> rwrCoverageSection,
         out ReadOnlySpan<byte> rwrQualitySection, out ReadOnlySpan<byte> airframePropulsionSection,
-        out ReadOnlySpan<byte> ewPodLimitsSection, out ReadOnlySpan<byte> seekerCcmSection)
+        out ReadOnlySpan<byte> ewPodLimitsSection, out ReadOnlySpan<byte> seekerCcmSection,
+        out ReadOnlySpan<byte> radarStageSection)
     {
         gear = default;
         groundEffect = default;
@@ -525,6 +602,7 @@ public static class SimDef
         airframePropulsionSection = default;
         ewPodLimitsSection = default;
         seekerCcmSection = default;
+        radarStageSection = default;
         if (pack.Length < HeaderSize || pack.Length > MaxPackBytes || !pack[..8].SequenceEqual(Magic) ||
             BinaryPrimitives.ReadUInt16LittleEndian(pack[8..]) != 1 ||
             BinaryPrimitives.ReadUInt32LittleEndian(pack[16..]) != pack.Length - HeaderSize)
@@ -701,6 +779,17 @@ public static class SimDef
                 }
 
                 seekerCcmSection = payload;
+            }
+            else if (id == 14 && role == SimDefRole.Radar)
+            {
+                // Optional role-local radar stage config section (flags=0): front-end + CCM overrides.
+                const int StageBytes = (8 * sizeof(double)) + (2 * sizeof(int)) + 2 + (7 * sizeof(double)) + 1;
+                if (flags != 0 || version != 1 || payload.Length != StageBytes)
+                {
+                    throw new InvalidDataException("Incompatible radar front-end/CCM stage section.");
+                }
+
+                radarStageSection = payload;
             }
             else if (flags == 1)
             {

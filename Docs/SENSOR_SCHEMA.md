@@ -85,6 +85,42 @@ absent means `Unknown` (no NCTR). Ordnance/ballistic/chaff world targets are cla
 Missile/None/Chaff automatically. Shipped reference assets omit the NCTR flags and
 `propulsion_kind`; see `Docs/design/R2D8_GATED_NCTR.md`.
 
+**Per-radar front-end and CCM stage configs (R3-D/E, audit #14; partial slice):** `role: radar`
+accepts optional root mappings `front_end:` and/or `ccm:` (each omitted -> canonical legacy
+defaults, so legacy packs are byte-identical):
+
+```yaml
+front_end:
+  false_alarm_probability_pfa: 1.0e-6
+  cfar_reference_cells_half_n: 8
+  non_coherent_integrations_n: 1
+  mlc_notch_half_width_mps: 25.0
+  blind_speed_half_width_mps: 5.0
+  monopulse_slope_km: 1.6
+  glint_factor: 0.25
+  look_down_clutter_sigma0_lin: 0.001
+  chaff_in_cell_rcs_m2: 0.0
+  origin_altitude_m: 0.0
+  bypass_coherent_filter: false
+  bypass_cfar_threshold: false
+ccm:
+  slb_guard_ratio_lin: 4.0
+  slc_null_depth_lin: 0.01
+  leading_edge_range_gate_m: 75.0
+  range_rate_consistency_tol_mps: 40.0
+  conical_scan_am_sensitivity_rad: 0.1
+  cross_eye_angle_scale_rad: 0.05
+  cross_eye_phase_anomaly_tol_rad: 0.3
+  bypass_ccm_gates: false
+```
+
+Fields omitted inside a present mapping inherit the shown legacy defaults; CFAR/integration counts
+must be integers. Both configs are baked together as optional role-local section id 14 for
+`Radar` (flags=0, version=1, 131 bytes, layout in `Docs/CONTRACTS.md`); `SimWorld` evaluates each
+radar's dwell with its own `FrontEnd`/`Ccm`. Reference radar assets omit the mappings and remain
+on legacy defaults; RWR/EW/SARH per-asset stage configs and era-tuned reference profiles remain
+open. See `Docs/design/R3DE_PER_RADAR_STAGE_CONFIG.md`.
+
 ## `role: rwr`
 
 Requires `receiver` with `role: one_way_intercept`.

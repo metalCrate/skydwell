@@ -110,6 +110,8 @@ public static class ConfigBaker
         RfTargetPropulsionKind? propulsionKind = null;
         EwPodLimits? ewPodLimits = null;
         CcmConfig? seekerCcm = null;
+        FrontEndConfig? radarFrontEnd = null;
+        CcmConfig? radarCcm = null;
         switch (role)
         {
             case "atmosphere":
@@ -139,6 +141,7 @@ public static class ConfigBaker
                 WriteBallistic(encoding, fields, out chaffObscuration);
                 break;
             case "radar":
+                ReadOptionalRadarStageConfigs(fields, out radarFrontEnd, out radarCcm);
                 WriteRadar(encoding, fields);
                 break;
             case "rwr":
@@ -419,6 +422,44 @@ public static class ConfigBaker
             encoding.Write(ccm.CrossEyeAngleScaleRad);
             encoding.Write(ccm.CrossEyePhaseAnomalyTolRad);
             encoding.Write((byte)(ccm.BypassCcmGates ? 1 : 0));
+            sectionCount++;
+            pack.Position = 14;
+            encoding.Write(sectionCount);
+            encoding.Write(checked((uint)pack.Length) - SimDef.HeaderSize);
+        }
+
+        if (radarFrontEnd is not null || radarCcm is not null)
+        {
+            // Optional role-local radar section 14 (flags=0): per-radar front-end + CCM overrides.
+            FrontEndConfig fe = radarFrontEnd ?? FrontEndConfig.LegacyRadarDefault;
+            CcmConfig cc = radarCcm ?? CcmConfig.LegacyRadarDefault;
+            const int StageBytes = (8 * sizeof(double)) + (2 * sizeof(int)) + 2 + (7 * sizeof(double)) + 1;
+            pack.Position = pack.Length;
+            encoding.Write((ushort)14);
+            encoding.Write((ushort)0);
+            encoding.Write((ushort)1);
+            encoding.Write((ushort)0);
+            encoding.Write((uint)StageBytes);
+            encoding.Write(fe.FalseAlarmProbabilityPfa);
+            encoding.Write(fe.MlcNotchHalfWidthMps);
+            encoding.Write(fe.BlindSpeedHalfWidthMps);
+            encoding.Write(fe.MonopulseSlopeKm);
+            encoding.Write(fe.GlintFactor);
+            encoding.Write(fe.LookDownClutterSigma0Lin);
+            encoding.Write(fe.ChaffInCellRcsM2);
+            encoding.Write(fe.OriginAltitudeM);
+            encoding.Write(fe.CfarReferenceCellsHalfN);
+            encoding.Write(fe.NonCoherentIntegrationsN);
+            encoding.Write((byte)(fe.BypassCoherentFilter ? 1 : 0));
+            encoding.Write((byte)(fe.BypassCfarThreshold ? 1 : 0));
+            encoding.Write(cc.SlbGuardRatioLin);
+            encoding.Write(cc.SlcNullDepthLin);
+            encoding.Write(cc.LeadingEdgeRangeGateM);
+            encoding.Write(cc.RangeRateConsistencyTolMps);
+            encoding.Write(cc.ConicalScanAmSensitivityRad);
+            encoding.Write(cc.CrossEyeAngleScaleRad);
+            encoding.Write(cc.CrossEyePhaseAnomalyTolRad);
+            encoding.Write((byte)(cc.BypassCcmGates ? 1 : 0));
             sectionCount++;
             pack.Position = 14;
             encoding.Write(sectionCount);
@@ -2009,6 +2050,88 @@ public static class ConfigBaker
         }
 
         return flags;
+    }
+
+    private static void ReadOptionalRadarStageConfigs(Fields fields, out FrontEndConfig? frontEnd, out CcmConfig? ccm)
+    {
+        frontEnd = null;
+        ccm = null;
+        FrontEndConfig feDefaults = FrontEndConfig.LegacyRadarDefault;
+        Fields? feFields = fields.OptionalMapping("front_end");
+        if (feFields is not null)
+        {
+            var fe = new FrontEndConfig
+            {
+                FalseAlarmProbabilityPfa = feFields.OptionalNumber("false_alarm_probability_pfa") ?? feDefaults.FalseAlarmProbabilityPfa,
+                CfarReferenceCellsHalfN = OptionalInteger(feFields, "cfar_reference_cells_half_n", feDefaults.CfarReferenceCellsHalfN),
+                NonCoherentIntegrationsN = OptionalInteger(feFields, "non_coherent_integrations_n", feDefaults.NonCoherentIntegrationsN),
+                MlcNotchHalfWidthMps = feFields.OptionalNumber("mlc_notch_half_width_mps") ?? feDefaults.MlcNotchHalfWidthMps,
+                BlindSpeedHalfWidthMps = feFields.OptionalNumber("blind_speed_half_width_mps") ?? feDefaults.BlindSpeedHalfWidthMps,
+                MonopulseSlopeKm = feFields.OptionalNumber("monopulse_slope_km") ?? feDefaults.MonopulseSlopeKm,
+                GlintFactor = feFields.OptionalNumber("glint_factor") ?? feDefaults.GlintFactor,
+                LookDownClutterSigma0Lin = feFields.OptionalNumber("look_down_clutter_sigma0_lin") ?? feDefaults.LookDownClutterSigma0Lin,
+                ChaffInCellRcsM2 = feFields.OptionalNumber("chaff_in_cell_rcs_m2") ?? feDefaults.ChaffInCellRcsM2,
+                OriginAltitudeM = feFields.OptionalNumber("origin_altitude_m") ?? feDefaults.OriginAltitudeM,
+                BypassCoherentFilter = feFields.OptionalBoolean("bypass_coherent_filter") ?? feDefaults.BypassCoherentFilter,
+                BypassCfarThreshold = feFields.OptionalBoolean("bypass_cfar_threshold") ?? feDefaults.BypassCfarThreshold,
+            };
+            feFields.Finish();
+            try
+            {
+                FrontEndConfig.ValidateConfig(in fe);
+            }
+            catch (ArgumentException error)
+            {
+                throw new InvalidDataException(error.Message, error);
+            }
+
+            frontEnd = fe;
+        }
+
+        CcmConfig ccDefaults = CcmConfig.LegacyRadarDefault;
+        Fields? ccmFields = fields.OptionalMapping("ccm");
+        if (ccmFields is not null)
+        {
+            var cc = new CcmConfig
+            {
+                SlbGuardRatioLin = ccmFields.OptionalNumber("slb_guard_ratio_lin") ?? ccDefaults.SlbGuardRatioLin,
+                SlcNullDepthLin = ccmFields.OptionalNumber("slc_null_depth_lin") ?? ccDefaults.SlcNullDepthLin,
+                LeadingEdgeRangeGateM = ccmFields.OptionalNumber("leading_edge_range_gate_m") ?? ccDefaults.LeadingEdgeRangeGateM,
+                RangeRateConsistencyTolMps = ccmFields.OptionalNumber("range_rate_consistency_tol_mps") ?? ccDefaults.RangeRateConsistencyTolMps,
+                ConicalScanAmSensitivityRad = ccmFields.OptionalNumber("conical_scan_am_sensitivity_rad") ?? ccDefaults.ConicalScanAmSensitivityRad,
+                CrossEyeAngleScaleRad = ccmFields.OptionalNumber("cross_eye_angle_scale_rad") ?? ccDefaults.CrossEyeAngleScaleRad,
+                CrossEyePhaseAnomalyTolRad = ccmFields.OptionalNumber("cross_eye_phase_anomaly_tol_rad") ?? ccDefaults.CrossEyePhaseAnomalyTolRad,
+                BypassCcmGates = ccmFields.OptionalBoolean("bypass_ccm_gates") ?? ccDefaults.BypassCcmGates,
+            };
+            ccmFields.Finish();
+            try
+            {
+                CounterCountermeasureGate.ValidateConfig(in cc);
+            }
+            catch (ArgumentException error)
+            {
+                throw new InvalidDataException(error.Message, error);
+            }
+
+            ccm = cc;
+        }
+    }
+
+    private static int OptionalInteger(Fields fields, string name, int fallback)
+    {
+        double? value = fields.OptionalNumber(name);
+        if (value is null)
+        {
+            return fallback;
+        }
+
+        double number = value.Value;
+        if (number != Math.Truncate(number) || number < int.MinValue || number > int.MaxValue)
+        {
+            throw new InvalidDataException($"Expected integer value for '{name}'.");
+        }
+
+        return (int)number;
     }
 
     private sealed class Fields

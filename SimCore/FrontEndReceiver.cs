@@ -20,6 +20,38 @@ public readonly struct FrontEndConfig
     public double OriginAltitudeM { get; init; }
     public bool BypassCoherentFilter { get; init; }
     public bool BypassCfarThreshold { get; init; }
+
+    /// <summary>Legacy world-radar front-end defaults (pre-per-radar authoring); preserved for assets that omit overrides.</summary>
+    public static FrontEndConfig LegacyRadarDefault => new()
+    {
+        FalseAlarmProbabilityPfa = 1e-6,
+        CfarReferenceCellsHalfN = 8,
+        NonCoherentIntegrationsN = 1,
+        MlcNotchHalfWidthMps = 25.0,
+        BlindSpeedHalfWidthMps = 5.0,
+        MonopulseSlopeKm = 1.6,
+        GlintFactor = 0.25,
+        LookDownClutterSigma0Lin = 1e-3,
+        ChaffInCellRcsM2 = 0.0,
+        OriginAltitudeM = 0.0,
+    };
+
+    /// <summary>Validates a radar front-end configuration (finite/range rules shared by kernels and radar definitions).</summary>
+    public static void ValidateConfig(in FrontEndConfig config)
+    {
+        if (!double.IsFinite(config.FalseAlarmProbabilityPfa) || config.FalseAlarmProbabilityPfa <= 0.0 || config.FalseAlarmProbabilityPfa >= 1.0 ||
+            config.CfarReferenceCellsHalfN < 0 || config.NonCoherentIntegrationsN < 1 ||
+            !double.IsFinite(config.MlcNotchHalfWidthMps) || config.MlcNotchHalfWidthMps < 0.0 ||
+            !double.IsFinite(config.BlindSpeedHalfWidthMps) || config.BlindSpeedHalfWidthMps < 0.0 ||
+            !double.IsFinite(config.MonopulseSlopeKm) || config.MonopulseSlopeKm <= 0.0 ||
+            !double.IsFinite(config.GlintFactor) || config.GlintFactor < 0.0 ||
+            !double.IsFinite(config.LookDownClutterSigma0Lin) || config.LookDownClutterSigma0Lin < 0.0 ||
+            !double.IsFinite(config.ChaffInCellRcsM2) || config.ChaffInCellRcsM2 < 0.0 ||
+            !double.IsFinite(config.OriginAltitudeM))
+        {
+            throw new ArgumentOutOfRangeException(nameof(config));
+        }
+    }
 }
 
 /// <summary>
@@ -1306,18 +1338,7 @@ public static class FrontEndReceiver
             throw new ArgumentOutOfRangeException(nameof(rx));
         }
 
-        if (!double.IsFinite(cfg.FalseAlarmProbabilityPfa) || cfg.FalseAlarmProbabilityPfa <= 0.0 || cfg.FalseAlarmProbabilityPfa >= 1.0 ||
-            cfg.CfarReferenceCellsHalfN < 0 || cfg.NonCoherentIntegrationsN < 1 ||
-            !double.IsFinite(cfg.MlcNotchHalfWidthMps) || cfg.MlcNotchHalfWidthMps < 0.0 ||
-            !double.IsFinite(cfg.BlindSpeedHalfWidthMps) || cfg.BlindSpeedHalfWidthMps < 0.0 ||
-            !double.IsFinite(cfg.MonopulseSlopeKm) || cfg.MonopulseSlopeKm <= 0.0 ||
-            !double.IsFinite(cfg.GlintFactor) || cfg.GlintFactor < 0.0 ||
-            !double.IsFinite(cfg.LookDownClutterSigma0Lin) || cfg.LookDownClutterSigma0Lin < 0.0 ||
-            !double.IsFinite(cfg.ChaffInCellRcsM2) || cfg.ChaffInCellRcsM2 < 0.0 ||
-            !double.IsFinite(cfg.OriginAltitudeM))
-        {
-            throw new ArgumentOutOfRangeException(nameof(cfg));
-        }
+        FrontEndConfig.ValidateConfig(in cfg);
 
         if (!double.IsFinite(pos.X) || !double.IsFinite(pos.Y) || !double.IsFinite(pos.Z) ||
             !double.IsFinite(vel.X) || !double.IsFinite(vel.Y) || !double.IsFinite(vel.Z) ||

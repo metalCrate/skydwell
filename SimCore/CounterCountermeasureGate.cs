@@ -16,6 +16,18 @@ public readonly struct CcmConfig
     public double CrossEyeAngleScaleRad { get; init; }
     public double CrossEyePhaseAnomalyTolRad { get; init; }
     public bool BypassCcmGates { get; init; }
+
+    /// <summary>Legacy world-radar CCM defaults (pre-per-radar authoring); preserved for assets that omit overrides.</summary>
+    public static CcmConfig LegacyRadarDefault => new()
+    {
+        SlbGuardRatioLin = 4.0,
+        SlcNullDepthLin = 0.01,
+        LeadingEdgeRangeGateM = 75.0,
+        RangeRateConsistencyTolMps = 40.0,
+        ConicalScanAmSensitivityRad = 0.1,
+        CrossEyeAngleScaleRad = 0.05,
+        CrossEyePhaseAnomalyTolRad = 0.3,
+    };
 }
 
 /// <summary>
