@@ -355,7 +355,7 @@ public sealed class MultiBodySoaTests
     }
 
     [Fact]
-    public void SameFactionAirframesAreImmuneToFriendlyWarhead()
+    public void ProximityFuzeIgnoresFactionButProtectsOwnerDuringSeparation()
     {
         SimDefSet assets = LoadMultiBodyAssets();
         SimWorld world = SimWorld.CreateMultiBody(Dt, 13UL, 8, 16, assets.ConfigSetHash);
@@ -372,13 +372,51 @@ public sealed class MultiBodySoaTests
 
         for (int i = 0; i < 30; i++)
         {
+            if (!world.Entities.IsAlive(missile))
+            {
+                break;
+            }
+
             world.SetOrdnanceTrack(missile, new OrdnanceTrackEstimate(true, new Vec3d(5000, 0, 5000), default, default));
             SimWorld.AdvanceSteps(ref world, default, 1, Dt);
         }
 
-        Assert.True(world.Entities.IsAlive(missile));
-        Assert.True(world.TryGetAirframeState(wingman, out _, out SubsystemKills kills));
-        Assert.Equal(SubsystemKills.None, kills);
+        // A physical proximity fuze has no faction IFF: the same-faction wingman in the
+        // envelope is hit, and the weapon is consumed on detonation.
+        Assert.False(world.Entities.IsAlive(missile), "Expected proximity fuze to detonate on the same-faction wingman.");
+        bool wingmanDestroyed = !world.Entities.IsAlive(wingman);
+        SubsystemKills wingmanKills = SubsystemKills.None;
+        if (!wingmanDestroyed)
+        {
+            Assert.True(world.TryGetAirframeState(wingman, out _, out wingmanKills));
+        }
+
+        Assert.True(wingmanDestroyed || wingmanKills != SubsystemKills.None,
+            "Expected the same-faction wingman to be destroyed or damaged by the proximity fuze.");
+
+        // Owner safety remains: a freshly launched weapon inside its own proximity envelope
+        // must not detonate on the aircraft that owns it during separation.
+        SimWorld ownerWorld = SimWorld.CreateMultiBody(Dt, 14UL, 8, 16, assets.ConfigSetHash);
+        EntityHandle owner = ownerWorld.SpawnAirframe(assets, "plane.simdef", "air.simdef", null,
+            new FlightState(new Vec3d(0, 0, 5000), new Vec3d(200, 0, 0), new Quatd(0, 0, 0, 1), default), faction: 1);
+        EntityHandle ownedMissile = ownerWorld.SpawnOrdnance(assets, "ord.simdef", "air.simdef",
+            new OrdnanceState(new Vec3d(5, 0, 5000), new Vec3d(500, 0, 0), new Quatd(0, 0, 0, 1), default, 0.0),
+            owner: owner, warhead: in wh, hasWarhead: true, faction: 1);
+        for (int i = 0; i < 12; i++)
+        {
+            if (!ownerWorld.Entities.IsAlive(ownedMissile))
+            {
+                break;
+            }
+
+            ownerWorld.SetOrdnanceTrack(ownedMissile, new OrdnanceTrackEstimate(true, new Vec3d(5000, 0, 5000), default, default));
+            SimWorld.AdvanceSteps(ref ownerWorld, default, 1, Dt);
+        }
+
+        Assert.True(ownerWorld.Entities.IsAlive(ownedMissile), "Owner safety must prevent detonation on the launching aircraft during separation.");
+        Assert.True(ownerWorld.Entities.IsAlive(owner));
+        Assert.True(ownerWorld.TryGetAirframeState(owner, out _, out SubsystemKills ownerKills));
+        Assert.Equal(SubsystemKills.None, ownerKills);
     }
 
     [Fact]

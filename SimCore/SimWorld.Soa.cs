@@ -629,11 +629,6 @@ public sealed partial class SimWorld
                     continue;
                 }
 
-                if (slotFaction![w] != 0 && slotFaction[t] == slotFaction[w])
-                {
-                    continue;
-                }
-
                 EntityHandle tHandle = EntityHandle.Create((uint)t, Entities.Generations[t]);
                 if (ordnanceOwners![w] == tHandle)
                 {
