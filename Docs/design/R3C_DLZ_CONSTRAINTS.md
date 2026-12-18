@@ -1,10 +1,14 @@
 # DLZ Battery-Lifetime and Lethal-Kill Constraints Note
 
-Status: **verified partial slice** of audit #29 / R3-C (realistic DLZ constraints) in Phase 3E
-batch B43 (review #835 approved `ac83e06`, findings none; code `5dcd11d` + fixes `ac83e06`). Audit #29 remains **Partial**: DLZ baking still guides the weapon with perfect target
-truth from launch (no seeker acquisition/lock, datalink cue latency/quality, or INS error model),
-and the battery/lethal constraints are optional authored scalar switches rather than a full
-seeker/datalink/battery simulation.
+Status: **verified partial slice** of audit #29 / R3-C (realistic DLZ constraints) in Phase 3E.
+B43 (`5dcd11d` + fix `ac83e06`, review #835 approved, findings none) added the optional
+battery-lifetime and lethal-kill constraints. B44 adds the optional datalink/track cue latency
+(`datalink_latency_s`, code `aaecb8b` + fix `419c819` + fix commit for review #842 Low findings;
+independent recheck pending). Audit #29 remains **Partial**: DLZ baking still has no seeker
+acquisition/lock/track-quality model, no datalink cue accuracy/noise/loss model, and no INS error
+propagation; battery/lethal/latency are optional authored scalar switches rather than a full
+seeker/datalink/battery simulation. Lethality/EVA still evaluate the true target. B44 models cue
+age only; datalink cue latency is no longer an unmodeled item.
 
 ## Model
 
@@ -67,6 +71,21 @@ omit them and are byte/output identical):
   `0xae489b757e6733c4` unchanged alloc/timing PASS 821.0 ms; analyzer fixtures unchanged; benchmark
   n=130 on mean 1.084 ms, p50 1.019, p99 1.806, max 8.071, alloc 15,888 B; off mean 0.132, p50
   0.126, p99 0.211, alloc 4,640 B, gen0=0.
+
+- B44 compute-evader-cue verification: `DlzBaker.ComputeEvaderCue` is an internal helper used by
+  the evading DLZ loop; the test calls it directly with a turning target (`pos=(100,20,5000)`,
+  `vel=(30,40,0)`, `accel=(0,-50,0)`, launch `pos=(500,0,5000)`, `vel=(-250,0,0)`):
+  latency `100 s` with flight time `1 s` returns exactly the launch-time position/velocity and
+  zero cue acceleration (hold semantics, not turning-target extrapolation); finite latency `0.4 s`
+  at flight time `2 s` returns back-propagated `pos=(88,0,5000)`, `vel=(30,60,0)` with current
+  acceleration; zero latency returns the exact current target state/acceleration. The baked
+  `datalink_latency_s: 100.0` grid retains positive head-on `RMax` and evading `RNe` (exercising
+  the hold branch through the full flyout); `datalink_latency_s: 0.8` changes the DLZ bracket
+  versus zero latency; invalid negative latency is rejected. Lead gate: format pass; Release
+  0w/0e; focused test pass; full standard 518/514/0/4; SIM_INVARIANTS 520/516/0/4; config hash
+  `0xf2e7be50c99d562e` unchanged; Pk digest `0xae489b757e6733c4` unchanged alloc/timing PASS
+  966.8 ms; benchmark on mean 1.112 ms, p50 1.030, p99 1.797, max 8.013, alloc 15,144 B; off
+  0.133/0.127/0.198, alloc 4,640 B, gen0=0.
 
 ## Still open (#29 Partial)
 

@@ -43,6 +43,39 @@ public static class DlzBaker
     private const double TargetLinearProbeStepM = 1000.0;
     private const int MaxFlightSteps = 100_000;
 
+    /// <summary>
+    /// Evading-target guidance cue selection for an authored cue latency. When latency covers the
+    /// whole elapsed flight the cue is held at the launch-time evader state (zero cue acceleration),
+    /// matching RunShot's launch-state hold; otherwise finite latency uses instantaneous backward
+    /// constant-acceleration extrapolation from the turning target.
+    /// </summary>
+    internal static (Vec3d PositionM, Vec3d VelocityMps, Vec3d AccelMps2) ComputeEvaderCue(
+        double latencyS, double flightTimeS, Vec3d currentPos, Vec3d currentVel, Vec3d currentAccel,
+        Vec3d initialPos, Vec3d initialVel)
+    {
+        double elapsedS = Math.Max(0.0, flightTimeS);
+        if (latencyS >= elapsedS && latencyS > 0.0)
+        {
+            return (initialPos, initialVel, default);
+        }
+
+        double lagS = latencyS;
+        if (lagS <= 0.0)
+        {
+            return (currentPos, currentVel, currentAccel);
+        }
+
+        var pos = new Vec3d(
+            currentPos.X - (currentVel.X * lagS) + (currentAccel.X * 0.5 * lagS * lagS),
+            currentPos.Y - (currentVel.Y * lagS) + (currentAccel.Y * 0.5 * lagS * lagS),
+            currentPos.Z - (currentVel.Z * lagS) + (currentAccel.Z * 0.5 * lagS * lagS));
+        var vel = new Vec3d(
+            currentVel.X - (currentAccel.X * lagS),
+            currentVel.Y - (currentAccel.Y * lagS),
+            currentVel.Z - (currentAccel.Z * lagS));
+        return (pos, vel, currentAccel);
+    }
+
     private static readonly string[] RootKeys =
     [
         "launch_altitudes_m", "launch_machs", "target_altitudes_m", "target_machs", "target_aspects_rad",
@@ -401,30 +434,8 @@ public static class DlzBaker
                 OrdnanceState wBefore = world.OrdnanceState;
                 Vec3d tStart = targetPos;
                 double flightTimeBefore = Math.Max(0.0, wBefore.FlightTimeS);
-                Vec3d trackPos;
-                Vec3d trackVel;
-                Vec3d trackAccel;
-                if (grid.DatalinkLatencyS >= flightTimeBefore && grid.DatalinkLatencyS > 0.0)
-                {
-                    // Latency covers the whole elapsed flight: hold the launch-time target state and
-                    // velocity, matching RunShot's constant-acceleration clamp (no extrapolated turn).
-                    trackPos = initialEvaderPos;
-                    trackVel = initialEvaderVel;
-                    trackAccel = default;
-                }
-                else
-                {
-                    double lagS = grid.DatalinkLatencyS;
-                    trackPos = lagS > 0.0
-                        ? new Vec3d(tStart.X - (vel.X * lagS) + (accel.X * 0.5 * lagS * lagS),
-                            tStart.Y - (vel.Y * lagS) + (accel.Y * 0.5 * lagS * lagS),
-                            tStart.Z - (vel.Z * lagS) + (accel.Z * 0.5 * lagS * lagS))
-                        : tStart;
-                    trackVel = lagS > 0.0
-                        ? new Vec3d(vel.X - (accel.X * lagS), vel.Y - (accel.Y * lagS), vel.Z - (accel.Z * lagS))
-                        : vel;
-                    trackAccel = accel;
-                }
+                (Vec3d trackPos, Vec3d trackVel, Vec3d trackAccel) = ComputeEvaderCue(
+                    grid.DatalinkLatencyS, flightTimeBefore, tStart, vel, accel, initialEvaderPos, initialEvaderVel);
                 world.SetOrdnanceTrack(new OrdnanceTrackEstimate(true, trackPos, trackVel, trackAccel));
                 SimWorld.AdvanceSteps(ref world, default, 1, dt);
                 OrdnanceState wAfter = world.OrdnanceState;

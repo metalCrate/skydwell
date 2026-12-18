@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using SimCli;
 using SimCore;
+using SimCore.Contracts;
 using Xunit;
 
 namespace SimTests;
@@ -356,6 +357,30 @@ public sealed class DlzTests
             DlzRangeBracket longLatencyHeadOn = longLatencyTable.Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
             Assert.True(longLatencyHeadOn.RMaxM > 0.0, "Expected launch-state-held cue to retain a positive head-on DLZ envelope.");
             Assert.True(longLatencyHeadOn.RNeM > 0.0, "Expected launch-state-held cue to exercise a positive evading R_ne.");
+            var cueCurrentPos = new Vec3d(100.0, 20.0, 5000.0);
+            var cueCurrentVel = new Vec3d(30.0, 40.0, 0.0);
+            var cueCurrentAccel = new Vec3d(0.0, -50.0, 0.0);
+            var cueInitialPos = new Vec3d(500.0, 0.0, 5000.0);
+            var cueInitialVel = new Vec3d(-250.0, 0.0, 0.0);
+            (Vec3d heldPos, Vec3d heldVel, Vec3d heldAccel) = DlzBaker.ComputeEvaderCue(
+                100.0, 1.0, cueCurrentPos, cueCurrentVel, cueCurrentAccel, cueInitialPos, cueInitialVel);
+            Assert.Equal(cueInitialPos, heldPos);
+            Assert.Equal(cueInitialVel, heldVel);
+            Assert.Equal(default, heldAccel);
+            (Vec3d laggedPos, Vec3d laggedVel, Vec3d laggedAccel) = DlzBaker.ComputeEvaderCue(
+                0.4, 2.0, cueCurrentPos, cueCurrentVel, cueCurrentAccel, cueInitialPos, cueInitialVel);
+            Assert.Equal(88.0, laggedPos.X, 12);
+            Assert.Equal(0.0, laggedPos.Y, 12);
+            Assert.Equal(5000.0, laggedPos.Z, 12);
+            Assert.Equal(30.0, laggedVel.X, 12);
+            Assert.Equal(60.0, laggedVel.Y, 12);
+            Assert.Equal(0.0, laggedVel.Z, 12);
+            Assert.Equal(cueCurrentAccel, laggedAccel);
+            (Vec3d truthPos, Vec3d truthVel, Vec3d truthAccel) = DlzBaker.ComputeEvaderCue(
+                0.0, 2.0, cueCurrentPos, cueCurrentVel, cueCurrentAccel, cueInitialPos, cueInitialVel);
+            Assert.Equal(cueCurrentPos, truthPos);
+            Assert.Equal(cueCurrentVel, truthVel);
+            Assert.Equal(cueCurrentAccel, truthAccel);
 
             // A huge lethal-energy threshold makes proximity detonations non-lethal for the airframe:
             // legacy detonation-only DLZ still reports hits, while require_lethal_kill suppresses all cells.
