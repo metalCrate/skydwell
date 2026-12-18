@@ -861,7 +861,8 @@ public static class SarhSeekerKernel
             HasExpectedTrackRangeRate = false,
         };
         RfReceiverSpec ccmReceiver = spec.Receiver;
-        CounterCountermeasureGate.Evaluate(ccmDetections, in ccmReceiver, in DefaultCcmConfig, ccmOutcomes);
+        CcmConfig ccmConfig = spec.CcmConfig;
+        CounterCountermeasureGate.Evaluate(ccmDetections, in ccmReceiver, in ccmConfig, ccmOutcomes);
         CcmOutcome ccmOutcome = ccmOutcomes[0];
         if (!ccmOutcome.Accepted)
         {

@@ -80,16 +80,7 @@ public static class CounterCountermeasureGate
             throw new ArgumentOutOfRangeException(nameof(receiver));
         }
 
-        if (!double.IsFinite(config.SlbGuardRatioLin) || config.SlbGuardRatioLin <= 0.0 ||
-            !double.IsFinite(config.SlcNullDepthLin) || config.SlcNullDepthLin <= 0.0 || config.SlcNullDepthLin > 1.0 ||
-            !double.IsFinite(config.LeadingEdgeRangeGateM) || config.LeadingEdgeRangeGateM <= 0.0 ||
-            !double.IsFinite(config.RangeRateConsistencyTolMps) || config.RangeRateConsistencyTolMps <= 0.0 ||
-            !double.IsFinite(config.ConicalScanAmSensitivityRad) || config.ConicalScanAmSensitivityRad < 0.0 ||
-            !double.IsFinite(config.CrossEyeAngleScaleRad) || config.CrossEyeAngleScaleRad < 0.0 ||
-            !double.IsFinite(config.CrossEyePhaseAnomalyTolRad) || config.CrossEyePhaseAnomalyTolRad < 0.0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(config));
-        }
+        ValidateConfig(in config);
 
         if (outcomes.Length < detections.Length)
         {
@@ -297,6 +288,21 @@ public static class CounterCountermeasureGate
         }
 
         return detections.Length;
+    }
+
+    /// <summary>Validates CCM gate thresholds/shape shared by kernel callers and authored seeker configs.</summary>
+    public static void ValidateConfig(in CcmConfig config)
+    {
+        if (!double.IsFinite(config.SlbGuardRatioLin) || config.SlbGuardRatioLin <= 0.0 ||
+            !double.IsFinite(config.SlcNullDepthLin) || config.SlcNullDepthLin <= 0.0 || config.SlcNullDepthLin > 1.0 ||
+            !double.IsFinite(config.LeadingEdgeRangeGateM) || config.LeadingEdgeRangeGateM <= 0.0 ||
+            !double.IsFinite(config.RangeRateConsistencyTolMps) || config.RangeRateConsistencyTolMps <= 0.0 ||
+            !double.IsFinite(config.ConicalScanAmSensitivityRad) || config.ConicalScanAmSensitivityRad < 0.0 ||
+            !double.IsFinite(config.CrossEyeAngleScaleRad) || config.CrossEyeAngleScaleRad < 0.0 ||
+            !double.IsFinite(config.CrossEyePhaseAnomalyTolRad) || config.CrossEyePhaseAnomalyTolRad < 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(config));
+        }
     }
 
     private static double WrapAnglePi(double angle)

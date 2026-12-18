@@ -355,7 +355,8 @@ public sealed class SarhSeekerTests
         bool midcourseDatalinkEnabled = false,
         double handoffRangeM = 1500.0,
         RfAntennaPattern? rearAntenna = null,
-        RfReceiverSpec? receiver = null)
+        RfReceiverSpec? receiver = null,
+        CcmConfig? ccm = null)
     {
         RfReceiverSpec rx = receiver ?? new()
         {
@@ -384,7 +385,8 @@ public sealed class SarhSeekerTests
             requireRearReference,
             midcourseDatalinkEnabled,
             handoffRangeM,
-            rearAntenna ?? default);
+            rearAntenna ?? default,
+            ccm);
     }
 
     private static RfEmission MakeEmission(
@@ -2072,5 +2074,40 @@ public sealed class SarhSeekerTests
         var offsetVgpo = Run(offsetSpec, [emission, drfmVgpo], 1234);
         Assert.True(offsetVgpo.Detected);
         Assert.Equal(25.0, offsetVgpo.State.TrackedPathRateMps - offsetBaseline.State.TrackedPathRateMps, 6);
+
+        // Per-seeker CCM config is consumed: a higher authored AM sensitivity doubles the
+        // conical-scan bias, and bypass_ccm_gates lets the LeadingEdge receiver accept RGPO.
+        CcmConfig defaults = SarhSeekerKernel.DefaultCcmConfig;
+        var doubleSensitivity = new CcmConfig
+        {
+            SlbGuardRatioLin = defaults.SlbGuardRatioLin,
+            SlcNullDepthLin = defaults.SlcNullDepthLin,
+            LeadingEdgeRangeGateM = defaults.LeadingEdgeRangeGateM,
+            RangeRateConsistencyTolMps = defaults.RangeRateConsistencyTolMps,
+            ConicalScanAmSensitivityRad = 0.2,
+            CrossEyeAngleScaleRad = defaults.CrossEyeAngleScaleRad,
+            CrossEyePhaseAnomalyTolRad = defaults.CrossEyePhaseAnomalyTolRad,
+            BypassCcmGates = false,
+        };
+        var sensitiveConicalSpec = MakeSpec(receiver: conicalRx, ccm: doubleSensitivity);
+        var sensitiveAm = Run(sensitiveConicalSpec, [emission, drfmAm], 1234);
+        Assert.True(sensitiveAm.Detected);
+        Assert.Equal(0.1, sensitiveAm.Diag.CcmInducedAngleBiasRad, 12);
+        var bypassCcm = new CcmConfig
+        {
+            SlbGuardRatioLin = defaults.SlbGuardRatioLin,
+            SlcNullDepthLin = defaults.SlcNullDepthLin,
+            LeadingEdgeRangeGateM = defaults.LeadingEdgeRangeGateM,
+            RangeRateConsistencyTolMps = defaults.RangeRateConsistencyTolMps,
+            ConicalScanAmSensitivityRad = defaults.ConicalScanAmSensitivityRad,
+            CrossEyeAngleScaleRad = defaults.CrossEyeAngleScaleRad,
+            CrossEyePhaseAnomalyTolRad = defaults.CrossEyePhaseAnomalyTolRad,
+            BypassCcmGates = true,
+        };
+        var bypassSpec = MakeSpec(receiver: leadingRx, ccm: bypassCcm);
+        var leadingBypass = Run(bypassSpec, [emission, drfmRange], 1234);
+        Assert.True(leadingBypass.Detected);
+        Assert.False(leadingBypass.Diag.CcmRejected);
+        Assert.True(leadingBypass.Diag.CcmDeceptionObserved);
     }
 }

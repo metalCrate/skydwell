@@ -45,7 +45,8 @@ public sealed class SarhSeekerSpec
         bool requireRearReference,
         bool midcourseDatalinkEnabled,
         double handoffRangeM,
-        RfAntennaPattern rearReferenceAntenna)
+        RfAntennaPattern rearReferenceAntenna,
+        CcmConfig? ccmConfig = null)
     {
         RfDefinitionValidation.ValidateReceiverSpec(in receiver);
         if (receiver.Role != RfReceiverRole.OneWayIntercept)
@@ -101,6 +102,8 @@ public sealed class SarhSeekerSpec
             RfCulling.ValidateAntenna(rearReferenceAntenna, nameof(rearReferenceAntenna));
         }
 
+        CcmConfig effectiveCcm = ccmConfig ?? SarhSeekerKernel.DefaultCcmConfig;
+        CounterCountermeasureGate.ValidateConfig(in effectiveCcm);
         Receiver = receiver;
         GimbalLimitRad = gimbalLimitRad;
         DopplerGateHalfWidthMps = dopplerGateHalfWidthMps;
@@ -112,6 +115,7 @@ public sealed class SarhSeekerSpec
         MidcourseDatalinkEnabled = midcourseDatalinkEnabled;
         HandoffRangeM = handoffRangeM;
         RearReferenceAntenna = rearReferenceAntenna;
+        CcmConfig = effectiveCcm;
     }
 
     public RfReceiverSpec Receiver { get; }
@@ -126,6 +130,13 @@ public sealed class SarhSeekerSpec
     public bool MidcourseDatalinkEnabled { get; }
     public double HandoffRangeM { get; }
     public RfAntennaPattern RearReferenceAntenna { get; }
+    /// <summary>Per-seeker CCM gate thresholds (defaults to SarhSeekerKernel.DefaultCcmConfig).</summary>
+    public CcmConfig CcmConfig { get; }
+
+    internal SarhSeekerSpec WithCcm(CcmConfig ccmConfig) =>
+        new(Receiver, GimbalLimitRad, DopplerGateHalfWidthMps, MinClosingSpeedMps, CoastDurationS, DropThresholdS,
+            RequireContinuousIllumination, RequireRearReference, MidcourseDatalinkEnabled, HandoffRangeM,
+            RearReferenceAntenna, ccmConfig);
 
     /// <summary>Stable flags byte used by the binary seeker section.</summary>
     public byte FlagsByte =>

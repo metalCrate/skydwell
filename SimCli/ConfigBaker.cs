@@ -109,6 +109,7 @@ public static class ConfigBaker
         RwrMeasurementQuality? rwrQuality = null;
         RfTargetPropulsionKind? propulsionKind = null;
         EwPodLimits? ewPodLimits = null;
+        CcmConfig? seekerCcm = null;
         switch (role)
         {
             case "atmosphere":
@@ -129,7 +130,7 @@ public static class ConfigBaker
             case "ordnance":
                 rcsFields = fields.OptionalMapping("rcs");
                 mountSeq = fields.OptionalSequence("sensor_mounts");
-                schema = WriteOrdnance(encoding, fields, out seekerSpec, out unguidedCnAlpha);
+                schema = WriteOrdnance(encoding, fields, out seekerSpec, out unguidedCnAlpha, out seekerCcm);
                 break;
             case "ballistic":
                 rcsFields = fields.OptionalMapping("rcs");
@@ -401,6 +402,29 @@ public static class ConfigBaker
             encoding.Write(checked((uint)pack.Length) - SimDef.HeaderSize);
         }
 
+        if (seekerCcm is { } ccm)
+        {
+            // Optional role-local ordnance section 13 (flags=0): per-SARH-seeker CCM thresholds.
+            pack.Position = pack.Length;
+            encoding.Write((ushort)13);
+            encoding.Write((ushort)0);
+            encoding.Write((ushort)1);
+            encoding.Write((ushort)0);
+            encoding.Write((uint)((7 * sizeof(double)) + sizeof(byte)));
+            encoding.Write(ccm.SlbGuardRatioLin);
+            encoding.Write(ccm.SlcNullDepthLin);
+            encoding.Write(ccm.LeadingEdgeRangeGateM);
+            encoding.Write(ccm.RangeRateConsistencyTolMps);
+            encoding.Write(ccm.ConicalScanAmSensitivityRad);
+            encoding.Write(ccm.CrossEyeAngleScaleRad);
+            encoding.Write(ccm.CrossEyePhaseAnomalyTolRad);
+            encoding.Write((byte)(ccm.BypassCcmGates ? 1 : 0));
+            sectionCount++;
+            pack.Position = 14;
+            encoding.Write(sectionCount);
+            encoding.Write(checked((uint)pack.Length) - SimDef.HeaderSize);
+        }
+
         byte[] result = pack.ToArray();
         if (role is "airframe" or "ordnance" or "ballistic" or "radar" or "rwr" or "ew_pod" || gear is not null)
         {
@@ -555,10 +579,11 @@ public static class ConfigBaker
         }
     }
 
-    private static ushort WriteOrdnance(BinaryWriter writer, Fields fields, out SarhSeekerSpec? seekerSpec, out double? unguidedCnAlpha)
+    private static ushort WriteOrdnance(BinaryWriter writer, Fields fields, out SarhSeekerSpec? seekerSpec, out double? unguidedCnAlpha, out CcmConfig? seekerCcm)
     {
         seekerSpec = null;
         unguidedCnAlpha = null;
+        seekerCcm = null;
         double launchMass = fields.Number("launch_mass_kg");
         double[] inertia = fields.Numbers("inertia_kgm2");
         if (inertia.Length != 2)
@@ -688,6 +713,7 @@ public static class ConfigBaker
                 rearFields.Finish();
             }
 
+            CcmConfig? ccm = ReadOptionalSeekerCcm(seekerFields);
             seekerFields.Finish();
             try
             {
@@ -702,7 +728,9 @@ public static class ConfigBaker
                     requireRearReference,
                     midcourseDatalinkEnabled,
                     handoffRangeM,
-                    rearAntenna);
+                    rearAntenna,
+                    ccm);
+                seekerCcm = ccm;
             }
             catch (ArgumentException error)
             {
@@ -1536,6 +1564,39 @@ public static class ConfigBaker
         }
 
         return limits;
+    }
+
+    private static CcmConfig? ReadOptionalSeekerCcm(Fields fields)
+    {
+        Fields? ccmFields = fields.OptionalMapping("ccm");
+        if (ccmFields is null)
+        {
+            return null;
+        }
+
+        CcmConfig defaults = SarhSeekerKernel.DefaultCcmConfig;
+        var ccm = new CcmConfig
+        {
+            SlbGuardRatioLin = ccmFields.OptionalNumber("slb_guard_ratio_lin") ?? defaults.SlbGuardRatioLin,
+            SlcNullDepthLin = ccmFields.OptionalNumber("slc_null_depth_lin") ?? defaults.SlcNullDepthLin,
+            LeadingEdgeRangeGateM = ccmFields.OptionalNumber("leading_edge_range_gate_m") ?? defaults.LeadingEdgeRangeGateM,
+            RangeRateConsistencyTolMps = ccmFields.OptionalNumber("range_rate_consistency_tol_mps") ?? defaults.RangeRateConsistencyTolMps,
+            ConicalScanAmSensitivityRad = ccmFields.OptionalNumber("conical_scan_am_sensitivity_rad") ?? defaults.ConicalScanAmSensitivityRad,
+            CrossEyeAngleScaleRad = ccmFields.OptionalNumber("cross_eye_angle_scale_rad") ?? defaults.CrossEyeAngleScaleRad,
+            CrossEyePhaseAnomalyTolRad = ccmFields.OptionalNumber("cross_eye_phase_anomaly_tol_rad") ?? defaults.CrossEyePhaseAnomalyTolRad,
+            BypassCcmGates = ccmFields.OptionalBoolean("bypass_ccm_gates") ?? defaults.BypassCcmGates,
+        };
+        ccmFields.Finish();
+        try
+        {
+            CounterCountermeasureGate.ValidateConfig(in ccm);
+        }
+        catch (ArgumentException error)
+        {
+            throw new InvalidDataException(error.Message, error);
+        }
+
+        return ccm;
     }
 
     private static void WriteEwPod(BinaryWriter writer, Fields fields)

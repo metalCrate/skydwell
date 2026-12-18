@@ -135,6 +135,10 @@ seeker:
   require_rear_reference: false
   midcourse_datalink: false           # optional, default false; opt-in add-on only
   handoff_range_m: 1500.0             # optional, default 0 = no midcourse handoff
+  ccm:                                # optional; per-seeker CCM thresholds, omitted = kernel defaults
+    conical_scan_am_sensitivity_rad: 0.1
+    leading_edge_range_gate_m: 75.0
+    bypass_ccm_gates: false
   # Required iff require_rear_reference: true (own rear-facing pattern):
   # rear_reference:
   #   antenna:
@@ -158,10 +162,20 @@ it true with continuous illumination is rejected). The baseline SARH seeker is
 a plain passive receiver and assumes no midcourse datalink, no rear-reference
 receiver, and no INS/GNSS add-on; `handoff_range_m` only has an effect when
 midcourse datalink is enabled and a nonzero launcher track id is bound.
-`receiver.angle_tracker` and `receiver.eccm_flags` are parsed and stored, but the
-current SARH kernel uses monopulse-style CRLB/glint angle accuracy for every
-tracker and does not implement a seeker-side conical-scan AM or DRFM CCM gate;
-author SARH receivers as `monopulse` until a dedicated seeker-CCM slice lands.
+`receiver.angle_tracker` and `receiver.eccm_flags` are parsed and stored and now
+run through the shared `CounterCountermeasureGate` on detected returns (R2-E):
+`conical_scan` trackers accumulate conical-scan AM angle bias while `monopulse`
+is AM-immune; `LeadingEdge`, `PhaseAnomaly` and other ECCM flags follow shared gate
+behavior on the constructed seeker detection (noise-power Js fields are zero on
+that gate input, so noise continues to act through physical SINR; seeker-side
+HOJ/SLC fallback is not enabled). Angle accuracy still uses the same
+monopulse-style CRLB/glint formula regardless of tracker. The optional `ccm:`
+mapping overrides the seeker's CCM thresholds; omitted fields inherit
+`SarhSeekerKernel.DefaultCcmConfig` (`slb_guard_ratio_lin=4`,
+`slc_null_depth_lin=0.01`, `leading_edge_range_gate_m=75`,
+`range_rate_consistency_tol_mps=40`, `conical_scan_am_sensitivity_rad=0.1`,
+`cross_eye_angle_scale_rad=0.05`, `cross_eye_phase_anomaly_tol_rad=0.3`,
+`bypass_ccm_gates=false`). Unknown keys or invalid thresholds fail bake.
 
 **Binary layout, section 7** (little-endian, no padding): `seeker_kind` (`u8`,
 must be `3`), `flags` (`u8`, bit 0 `RequireContinuousIllumination`, bit 1
@@ -176,6 +190,19 @@ must be `3`), `flags` (`u8`, bit 0 `RequireContinuousIllumination`, bit 1
 values (`mainlobe_gain_lin`, `sidelobe_gain_lin`, `half_beamwidth_rad`; zeros when
 not required). Total payload is 151 bytes; wrong length, kind, flags, enum values
 or invalid scalar ranges are rejected by `SimDef.Load`.
+
+**Optional CCM layout, section 13** (`flags = 0` optional, `version = 1`, role
+`Ordnance` only, valid only alongside a SARH seeker section 7): 57-byte payload =
+seven little-endian `f64` (`slb_guard_ratio_lin`, `slc_null_depth_lin`,
+`leading_edge_range_gate_m`, `range_rate_consistency_tol_mps`,
+`conical_scan_am_sensitivity_rad`, `cross_eye_angle_scale_rad`,
+`cross_eye_phase_anomaly_tol_rad`) followed by one `u8` `bypass_ccm_gates`
+(strict 0/1). Written only when the YAML `seeker.ccm:` mapping is present, so
+legacy ordnance packs omit it, remain byte-identical, and default to
+`SarhSeekerKernel.DefaultCcmConfig`; the base seeker section 7 payload stays 151
+bytes. Missing seeker with section 13, wrong length, invalid flag or invalid
+thresholds are rejected on load/bake; thresholds are validated by
+`CounterCountermeasureGate.ValidateConfig`.
 
 # Ballistic YAML Schema (`role: ballistic`)
 

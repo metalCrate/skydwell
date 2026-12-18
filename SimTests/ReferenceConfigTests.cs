@@ -773,4 +773,40 @@ public sealed class ReferenceConfigTests
         Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(baseYaml + "\npod_limits:\n  hold_timeout_s: -1.0\n"));
         Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(baseYaml + "\npod_limits:\n  field_of_view_half_angle_rad: 4.0\n"));
     }
+
+    [Fact]
+    public void SarhSeekerCcmOptionalSectionBakesAndLoadsLegacyAndAuthored()
+    {
+        string root = RepoConfigRoot();
+        string baseYaml = File.ReadAllText(Path.Combine(root, "reference", "cold-war", "sarh-missile.yaml"));
+        byte[] legacyPack = ConfigBaker.Bake(baseYaml);
+        SimDefSet legacySet = SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>> { ["ordnance.simdef"] = legacyPack });
+        SarhSeekerSpec legacySeeker = legacySet.Ordnances["ordnance.simdef"].SarhSeeker!;
+        CcmConfig defaults = SarhSeekerKernel.DefaultCcmConfig;
+        Assert.Equal(defaults.SlbGuardRatioLin, legacySeeker.CcmConfig.SlbGuardRatioLin, 12);
+        Assert.Equal(defaults.LeadingEdgeRangeGateM, legacySeeker.CcmConfig.LeadingEdgeRangeGateM, 12);
+        Assert.Equal(defaults.ConicalScanAmSensitivityRad, legacySeeker.CcmConfig.ConicalScanAmSensitivityRad, 12);
+        Assert.Equal(defaults.BypassCcmGates, legacySeeker.CcmConfig.BypassCcmGates);
+
+        string authoredYaml = baseYaml.Replace("seeker:\n",
+            "seeker:\n  ccm:\n    conical_scan_am_sensitivity_rad: 0.22\n    leading_edge_range_gate_m: 120.0\n    bypass_ccm_gates: true\n",
+            StringComparison.Ordinal);
+        Assert.NotEqual(baseYaml, authoredYaml);
+        byte[] authoredPack = ConfigBaker.Bake(authoredYaml);
+        Assert.NotEqual(legacyPack.Length, authoredPack.Length);
+        SimDefSet authoredSet = SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>> { ["ordnance.simdef"] = authoredPack });
+        SarhSeekerSpec authoredSeeker = authoredSet.Ordnances["ordnance.simdef"].SarhSeeker!;
+        Assert.Equal(0.22, authoredSeeker.CcmConfig.ConicalScanAmSensitivityRad, 12);
+        Assert.Equal(120.0, authoredSeeker.CcmConfig.LeadingEdgeRangeGateM, 12);
+        Assert.True(authoredSeeker.CcmConfig.BypassCcmGates);
+        Assert.Equal(defaults.SlbGuardRatioLin, authoredSeeker.CcmConfig.SlbGuardRatioLin, 12);
+        Assert.Equal(defaults.CrossEyeAngleScaleRad, authoredSeeker.CcmConfig.CrossEyeAngleScaleRad, 12);
+        Assert.Equal(legacySeeker.Receiver.CenterFrequencyHz, authoredSeeker.Receiver.CenterFrequencyHz, 6);
+        Assert.Equal(legacySeeker.GimbalLimitRad, authoredSeeker.GimbalLimitRad, 12);
+
+        Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(baseYaml.Replace("seeker:\n",
+            "seeker:\n  ccm:\n    slc_null_depth_lin: 2.0\n", StringComparison.Ordinal)));
+        Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(baseYaml.Replace("seeker:\n",
+            "seeker:\n  ccm:\n    unknown_gate: 1.0\n", StringComparison.Ordinal)));
+    }
 }

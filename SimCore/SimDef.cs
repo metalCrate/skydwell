@@ -205,7 +205,7 @@ public static class SimDef
                 out ReadOnlySpan<byte> seekerSection, out ReadOnlySpan<byte> chaffObscurationSection,
                 out ReadOnlySpan<byte> unguidedAeroSection, out ReadOnlySpan<byte> rwrCoverageSection,
                 out ReadOnlySpan<byte> rwrQualitySection, out ReadOnlySpan<byte> airframePropulsionSection,
-                out ReadOnlySpan<byte> ewPodLimitsSection);
+                out ReadOnlySpan<byte> ewPodLimitsSection, out ReadOnlySpan<byte> seekerCcmSection);
             try
             {
                 switch (role)
@@ -269,6 +269,47 @@ public static class SimDef
                         if (!seekerSection.IsEmpty)
                         {
                             ordnance = ordnance.WithSarhSeeker(ReadSarhSeeker(seekerSection));
+                        }
+
+                        if (!seekerCcmSection.IsEmpty)
+                        {
+                            if (seekerCcmSection.Length != (7 * sizeof(double)) + sizeof(byte))
+                            {
+                                throw new InvalidDataException("Incompatible SARH seeker CCM section.");
+                            }
+
+                            SarhSeekerSpec? seekerSpec = ordnance.SarhSeeker;
+                            if (seekerSpec is null)
+                            {
+                                throw new InvalidDataException("SARH seeker CCM section requires a SARH seeker definition.");
+                            }
+
+                            ReadOnlySpan<byte> ccmBytes = seekerCcmSection;
+                            double slb = ReadDouble(ref ccmBytes);
+                            double slc = ReadDouble(ref ccmBytes);
+                            double leadingEdgeGate = ReadDouble(ref ccmBytes);
+                            double rangeRateTol = ReadDouble(ref ccmBytes);
+                            double amSensitivity = ReadDouble(ref ccmBytes);
+                            double crossEyeScale = ReadDouble(ref ccmBytes);
+                            double phaseTol = ReadDouble(ref ccmBytes);
+                            byte rawBypass = ccmBytes[0];
+                            if (rawBypass > 1)
+                            {
+                                throw new InvalidDataException("SARH seeker CCM bypass flag must be 0 or 1.");
+                            }
+
+                            var ccm = new CcmConfig
+                            {
+                                SlbGuardRatioLin = slb,
+                                SlcNullDepthLin = slc,
+                                LeadingEdgeRangeGateM = leadingEdgeGate,
+                                RangeRateConsistencyTolMps = rangeRateTol,
+                                ConicalScanAmSensitivityRad = amSensitivity,
+                                CrossEyeAngleScaleRad = crossEyeScale,
+                                CrossEyePhaseAnomalyTolRad = phaseTol,
+                                BypassCcmGates = rawBypass == 1,
+                            };
+                            ordnance = ordnance.WithSarhSeeker(seekerSpec.WithCcm(ccm));
                         }
 
                         if (!unguidedAeroSection.IsEmpty)
@@ -469,7 +510,7 @@ public static class SimDef
         out ReadOnlySpan<byte> seekerSection, out ReadOnlySpan<byte> chaffObscurationSection,
         out ReadOnlySpan<byte> unguidedAeroSection, out ReadOnlySpan<byte> rwrCoverageSection,
         out ReadOnlySpan<byte> rwrQualitySection, out ReadOnlySpan<byte> airframePropulsionSection,
-        out ReadOnlySpan<byte> ewPodLimitsSection)
+        out ReadOnlySpan<byte> ewPodLimitsSection, out ReadOnlySpan<byte> seekerCcmSection)
     {
         gear = default;
         groundEffect = default;
@@ -483,6 +524,7 @@ public static class SimDef
         rwrQualitySection = default;
         airframePropulsionSection = default;
         ewPodLimitsSection = default;
+        seekerCcmSection = default;
         if (pack.Length < HeaderSize || pack.Length > MaxPackBytes || !pack[..8].SequenceEqual(Magic) ||
             BinaryPrimitives.ReadUInt16LittleEndian(pack[8..]) != 1 ||
             BinaryPrimitives.ReadUInt32LittleEndian(pack[16..]) != pack.Length - HeaderSize)
@@ -649,6 +691,16 @@ public static class SimDef
                 }
 
                 ewPodLimitsSection = payload;
+            }
+            else if (id == 13 && role == SimDefRole.Ordnance)
+            {
+                // Optional role-local ordnance section 13 (flags=0): per-SARH-seeker CCM thresholds.
+                if (flags != 0 || version != 1 || payload.Length != (7 * sizeof(double)) + sizeof(byte))
+                {
+                    throw new InvalidDataException("Incompatible SARH seeker CCM section.");
+                }
+
+                seekerCcmSection = payload;
             }
             else if (flags == 1)
             {
