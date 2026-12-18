@@ -1002,6 +1002,73 @@ public sealed class DlzTests
             Assert.True(seekerVelScaleCubicHeadOn.RMaxM != legacyHeadOn.RMaxM || seekerVelScaleCubicHeadOn.RNeM != legacyHeadOn.RNeM,
                 "Expected cubic active-seeker track velocity scale-error growth inside a finite acquisition gate to change the DLZ envelope.");
 
+            // B73: quartic-in-time velocity scale-error growth adds + quartic * elapsed^4 to the
+            // deterministic multiplicative cue/seeker factor (no RNG, elapsed floored at zero).
+            Assert.Equal(0.0, legacyGrid.DatalinkTrackVelocityScaleErrorQuarticPerS4);
+            var quarticScaleCueVel = new Vec3d(210.0, 40.0, 0.0);
+            Vec3d quarticOnlyCueVel = quarticScaleCueVel;
+            TerminalLethality.ApplyDatalinkTrackVelocityScaleError(ref quarticOnlyCueVel, 0.0, 0.0, 8.0, 0.0, 0.0, 0.000244140625);
+            Assert.Equal(new Vec3d(420.0, 80.0, 0.0), quarticOnlyCueVel);
+            Vec3d combinedQuarticCueVel = quarticScaleCueVel;
+            TerminalLethality.ApplyDatalinkTrackVelocityScaleError(ref combinedQuarticCueVel, 0.25, 0.125, 4.0, 0.03125, 0.001953125, 0.000244140625);
+            Assert.Equal(new Vec3d(511.875, 97.5, 0.0), combinedQuarticCueVel);
+            Vec3d zeroElapsedQuarticCueVel = quarticScaleCueVel;
+            TerminalLethality.ApplyDatalinkTrackVelocityScaleError(ref zeroElapsedQuarticCueVel, 0.0, 0.125, 0.0, 0.0, 0.0, 0.000244140625);
+            Assert.Equal(quarticScaleCueVel, zeroElapsedQuarticCueVel);
+            Vec3d negativeElapsedQuarticCueVel = quarticScaleCueVel;
+            TerminalLethality.ApplyDatalinkTrackVelocityScaleError(ref negativeElapsedQuarticCueVel, 0.0, 0.125, -4.0, 0.0, 0.0, 0.000244140625);
+            Assert.Equal(quarticScaleCueVel, negativeElapsedQuarticCueVel);
+            Vec3d quarticScaledThenBiasedCueVel = quarticScaleCueVel;
+            TerminalLethality.ApplyDatalinkTrackVelocityScaleError(ref quarticScaledThenBiasedCueVel, 0.25, 0.125, 4.0, 0.03125, 0.001953125, 0.000244140625);
+            TerminalLethality.ApplyDatalinkTrackVelocityBias(ref quarticScaledThenBiasedCueVel, new Vec3d(30.0, -10.0, 5.0));
+            Assert.Equal(new Vec3d(541.875, 87.5, 5.0), quarticScaledThenBiasedCueVel);
+
+            DlzGridConfig zeroVelScaleQuarticGrid = DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_velocity_scale_error_quartic_per_s4: 0.0\n");
+            Assert.Equal(0.0, zeroVelScaleQuarticGrid.DatalinkTrackVelocityScaleErrorQuarticPerS4);
+            byte[] zeroVelScaleQuarticPack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", zeroVelScaleQuarticGrid, parallel: false);
+            Assert.True(zeroVelScaleQuarticPack.AsSpan().SequenceEqual(legacyPack),
+                "Zero quartic datalink velocity scale-error coefficient should reproduce legacy DLZ pack bytes exactly.");
+            DlzGridConfig velScaleQuarticGrid = DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_velocity_scale_error_quartic_per_s4: 0.0001220703125\n");
+            Assert.Equal(0.0001220703125, velScaleQuarticGrid.DatalinkTrackVelocityScaleErrorQuarticPerS4, 12);
+            byte[] velScaleQuarticPack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", velScaleQuarticGrid, parallel: false);
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), velScaleQuarticPack);
+            DlzRangeBracket velScaleQuarticHeadOn = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"].Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            Assert.True(velScaleQuarticHeadOn.RMaxM != legacyHeadOn.RMaxM || velScaleQuarticHeadOn.RNeM != legacyHeadOn.RNeM,
+                "Expected quartic datalink cue velocity scale-error growth to change the DLZ envelope versus the legacy cubic-and-lower cue velocity.");
+
+            Assert.Equal(0.0, legacyGrid.SeekerTrackVelocityScaleErrorQuarticPerS4);
+            var seekerQuarticVel = new Vec3d(30.0, 40.0, 0.0);
+            Vec3d quarticOnlySeekerVel = seekerQuarticVel;
+            TerminalLethality.ApplySeekerTrackVelocityScaleError(ref quarticOnlySeekerVel, 0.0, 0.0, 8.0, 0.0, 0.0, 0.000244140625);
+            Assert.Equal(new Vec3d(60.0, 80.0, 0.0), quarticOnlySeekerVel);
+            Vec3d combinedSeekerQuarticVel = seekerQuarticVel;
+            TerminalLethality.ApplySeekerTrackVelocityScaleError(ref combinedSeekerQuarticVel, 0.25, 0.125, 4.0, 0.03125, 0.001953125, 0.000244140625);
+            Assert.Equal(new Vec3d(73.125, 97.5, 0.0), combinedSeekerQuarticVel);
+            Vec3d zeroElapsedSeekerQuarticVel = seekerQuarticVel;
+            TerminalLethality.ApplySeekerTrackVelocityScaleError(ref zeroElapsedSeekerQuarticVel, 0.0, 0.125, 0.0, 0.0, 0.0, 0.000244140625);
+            Assert.Equal(seekerQuarticVel, zeroElapsedSeekerQuarticVel);
+            Vec3d negativeElapsedSeekerQuarticVel = seekerQuarticVel;
+            TerminalLethality.ApplySeekerTrackVelocityScaleError(ref negativeElapsedSeekerQuarticVel, 0.0, 0.125, -4.0, 0.0, 0.0, 0.000244140625);
+            Assert.Equal(seekerQuarticVel, negativeElapsedSeekerQuarticVel);
+            Vec3d quarticScaledThenBiasedSeekerVel = seekerQuarticVel;
+            TerminalLethality.ApplySeekerTrackVelocityScaleError(ref quarticScaledThenBiasedSeekerVel, 0.25, 0.125, 4.0, 0.03125, 0.001953125, 0.000244140625);
+            TerminalLethality.ApplySeekerTrackVelocityBias(ref quarticScaledThenBiasedSeekerVel, new Vec3d(20.0, -8.0, 2.0));
+            Assert.Equal(new Vec3d(93.125, 89.5, 2.0), quarticScaledThenBiasedSeekerVel);
+
+            DlzGridConfig seekerVelScaleQuarticWithoutGateGrid = DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_velocity_scale_error_quartic_per_s4: 0.0001220703125\n");
+            Assert.Equal(0.0001220703125, seekerVelScaleQuarticWithoutGateGrid.SeekerTrackVelocityScaleErrorQuarticPerS4, 12);
+            byte[] seekerVelScaleQuarticWithoutGatePack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", seekerVelScaleQuarticWithoutGateGrid, parallel: false);
+            Assert.True(seekerVelScaleQuarticWithoutGatePack.AsSpan().SequenceEqual(legacyPack),
+                "Quartic seeker velocity scale-error coefficient without a finite acquisition gate should reproduce legacy pack bytes exactly (seeker never activates).");
+            DlzGridConfig seekerVelScaleQuarticGrid = DlzBaker.ParseGrid(
+                CoarseGridYaml + "\nseeker_acquisition_range_m: 1500.0\nseeker_track_velocity_scale_error_quartic_per_s4: 0.0001220703125\n");
+            Assert.Equal(0.0001220703125, seekerVelScaleQuarticGrid.SeekerTrackVelocityScaleErrorQuarticPerS4, 12);
+            byte[] seekerVelScaleQuarticPack = DlzBaker.Bake(assets, "ord.simdef", "air.simdef", seekerVelScaleQuarticGrid, parallel: false);
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), seekerVelScaleQuarticPack);
+            DlzRangeBracket seekerVelScaleQuarticHeadOn = SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"].Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0);
+            Assert.True(seekerVelScaleQuarticHeadOn.RMaxM != legacyHeadOn.RMaxM || seekerVelScaleQuarticHeadOn.RNeM != legacyHeadOn.RNeM,
+                "Expected quartic active-seeker track velocity scale-error growth inside a finite acquisition gate to change the DLZ envelope.");
+
             // Shot-correlated datalink cue position bias: one random world-frame bias draw per
             // shot/flyout held constant on every non-seeker tick (perfectly correlated over time).
             // Zero sigma is an exact no-op with no RNG advance; positive sigma uses three draws.
@@ -1723,6 +1790,10 @@ public sealed class DlzTests
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_velocity_scale_error_cubic_per_s3: Infinity\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_velocity_scale_error_cubic_per_s3: -0.01\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_velocity_scale_error_cubic_per_s3: Infinity\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_velocity_scale_error_quartic_per_s4: -0.01\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_velocity_scale_error_quartic_per_s4: Infinity\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_velocity_scale_error_quartic_per_s4: -0.01\n"));
+            Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\nseeker_track_velocity_scale_error_quartic_per_s4: Infinity\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_correlated_bias_sigma_m: -1.0\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_correlated_bias_sigma_m: Infinity\n"));
             Assert.Throws<InvalidDataException>(() => DlzBaker.ParseGrid(CoarseGridYaml + "\ndatalink_track_colored_noise_sigma_m: -1.0\n"));

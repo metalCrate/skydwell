@@ -78,6 +78,9 @@ functional code/tests/docs `d44fbe3`, docs-only review-fix `223ce50`; review #97
 `223ce50` over functional candidate `d44fbe3`, findings none; first-pass #972 requested
 docs-only changes B72-F1/F2/F3, all resolved `223ce50`; reviewer reports `53b937a`/`aafb284`,
 outcome973/resolved974 and outcome976/res977).
+B73 adds optional quartic-in-time growing datalink/active-seeker velocity scale-error coefficients
+(`datalink_track_velocity_scale_error_quartic_per_s4`, `seeker_track_velocity_scale_error_quartic_per_s4`,
+code/tests/docs this commit; independent review pending).
 Audit #29 remains **Partial**: DLZ
 baking's seeker lock time is a deterministic continuous in-basket dwell gate only (no acquisition
 probability/track-quality/angle-error model); white per-tick datalink position noise is modeled
@@ -103,10 +106,11 @@ B65's constant-per-shot random active-seeker track position bias, and B66 adds a
   autoregressive colored datalink cue velocity noise (stationary variance `sigma^2`, exponential
   correlation time `tau`), and B71 adds first-order autoregressive colored active-seeker track
   velocity noise (same stationary first-two-moment process, active-seeker ticks only, reset on
-  non-seeker ticks), and B72 extends deterministic velocity scale-error polynomials to a cubic
-  term `cubic_per_s3 * elapsed^3` for datalink and active-seeker tracks, no further
-  stochastic/colored temporal drift, loss/dropout, quartic/higher-order velocity scale-error
-  terms beyond B72's verified cubic growth, decaying/oscillatory velocity-error models, direction-dependent seeker angle/measurement bias
+  non-seeker ticks), B72 extends deterministic velocity scale-error polynomials to a cubic
+  term `cubic_per_s3 * elapsed^3`, and B73 adds a quartic term
+  `quartic_per_s4 * elapsed^4` for datalink and active-seeker tracks, no further
+  stochastic/colored temporal drift, loss/dropout, quintic/higher-order velocity scale-error
+  terms beyond the B73 quartic extension, decaying/oscillatory velocity-error models, direction-dependent seeker angle/measurement bias
 or full cue-accuracy model; diving or 3D evasion, speed-dependent drag polar/thrust, stall,
 altitude loss or energy recovery are not modeled; and there is no INS error propagation. Battery/lethal/latency/acquisition-range/lock-time/track-
 noise are optional authored scalar switches rather than a full seeker/datalink/battery
@@ -115,7 +119,7 @@ age only; datalink cue latency is no longer an unmodeled item.
 
 ## Model
 
-`DlzGridConfig` gains thirty-six optional fields parsed from new optional root YAML keys (legacy grids
+`DlzGridConfig` gains thirty-eight optional fields parsed from new optional root YAML keys (legacy grids
 omit them and are byte/output identical):
 
 - `max_battery_s` (default `+Infinity` = legacy `max_flight_s` horizon only): finite positive
@@ -848,6 +852,25 @@ omit them and are byte/output identical):
   does not model shrinking/oscillatory/decaying/colored velocity-scale dynamics, quartic or
   higher-order powers, or geometry/range-dependent scaling.
 
+- `datalink_track_velocity_scale_error_quartic_per_s4` and
+  `seeker_track_velocity_scale_error_quartic_per_s4` (default `0.0`, finite `>= 0`, units `1/s^4`):
+  optional quartic-in-elapsed-flight-time coefficients added to the deterministic multiplicative
+  velocity scale-error polynomial. For both tracks the factor is
+  `(1 + scaleError + ratePerS * t + quadraticPerS2 * t^2 + cubicPerS3 * t^3 + quarticPerS4 * t^4)`
+  with `t = max(0, elapsed flight time)`, adding velocity term `quarticPerS4 * t^4`.
+  `ApplyDatalinkTrackVelocityScaleError` and `ApplySeekerTrackVelocityScaleError` gain trailing
+  optional `double quarticPerS4 = 0.0` after `cubicPerS3` (existing callers unchanged), applied
+  before additive velocity bias/noise with no RNG use; zero coefficients preserve legacy exact.
+  `RunShot` gains trailing optional `double datalinkTrackVelocityScaleErrorQuarticPerS4 = 0.0`
+  and `double seekerTrackVelocityScaleErrorQuarticPerS4 = 0.0` after the cubic pair, validating
+  finite nonnegative (`ArgumentOutOfRangeException`), and passes each to its branch in RunShot
+  and evading TryHit. Datalink quartic applies only to non-seeker cue velocity; seeker quartic
+  only on active-seeker ticks (without a finite acquisition gate the seeker never activates,
+  so positive seeker quartic leaves legacy exact). Grid validation rejects negative/non-finite
+  coefficients as `InvalidDataException`. This adds only deterministic nonnegative quartic
+  growth; it does not model shrinking/oscillatory/decaying/colored scaling, quintic or
+  higher-order powers, or geometry/range-dependent scaling.
+
 ## Verification
 
 - `DlzTests.DlzOptionalBatteryAndLethalKillConstraintsNarrowEngagementEnvelope`: legacy grid has
@@ -1403,6 +1426,26 @@ omit them and are byte/output identical):
   assets; complete lead gate on exact functional candidate is execution basis. B72 closed as
   verified partial slice for #29.
 
+- B73 quartic velocity scale-error verification: legacy quartic fields default `0.0`; direct
+  datalink helper with base `(210,40,0)`, coefficient-only quartic `0.000244140625 /s^4` at
+  `t=8 s` yields factor `2` and velocity `(420,80,0)`; combined
+  `(0.25,0.125,4.0,0.03125,0.001953125,0.000244140625)` yields factor `2.4375` and
+  `(511.875,97.5,0)`; zero/negative elapsed returns input unchanged; bias after scaling yields
+  `(541.875,87.5,5)`. Active-seeker helper mirrors with base `(30,40,0)`: cubic+quartic combined
+  factor `2.4375` yields `(73.125,97.5,0)`; quartic-only at `t=8` yields `(60,80,0)`; zero or
+  negative elapsed unchanged, bias after scaling `(93.125,89.5,2)`. Zero datalink quartic parsed
+  and baked reproduces legacy full pack bytes exactly; positive datalink quartic
+  `0.0001220703125 /s^4` parsed and changes the head-on bracket. Positive seeker quartic
+  `0.0001220703125 /s^4` without finite acquisition gate reproduces legacy full pack bytes
+  exactly; gate `1500 m` plus quartic changes the head-on bracket. Negative and `Infinity`
+  quartic coefficients rejected as `InvalidDataException` for both tracks. Lead gate on B73
+  candidate: format pass; Release 0 warn/0 err; focused 1/1 (76.639 s); standard 518/514/0/4;
+  invariants 520/516/0/4; config hash `0xf2e7be50c99d562e` unchanged (`airframes=3`); Pk digest
+  `0xae489b757e6733c4` unchanged, alloc/timing PASS 985.0 ms; analyzer fixtures all eight
+  expected (PS5.1 wrapper); benchmark n=130 on mean 1.095 ms, p50 1.050, p99 1.792, max 2.251,
+  alloc 17,008 B; off mean 0.141, p50 0.131, p99 0.257, max 0.653, alloc 3,712 B, gen0=0.
+  Independent review pending.
+
 ## Still open (#29 Partial)
 
 - B44's `datalink_latency_s` models cue age only, B45's `seeker_acquisition_range_m` models a
@@ -1458,11 +1501,14 @@ omit them and are byte/output identical):
   decaying/oscillatory error), and B72's datalink/seeker cubic velocity scale-error coefficients
   model only nonnegative cubic-in-time growth added to the deterministic multiplicative factor
   (not quartic/higher-order powers, shrinking/oscillatory/decaying/colored scaling or
+  geometry-dependent scale error), and B73's datalink/seeker quartic velocity scale-error
+  coefficients model only nonnegative quartic-in-time growth added to that factor (not
+  quintic/higher-order powers, shrinking/oscillatory/decaying/colored scaling or
   geometry-dependent scale error).
   Seeker acquisition probability/track-quality and
   direction-dependent angle/measurement-bias models, other colored/temporal stochastic processes
   (higher-order or non-exponential correlation beyond first-order autoregression),
-  loss/dropout, quartic or higher-order scale terms beyond B72's cubic, decaying/oscillatory
+  loss/dropout, quintic or higher-order scale terms beyond B73's quartic, decaying/oscillatory
   velocity-error models, evader diving or 3D evasion, speed-dependent drag polar/thrust, stall,
   altitude loss or energy recovery, INS error propagation into the
   flyout, and battery-dependent guidance quality are not modeled in DLZ baking. Lethality/EVA

@@ -279,38 +279,41 @@ public static class TerminalLethality
         ApplyDatalinkTrackVelocityNoise(ref trackVelMps, sigmaMps, ref rng);
     }
 
-    /// <summary>Multiplies a datalink/INS cue track velocity by (1 + scaleError + ratePerS * elapsed + quadraticPerS2 * elapsed^2 + cubicPerS3 * elapsed^3) (no RNG use).</summary>
+    /// <summary>Multiplies a datalink/INS cue track velocity by (1 + scaleError + ratePerS * elapsed + quadraticPerS2 * elapsed^2 + cubicPerS3 * elapsed^3 + quarticPerS4 * elapsed^4) (no RNG use).</summary>
     internal static void ApplyDatalinkTrackVelocityScaleError(
         ref Vec3d trackVelMps,
         double scaleError,
         double ratePerS = 0.0,
         double elapsedS = 0.0,
         double quadraticPerS2 = 0.0,
-        double cubicPerS3 = 0.0)
+        double cubicPerS3 = 0.0,
+        double quarticPerS4 = 0.0)
     {
         double elapsed = elapsedS > 0.0 ? elapsedS : 0.0;
         double rateTerm = ratePerS * elapsed;
         double quadraticTerm = quadraticPerS2 * elapsed * elapsed;
         double cubicTerm = cubicPerS3 * elapsed * elapsed * elapsed;
-        if (scaleError == 0.0 && rateTerm == 0.0 && quadraticTerm == 0.0 && cubicTerm == 0.0)
+        double quarticTerm = quarticPerS4 * elapsed * elapsed * elapsed * elapsed;
+        if (scaleError == 0.0 && rateTerm == 0.0 && quadraticTerm == 0.0 && cubicTerm == 0.0 && quarticTerm == 0.0)
         {
             return;
         }
 
-        double factor = (1.0 + scaleError) + rateTerm + quadraticTerm + cubicTerm;
+        double factor = (1.0 + scaleError) + rateTerm + quadraticTerm + cubicTerm + quarticTerm;
         trackVelMps = new Vec3d(trackVelMps.X * factor, trackVelMps.Y * factor, trackVelMps.Z * factor);
     }
 
-    /// <summary>Multiplies an active-seeker track velocity by (1 + scaleError + ratePerS * elapsed + quadraticPerS2 * elapsed^2 + cubicPerS3 * elapsed^3) (no RNG use).</summary>
+    /// <summary>Multiplies an active-seeker track velocity by (1 + scaleError + ratePerS * elapsed + quadraticPerS2 * elapsed^2 + cubicPerS3 * elapsed^3 + quarticPerS4 * elapsed^4) (no RNG use).</summary>
     internal static void ApplySeekerTrackVelocityScaleError(
         ref Vec3d trackVelMps,
         double scaleError,
         double ratePerS = 0.0,
         double elapsedS = 0.0,
         double quadraticPerS2 = 0.0,
-        double cubicPerS3 = 0.0)
+        double cubicPerS3 = 0.0,
+        double quarticPerS4 = 0.0)
     {
-        ApplyDatalinkTrackVelocityScaleError(ref trackVelMps, scaleError, ratePerS, elapsedS, quadraticPerS2, cubicPerS3);
+        ApplyDatalinkTrackVelocityScaleError(ref trackVelMps, scaleError, ratePerS, elapsedS, quadraticPerS2, cubicPerS3, quarticPerS4);
     }
 
     private static void AddWhiteTrackNoise(ref Vec3d value, double sigma, ref Xoroshiro128Plus rng)
@@ -539,7 +542,9 @@ public static class TerminalLethality
         double seekerTrackVelocityColoredNoiseSigmaMps = 0.0,
         double seekerTrackVelocityColoredNoiseTauS = 1.0,
         double datalinkTrackVelocityScaleErrorCubicPerS3 = 0.0,
-        double seekerTrackVelocityScaleErrorCubicPerS3 = 0.0)
+        double seekerTrackVelocityScaleErrorCubicPerS3 = 0.0,
+        double datalinkTrackVelocityScaleErrorQuarticPerS4 = 0.0,
+        double seekerTrackVelocityScaleErrorQuarticPerS4 = 0.0)
     {
         ArgumentNullException.ThrowIfNull(world);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxSteps);
@@ -704,6 +709,16 @@ public static class TerminalLethality
             throw new ArgumentOutOfRangeException(nameof(seekerTrackVelocityScaleErrorCubicPerS3), "Seeker track velocity scale error cubic coefficient must be finite and nonnegative.");
         }
 
+        if (!double.IsFinite(datalinkTrackVelocityScaleErrorQuarticPerS4) || datalinkTrackVelocityScaleErrorQuarticPerS4 < 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(datalinkTrackVelocityScaleErrorQuarticPerS4), "Datalink track velocity scale error quartic coefficient must be finite and nonnegative.");
+        }
+
+        if (!double.IsFinite(seekerTrackVelocityScaleErrorQuarticPerS4) || seekerTrackVelocityScaleErrorQuarticPerS4 < 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(seekerTrackVelocityScaleErrorQuarticPerS4), "Seeker track velocity scale error quartic coefficient must be finite and nonnegative.");
+        }
+
         // Perfectly correlated (constant per shot) random datalink cue position bias drawn once
         // before the flyout; zero sigma consumes no RNG and yields the exact legacy zero vector.
         Vec3d datalinkCorrelatedBiasM = DrawDatalinkTrackCorrelatedBias(datalinkTrackCorrelatedBiasSigmaM, ref rng);
@@ -815,7 +830,8 @@ public static class TerminalLethality
                         seekerTrackVelocityScaleErrorRatePerS,
                         Math.Max(0.0, weaponBefore.FlightTimeS),
                         seekerTrackVelocityScaleErrorQuadraticPerS2,
-                        seekerTrackVelocityScaleErrorCubicPerS3);
+                        seekerTrackVelocityScaleErrorCubicPerS3,
+                        seekerTrackVelocityScaleErrorQuarticPerS4);
                     ApplySeekerTrackVelocityBias(ref seekerVel, seekerTrackVelocityBiasMps);
                     if (seekerTrackVelocityCorrelatedBiasSigmaMps > 0.0)
                     {
@@ -863,7 +879,8 @@ public static class TerminalLethality
                         datalinkTrackVelocityScaleErrorRatePerS,
                         Math.Max(0.0, weaponBefore.FlightTimeS),
                         datalinkTrackVelocityScaleErrorQuadraticPerS2,
-                        datalinkTrackVelocityScaleErrorCubicPerS3);
+                        datalinkTrackVelocityScaleErrorCubicPerS3,
+                        datalinkTrackVelocityScaleErrorQuarticPerS4);
                     ApplyDatalinkTrackBias(ref trackPos, datalinkTrackBiasM);
                     ApplyDatalinkTrackBiasDrift(ref trackPos, datalinkTrackBiasRateMps, Math.Max(0.0, weaponBefore.FlightTimeS));
                     ApplyDatalinkTrackBias(ref trackPos, datalinkCorrelatedBiasM);
