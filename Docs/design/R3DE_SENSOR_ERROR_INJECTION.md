@@ -128,7 +128,7 @@ seeking.
   allocation 17,008 B; off mean 0.146, p50 0.141, p99 0.218, allocation 3,712 B, gen0=0
   (allocation counters vary between runs as previously noted; Pk zero-allocation gate authoritative).
 
-## B40 RWR and EW-pod differential outcome verification (test/docs only)
+## B40 RWR and EW-pod differential outcome verification (test/docs only; verified review #811)
 
 - `MultiBodyRfCombatTests.OwnShipSensorErrorSuppressesRwrInterceptAndEwPodCaptureVersusNoErrorControl`:
   two identical deterministic worlds (`seed 101`, same shooter/target spawns, shooter radar TWS on).
