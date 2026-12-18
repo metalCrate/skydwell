@@ -4,9 +4,11 @@ Status: verified partial slice of audit #34 / R2-E: B27 (review #717 approved `0
 seeker collocated DRFM observable extraction and `CounterCountermeasureGate` processing; B28 adds
 per-seeker `seeker.ccm:` authoring/section13 (review #724 approved `eda27a9`, findings none).
 Audit #34 remains Partial pending
-bistatic chaff cell/channel coding (#14) and seeker-side HOJ/SLC gate fallback:
-- bistatic chaff resolution cell/channel coding (`R2-E` item 3 / #14) is not implemented in this
-  batch, and
+illuminator channel-code matching/flood-HOJ bypass (#14) and seeker-side HOJ/SLC gate fallback:
+- the bistatic chaff resolution cell (`R1+R2` path range, receiver angle, bistatic path-rate
+  Doppler) is implemented in `ChaffObscuration.PartitionInCellBistaticRcsM2` and wired through
+  `SimWorld.UpdateSarhOrdnance` (B29; see `Docs/design/R2E_BISTATIC_CHAFF_CELL.md`); tuned
+  frequency/channel-code illuminator matching with explicit flood/HOJ bypass is not yet added, and
 - seeker-side HOJ/SLC gate fallback is not enabled (noise-power Js fields are zero on the seeker
   gate input; noise continues to act through the physical SINR denominator).
 Rear/direct-reference noise handling is **not** an open item here: R1-E3 already constrains noise
@@ -89,9 +91,11 @@ measurements, and monopulse/conical-scan tracker vulnerability was not applied o
   DRFM/AM/cross-eye emissions produce identical detections/state/RNG as before; RNG draw order is
   unchanged (the gate uses no RNG and is called after the existing three measurement draws).
   Reference and Pk assets/digests are unchanged.
-- **Still open (#34 Partial):** bistatic chaff resolution cell/channel coding (`#14`) remains open;
-  noise-jammer SLC/HOJ gate behavior on the seeker path is not enabled; rear/direct-reference noise
-  handling remains the R1-E3 pattern/SINR behavior (not reworked here).
+- **Still open (#34 Partial):** tuned frequency/channel-code illuminator matching with an explicit
+  flood/HOJ bypass (`#14`) remains open; the bistatic chaff resolution cell is implemented in B29
+  (see `Docs/design/R2E_BISTATIC_CHAFF_CELL.md`). Noise-jammer SLC/HOJ gate behavior on the seeker
+  path is not enabled; rear/direct-reference noise handling remains the R1-E3 pattern/SINR
+  behavior (not reworked here).
 
 ## Verification
 

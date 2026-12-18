@@ -31,10 +31,12 @@ large-bistatic-angle engagement.
     `min(1, 1/(1 + 2*DopplerSpread*CPI/lambda))` (when Doppler enabled) give the same
     `contribution = EffectiveRcsM2 * resonance * decorrelation` as monostatic;
   - cloud bistatic path range is `R1c+R2c = |p_c-p_tx| + |p_c-p_rx|`; each target's is
-    `R1t+R2t`; range mismatch is `|(R1c+R2c)-(R1t+R2t)| <= RangeHalfWidthM`. (The SARH world cell
-    uses half-width `0.5*c/B_eff` because a range-sum path delay is `(R1+R2)/c`, twice the
-    monostatic `2R/c` delay for the same geometric length; effective bandwidth is
-    `max(seeker bandwidth, illumination bandwidth)`.)
+    `R1t+R2t`; range mismatch is `|(R1c+R2c)-(R1t+R2t)| <= RangeHalfWidthM`. (The bistatic cell is
+    expressed in total path length `L=R1+R2`, whose two-way delay is `L/c`; pulse bandwidth `B`
+    resolves a path-length interval `c/B`, so the cell half-width is `c/(2B)=0.5*c/B_eff` with
+    effective bandwidth `max(seeker bandwidth, illumination bandwidth)`. The monostatic cell is
+    expressed in geometric range `R=L/2`, so its half-width is half as large: `c/(4B)=0.25*c/B`.
+    For collocated transmitter and receiver the two cells are equivalent.)
   - angle is receiver-referenced: cloud direction from the missile vs target direction from the
     missile; within `AngleHalfWidthRad` (or full-angle when near pi);
   - when `HasDoppler`: cloud path rate `(v_c-v_tx).u1c + (v_c-v_rx).u2c`, target path rate

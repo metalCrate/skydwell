@@ -1228,6 +1228,21 @@ public readonly struct ChaffCellSpec
     public double CoherentIntegrationTimeS { get; init; }
 }
 
+public readonly struct ChaffBistaticCellSpec
+{
+    public Vec3d TransmitterPosM { get; init; }
+    public Vec3d TransmitterVelMps { get; init; }
+    public Vec3d ReceiverPosM { get; init; }
+    public Vec3d ReceiverVelMps { get; init; }
+    public double WavelengthM { get; init; }
+    public double RangeHalfWidthM { get; init; }
+    public double AngleHalfWidthRad { get; init; }
+    public double DopplerHalfWidthHz { get; init; }
+    public bool HasDoppler { get; init; }
+    public RfBand Band { get; init; }
+    public double CoherentIntegrationTimeS { get; init; }
+}
+
 public static class ChaffObscuration
 {
     public const double DefaultMaxOpticalDepth = 60.0;
@@ -1245,6 +1260,12 @@ public static class ChaffObscuration
         in ChaffCellSpec cell,
         Span<double> inCellRcsPerTarget,
         Span<int> resolvedCloudIndices);
+    public static int PartitionInCellBistaticRcsM2(
+        ReadOnlySpan<RfTargetDescriptor> nonChaffTargets,
+        ReadOnlySpan<ChaffCloudDescriptor> clouds,
+        in ChaffBistaticCellSpec cell,
+        Span<double> inCellRcsPerTarget,
+        Span<int> resolvedCloudIndices);
 }
 ```
 
@@ -1252,4 +1273,5 @@ public static class ChaffObscuration
 - `ResolvedChaffRcsM2`: returns `effectiveRcsM2 * ResonanceLin(frequencyHz, designFrequencyHz, halfWidthHz)` after validating a finite nonnegative effective RCS; negative/nonfinite RCS throw and frequency/resonance arguments validate as for `ResonanceLin`.
 - `ComputeChaffPathAttenuationLin`: validates every cloud descriptor up front (even if a dense cloud reaches the optical-depth cap early), then returns the loss factor `L >= 1.0`, `L = exp(min(tau_max, sum_i alpha_i * resonance_i(f) * chord_i))`. For each cloud, project the cloud centre onto the infinite segment line, find the two ray-sphere parameters `t_center -/+ sqrt(r^2 - d_perp^2)/|end-start|`, clip both to `[0, 1]`, and set `chord_i = (exit - entry) * |end - start|`; a miss/tangent, a zero-length segment, or an empty clipped interval contributes no chord, and endpoints inside the cloud shorten the chord accordingly. The cloud whose `Cloud` handle equals `excludeCloud` (when nonzero) is skipped. With an empty span, zero extinction coefficient, zero radius, a miss/tangent, or an excluded cloud only, the result is exactly `1.0`; negative/nonfinite descriptors throw. No managed allocation occurs.
 - `PartitionInCellRcsM2`: zeroes `inCellRcsPerTarget[0..targets.Length)`; for each cloud with `EffectiveRcsM2 * ResonanceLin(c / WavelengthM, DesignFrequencyHz, ResonanceHalfWidthHz) * decorrelation > 0`, tests range `|R_cloud - R_target| <= RangeHalfWidthM`, angle between radar LOS vectors `<= AngleHalfWidthRad` (skipped when `>= pi`), and when `HasDoppler` `2 * |v_cloud . u_cloud - v_target . u_target| / lambda <= DopplerHalfWidthHz + 2 * DopplerSpreadMps / lambda`. `decorrelation` is `min(1, 1 / (1 + 2 * DopplerSpreadMps * CoherentIntegrationTimeS / lambda))` for coherent (`HasDoppler`) reception with positive integration time and spread, and `1.0` otherwise. In-cell clouds are added to the single nearest target's slot using normalized squared range/angle/Doppler distance (lowest target index wins ties); clouds in no cell are appended as indices to `resolvedCloudIndices`. Returns the resolved count. Zero-RCS clouds are ignored; legacy clouds with `DesignFrequencyHz == 0` have unity dipole coupling at every carrier. `Band` is metadata only and is not used for in-cell scaling. `CoherentIntegrationTimeS` must be finite and nonnegative; zero disables decorrelation for legacy callers. Buffers too small and nonfinite/out-of-range geometry throw.
+- `PartitionInCellBistaticRcsM2` (R2-E bistatic chaff cell, B29): same buffer/geometry/target/cloud validation, buffer zeroing, dipole resonance, coherent decorrelation, nearest-owner normalized metric, resolved-cloud indexing and zero-RCS handling as `PartitionInCellRcsM2`, but attribution uses bistatic path range `|(R1c+R2c)-(R1t+R2t)| <= RangeHalfWidthM` with `R1=|p-tx|`, `R2=|p-rx|` (cell expressed in total path length `L=R1+R2`; the SARH world uses half-width `0.5*c/B_eff`, versus monostatic geometric-range `0.25*c/B`, equivalent when tx and rx are collocated), receiver-referenced angle between cloud and target directions from `ReceiverPosM`, and bistatic path-rate Doppler `|pathRate_c-pathRate_t|/lambda <= DopplerHalfWidthHz + 2*DopplerSpreadMps/lambda` where `pathRate = (v-v_tx).u1 + (v-v_rx).u2` with `u1`/`u2` the transmitter/receiver-to-point unit vectors (`u1c,u2c` for cloud and `u1t,u2t` for target). `SimWorld.UpdateSarhOrdnance` builds the cell from the selected illumination (position, velocity, carrier, band, dwell), missile state and seeker receiver, and passes it through the optional `bistaticCell` parameter of `BuildRadarTargetDescriptors`; radar dwells omit it and keep monostatic `ChaffCellSpec`/`PartitionInCellRcsM2`. Resolved chaff descriptors are constructed against the bistatic cell wavelength/band. See `Docs/design/R2E_BISTATIC_CHAFF_CELL.md`.
 - `BallisticDefinition.Obscuration` (nullable) plus `EvaluateCloudRadiusM(flightTimeS)` and `EvaluateChaffExtinctionCoeffPerM(flightTimeS, intensity)` expose the per-entity evaluation; non-chaff or non-obscuring definitions return `0.0`. `ChaffObscurationTests` covers analytic attenuation, gating, single-owner/no-double-count, schema round-trip/rejection, Pk alignment and zero allocation; `ChaffWorldTests` covers dispenser events/atomicity, world masking vs resolved false track, two-way world extinction with self-exclusion, snapshot/hash parity and warmed-tick allocation.
