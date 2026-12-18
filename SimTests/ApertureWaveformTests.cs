@@ -603,6 +603,119 @@ public sealed class ApertureWaveformTests
     }
 
     [Fact]
+    public void MsaRejectsOutOfForSttAndSamWithoutSlewingRearward()
+    {
+        ApertureConfig msa = MakeEsaConfig() with
+        {
+            Steering = RfSteeringKind.Msa,
+            MechanicalSlewRateRadps = 1.5,
+            DwellBudgetSPerSec = 1.0,
+            SearchRateHz = 10.0,
+        };
+        var identity = new Quatd(0, 0, 0, 1);
+        Span<ScheduledDwell> dwells = stackalloc ScheduledDwell[4];
+        EntityHandle rear = EntityHandle.Create(41, 1);
+        EntityHandle high = EntityHandle.Create(42, 1);
+        var sttState = new ApertureState();
+        DwellRequest[] rearStt =
+        [
+            new DwellRequest
+            {
+                Target = rear,
+                TargetPosM = Scaled(RotateLocal(identity, Math.PI, 0.0), 10_000.0),
+                RequestedMode = RfRadarMode.Stt,
+                Priority = 100,
+                DesiredRateHz = 100.0,
+            },
+        ];
+        for (int i = 0; i < 120; i++)
+        {
+            int n = ApertureScheduler.Step(in msa, ref sttState, rearStt, default, identity, 0.01, dwells);
+            for (int j = 0; j < n; j++)
+            {
+                Assert.NotEqual(rear, dwells[j].Target);
+            }
+
+            Assert.InRange(sttState.AzimuthLocalRad, -msa.AzimuthHalfWidthRad - 1e-9, msa.AzimuthHalfWidthRad + 1e-9);
+            Assert.InRange(sttState.ElevationLocalRad, -msa.ElevationHalfWidthRad - 1e-9, msa.ElevationHalfWidthRad + 1e-9);
+        }
+
+        var samState = new ApertureState();
+        DwellRequest[] outOfForSam =
+        [
+            new DwellRequest
+            {
+                Target = high,
+                TargetPosM = Scaled(RotateLocal(identity, 0.0, 1.0), 10_000.0),
+                RequestedMode = RfRadarMode.Sam,
+                Priority = 100,
+                DesiredRateHz = 100.0,
+            },
+        ];
+        for (int i = 0; i < 120; i++)
+        {
+            int n = ApertureScheduler.Step(in msa, ref samState, outOfForSam, default, identity, 0.01, dwells);
+            for (int j = 0; j < n; j++)
+            {
+                Assert.NotEqual(high, dwells[j].Target);
+            }
+
+            Assert.InRange(samState.AzimuthLocalRad, -msa.AzimuthHalfWidthRad - 1e-9, msa.AzimuthHalfWidthRad + 1e-9);
+            Assert.InRange(samState.ElevationLocalRad, -msa.ElevationHalfWidthRad - 1e-9, msa.ElevationHalfWidthRad + 1e-9);
+        }
+    }
+
+    [Fact]
+    public void EsaSkipsOutOfForRequestsAndSchedulesOnlyInFieldTargets()
+    {
+        ApertureConfig esa = MakeEsaConfig() with { DwellBudgetSPerSec = 1.0, TotalTrModules = 600, TrackRateHz = 10.0 };
+        var identity = new Quatd(0, 0, 0, 1);
+        Span<ScheduledDwell> dwells = stackalloc ScheduledDwell[4];
+        EntityHandle inFor = EntityHandle.Create(51, 1);
+        EntityHandle rear = EntityHandle.Create(52, 1);
+        EntityHandle high = EntityHandle.Create(53, 1);
+        DwellRequest[] requests =
+        [
+            new DwellRequest
+            {
+                Target = rear,
+                TargetPosM = Scaled(RotateLocal(identity, Math.PI, 0.0), 10_000.0),
+                RequestedMode = RfRadarMode.Stt,
+                Priority = 100,
+            },
+            new DwellRequest
+            {
+                Target = high,
+                TargetPosM = Scaled(RotateLocal(identity, 0.0, 1.0), 10_000.0),
+                RequestedMode = RfRadarMode.Stt,
+                Priority = 90,
+            },
+            new DwellRequest
+            {
+                Target = inFor,
+                TargetPosM = Scaled(RotateLocal(identity, 0.06, 0.02), 10_000.0),
+                RequestedMode = RfRadarMode.Tws,
+                Priority = 10,
+            },
+        ];
+        // At t=0.1 s both terminal STT and TWS cadences are due; only the in-FOR TWS target is scheduled.
+        var state = new ApertureState();
+        int n = ApertureScheduler.Step(in esa, ref state, requests, default, identity, 0.1, dwells);
+        Assert.Equal(1, n);
+        Assert.Equal(inFor, dwells[0].Target);
+        Assert.Equal(0.06, state.AzimuthLocalRad, 12);
+        Assert.Equal(0.02, state.ElevationLocalRad, 12);
+
+        // With only out-of-FOR requests nothing is emitted and the electronic boresight does not jump rearward.
+        var onlyOutState = new ApertureState();
+        DwellRequest[] onlyOut = [requests[0], requests[1]];
+        int m = ApertureScheduler.Step(in esa, ref onlyOutState, onlyOut, default, identity, 0.1, dwells);
+        Assert.Equal(0, m);
+        Assert.Equal(0.0, onlyOutState.AzimuthLocalRad, 12);
+        Assert.Equal(0.0, onlyOutState.ElevationLocalRad, 12);
+    }
+
+    [Fact]
     public void EsaSearchPhaseStaggersSearchOnlyAndValidatesBounds()
     {
         ApertureConfig esa = MakeEsaConfig() with { SearchRateHz = 15.0, DwellBudgetSPerSec = 1.0 };

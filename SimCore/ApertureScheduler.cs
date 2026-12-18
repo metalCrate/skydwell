@@ -130,18 +130,18 @@ public static class ApertureScheduler
         Span<ScheduledDwell> outputDwells)
     {
         // 1. Highest-priority STT / ACM / RAM request: MSA stops rastering to lock onto one target.
-        int bestSttIdx = FindHighestPriorityIndex(requests, sttOrAcmOnly: true);
+        int bestSttIdx = FindHighestPriorityIndexWithinFor(in config, requests, platformPosM, platformBodyToWorld,
+            sttOrAcmOnly: true, out double sttTargetAz, out double sttTargetEl);
         if (bestSttIdx >= 0)
         {
             ref readonly DwellRequest stt = ref requests[bestSttIdx];
-            ComputeLocalAngles(platformPosM, platformBodyToWorld, stt.TargetPosM, out double targetAz, out double targetEl, out _);
 
             double maxSlew = config.MechanicalSlewRateRadps * dt;
-            state.AzimuthLocalRad = MoveToward(state.AzimuthLocalRad, targetAz, maxSlew);
-            state.ElevationLocalRad = MoveToward(state.ElevationLocalRad, targetEl, maxSlew);
+            state.AzimuthLocalRad = MoveToward(state.AzimuthLocalRad, sttTargetAz, maxSlew);
+            state.ElevationLocalRad = MoveToward(state.ElevationLocalRad, sttTargetEl, maxSlew);
 
-            double dAz = WrapAnglePi(state.AzimuthLocalRad - targetAz);
-            double dEl = state.ElevationLocalRad - targetEl;
+            double dAz = WrapAnglePi(state.AzimuthLocalRad - sttTargetAz);
+            double dEl = state.ElevationLocalRad - sttTargetEl;
             double angErr = Math.Sqrt((dAz * dAz) + (dEl * dEl));
             Vec3d trackBeamWorld = FrameRotation.Rotate(platformBodyToWorld, LocalAnglesToUnitVec(state.AzimuthLocalRad, state.ElevationLocalRad));
             double rateHz = stt.DesiredRateHz > 0.0 ? stt.DesiredRateHz : config.TerminalSttRateHz;
@@ -165,7 +165,8 @@ public static class ApertureScheduler
         }
 
         // 2. SAM (Situational Awareness / Track-And-Scan): slew to designated SAM target when due.
-        int bestSamIdx = FindHighestPrioritySamIndex(requests);
+        int bestSamIdx = FindHighestPrioritySamIndexWithinFor(in config, requests, platformPosM, platformBodyToWorld,
+            out double samTargetAz, out double samTargetEl);
         if (bestSamIdx >= 0)
         {
             ref readonly DwellRequest sam = ref requests[bestSamIdx];
@@ -174,7 +175,8 @@ public static class ApertureScheduler
             state.TrackAccumS = Math.Min(state.TrackAccumS + dt, samPeriodS);
             if (state.TrackAccumS >= samPeriodS - 1e-12)
             {
-                ComputeLocalAngles(platformPosM, platformBodyToWorld, sam.TargetPosM, out double targetAz, out double targetEl, out _);
+                double targetAz = samTargetAz;
+                double targetEl = samTargetEl;
                 double maxSlew = config.MechanicalSlewRateRadps * dt;
                 state.AzimuthLocalRad = MoveToward(state.AzimuthLocalRad, targetAz, maxSlew);
                 state.ElevationLocalRad = MoveToward(state.ElevationLocalRad, targetEl, maxSlew);
@@ -331,6 +333,12 @@ public static class ApertureScheduler
                     continue;
                 }
 
+                ComputeLocalAngles(platformPosM, platformBodyToWorld, r.TargetPosM, out double candAz, out double candEl, out _);
+                if (!IsWithinFieldOfRegard(in config, candAz, candEl))
+                {
+                    continue;
+                }
+
                 int tier = isHigh ? 2000 : (isTrack ? 1000 : 0);
                 int score = tier + (r.IsActiveTerminalSeeker ? 500 : 0) + r.Priority;
                 if (score > bestScore)
@@ -396,10 +404,23 @@ public static class ApertureScheduler
         return count;
     }
 
-    private static int FindHighestPriorityIndex(ReadOnlySpan<DwellRequest> requests, bool sttOrAcmOnly)
+    private static bool IsWithinFieldOfRegard(in ApertureConfig config, double azRad, double elRad) =>
+        Math.Abs(azRad) <= config.AzimuthHalfWidthRad + 1e-12 &&
+        Math.Abs(elRad) <= config.ElevationHalfWidthRad + 1e-12;
+
+    private static int FindHighestPriorityIndexWithinFor(
+        in ApertureConfig config,
+        ReadOnlySpan<DwellRequest> requests,
+        Vec3d platformPosM,
+        Quatd platformBodyToWorld,
+        bool sttOrAcmOnly,
+        out double targetAz,
+        out double targetEl)
     {
         int bestIdx = -1;
         int bestScore = -1;
+        targetAz = 0.0;
+        targetEl = 0.0;
         for (int i = 0; i < requests.Length; i++)
         {
             ref readonly DwellRequest r = ref requests[i];
@@ -409,24 +430,46 @@ public static class ApertureScheduler
                 continue;
             }
 
+            ComputeLocalAngles(platformPosM, platformBodyToWorld, r.TargetPosM, out double azRad, out double elRad, out _);
+            if (!IsWithinFieldOfRegard(in config, azRad, elRad))
+            {
+                continue;
+            }
+
             int score = (r.IsActiveTerminalSeeker ? 1000 : 0) + r.Priority;
             if (score > bestScore)
             {
                 bestScore = score;
                 bestIdx = i;
+                targetAz = azRad;
+                targetEl = elRad;
             }
         }
 
         return bestIdx;
     }
 
-    private static int FindHighestPrioritySamIndex(ReadOnlySpan<DwellRequest> requests)
+    private static int FindHighestPrioritySamIndexWithinFor(
+        in ApertureConfig config,
+        ReadOnlySpan<DwellRequest> requests,
+        Vec3d platformPosM,
+        Quatd platformBodyToWorld,
+        out double targetAz,
+        out double targetEl)
     {
         int bestIdx = -1;
         int bestScore = -1;
+        targetAz = 0.0;
+        targetEl = 0.0;
         for (int i = 0; i < requests.Length; i++)
         {
             if (requests[i].RequestedMode != RfRadarMode.Sam)
+            {
+                continue;
+            }
+
+            ComputeLocalAngles(platformPosM, platformBodyToWorld, requests[i].TargetPosM, out double azRad, out double elRad, out _);
+            if (!IsWithinFieldOfRegard(in config, azRad, elRad))
             {
                 continue;
             }
@@ -435,6 +478,8 @@ public static class ApertureScheduler
             {
                 bestScore = requests[i].Priority;
                 bestIdx = i;
+                targetAz = azRad;
+                targetEl = elRad;
             }
         }
 

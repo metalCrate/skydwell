@@ -94,8 +94,8 @@ public sealed class SarhSeekerTests
                 mainlobe_gain_lin: 100.0
                 sidelobe_gain_lin: 0.5
                 half_beamwidth_rad: 0.25
-              azimuth_half_width_rad: 1.0471975511965976
-              elevation_half_width_rad: 0.5235987755982988
+              azimuth_half_width_rad: 3.141592653589793
+              elevation_half_width_rad: 1.5707963267948966
               bar_count: 1
               mechanical_slew_rate_radps: 2.0
               dwell_budget_s_per_sec: 1.0
