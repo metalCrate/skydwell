@@ -1655,4 +1655,74 @@ public sealed class FrontEndEccmTests
         Assert.Throws<ArgumentOutOfRangeException>(() => new RwrCoverage(0.2, -0.2, true).Validate());
         Assert.Throws<ArgumentOutOfRangeException>(() => new RwrCoverage(-0.2, 2.0, true).Validate());
     }
+
+    [Fact]
+    public void RwrMeasurementQualityAddsSeededIfmErrorsWhileIdealMatchesTruth()
+    {
+        RfReceiverSpec rwrRx = MakeRadarRx() with
+        {
+            Role = RfReceiverRole.OneWayIntercept,
+            Passband = RfBand.X,
+            Coherence = RfCoherenceMode.NonCoherent,
+            CenterFrequencyHz = 10.0e9,
+            BandwidthHz = 2.0e9,
+            NoiseFigureLin = 4.0,
+            MinDetectableSignalW = 1e-20,
+            Antenna = new RfAntennaPattern { MainlobeGainLin = 4.0, HalfBeamwidthRad = Math.PI, SidelobeGainLin = 4.0 },
+        };
+        var rwrPos = new Vec3d(0, 0, 5000);
+        RfEmission emitter = MakeRadarTx(peakPowerW: 1000.0) with
+        {
+            PositionM = new Vec3d(10_000, 0, 5000),
+            BeamDirection = new Vec3d(-1, 0, 0),
+        };
+        Vec3d boresight = new(1, 0, 0);
+        Vec3d up = new(0, 0, 1);
+        FrontEndConfig fe = MakeFeConfig();
+        Span<RfDetection> detIdeal = stackalloc RfDetection[1];
+        var rngIdeal = Xoroshiro128Plus.FromSeed(130);
+        Assert.Equal(1, FrontEndReceiver.EvaluateRwrEsm([emitter], in rwrRx, in fe, rwrPos, boresight, up,
+            RwrCoverage.FullSphere, RwrMeasurementQuality.Ideal, ref rngIdeal, detIdeal));
+        Assert.Equal(10.0e9, detIdeal[0].CenterFrequencyHz, 6);
+        Assert.Equal(2.0e6, detIdeal[0].BandwidthHz, 6);
+        Assert.Equal(15_000.0, detIdeal[0].PrfHz, 6);
+
+        // Ideal-quality full overload consumes no extra RNG draws: same seed as the legacy
+        // boresight-only overload yields identical detection fields.
+        Span<RfDetection> detLegacy = stackalloc RfDetection[1];
+        var rngLegacy = Xoroshiro128Plus.FromSeed(130);
+        Assert.Equal(1, FrontEndReceiver.EvaluateRwrEsm([emitter], in rwrRx, in fe, rwrPos, boresight, ref rngLegacy, detLegacy));
+        Assert.Equal(detIdeal[0], detLegacy[0]);
+
+        var noisy = new RwrMeasurementQuality(2.0e6, 0.05, 0.02);
+        noisy.Validate();
+        Span<RfDetection> detNoisyA = stackalloc RfDetection[1];
+        var rngNoisyA = Xoroshiro128Plus.FromSeed(131);
+        Assert.Equal(1, FrontEndReceiver.EvaluateRwrEsm([emitter], in rwrRx, in fe, rwrPos, boresight, up,
+            RwrCoverage.FullSphere, noisy, ref rngNoisyA, detNoisyA));
+        RfDetection measured = detNoisyA[0];
+        Assert.NotEqual(10.0e9, measured.CenterFrequencyHz);
+        Assert.InRange(Math.Abs(measured.CenterFrequencyHz - 10.0e9), 1.0, 6.0 * 2.0e6);
+        Assert.NotEqual(2.0e6, measured.BandwidthHz);
+        Assert.InRange(measured.BandwidthHz, 2.0e6 * (1.0 - 6.0 * 0.05), 2.0e6 * (1.0 + 6.0 * 0.05));
+        Assert.NotEqual(15_000.0, measured.PrfHz);
+        Assert.InRange(measured.PrfHz, 15_000.0 * (1.0 - 6.0 * 0.02), 15_000.0 * (1.0 + 6.0 * 0.02));
+
+        // Same seed is deterministic; a different seed produces a different measured tuple.
+        Span<RfDetection> detRepeat = stackalloc RfDetection[1];
+        var rngRepeat = Xoroshiro128Plus.FromSeed(131);
+        Assert.Equal(1, FrontEndReceiver.EvaluateRwrEsm([emitter], in rwrRx, in fe, rwrPos, boresight, up,
+            RwrCoverage.FullSphere, noisy, ref rngRepeat, detRepeat));
+        Assert.Equal(measured, detRepeat[0]);
+        Span<RfDetection> detOther = stackalloc RfDetection[1];
+        var rngOther = Xoroshiro128Plus.FromSeed(132);
+        Assert.Equal(1, FrontEndReceiver.EvaluateRwrEsm([emitter], in rwrRx, in fe, rwrPos, boresight, up,
+            RwrCoverage.FullSphere, noisy, ref rngOther, detOther));
+        Assert.True(detOther[0].CenterFrequencyHz != measured.CenterFrequencyHz ||
+                    detOther[0].BandwidthHz != measured.BandwidthHz ||
+                    detOther[0].PrfHz != measured.PrfHz);
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => new RwrMeasurementQuality(-1.0, 0.0, 0.0).Validate());
+        Assert.Throws<ArgumentOutOfRangeException>(() => new RwrMeasurementQuality(0.0, double.NaN, 0.0).Validate());
+    }
 }

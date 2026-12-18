@@ -94,6 +94,20 @@ emitter is above the local horizon). The optional binary section id 9 (flags=0, 
 min, `f64` max, `u8` flag) is appended only when authored; see
 `Docs/design/R2D5_RWR_ELEVATION_COVERAGE.md`.
 
+Optional `measurement_quality` mapping (R2-D-6, audit #24; omitted = legacy ideal IFM/PDW):
+
+```yaml
+measurement_quality:
+  frequency_sigma_hz: 2000000.0        # Gaussian IFM frequency error sigma in Hz
+  bandwidth_relative_sigma: 0.05       # relative bandwidth measurement error sigma
+  pri_relative_sigma: 0.02             # relative PRI/PRF measurement error sigma
+```
+
+Non-ideal quality adds seeded Gaussian errors to detection `CenterFrequencyHz`, `BandwidthHz` and
+`PrfHz`; ideal (all zero/absent) reports exact emission truth and consumes no extra RNG draws.
+Optional binary section id 10 for role Rwr (flags=0, version 1, 24 bytes: three `f64`) is appended
+only when authored; see `Docs/design/R2D6_RWR_MEASUREMENT_QUALITY.md`.
+
 ## `role: ew_pod`
 
 Requires `receiver` (`role: one_way_intercept`), `waveform` (with optional `deception`: `range_offset_m`, `doppler_offset_mps`, `am_mod_depth`, `cross_eye_gain_ratio`, `cross_eye_phase_rad`), and `jammer`:

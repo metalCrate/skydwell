@@ -712,7 +712,8 @@ public sealed partial class SimWorld
                     ref random[0],
                     rfDetectionScratch!,
                     coverage: rwrDef.Coverage,
-                    rwrUpWorld: rwrUp);
+                    rwrUpWorld: rwrUp,
+                    quality: rwrDef.Quality);
                 for (int d = 0; d < detCount; d++)
                 {
                     var evt = new CausalEvent

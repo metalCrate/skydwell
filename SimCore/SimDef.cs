@@ -203,7 +203,8 @@ public static class SimDef
                 out ReadOnlySpan<byte> groundEffect, out ReadOnlySpan<byte> gear,
                 out ReadOnlySpan<byte> rcsSection, out ReadOnlySpan<byte> mountsSection, out ReadOnlySpan<byte> peakRcsSection,
                 out ReadOnlySpan<byte> seekerSection, out ReadOnlySpan<byte> chaffObscurationSection,
-                out ReadOnlySpan<byte> unguidedAeroSection, out ReadOnlySpan<byte> rwrCoverageSection);
+                out ReadOnlySpan<byte> unguidedAeroSection, out ReadOnlySpan<byte> rwrCoverageSection,
+                out ReadOnlySpan<byte> rwrQualitySection);
             try
             {
                 switch (role)
@@ -297,6 +298,7 @@ public static class SimDef
                         break;
                     case SimDefRole.Rwr:
                         RwrDefinition rwr = ReadRwr(payload);
+                        RwrCoverage rwrCov = RwrCoverage.FullSphere;
                         if (!rwrCoverageSection.IsEmpty)
                         {
                             if (rwrCoverageSection.Length != (2 * sizeof(double)) + sizeof(byte))
@@ -314,8 +316,28 @@ public static class SimDef
                             }
 
                             bool hasEl = rawHasEl == 1;
+                            rwrCov = new RwrCoverage(minEl, maxEl, hasEl);
+                        }
+
+                        RwrMeasurementQuality rwrQuality = RwrMeasurementQuality.Ideal;
+                        if (!rwrQualitySection.IsEmpty)
+                        {
+                            if (rwrQualitySection.Length != 3 * sizeof(double))
+                            {
+                                throw new InvalidDataException("Incompatible RWR measurement quality section.");
+                            }
+
+                            ReadOnlySpan<byte> qualityBytes = rwrQualitySection;
+                            rwrQuality = new RwrMeasurementQuality(
+                                ReadDouble(ref qualityBytes),
+                                ReadDouble(ref qualityBytes),
+                                ReadDouble(ref qualityBytes));
+                        }
+
+                        if (!rwrCoverageSection.IsEmpty || !rwrQualitySection.IsEmpty)
+                        {
                             Contracts.RfReceiverSpec rwrReceiver = rwr.Receiver;
-                            rwr = new RwrDefinition(in rwrReceiver, new RwrCoverage(minEl, maxEl, hasEl));
+                            rwr = new RwrDefinition(in rwrReceiver, rwrCov, rwrQuality);
                         }
 
                         rwrs.Add(pack.Key, rwr);
@@ -382,7 +404,8 @@ public static class SimDef
         out ReadOnlySpan<byte> groundEffect, out ReadOnlySpan<byte> gear,
         out ReadOnlySpan<byte> rcsSection, out ReadOnlySpan<byte> mountsSection, out ReadOnlySpan<byte> peakRcsSection,
         out ReadOnlySpan<byte> seekerSection, out ReadOnlySpan<byte> chaffObscurationSection,
-        out ReadOnlySpan<byte> unguidedAeroSection, out ReadOnlySpan<byte> rwrCoverageSection)
+        out ReadOnlySpan<byte> unguidedAeroSection, out ReadOnlySpan<byte> rwrCoverageSection,
+        out ReadOnlySpan<byte> rwrQualitySection)
     {
         gear = default;
         groundEffect = default;
@@ -393,6 +416,7 @@ public static class SimDef
         chaffObscurationSection = default;
         unguidedAeroSection = default;
         rwrCoverageSection = default;
+        rwrQualitySection = default;
         if (pack.Length < HeaderSize || pack.Length > MaxPackBytes || !pack[..8].SequenceEqual(Magic) ||
             BinaryPrimitives.ReadUInt16LittleEndian(pack[8..]) != 1 ||
             BinaryPrimitives.ReadUInt32LittleEndian(pack[16..]) != pack.Length - HeaderSize)
@@ -528,6 +552,16 @@ public static class SimDef
                 }
 
                 rwrCoverageSection = payload;
+            }
+            else if (id == 10 && role == SimDefRole.Rwr)
+            {
+                // Optional role-local RWR IFM/PDW measurement quality section (flags=0).
+                if (flags != 0 || version != 1 || payload.Length != 3 * sizeof(double))
+                {
+                    throw new InvalidDataException("Incompatible RWR measurement quality section.");
+                }
+
+                rwrQualitySection = payload;
             }
             else if (flags == 1)
             {

@@ -106,6 +106,7 @@ public static class ConfigBaker
         double? unguidedCnAlpha = null;
         ChaffObscurationParameters? chaffObscuration = null;
         RwrCoverage? rwrCoverage = null;
+        RwrMeasurementQuality? rwrQuality = null;
         switch (role)
         {
             case "atmosphere":
@@ -138,6 +139,7 @@ public static class ConfigBaker
                 break;
             case "rwr":
                 rwrCoverage = ReadOptionalRwrCoverage(fields);
+                rwrQuality = ReadOptionalRwrQuality(fields);
                 WriteRwr(encoding, fields);
                 break;
             case "ew_pod":
@@ -331,6 +333,25 @@ public static class ConfigBaker
             encoding.Write(coverage.MinElevationRad);
             encoding.Write(coverage.MaxElevationRad);
             encoding.Write((byte)(coverage.HasElevationMeasurement ? 1 : 0));
+            sectionCount++;
+            pack.Position = 14;
+            encoding.Write(sectionCount);
+            encoding.Write(checked((uint)pack.Length) - SimDef.HeaderSize);
+        }
+
+        if (rwrQuality is { } quality)
+        {
+            // Optional role-local RWR measurement quality section 10 (flags=0):
+            // frequency sigma Hz, relative bandwidth sigma, relative PRI sigma.
+            pack.Position = pack.Length;
+            encoding.Write((ushort)10);
+            encoding.Write((ushort)0);
+            encoding.Write((ushort)1);
+            encoding.Write((ushort)0);
+            encoding.Write((uint)(3 * sizeof(double)));
+            encoding.Write(quality.FrequencySigmaHz);
+            encoding.Write(quality.BandwidthRelativeSigma);
+            encoding.Write(quality.PriRelativeSigma);
             sectionCount++;
             pack.Position = 14;
             encoding.Write(sectionCount);
@@ -1397,6 +1418,31 @@ public static class ConfigBaker
         }
 
         return coverage;
+    }
+
+    private static RwrMeasurementQuality? ReadOptionalRwrQuality(Fields fields)
+    {
+        Fields? qualityFields = fields.OptionalMapping("measurement_quality");
+        if (qualityFields is null)
+        {
+            return null;
+        }
+
+        var quality = new RwrMeasurementQuality(
+            qualityFields.Number("frequency_sigma_hz"),
+            qualityFields.Number("bandwidth_relative_sigma"),
+            qualityFields.Number("pri_relative_sigma"));
+        qualityFields.Finish();
+        try
+        {
+            quality.Validate();
+        }
+        catch (ArgumentException error)
+        {
+            throw new InvalidDataException(error.Message, error);
+        }
+
+        return quality;
     }
 
     private static void WriteEwPod(BinaryWriter writer, Fields fields)

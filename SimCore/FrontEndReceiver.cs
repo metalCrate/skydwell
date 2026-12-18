@@ -914,7 +914,29 @@ public static class FrontEndReceiver
         ref Xoroshiro128Plus rng,
         Span<RfDetection> detections)
     {
+        return EvaluateRwrEsm(busEmissions, in rwrRx, in config, rwrPosM, rwrBoresightWorld, rwrUpWorld,
+            in coverage, RwrMeasurementQuality.Ideal, ref rng, detections);
+    }
+
+    /// <summary>
+    /// Full 1-way RWR/ESM overload including optional IFM/PDW measurement quality (noisy
+    /// frequency/bandwidth/PRI). Ideal (zero) quality leaves reported measurements exactly equal
+    /// to the emission truth and consumes no extra RNG draws.
+    /// </summary>
+    public static int EvaluateRwrEsm(
+        ReadOnlySpan<RfEmission> busEmissions,
+        in RfReceiverSpec rwrRx,
+        in FrontEndConfig config,
+        Vec3d rwrPosM,
+        Vec3d rwrBoresightWorld,
+        Vec3d rwrUpWorld,
+        in RwrCoverage coverage,
+        in RwrMeasurementQuality quality,
+        ref Xoroshiro128Plus rng,
+        Span<RfDetection> detections)
+    {
         coverage.Validate();
+        quality.Validate();
         ValidateCommon(in rwrRx, in config, rwrPosM, default, rwrBoresightWorld, 0.0);
         if (rwrRx.Role != RfReceiverRole.OneWayIntercept)
         {
@@ -934,6 +956,7 @@ public static class FrontEndReceiver
             rwrBoresightWorld,
             rwrUpWorld,
             coverage,
+            quality,
             ReadOnlySpan<double>.Empty,
             ref rng,
             detections);
@@ -949,7 +972,8 @@ public static class FrontEndReceiver
         ref Xoroshiro128Plus rng,
         Span<RfDetection> detections,
         RwrCoverage coverage = default,
-        Vec3d rwrUpWorld = default)
+        Vec3d rwrUpWorld = default,
+        RwrMeasurementQuality quality = default)
     {
         if (coverage == default)
         {
@@ -982,6 +1006,7 @@ public static class FrontEndReceiver
             rwrBoresightWorld,
             rwrUpWorld,
             coverage,
+            quality,
             precomputedRxPowerW,
             ref rng,
             detections);
@@ -995,11 +1020,13 @@ public static class FrontEndReceiver
         Vec3d rwrBoresightWorld,
         Vec3d rwrUpWorld,
         RwrCoverage coverage,
+        RwrMeasurementQuality quality,
         ReadOnlySpan<double> precomputedRxPowerW,
         ref Xoroshiro128Plus rng,
         Span<RfDetection> detections)
     {
         coverage.Validate();
+        quality.Validate();
         Vec3d up = SimMath.SafeNormalize(rwrUpWorld);
         double upLenSq = (up.X * up.X) + (up.Y * up.Y) + (up.Z * up.Z);
         if (!double.IsFinite(upLenSq) || upLenSq <= 0.5)
@@ -1077,6 +1104,26 @@ public static class FrontEndReceiver
             double az = Math.Atan2(dy, dx) + NextGaussian(ref rng) * angleSigma;
             double el = Math.Atan2(dz, Math.Sqrt((dx * dx) + (dy * dy))) + NextGaussian(ref rng) * angleSigma;
             bool hasElevation = coverage.HasElevationMeasurement;
+            double measuredCenterFrequencyHz = e.CenterFrequencyHz;
+            double measuredBandwidthHz = e.BandwidthHz;
+            double measuredPrfHz = e.PrfHz;
+            if (!quality.IsIdeal)
+            {
+                if (quality.FrequencySigmaHz > 0.0)
+                {
+                    measuredCenterFrequencyHz += NextGaussian(ref rng) * quality.FrequencySigmaHz;
+                }
+
+                if (quality.BandwidthRelativeSigma > 0.0)
+                {
+                    measuredBandwidthHz = Math.Max(1.0, e.BandwidthHz * (1.0 + (NextGaussian(ref rng) * quality.BandwidthRelativeSigma)));
+                }
+
+                if (quality.PriRelativeSigma > 0.0 && e.PrfHz > 0.0)
+                {
+                    measuredPrfHz = Math.Max(1.0, e.PrfHz * (1.0 + (NextGaussian(ref rng) * quality.PriRelativeSigma)));
+                }
+            }
 
             if (count >= detections.Length)
             {
@@ -1092,9 +1139,9 @@ public static class FrontEndReceiver
                 Mask = hasElevation ? (MeasurementMask.Azimuth | MeasurementMask.Elevation) : MeasurementMask.Azimuth,
                 Band = e.Band,
                 Mode = e.PrfRegime == RfPrfRegime.Cw ? RfRadarMode.Stt : RfRadarMode.Rws,
-                CenterFrequencyHz = e.CenterFrequencyHz,
-                BandwidthHz = e.BandwidthHz,
-                PrfHz = e.PrfHz,
+                CenterFrequencyHz = measuredCenterFrequencyHz,
+                BandwidthHz = measuredBandwidthHz,
+                PrfHz = measuredPrfHz,
                 AzRad = az,
                 ElRad = hasElevation ? el : 0.0,
                 AngleSigmaRad = angleSigma,

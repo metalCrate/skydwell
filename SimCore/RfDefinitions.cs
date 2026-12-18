@@ -74,9 +74,31 @@ public readonly record struct RwrCoverage(double MinElevationRad, double MaxElev
     }
 }
 
+/// <summary>
+/// Optional RWR/ESM IFM/PDW measurement quality (R2-D-6, audit #24): Gaussian frequency error
+/// sigma in Hz, relative bandwidth error sigma, and relative PRI/PRF error sigma. Zero (default)
+/// reproduces ideal measurements for legacy assets.
+/// </summary>
+public readonly record struct RwrMeasurementQuality(double FrequencySigmaHz, double BandwidthRelativeSigma, double PriRelativeSigma)
+{
+    public static RwrMeasurementQuality Ideal => default;
+
+    public bool IsIdeal => FrequencySigmaHz == 0.0 && BandwidthRelativeSigma == 0.0 && PriRelativeSigma == 0.0;
+
+    public void Validate()
+    {
+        if (!double.IsFinite(FrequencySigmaHz) || FrequencySigmaHz < 0.0 ||
+            !double.IsFinite(BandwidthRelativeSigma) || BandwidthRelativeSigma < 0.0 ||
+            !double.IsFinite(PriRelativeSigma) || PriRelativeSigma < 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(FrequencySigmaHz), "RWR measurement quality sigmas must be finite and non-negative.");
+        }
+    }
+}
+
 public sealed class RwrDefinition
 {
-    public RwrDefinition(in RfReceiverSpec receiver, RwrCoverage coverage)
+    public RwrDefinition(in RfReceiverSpec receiver, RwrCoverage coverage, RwrMeasurementQuality quality)
     {
         RfDefinitionValidation.ValidateReceiverSpec(in receiver);
         if (receiver.Role != RfReceiverRole.OneWayIntercept)
@@ -85,16 +107,23 @@ public sealed class RwrDefinition
         }
 
         coverage.Validate();
+        quality.Validate();
         Receiver = receiver;
         Coverage = coverage;
+        Quality = quality;
     }
 
-    public RwrDefinition(in RfReceiverSpec receiver) : this(in receiver, RwrCoverage.FullSphere)
+    public RwrDefinition(in RfReceiverSpec receiver, RwrCoverage coverage) : this(in receiver, coverage, RwrMeasurementQuality.Ideal)
+    {
+    }
+
+    public RwrDefinition(in RfReceiverSpec receiver) : this(in receiver, RwrCoverage.FullSphere, RwrMeasurementQuality.Ideal)
     {
     }
 
     public RfReceiverSpec Receiver { get; }
     public RwrCoverage Coverage { get; }
+    public RwrMeasurementQuality Quality { get; }
 }
 
 public sealed class EwPodDefinition

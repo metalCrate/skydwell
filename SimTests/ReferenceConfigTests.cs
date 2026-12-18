@@ -634,4 +634,33 @@ public sealed class ReferenceConfigTests
         Assert.False(extendedRwr.Coverage.HasElevationMeasurement);
         Assert.Equal(legacyRwr.Receiver.CenterFrequencyHz, extendedRwr.Receiver.CenterFrequencyHz);
     }
+
+    [Fact]
+    public void RwrMeasurementQualityOptionalSectionBakesAndLoadsLegacyIdeal()
+    {
+        string root = RepoConfigRoot();
+        string baseYaml = File.ReadAllText(Path.Combine(root, "reference", "modern", "rwr-esm.yaml"));
+        byte[] legacyPack = ConfigBaker.Bake(baseYaml);
+        string extendedYaml = baseYaml +
+            "\nelevation_coverage:\n  min_elevation_rad: -0.6\n  max_elevation_rad: 0.5\n  has_elevation_measurement: true\n" +
+            "measurement_quality:\n  frequency_sigma_hz: 2000000.0\n  bandwidth_relative_sigma: 0.05\n  pri_relative_sigma: 0.02\n";
+        byte[] extendedPack = ConfigBaker.Bake(extendedYaml);
+        SimDefSet legacySet = SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>> { ["rwr.simdef"] = legacyPack });
+        SimDefSet extendedSet = SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>> { ["rwr.simdef"] = extendedPack });
+        RwrDefinition legacyRwr = legacySet.Rwrs["rwr.simdef"];
+        Assert.Equal(RwrMeasurementQuality.Ideal, legacyRwr.Quality);
+        Assert.True(legacyRwr.Quality.IsIdeal);
+        RwrDefinition extendedRwr = extendedSet.Rwrs["rwr.simdef"];
+        Assert.Equal(2.0e6, extendedRwr.Quality.FrequencySigmaHz, 6);
+        Assert.Equal(0.05, extendedRwr.Quality.BandwidthRelativeSigma, 12);
+        Assert.Equal(0.02, extendedRwr.Quality.PriRelativeSigma, 12);
+        Assert.False(extendedRwr.Quality.IsIdeal);
+        Assert.Equal(-0.6, extendedRwr.Coverage.MinElevationRad, 12);
+        Assert.Equal(0.5, extendedRwr.Coverage.MaxElevationRad, 12);
+        Assert.True(extendedRwr.Coverage.HasElevationMeasurement);
+        Assert.Equal(legacyRwr.Receiver.CenterFrequencyHz, extendedRwr.Receiver.CenterFrequencyHz);
+
+        Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(baseYaml +
+            "\nmeasurement_quality:\n  frequency_sigma_hz: -1.0\n  bandwidth_relative_sigma: 0.0\n  pri_relative_sigma: 0.0\n"));
+    }
 }
