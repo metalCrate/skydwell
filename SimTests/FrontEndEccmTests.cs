@@ -1344,9 +1344,13 @@ public sealed class FrontEndEccmTests
         Assert.True(wideGain < effective.Antenna.MainlobeGainLin);
         double expectedRatio = wideGain / narrowGain;
         double actualRatio = det[0].SinrLin / narrowSinr;
-        Assert.InRange(actualRatio, expectedRatio * 0.98, expectedRatio * 1.02);
-        Assert.True(actualRatio < 1.05,
-            $"Widened smooth receive taper should stay near narrow-aperture gain (wide SINR {det[0].SinrLin:E3}, narrow {narrowSinr:E3}, expected ratio {expectedRatio:F4}).");
+        // The widened/narrow gain difference is only ~1.7% here, so the tolerance must be
+        // much tighter than that: a pipeline regression that ignores BeamwidthScale and
+        // reuses the narrow gain for both calls would give actualRatio ~= 1.000 and must fail.
+        const double RelativeTolerance = 0.0025;
+        Assert.InRange(actualRatio, expectedRatio * (1.0 - RelativeTolerance), expectedRatio * (1.0 + RelativeTolerance));
+        Assert.True(actualRatio < 0.995,
+            $"Widened smooth receive taper must measurably lower detection SINR versus the narrow aperture (wide SINR {det[0].SinrLin:E3}, narrow {narrowSinr:E3}, expected ratio {expectedRatio:F4}, actual {actualRatio:F5}).");
     }
 
     [Fact]
