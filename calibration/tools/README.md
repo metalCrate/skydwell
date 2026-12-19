@@ -194,6 +194,17 @@ The tool never edits a config. After a fit:
 
 `calibration/tools/` is intended to grow to EO/IR seekers, airframes and ordnance. Add a fitter as its own project under `calibration/tools/<Fitter>/`, with its own tests (`calibration/tools/<Fitter>.Tests/`) and samples. Follow the shared conventions in [Extending calibration tools to other assets](../../Docs/CALIBRATION_TOOLS.md#extending-calibration-tools-to-other-assets): standalone offline project that references SimCore/SimCli as libraries; strict spec with explicit bounds and frozen keys; per-asset freeze list with an explicit, reported override; deterministic per-trial seeds with an honestly documented common-random-number scope; candidates scored through the real baker, loader and SimCore kernels; reports plus a copy-paste patch; never write inside `config_root`, any `configs/` directory or over the asset YAML; never auto-commit.
 
+## Independent review
+
+RadarFitter was reviewed independently through the project-bound Moldarium Pi review (`deepseek-v4.1-flash-1214`, high effort) across four rounds on `main`. Each report is preserved under `Docs/Handoffs/`; only the independent reviewer approved a revision, and every finding was fixed before the next round.
+
+| Review | Reviewed commit | Verdict | Outcome | Resolution |
+| --- | --- | --- | --- | --- |
+| [1110](../../Docs/Handoffs/review-1110-7db91ceb5f3149699d00fe4a44892e16.md) | `4ea8be1` | Changes requested (3 medium, 6 low) | 1112 | Fixed in `267fc1e`: complete auto-created patch blocks, raw authored-asset bake, baker-parity YAML/component validation, canonical duplicate paths, usage on all exit-2 errors, output guards, and corrected CRN/monotonicity/patch/layout docs. |
+| [1119](../../Docs/Handoffs/review-1119-84616adb13f54264ae35601381851dea.md) | `267fc1e` | Changes requested (2 low) | 1120 | Fixed in `890b2e6`: output guard resolves links/junctions and report writes stage with rollback. |
+| [1122](../../Docs/Handoffs/review-1122-729c3290368d40379d9f5c0eab85ed36.md) | `890b2e6` | Changes requested (1 low) | 1123 | Fixed in `c6bd6c3`: commit-time rollback regressions for directory and locked-file second-output failures (46 test cases). |
+| [1124](../../Docs/Handoffs/review-1124-eea31f8003f846f58a9d9a80aa8de2a7.md) | `c6bd6c3` | Approved, no findings | 1125 | Final technical approval; this record and the approval report are committed together. |
+
 ## Related documentation
 
 - [Offline calibration tools](../../Docs/CALIBRATION_TOOLS.md) — architecture, freeze policy, CRN determinism, loss, optimizer limits, workflow and extension conventions.

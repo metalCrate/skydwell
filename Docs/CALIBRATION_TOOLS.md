@@ -412,3 +412,14 @@ Calibration is a reviewed experiment, not a command that edits the radar. Follow
 - **Same kernels, never a surrogate.** Evaluate candidates by patching the asset YAML, baking through `ConfigBaker.Bake`, loading with `SimDef.Load` and calling the `SimCore` code paths the simulator uses. Invalid candidates score `+inf` and are counted; they never crash the search. There is no second performance model to drift from the simulator.
 - **Reports for human review.** Print concise tables (parameters with initial, fitted and bound flags; anchors with target, initial and fitted simulated values, residual and weight), run metadata and warnings; emit a copy-paste YAML patch annotated with the calibration seed and loss; optionally write Markdown and JSON to user-named report paths. Before writing, resolve links and junctions in output paths and refuse anything that lands inside `config_root`, any `configs/` directory or over the asset YAML; stage multi-file writes so that an output-write failure rolls back and leaves no new or partial report. Never commit or apply a value.
 - **Limits stated in the output.** Warn on an underdetermined parameter/anchor count, on values at a bound and on override use, and document the evaluator and search assumptions. Calibrated values are only as trustworthy as the anchors' provenance and the reviewer's acceptance; no fitter should present local-search output as uniquely physical.
+
+## Review record
+
+`RadarFitter` was reviewed independently through the project-bound Moldarium Pi review (`deepseek-v4.1-flash-1214`, high effort). Reports are preserved under `Handoffs/`; only the independent reviewer approved a revision.
+
+| Review | Reviewed commit | Verdict | Outcome | Resolution |
+| --- | --- | --- | --- | --- |
+| [1110](Handoffs/review-1110-7db91ceb5f3149699d00fe4a44892e16.md) | `4ea8be1` | Changes requested (3 medium, 6 low) | 1112 | Fixed in `267fc1e`; all nine findings verified resolved by review 1119. |
+| [1119](Handoffs/review-1119-84616adb13f54264ae35601381851dea.md) | `267fc1e` | Changes requested (2 low: link-resolving output guard, transactional report writes) | 1120 | Fixed in `890b2e6`. |
+| [1122](Handoffs/review-1122-729c3290368d40379d9f5c0eab85ed36.md) | `890b2e6` | Changes requested (1 low: commit-time rollback regression coverage) | 1123 | Fixed in `c6bd6c3`; suite is 46 cases. |
+| [1124](Handoffs/review-1124-eea31f8003f846f58a9d9a80aa8de2a7.md) | `c6bd6c3` | Approved, no findings | 1125 | Final technical approval; report committed with this record. |
