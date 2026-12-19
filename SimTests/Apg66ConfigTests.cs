@@ -481,11 +481,31 @@ public sealed class Apg66ConfigTests
         bool sawDedicatedSamRefresh = false;
         for (int step = 0; step < 150; step++)
         {
+            // Capture the target track's last detection timestamp before this
+            // tick. For SAM, a refresh counts only if the timestamp strictly
+            // advances on a tick where the radar emitted a SAM dwell and no
+            // RWS raster dwell, so neither a prior-tick detection nor an RWS
+            // interleave update can satisfy the check.
+            double lastDetectionBeforeS = double.NegativeInfinity;
+            int beforeCount = world.GetActiveRadarTracks(radar, tracks);
+            if (TryFindTargetTrack(tracks.AsSpan(0, beforeCount), target, out _, out uint beforeTrackId))
+            {
+                for (int t = 0; t < beforeCount; t++)
+                {
+                    if (tracks[t].TrackId == beforeTrackId)
+                    {
+                        lastDetectionBeforeS = tracks[t].LastDetectionTimeS;
+                    }
+                }
+            }
+
             StabilizeAirframe(world, radar, 300.0);
             StabilizeAirframe(world, target, 200.0);
             SimWorld.AdvanceSteps(ref world, default, 1, Dt);
             ReadOnlySpan<RfEmission> emissions = world.GetRfBusEmissionsForTest();
             ReadOnlySpan<RfRadarMode> modes = world.GetRfBusModesForTest();
+            bool radarSamDwellThisTick = false;
+            bool radarRasterDwellThisTick = false;
             for (int e = 0; e < emissions.Length; e++)
             {
                 if (emissions[e].Emitter != radar)
@@ -494,33 +514,44 @@ public sealed class Apg66ConfigTests
                 }
 
                 RfEmission emission = emissions[e];
-                bool selectedMode = modes[e] == mode;
-                bool samRasterInterleave = mode == RfRadarMode.Sam && modes[e] == RfRadarMode.Rws;
+                RfRadarMode modeOnBus = modes[e];
+                bool selectedMode = modeOnBus == mode;
+                bool samRasterInterleave = mode == RfRadarMode.Sam && modeOnBus == RfRadarMode.Rws;
                 Assert.True(selectedMode || samRasterInterleave,
                     $"Unexpected bus mode {modes[e]} for radar commanded to {mode}.");
                 sawSelectedMode |= selectedMode;
+                radarSamDwellThisTick |= modeOnBus == RfRadarMode.Sam;
+                radarRasterDwellThisTick |= modeOnBus == RfRadarMode.Rws;
                 Assert.Equal(expectedKind, emission.WaveformKind);
                 Assert.Equal(expectedPrfHz, emission.PrfHz);
                 Assert.Equal(expectedKind == RfWaveformKind.PulseDopplerMprf ? RfPrfRegime.Mprf : RfPrfRegime.Lprf, emission.PrfRegime);
                 matchingEmits++;
                 sawExpectedEmission = true;
+            }
+
+            if (mode == RfRadarMode.Sam && radarSamDwellThisTick && !radarRasterDwellThisTick)
+            {
                 int trackCount = world.GetActiveRadarTracks(radar, tracks);
                 if (TryFindTargetTrack(tracks.AsSpan(0, trackCount), target, out TrackLifecycleState state, out uint currentTrackId) &&
                     state == TrackLifecycleState.Firm)
                 {
-                    sawFirmTarget = true;
-                    if (mode == RfRadarMode.Sam && selectedMode)
+                    for (int t = 0; t < trackCount; t++)
                     {
-                        for (int t = 0; t < trackCount; t++)
+                        if (tracks[t].TrackId == currentTrackId &&
+                            tracks[t].LastDetectionTimeS > lastDetectionBeforeS + 1e-9 &&
+                            ((world.Tick * Dt) - tracks[t].LastDetectionTimeS) <= Dt + 1e-6)
                         {
-                            if (tracks[t].TrackId == currentTrackId &&
-                                ((world.Tick * Dt) - tracks[t].LastDetectionTimeS) <= 0.05)
-                            {
-                                sawDedicatedSamRefresh = true;
-                            }
+                            sawDedicatedSamRefresh = true;
                         }
                     }
                 }
+            }
+
+            int trackCountAfter = world.GetActiveRadarTracks(radar, tracks);
+            if (TryFindTargetTrack(tracks.AsSpan(0, trackCountAfter), target, out TrackLifecycleState stateAfter, out _) &&
+                stateAfter == TrackLifecycleState.Firm)
+            {
+                sawFirmTarget = true;
             }
         }
 
