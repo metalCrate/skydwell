@@ -22,6 +22,15 @@ At the time of writing that prints
 (the current CLI summary only prints those fields; `SimTests/ReferenceConfigTests.cs`
 asserts the complete inventory: 5 radars, 1 RWR/ESM, 1 EW pod and 2 ordnance packs).
 The previous hash with the pre-tier WWII packs was `0x4d45631092f45cc8`.
+The hash moved because the two WWII packs changed. Freya's fixed 90-byte base
+tracker payload changed: `init_m`/`init_n` went from `3`/`25` to `1`/`1`, and its
+omitted `imm:` now bakes the six fixed non-IMM defaults (`cv_process_noise_m2ps3: 2.0`,
+`ca_process_noise_m2ps5: 20.0`, `transition_cv_to_cv: 0.96`, `transition_ca_to_ca: 0.92`,
+`initial_vel_sigma_mps: 40.0`, `initial_accel_sigma_mps2: 20.0`) instead of the
+previously authored `5.0`, `25.0`, `0.97`, `0.93`, `40.0`, `10.0`; Freya also adds
+section `20`. Würzburg-Riese's base payload is unchanged (`init_m: 2`/`init_n: 9` and
+its authored `imm` values are kept, now inert) while it adds section `18`
+(`max_tracks: 1`) and section `20`. Cold War/Modern radar packs are byte-identical.
 The sensor mount `asset:` paths are pack keys relative to `configs/`, so bake with
 `configs/` as the source root rather than this subdirectory.
 
