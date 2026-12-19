@@ -18,6 +18,9 @@ public static class TrackerAndFusion
     public const int MaxTracks = 256;
     private const int AssignedOutcomeTableSize = 512;
     private const int AssignedOutcomeTableMask = AssignedOutcomeTableSize - 1;
+    private const int ExactComponentMaxTracks = 32;
+    private const int ExactComponentMaxDetections = 32;
+    private const int TrackVisitedWordCount = MaxTracks / 64;
 
     /// <summary>
     /// Advances all tracks in <paramref name="tracks"/> to <paramref name="currentTimeS"/>,
@@ -75,12 +78,11 @@ public static class TrackerAndFusion
             }
         }
 
-        // 2. Deterministic GNN association over accepted outcomes. Scratch is bounded by
-        // nTracks and independent of nOutcomes, so outcomes remain caller-bounded with no
-        // arbitrary cap and no stack allocation proportional to the outcome count:
-        // trackToOutcome is 4*nTracks bytes and assignedOutcomes is a fixed 512-entry
-        // open-addressed set (2 KiB) holding at most one accepted outcome index per track.
-        // Heap allocation is zero.
+        // 2. Deterministic global GNN association over accepted outcomes. Tracks and
+        // outcomes are matched by minimum total Mahalanobis cost with maximum cardinality;
+        // scratch is bounded by MaxTracks and a fixed exact-component size, independent of
+        // nOutcomes (the caller-bounded outcome span has no arbitrary cap). Heap allocation
+        // is zero; the total kernel stack is at most 14,337 bytes (see AssignGnn).
         Span<int> trackToOutcome = stackalloc int[nTracks];
         trackToOutcome.Fill(-1);
         Span<int> assignedOutcomes = stackalloc int[AssignedOutcomeTableSize];
@@ -88,51 +90,15 @@ public static class TrackerAndFusion
 
         if (nTracks > 0 && nOutcomes > 0)
         {
-            // Iterative deterministic GNN: repeatedly select the globally minimum gated
-            // (track, det) pair among unassigned tracks and detections. No cost matrix is
-            // stored, so the only kernel scratch is the O(nTracks) stackalloc above plus
-            // fixed-size local frames; heap allocation is zero. Time is
-            // O(nTracks * nOutcomes * min(nTracks, nAssociatedAccepted)) because gated costs
-            // are recomputed for remaining pairs on each selection pass.
-            while (true)
-            {
-                double bestCost = double.PositiveInfinity;
-                int bestTrack = -1;
-                int bestOutcome = -1;
-
-                for (int i = 0; i < nTracks; i++)
-                {
-                    if (trackToOutcome[i] >= 0 || tracks[i].State == TrackLifecycleState.Dropped)
-                    {
-                        continue;
-                    }
-
-                    for (int j = 0; j < nOutcomes; j++)
-                    {
-                        if (!outcomes[j].Accepted || IsAssignedOutcome(assignedOutcomes, j))
-                        {
-                            continue;
-                        }
-
-                        RfDetection det = outcomes[j].Detection;
-                        double d2 = ComputeMahalanobisDistanceSq(in tracks[i], in det, sensorPosM, sensorVelMps, sensorCenterFreqHz, in config);
-                        if (d2 <= config.GateGamma && d2 < bestCost)
-                        {
-                            bestCost = d2;
-                            bestTrack = i;
-                            bestOutcome = j;
-                        }
-                    }
-                }
-
-                if (bestTrack < 0)
-                {
-                    break;
-                }
-
-                trackToOutcome[bestTrack] = bestOutcome;
-                MarkAssignedOutcome(assignedOutcomes, bestOutcome);
-            }
+            AssignGnn(
+                tracks,
+                outcomes,
+                sensorPosM,
+                sensorVelMps,
+                sensorCenterFreqHz,
+                in config,
+                trackToOutcome,
+                assignedOutcomes);
         }
 
         // 3. Update associated tracks and miss-window for unassociated tentative tracks.
@@ -1416,6 +1382,382 @@ public static class TrackerAndFusion
     private static Vec3d VecSub(Vec3d a, Vec3d b) => new(a.X - b.X, a.Y - b.Y, a.Z - b.Z);
     private static Vec3d VecScale(Vec3d a, double s) => new(a.X * s, a.Y * s, a.Z * s);
     private static double VecLengthSq(Vec3d a) => (a.X * a.X) + (a.Y * a.Y) + (a.Z * a.Z);
+
+    /// <summary>
+    /// Global gated nearest-neighbour assignment: minimum total Mahalanobis cost among
+    /// maximum-cardinality matchings of the gated bipartite graph. The graph is decomposed
+    /// into connected components so the exact solver only touches local matrices. Components
+    /// with at most 32 tracks and 32 detections use a rectangular Hungarian solver
+    /// (real detections + one miss column per track, miss cost GateGamma + 1); larger
+    /// components fall back to the deterministic legacy greedy pass restricted to that
+    /// component. No heap allocation and no recursion.
+    /// </summary>
+    private static void AssignGnn(
+        ReadOnlySpan<TrackSlot> tracks,
+        ReadOnlySpan<CcmOutcome> outcomes,
+        Vec3d sensorPosM,
+        Vec3d sensorVelMps,
+        double sensorCenterFreqHz,
+        in TrackerConfig config,
+        Span<int> trackToOutcome,
+        Span<int> assignedOutcomes)
+    {
+        int nTracks = tracks.Length;
+        int nOutcomes = outcomes.Length;
+
+        // Live component traversal scratch: 32 + 1024 + 128 = 1,184 bytes.
+        Span<ulong> visitedTracks = stackalloc ulong[TrackVisitedWordCount];
+        visitedTracks.Clear();
+        Span<int> componentTracks = stackalloc int[MaxTracks];
+        Span<int> componentDetections = stackalloc int[ExactComponentMaxDetections];
+
+        for (int start = 0; start < nTracks; start++)
+        {
+            if (tracks[start].State == TrackLifecycleState.Dropped || IsTrackVisited(visitedTracks, start))
+            {
+                continue;
+            }
+
+            int componentTrackCount = 1;
+            int componentDetectionCount = 0;
+            bool oversized = false;
+            componentTracks[0] = start;
+            MarkTrackVisited(visitedTracks, start);
+
+            // Breadth-first discovery of the component's live tracks and currently
+            // unassigned accepted detections connected by at least one gated edge.
+            for (int head = 0; head < componentTrackCount; head++)
+            {
+                int trackIndex = componentTracks[head];
+                for (int outcomeIndex = 0; outcomeIndex < nOutcomes; outcomeIndex++)
+                {
+                    if (!outcomes[outcomeIndex].Accepted || IsAssignedOutcome(assignedOutcomes, outcomeIndex))
+                    {
+                        continue;
+                    }
+
+                    RfDetection detection = outcomes[outcomeIndex].Detection;
+                    double d2 = ComputeMahalanobisDistanceSq(
+                        in tracks[trackIndex],
+                        in detection,
+                        sensorPosM,
+                        sensorVelMps,
+                        sensorCenterFreqHz,
+                        in config);
+                    if (!(d2 <= config.GateGamma))
+                    {
+                        continue;
+                    }
+
+                    if (!oversized)
+                    {
+                        bool alreadyListed = false;
+                        for (int d = 0; d < componentDetectionCount; d++)
+                        {
+                            if (componentDetections[d] == outcomeIndex)
+                            {
+                                alreadyListed = true;
+                                break;
+                            }
+                        }
+
+                        if (!alreadyListed)
+                        {
+                            if (componentDetectionCount < ExactComponentMaxDetections)
+                            {
+                                componentDetections[componentDetectionCount++] = outcomeIndex;
+                            }
+                            else
+                            {
+                                // More than 32 connected detections: the exact matrix is
+                                // no longer used. The first 32 entries are not needed by
+                                // the greedy fallback, which rescans accepted outcomes.
+                                oversized = true;
+                            }
+                        }
+                    }
+
+                    for (int neighbour = 0; neighbour < nTracks; neighbour++)
+                    {
+                        if (tracks[neighbour].State == TrackLifecycleState.Dropped ||
+                            IsTrackVisited(visitedTracks, neighbour))
+                        {
+                            continue;
+                        }
+
+                        double neighbourD2 = ComputeMahalanobisDistanceSq(
+                            in tracks[neighbour],
+                            in detection,
+                            sensorPosM,
+                            sensorVelMps,
+                            sensorCenterFreqHz,
+                            in config);
+                        if (neighbourD2 <= config.GateGamma)
+                        {
+                            MarkTrackVisited(visitedTracks, neighbour);
+                            componentTracks[componentTrackCount++] = neighbour;
+                        }
+                    }
+                }
+            }
+
+            if (componentDetectionCount == 0)
+            {
+                continue;
+            }
+
+            SortSmallAscending(componentTracks[..componentTrackCount]);
+            if (oversized || componentTrackCount > ExactComponentMaxTracks)
+            {
+                AssignComponentGreedy(
+                    tracks,
+                    outcomes,
+                    componentTracks[..componentTrackCount],
+                    sensorPosM,
+                    sensorVelMps,
+                    sensorCenterFreqHz,
+                    in config,
+                    trackToOutcome,
+                    assignedOutcomes);
+                continue;
+            }
+
+            SortSmallAscending(componentDetections[..componentDetectionCount]);
+            SolveExactComponent(
+                tracks,
+                outcomes,
+                componentTracks[..componentTrackCount],
+                componentDetections[..componentDetectionCount],
+                sensorPosM,
+                sensorVelMps,
+                sensorCenterFreqHz,
+                in config,
+                trackToOutcome,
+                assignedOutcomes);
+        }
+    }
+
+    private static void AssignComponentGreedy(
+        ReadOnlySpan<TrackSlot> tracks,
+        ReadOnlySpan<CcmOutcome> outcomes,
+        ReadOnlySpan<int> componentTracks,
+        Vec3d sensorPosM,
+        Vec3d sensorVelMps,
+        double sensorCenterFreqHz,
+        in TrackerConfig config,
+        Span<int> trackToOutcome,
+        Span<int> assignedOutcomes)
+    {
+        // Deterministic fallback for connected components above the exact-solver bound:
+        // the pre-existing iterative GNN (lowest gated cost; strict comparison ties by
+        // lowest track index, then lowest outcome index), restricted to this component.
+        while (true)
+        {
+            double bestCost = double.PositiveInfinity;
+            int bestTrack = -1;
+            int bestOutcome = -1;
+            for (int t = 0; t < componentTracks.Length; t++)
+            {
+                int trackIndex = componentTracks[t];
+                if (trackToOutcome[trackIndex] >= 0)
+                {
+                    continue;
+                }
+
+                for (int outcomeIndex = 0; outcomeIndex < outcomes.Length; outcomeIndex++)
+                {
+                    if (!outcomes[outcomeIndex].Accepted || IsAssignedOutcome(assignedOutcomes, outcomeIndex))
+                    {
+                        continue;
+                    }
+
+                    RfDetection detection = outcomes[outcomeIndex].Detection;
+                    double d2 = ComputeMahalanobisDistanceSq(
+                        in tracks[trackIndex],
+                        in detection,
+                        sensorPosM,
+                        sensorVelMps,
+                        sensorCenterFreqHz,
+                        in config);
+                    if (d2 <= config.GateGamma && d2 < bestCost)
+                    {
+                        bestCost = d2;
+                        bestTrack = trackIndex;
+                        bestOutcome = outcomeIndex;
+                    }
+                }
+            }
+
+            if (bestTrack < 0)
+            {
+                return;
+            }
+
+            trackToOutcome[bestTrack] = bestOutcome;
+            MarkAssignedOutcome(assignedOutcomes, bestOutcome);
+        }
+    }
+
+    private static void SolveExactComponent(
+        ReadOnlySpan<TrackSlot> tracks,
+        ReadOnlySpan<CcmOutcome> outcomes,
+        ReadOnlySpan<int> componentTracks,
+        ReadOnlySpan<int> componentDetections,
+        Vec3d sensorPosM,
+        Vec3d sensorVelMps,
+        double sensorCenterFreqHz,
+        in TrackerConfig config,
+        Span<int> trackToOutcome,
+        Span<int> assignedOutcomes)
+    {
+        // Rectangular assignment: rows = connected tracks (<=32); columns = real
+        // connected detections (<=32) followed by one miss column per row. Every row is
+        // assigned one column. Missing a gated detection costs exactly GateGamma + 1,
+        // strictly more than any feasible edge cost in [0, GateGamma], so minimizing total
+        // cost first maximizes matched cardinality and then minimizes the sum of d^2.
+        int rowCount = componentTracks.Length;
+        int detectionCount = componentDetections.Length;
+        int columnCount = detectionCount + rowCount;
+        const double ForbiddenCost = double.PositiveInfinity;
+        double missCost = config.GateGamma + 1.0;
+
+        // Exact-solver stack: cost 8192 + u 264 + v 520 + p 260 + way 260 + minv 520 + used 65
+        // = 10,081 bytes at the maximum 32 x 64 problem. With Step's 3,072 bytes and the
+        // 1,184-byte traversal frame the peak is 14,337 bytes, below 16 KiB.
+        Span<double> cost = stackalloc double[ExactComponentMaxTracks * ExactComponentMaxDetections];
+        for (int r = 0; r < rowCount; r++)
+        {
+            int trackIndex = componentTracks[r];
+            for (int c = 0; c < detectionCount; c++)
+            {
+                RfDetection detection = outcomes[componentDetections[c]].Detection;
+                double d2 = ComputeMahalanobisDistanceSq(
+                    in tracks[trackIndex],
+                    in detection,
+                    sensorPosM,
+                    sensorVelMps,
+                    sensorCenterFreqHz,
+                    in config);
+                cost[(r * detectionCount) + c] = d2 <= config.GateGamma ? d2 : ForbiddenCost;
+            }
+        }
+
+        Span<double> u = stackalloc double[rowCount + 1];
+        Span<double> v = stackalloc double[columnCount + 1];
+        Span<int> p = stackalloc int[columnCount + 1];
+        Span<int> way = stackalloc int[columnCount + 1];
+        Span<double> minv = stackalloc double[columnCount + 1];
+        Span<byte> used = stackalloc byte[columnCount + 1];
+        u.Clear();
+        v.Clear();
+        p.Clear();
+        way.Clear();
+
+        // Hungarian / Kuhn-Munkres with dual potentials. Rows and real columns are in
+        // ascending original index order; strict < comparisons make tie handling deterministic.
+        for (int row = 1; row <= rowCount; row++)
+        {
+            p[0] = row;
+            int j0 = 0;
+            minv.Fill(double.PositiveInfinity);
+            used.Clear();
+            do
+            {
+                used[j0] = 1;
+                int i0 = p[j0];
+                double delta = double.PositiveInfinity;
+                int j1 = 0;
+                for (int j = 1; j <= columnCount; j++)
+                {
+                    if (used[j] != 0)
+                    {
+                        continue;
+                    }
+
+                    double edgeCost = j <= detectionCount
+                        ? cost[((i0 - 1) * detectionCount) + (j - 1)]
+                        : missCost;
+                    double cur = edgeCost - u[i0] - v[j];
+                    if (cur < minv[j])
+                    {
+                        minv[j] = cur;
+                        way[j] = j0;
+                    }
+
+                    if (minv[j] < delta)
+                    {
+                        delta = minv[j];
+                        j1 = j;
+                    }
+                }
+
+                for (int j = 0; j <= columnCount; j++)
+                {
+                    if (used[j] != 0)
+                    {
+                        u[p[j]] += delta;
+                        v[j] -= delta;
+                    }
+                    else if (j > 0)
+                    {
+                        minv[j] -= delta;
+                    }
+                }
+
+                j0 = j1;
+            }
+            while (p[j0] != 0);
+
+            do
+            {
+                int j1 = way[j0];
+                p[j0] = p[j1];
+                j0 = j1;
+            }
+            while (j0 != 0);
+        }
+
+        for (int j = 1; j <= detectionCount; j++)
+        {
+            int matchedRow = p[j] - 1;
+            if (matchedRow < 0 || matchedRow >= rowCount)
+            {
+                continue;
+            }
+
+            if (!(cost[(matchedRow * detectionCount) + (j - 1)] < ForbiddenCost))
+            {
+                continue;
+            }
+
+            int trackIndex = componentTracks[matchedRow];
+            int outcomeIndex = componentDetections[j - 1];
+            trackToOutcome[trackIndex] = outcomeIndex;
+            MarkAssignedOutcome(assignedOutcomes, outcomeIndex);
+        }
+    }
+
+    private static bool IsTrackVisited(ReadOnlySpan<ulong> visited, int trackIndex) =>
+        (visited[trackIndex >> 6] & (1UL << (trackIndex & 63))) != 0UL;
+
+    private static void MarkTrackVisited(Span<ulong> visited, int trackIndex) =>
+        visited[trackIndex >> 6] |= 1UL << (trackIndex & 63);
+
+    private static void SortSmallAscending(Span<int> values)
+    {
+        for (int i = 1; i < values.Length; i++)
+        {
+            int value = values[i];
+            int j = i - 1;
+            while (j >= 0 && values[j] > value)
+            {
+                values[j + 1] = values[j];
+                j--;
+            }
+
+            values[j + 1] = value;
+        }
+    }
 
     private static int AssignedOutcomeTableSlot(int outcomeIndex) =>
         (int)(((uint)outcomeIndex * 2654435761u) & (uint)AssignedOutcomeTableMask);

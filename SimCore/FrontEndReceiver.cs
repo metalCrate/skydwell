@@ -390,7 +390,6 @@ public static class FrontEndReceiver
         double vUnamb = radarTx.PrfHz > 0.0 ? RfMath.ComputeUnambiguousVelocityMps(wavelengthM, radarTx.PrfHz) : double.PositiveInfinity;
 
         Vec3d boresight = SimMath.SafeNormalize(radarBoresightWorld);
-        double cosTxHalfBeam = Math.Cos(radarTx.Antenna.HalfBeamwidthRad);
         double cosRxHalfBeam = Math.Cos(rxEffective.Antenna.HalfBeamwidthRad);
         double cosHalfBeam = cosRxHalfBeam;
 
@@ -418,10 +417,14 @@ public static class FrontEndReceiver
             Vec3d jDir = SimMath.SafeNormalize(new Vec3d(jDx, jDy, jDz));
             double jDot = (jDir.X * boresight.X) + (jDir.Y * boresight.Y) + (jDir.Z * boresight.Z);
             bool jammerInMainlobe = jDot >= cosHalfBeam;
-            double rxGain = jammerInMainlobe ? rxEffective.Antenna.MainlobeGainLin * esaScanGainScale : rxEffective.Antenna.SidelobeGainLin;
+            // Exact continuous receive taper toward the jammer, with the separate ESA scan-loss
+            // factor applied to the aperture gain. jammerInMainlobe remains only the mainlobe /
+            // sidelobe interference-bucket classification used by sidelobe cancellation.
+            RfAntennaPattern rxPattern = rxEffective.Antenna;
+            double rxGain = RfCulling.EvaluateAntennaGainLin(in rxPattern, jDot) * esaScanGainScale;
 
-            // Jammer transmit pattern toward the victim radar (shared one-way emitter pattern):
-            // mainlobe only when the emitted beam is aimed at the radar; off-axis/missing uses sidelobe.
+            // Jammer transmit pattern toward the victim radar (shared frozen taper):
+            // missing/invalid aiming uses the absolute sidelobe floor.
             double jamTxGain = RfCulling.ComputeEmitterGainTowardReceiver(in e, radarPosM);
 
             if (!double.IsFinite(jamTxGain) || jamTxGain <= 0.0)
@@ -564,10 +567,12 @@ public static class FrontEndReceiver
             double rangeM = Math.Max(MinRangeM, Math.Sqrt((dx * dx) + (dy * dy) + (dz * dz)));
             Vec3d losUnit = SimMath.SafeNormalize(new Vec3d(dx, dy, dz));
             double tgtDot = (losUnit.X * boresight.X) + (losUnit.Y * boresight.Y) + (losUnit.Z * boresight.Z);
-            bool inTxMainlobe = tgtDot >= cosTxHalfBeam;
-            bool inRxMainlobe = tgtDot >= cosRxHalfBeam;
-            double tgtTxGain = inTxMainlobe ? radarTx.Antenna.MainlobeGainLin * esaScanGainScale : radarTx.Antenna.SidelobeGainLin;
-            double tgtRxGain = inRxMainlobe ? rxEffective.Antenna.MainlobeGainLin * esaScanGainScale : rxEffective.Antenna.SidelobeGainLin;
+            // Both ends of the skin link use the same frozen off-boresight taper as culling,
+            // RWR/ESM and jamming; ESA scan loss scales the aperture gain as before.
+            RfAntennaPattern txPattern = radarTx.Antenna;
+            RfAntennaPattern rxPattern = rxEffective.Antenna;
+            double tgtTxGain = RfCulling.EvaluateAntennaGainLin(in txPattern, tgtDot) * esaScanGainScale;
+            double tgtRxGain = RfCulling.EvaluateAntennaGainLin(in rxPattern, tgtDot) * esaScanGainScale;
 
             // 1. Target aspect/band RCS & 2-way skin power
             Vec3d tgtToRadarLocal = RotateWorldToBody(t.BodyToWorld, new Vec3d(-losUnit.X, -losUnit.Y, -losUnit.Z));

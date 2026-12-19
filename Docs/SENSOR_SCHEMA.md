@@ -85,7 +85,7 @@ an absent section means 16, and a present section must be on `Radar` with exact 
 value in `[1, 256]`, while section `18` on a non-radar role is rejected. The resolved capacity sizes the
 radar's `SimWorld` track slice and is exposed through `TrackerConfig.MaxTracks`/`ResolveMaxTracks()`; raw `0` is
 only a C# legacy/default sentinel and is never a valid authored or encoded value. Reference radar assets omit
-`max_tracks`, so packs and the config-set hash (`0x06f3ab1fa295bd4f`) are unchanged. The binary layout and arena
+`max_tracks`, so packs are unchanged by that optional section. The reference Cold War config updates changed the config-set hash from `0x06f3ab1fa295bd4f` to `0x4d45631092f45cc8`. The binary layout and arena
 contract are in `Docs/CONTRACTS.md` (`Per-radar track capacity and pooled TrackSlot arena`).
 
 **Gated NCTR (R2-D-8, audit #10):** add `nctr_hrr` and/or `nctr_jem` to `receiver.eccm_flags` and

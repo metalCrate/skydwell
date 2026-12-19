@@ -475,4 +475,78 @@ public sealed class TrackerKernelCapacityTests
         Assert.Equal(0, gen0Delta);
         Assert.Equal(Math.Min(3, trackCapacity), CountActive(tracks));
     }
+
+    [Fact]
+    public void OversizedDenseComponentUsesDeterministicGreedyFallbackWithoutHeapAllocation()
+    {
+        const int DenseCount = 40; // Above the exact Hungarian component bound of 32 tracks / 32 detections.
+        const int SlotCapacity = 48;
+        Vec3d[] positions = new Vec3d[DenseCount];
+        for (int i = 0; i < DenseCount; i++)
+        {
+            positions[i] = new Vec3d(10_000.0 + ((i % 5) * 0.5), -20.0 + i, 5_000.0);
+        }
+
+        static CcmOutcome[] BuildFrame(Vec3d[] points)
+        {
+            CcmOutcome[] frame = new CcmOutcome[points.Length];
+            for (int j = 0; j < points.Length; j++)
+            {
+                frame[j] = MakeAccepted3D(points[j], default, EntityHandle.Create((uint)(500 + j), 1));
+            }
+
+            return frame;
+        }
+
+        CcmOutcome[] seed = BuildFrame(positions);
+        CcmOutcome[] dwell = BuildFrame(positions);
+        TrackerConfig cfg = MakeConfig(SlotCapacity, initM: 1, initN: 2);
+        TrackSlot[] tracks = new TrackSlot[SlotCapacity];
+        uint nextId = 1;
+        TrackerAndFusion.Step(tracks, seed, 0.0, default, default, SensorCenterFreqHz, in cfg, ref nextId);
+        Assert.Equal(DenseCount + 1u, nextId);
+        for (int i = 0; i < DenseCount; i++)
+        {
+            Assert.Equal(TrackLifecycleState.Firm, tracks[i].State);
+        }
+
+        // All 40 tracks and all 40 detections are mutually gated (dense component over both
+        // bounds). The fallback greedy pass should pair each stationary track with its exact
+        // zero-cost detection and update all 40 without initiating any extra track.
+        TrackerAndFusion.Step(tracks, dwell, 0.1, default, default, SensorCenterFreqHz, in cfg, ref nextId);
+        Assert.Equal(DenseCount + 1u, nextId);
+        for (int i = 0; i < DenseCount; i++)
+        {
+            Assert.Equal(0.1, tracks[i].LastDetectionTimeS, 12);
+            OrdnanceTrackEstimate estimate = TrackerAndFusion.QueryOrdnanceTrackEstimate(
+                tracks, tracks[i].TrackId, 0.1, in cfg);
+            Assert.True(estimate.Valid);
+            Assert.InRange(estimate.PositionM.Y, positions[i].Y - 2.0, positions[i].Y + 2.0);
+        }
+
+        TrackSlot[] replay = new TrackSlot[SlotCapacity];
+        uint replayNextId = 1;
+        TrackerAndFusion.Step(replay, seed, 0.0, default, default, SensorCenterFreqHz, in cfg, ref replayNextId);
+        TrackerAndFusion.Step(replay, dwell, 0.1, default, default, SensorCenterFreqHz, in cfg, ref replayNextId);
+        Assert.Equal(tracks.AsSpan(0, DenseCount).ToArray(), replay.AsSpan(0, DenseCount).ToArray());
+        Assert.Equal(nextId, replayNextId);
+
+        const int WarmFrames = 3;
+        const int MeasuredFrames = 8;
+        for (int f = 0; f < WarmFrames; f++)
+        {
+            TrackerAndFusion.Step(tracks, dwell, 0.2 + (f * 0.01), default, default, SensorCenterFreqHz, in cfg, ref nextId);
+        }
+
+        int gen0Before = GC.CollectionCount(0);
+        long allocBefore = GC.GetAllocatedBytesForCurrentThread();
+        for (int f = 0; f < MeasuredFrames; f++)
+        {
+            TrackerAndFusion.Step(tracks, dwell, 0.3 + (f * 0.01), default, default, SensorCenterFreqHz, in cfg, ref nextId);
+        }
+
+        long allocBytes = GC.GetAllocatedBytesForCurrentThread() - allocBefore;
+        Assert.Equal(0L, allocBytes);
+        Assert.Equal(0, GC.CollectionCount(0) - gen0Before);
+    }
 }

@@ -141,7 +141,7 @@ public sealed class SarhSeekerTests
               init_n: 3
               coast_threshold_s: 2.0
               drop_threshold_s: 5.0
-              gate_gamma: 500.0
+              gate_gamma: 25.0
               default_angle_range_m: 30000.0
               accel_decay_tau_s: 1.5
               imm:
@@ -483,6 +483,73 @@ public sealed class SarhSeekerTests
         return Xoroshiro128Plus.FromSeed(split.NextUInt64());
     }
 
+    private static CcmOutcome MakeTrackerDetection(Vec3d posM, Vec3d velMps, EntityHandle target)
+    {
+        const double FreqHz = 10.0e9;
+        double r = Length(posM);
+        double az = Math.Atan2(posM.Y, posM.X);
+        double el = Math.Atan2(posM.Z, Math.Sqrt((posM.X * posM.X) + (posM.Y * posM.Y)));
+        double lambda = RfMath.SpeedOfLightMps / FreqHz;
+        double vr = Dot(velMps, posM) / Math.Max(1.0, r);
+        return new CcmOutcome
+        {
+            Accepted = true,
+            Detection = new RfDetection
+            {
+                Source = EntityHandle.Create(1, 1),
+                Target = target,
+                Kind = RfMeasurementKind.Full3D,
+                Mask = MeasurementMask.Range | MeasurementMask.Azimuth | MeasurementMask.Elevation | MeasurementMask.Doppler,
+                Band = RfBand.X,
+                CenterFrequencyHz = FreqHz,
+                RangeM = r,
+                AzRad = az,
+                ElRad = el,
+                DopplerHz = (-2.0 * vr) / lambda,
+                RangeSigmaM = 5.0,
+                AngleSigmaRad = 0.002,
+                DopplerSigmaHz = 100.0,
+                SinrLin = 20.0,
+                SnrLin = 20.0,
+            },
+        };
+    }
+
+    [Fact]
+    public void ColdWarRadarGateRejectsOutlierAboveChiSquareTwentyFive()
+    {
+        var assets = SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>>
+        {
+            ["sensors/radar.simdef"] = ConfigBaker.Bake(BuildSarhRadarYaml()),
+        });
+        TrackerConfig cfg = assets.Radars["sensors/radar.simdef"].Tracker;
+        Assert.Equal(25.0, cfg.GateGamma);
+
+        TrackSlot[] tracks = new TrackSlot[4];
+        uint nextId = 1;
+        var nominalPos = new Vec3d(10_000.0, 0.0, 5_000.0);
+        EntityHandle target = EntityHandle.Create(40, 1);
+        CcmOutcome nominal = MakeTrackerDetection(nominalPos, default, target);
+
+        // Seed track slot 0 at t=0. Its position covariance is the 5 m / 2 mrad detection
+        // covariance, so a same-line-of-sight range displacement of 70 m has a three-dimensional
+        // Mahalanobis distance squared of roughly 100 (two measurement covariances -> 70^2 / 50):
+        // far inside the old gate_gamma 500, far outside the strict 3-sigma chi-square gate 25.
+        TrackerAndFusion.Step(tracks, [nominal], 0.0, default, default, 10.0e9, in cfg, ref nextId);
+        Assert.Equal(TrackLifecycleState.Tentative, tracks[0].State);
+        Assert.Equal(target, tracks[0].LastTargetHint);
+
+        double scale = (Length(nominalPos) + 70.0) / Length(nominalPos);
+        CcmOutcome outlier = MakeTrackerDetection(Scale(nominalPos, scale), default, EntityHandle.Create(41, 1));
+        TrackerAndFusion.Step(tracks, [outlier], 0.0, default, default, 10.0e9, in cfg, ref nextId);
+
+        // The outlier is not assigned to the existing track; it starts a separate tentative track.
+        Assert.Equal(target, tracks[0].LastTargetHint);
+        Assert.Equal((byte)1, tracks[0].HitCount);
+        Assert.Equal(TrackLifecycleState.Tentative, tracks[1].State);
+        Assert.Equal(EntityHandle.Create(41, 1), tracks[1].LastTargetHint);
+    }
+
     [Fact]
     public void SarhSeekerSectionBakesLoadsRoundTripsAndRejectsInvalidInput()
     {
@@ -624,7 +691,14 @@ public sealed class SarhSeekerTests
         Assert.True(detected);
         Assert.True(diag.IlluminationValid);
         Assert.Equal(100.0, diag.TxGainLin, 9);
-        Assert.Equal(80.0, diag.RxGainLin, 9);
+        // The seeker is still searching, so its receive aperture points along the missile nose.
+        // The target is ~9.5 degrees off that boresight inside the 0.25 rad half-beamwidth:
+        // the frozen Gaussian taper gives 80 * 2^-(theta/half)^2 = 58.88275341, not 80.
+        RfAntennaPattern rxPattern = spec.Receiver.Antenna;
+        double expectedRxGain = RfCulling.EvaluateAntennaGainLin(in rxPattern, Dot(mslFwd, u2));
+        Assert.Equal(expectedRxGain, diag.RxGainLin, 9);
+        Assert.True(diag.RxGainLin > spec.Receiver.Antenna.SidelobeGainLin);
+        Assert.True(diag.RxGainLin < spec.Receiver.Antenna.MainlobeGainLin);
         Assert.Equal(1.0, diag.Leg1ChaffLossLin, 12);
         Assert.Equal(1.0, diag.Leg2ChaffLossLin, 12);
 
@@ -638,7 +712,7 @@ public sealed class SarhSeekerTests
         RcsProfile rcs = target.Rcs;
         double expectedRcs = RfMath.QueryRcsM2(in rcs, FrameRotation.Rotate(inv, new Vec3d(-u1.X, -u1.Y, -u1.Z)), FrameRotation.Rotate(inv, new Vec3d(-u2.X, -u2.Y, -u2.Z)), RfBand.X);
         double expectedLoss = emission.SystemLossLin * spec.Receiver.SystemLossLin * l1Atm * l2Atm;
-        double expectedPower = RfMath.ComputeBistaticReceivedPowerW(1000.0, 100.0, 80.0, RfMath.SpeedOfLightMps / emission.CenterFrequencyHz, expectedRcs, txPos, targetPos, mslPos, expectedLoss);
+        double expectedPower = RfMath.ComputeBistaticReceivedPowerW(1000.0, 100.0, expectedRxGain, RfMath.SpeedOfLightMps / emission.CenterFrequencyHz, expectedRcs, txPos, targetPos, mslPos, expectedLoss);
         Assert.Equal(expectedRcs, diag.BistaticRcsM2, 9);
         Assert.Equal(expectedLoss, diag.TotalLossLin, 9);
         Assert.True(Math.Abs(expectedPower - diag.ReceivedPowerW) <= 1e-12 * Math.Abs(expectedPower),
@@ -1035,8 +1109,9 @@ public sealed class SarhSeekerTests
         Assert.False(okGimbal);
         Assert.True(diagGimbal.CulledGimbal);
 
-        // Inside gimbal but outside the 0.25 rad mainlobe: seeker sidelobe gain
-        // (0.3) is used, not the mainlobe gain.
+        // Inside gimbal but outside the 0.25 rad half-beamwidth: the continuous taper
+        // applies rather than the old step to sidelobe floor. At 0.5 rad,
+        // 80 * 2^-(0.5/0.25)^2 = 80 / 16 = 5.0 (above the 0.3 sidelobe floor).
         SarhSeekerSpec wideGimbal = MakeSpec(gimbalLimitRad: 1.4, minClosingSpeedMps: 0.0);
         Vec3d offAxisTargetPos = new(mslPos.X + (1000.0 * Math.Cos(0.5)), mslPos.Y + (1000.0 * Math.Sin(0.5)), mslPos.Z);
         RfTargetDescriptor offAxisTarget = MakeTarget(offAxisTargetPos, new Vec3d(-100, -50, 0), QuatZ(Pi), noseM2: 100.0, beamM2: 100.0, tailM2: 100.0);
@@ -1045,7 +1120,10 @@ public sealed class SarhSeekerTests
         _ = SarhSeekerKernel.EvaluateSarhSeeker([towardOffAxis], [RfRadarMode.Stt], [offAxisTarget], terrain, wideGimbal, default,
             mslPos, new Vec3d(500, 0, 0), offBody, 0.0, Dt, byPass, ReadOnlySpan<ChaffCloudDescriptor>.Empty, default, ref rng4, out _, out _, out SarhSeekerDiagnostics diagSide);
         Assert.False(diagSide.CulledGimbal);
-        Assert.Equal(0.3, diagSide.RxGainLin, 9);
+        RfAntennaPattern widePattern = wideGimbal.Receiver.Antenna;
+        double expectedSideGain = RfCulling.EvaluateAntennaGainLin(in widePattern, Math.Cos(0.5));
+        Assert.Equal(5.0, expectedSideGain, 9);
+        Assert.Equal(expectedSideGain, diagSide.RxGainLin, 9);
 
         // Horizon: target beyond 4/3-Earth radio horizon at low altitude.
         var lowTargetPos = new Vec3d(500_000.0, 0.0, 10.0);
@@ -1156,17 +1234,23 @@ public sealed class SarhSeekerTests
         Assert.True(diag.RearReferencePowerW > withRear.Receiver.MinDetectableSignalW);
         Assert.True(locked.RearReferenceValid);
 
-        // Expected direct-path power uses illuminator tx gain toward the missile
-        // from the actual emitted boresight (+x target beam -> rearward missile
-        // lies in sidelobe: 0.5), the separate rear pattern and one-way loss.
+        // Expected direct-path power uses the same frozen taper at both ends: the
+        // illuminator tx gain toward the missile from the actual emitted boresight
+        // (far off-axis -> 0.5 sidelobe floor), the separate rear pattern (away from
+        // the broad rear reference -> tapered 10 * 2^-(theta/1.2)^2 = 2.5), and one-way loss.
         double directRange = Length(Sub(txPos, mslPos));
         double atm = RfMath.ComputeAtmosphericLossLin(directRange, emission.CenterFrequencyHz, 5000.0, false);
         Vec3d toMsl = Unit(Sub(mslPos, txPos));
-        double txGainToMsl = Dot(Unit(emission.BeamDirection), toMsl) >= Math.Cos(emission.Antenna.HalfBeamwidthRad)
-            ? emission.Antenna.MainlobeGainLin : emission.Antenna.SidelobeGainLin;
+        RfAntennaPattern txPattern = emission.Antenna;
+        double txGainToMsl = RfCulling.EvaluateAntennaGainLin(in txPattern, Dot(Unit(emission.BeamDirection), toMsl));
         Vec3d mslFwd = FrameRotation.Rotate(mslBody, new Vec3d(1, 0, 0));
-        double rearGain = Dot(Scale(mslFwd, -1.0), Unit(Sub(txPos, mslPos))) >= Math.Cos(rear.HalfBeamwidthRad)
-            ? rear.MainlobeGainLin : rear.SidelobeGainLin;
+        RfAntennaPattern rearPattern = rear;
+        double rearGain = RfCulling.EvaluateAntennaGainLin(in rearPattern, Dot(Scale(mslFwd, -1.0), Unit(Sub(txPos, mslPos))));
+        Assert.Equal(0.5, txGainToMsl, 12);
+        // The fixture's rear reference is almost exactly 1.2 rad from the ray to the
+        // illuminator, so theta/half is slightly above 1.0 and the tapered gain is
+        // ~2.5000074 (the old step returned the full 10.0 mainlobe gain inside the cone).
+        Assert.InRange(rearGain, 2.49, 2.51);
         double expectedRearPower = RfMath.ComputeOneWayReceivedPowerW(emission.PeakPowerW, txGainToMsl, rearGain,
             RfMath.SpeedOfLightMps / emission.CenterFrequencyHz, directRange, emission.SystemLossLin * withRear.Receiver.SystemLossLin * atm);
         Assert.Equal(expectedRearPower, diag.RearReferencePowerW, 15);
@@ -1372,7 +1456,8 @@ public sealed class SarhSeekerTests
         FrontEndConfig byPass = SarhSeekerKernel.DefaultFrontEndConfig with { BypassCfarThreshold = true };
         var identity = new Quatd(0, 0, 0, 1);
 
-        // Search fallback points the receiver at body +X, so the off-axis target is seen in the sidelobe.
+        // Search fallback points the receiver at body +X. At 0.5 rad off axis with a
+        // 0.25 rad half-beamwidth the taper gives 80 * 2^-4 = 5.0, not the 0.3 sidelobe floor.
         Xoroshiro128Plus rng = SeededRng(120);
         bool acquired = SarhSeekerKernel.EvaluateSarhSeeker([emission], [RfRadarMode.Stt], [target], terrain, spec, default,
             mslPos, new Vec3d(500, 0, 0), identity, 0.0, Dt, byPass,
@@ -1380,7 +1465,10 @@ public sealed class SarhSeekerTests
             out _, out SarhSeekerDiagnostics searchDiag);
         Assert.True(acquired);
         Assert.True(locked.Locked);
-        Assert.Equal(0.3, searchDiag.RxGainLin, 9);
+        RfAntennaPattern searchPattern = spec.Receiver.Antenna;
+        double expectedSearchGain = RfCulling.EvaluateAntennaGainLin(in searchPattern, Math.Cos(0.5));
+        Assert.Equal(5.0, expectedSearchGain, 9);
+        Assert.Equal(expectedSearchGain, searchDiag.RxGainLin, 9);
 
         // Once tracking, the gimbal steers the receive mainlobe along the prior LOS instead of the nose.
         Xoroshiro128Plus rng2 = SeededRng(121);
@@ -1391,9 +1479,15 @@ public sealed class SarhSeekerTests
         Assert.True(tracked);
         Assert.True(nextLocked.Locked);
         Assert.False(trackDiag.CulledGimbal);
-        Assert.Equal(80.0, trackDiag.RxGainLin, 9);
-        Assert.True(trackDiag.ProcessedSignalW > searchDiag.ProcessedSignalW * 100.0,
-            $"Steered mainlobe should dominate nose sidelobe reception (search {searchDiag.ProcessedSignalW:E3} W, track {trackDiag.ProcessedSignalW:E3} W).");
+        // Steering follows the prior alpha-beta LOS estimate, which sits a tiny fraction
+        // off the true target ray; the continuous taper reflects that as ~79.97 instead
+        // of the old step's exact 80.0 mainlobe plateau.
+        Assert.InRange(trackDiag.RxGainLin, 79.9, 80.0);
+        // The same emission and geometry with only the receive boresight steered onto the
+        // target raises receive gain from 5.0 to 80.0, a 16x linear signal ratio (not the
+        // old 80 / 0.3 = 266.7x jump across the half-beamwidth step).
+        Assert.True(trackDiag.ProcessedSignalW > searchDiag.ProcessedSignalW * 10.0,
+            $"Steered mainlobe should dominate tapered nose reception (search {searchDiag.ProcessedSignalW:E3} W, track {trackDiag.ProcessedSignalW:E3} W).");
     }
 
     [Fact]

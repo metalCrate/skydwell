@@ -18,7 +18,7 @@ dotnet run --project SimCli -c Release -- verify-configs configs/
 ```
 
 At the time of writing that prints
-`atmospheres=1 terrains=1 config-set-hash=0x06f3ab1fa295bd4f airframes=3`
+`atmospheres=1 terrains=1 config-set-hash=0x4d45631092f45cc8 airframes=3`
 (the current CLI summary only prints those fields; `SimTests/ReferenceConfigTests.cs`
 asserts the complete inventory: 5 radars, 1 RWR/ESM, 1 EW pod and 2 ordnance packs).
 The sensor mount `asset:` paths are pack keys relative to `configs/`, so bake with

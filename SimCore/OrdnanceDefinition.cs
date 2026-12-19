@@ -238,7 +238,8 @@ public sealed class OrdnanceGuidanceDefinition
         OrdnanceNavigationSuite navigationSuite = OrdnanceNavigationSuite.InsGnss,
         OrdnanceGuidanceLaw guidanceLaw = OrdnanceGuidanceLaw.PnApn,
         OrdnanceHandoffMode handoffMode = OrdnanceHandoffMode.OmniscientHobs,
-        double nominalClosingSpeedMps = 0.0)
+        double nominalClosingSpeedMps = 0.0,
+        double finHingeQRefPa = 0.0)
     {
         if (navigationSuite is not (OrdnanceNavigationSuite.None or OrdnanceNavigationSuite.VerticalGyro or
             OrdnanceNavigationSuite.Ins or OrdnanceNavigationSuite.InsGnss))
@@ -298,6 +299,7 @@ public sealed class OrdnanceGuidanceDefinition
         RequirePositive(rateKp, nameof(rateKp));
         RequirePositive(aoaKp, nameof(aoaKp));
         RequireNonNegative(nominalClosingSpeedMps, nameof(nominalClosingSpeedMps));
+        RequireNonNegative(finHingeQRefPa, nameof(finHingeQRefPa));
 
         MidcourseHz = midcourseHz;
         TerminalHz = terminalHz;
@@ -323,6 +325,7 @@ public sealed class OrdnanceGuidanceDefinition
         GuidanceLaw = guidanceLaw;
         HandoffMode = handoffMode;
         NominalClosingSpeedMps = nominalClosingSpeedMps;
+        FinHingeQRefPa = finHingeQRefPa;
     }
 
     public double MidcourseHz { get; }
@@ -349,11 +352,45 @@ public sealed class OrdnanceGuidanceDefinition
     public OrdnanceGuidanceLaw GuidanceLaw { get; }
     public OrdnanceHandoffMode HandoffMode { get; }
     public double NominalClosingSpeedMps { get; }
+    /// <summary>
+    /// Optional positive dynamic-pressure scale (Pa) for the fin hinge-moment derating
+    /// factor <c>1 / (1 + qBar / FinHingeQRefPa)</c>. Zero disables derating and preserves
+    /// the legacy bit-identical fin law; it is deliberately not part of section 17 flags.
+    /// </summary>
+    public double FinHingeQRefPa { get; }
     internal bool HasNonDefaultCapabilities =>
         NavigationSuite != OrdnanceNavigationSuite.InsGnss ||
         GuidanceLaw != OrdnanceGuidanceLaw.PnApn ||
         HandoffMode != OrdnanceHandoffMode.OmniscientHobs ||
         NominalClosingSpeedMps != 0.0;
+
+    internal OrdnanceGuidanceDefinition WithFinHingeQRefPa(double finHingeQRefPa) =>
+        new(
+            MidcourseHz,
+            TerminalHz,
+            PnGain,
+            ApnGain,
+            CnAlphaPerRad,
+            CnMax,
+            InducedDragK,
+            FinCnPerRad,
+            FinArmM,
+            FinMaxRad,
+            FinRateRadps,
+            TvcMaxRad,
+            TvcRateRadps,
+            TvcArmM,
+            MaxAccelMps2,
+            MaxAoaRad,
+            MaxRateRadps,
+            HandoffConeRad,
+            RateKp,
+            AoaKp,
+            NavigationSuite,
+            GuidanceLaw,
+            HandoffMode,
+            NominalClosingSpeedMps,
+            finHingeQRefPa);
 
     private static void RequirePositive(double value, string name)
     {
@@ -454,6 +491,18 @@ public sealed class OrdnanceDefinition
 
         var copy = (OrdnanceDefinition)MemberwiseClone();
         copy.UnguidedCnAlphaPerRad = cnAlphaPerRad;
+        return copy;
+    }
+
+    internal OrdnanceDefinition WithFinHingeQRefPa(double finHingeQRefPa)
+    {
+        if (Guidance is null)
+        {
+            throw new InvalidOperationException("Fin hinge-moment derating requires guided ordnance.");
+        }
+
+        var copy = (OrdnanceDefinition)MemberwiseClone();
+        copy.Guidance = Guidance.WithFinHingeQRefPa(finHingeQRefPa);
         return copy;
     }
 

@@ -253,7 +253,8 @@ public static class SimDef
                 out ReadOnlySpan<byte> rwrQualitySection, out ReadOnlySpan<byte> airframePropulsionSection,
                 out ReadOnlySpan<byte> ewPodLimitsSection, out ReadOnlySpan<byte> seekerCcmSection,
                 out ReadOnlySpan<byte> radarStageSection, out ReadOnlySpan<byte> frontEndSection,
-                out ReadOnlySpan<byte> guidanceCapabilitySection, out ReadOnlySpan<byte> radarMaxTracksSection);
+                out ReadOnlySpan<byte> guidanceCapabilitySection, out ReadOnlySpan<byte> radarMaxTracksSection,
+                out ReadOnlySpan<byte> finHingeSection);
             try
             {
                 switch (role)
@@ -307,6 +308,23 @@ public static class SimDef
                         if (!guidanceCapabilitySection.IsEmpty && ordnance.Guidance is null)
                         {
                             throw new InvalidDataException("Guidance capability section requires guided ordnance.");
+                        }
+
+                        if (!finHingeSection.IsEmpty)
+                        {
+                            if (ordnance.Guidance is null)
+                            {
+                                throw new InvalidDataException("Fin hinge reference section requires guided ordnance.");
+                            }
+
+                            ReadOnlySpan<byte> finHingeBytes = finHingeSection;
+                            double finHingeQRefPa = ReadDouble(ref finHingeBytes);
+                            if (!double.IsFinite(finHingeQRefPa) || finHingeQRefPa < 0.0)
+                            {
+                                throw new InvalidDataException("Ordnance fin hinge reference must be finite and non-negative.");
+                            }
+
+                            ordnance = ordnance.WithFinHingeQRefPa(finHingeQRefPa);
                         }
 
                         if (!rcsSection.IsEmpty)
@@ -670,7 +688,8 @@ public static class SimDef
         out ReadOnlySpan<byte> rwrQualitySection, out ReadOnlySpan<byte> airframePropulsionSection,
         out ReadOnlySpan<byte> ewPodLimitsSection, out ReadOnlySpan<byte> seekerCcmSection,
         out ReadOnlySpan<byte> radarStageSection, out ReadOnlySpan<byte> frontEndSection,
-        out ReadOnlySpan<byte> guidanceCapabilitySection, out ReadOnlySpan<byte> radarMaxTracksSection)
+        out ReadOnlySpan<byte> guidanceCapabilitySection, out ReadOnlySpan<byte> radarMaxTracksSection,
+        out ReadOnlySpan<byte> finHingeSection)
     {
         gear = default;
         groundEffect = default;
@@ -689,6 +708,7 @@ public static class SimDef
         frontEndSection = default;
         guidanceCapabilitySection = default;
         radarMaxTracksSection = default;
+        finHingeSection = default;
         if (pack.Length < HeaderSize || pack.Length > MaxPackBytes || !pack[..8].SequenceEqual(Magic) ||
             BinaryPrimitives.ReadUInt16LittleEndian(pack[8..]) != 1 ||
             BinaryPrimitives.ReadUInt32LittleEndian(pack[16..]) != pack.Length - HeaderSize)
@@ -924,6 +944,22 @@ public static class SimDef
                 }
 
                 radarMaxTracksSection = payload;
+            }
+            else if (id == 19)
+            {
+                // Optional role-local ordnance section 19 (flags=0, version=1, one LE f64):
+                // fin hinge-moment dynamic-pressure reference in Pa. On other roles it is corrupt.
+                if (role != SimDefRole.Ordnance)
+                {
+                    throw new InvalidDataException("Ordnance fin hinge reference section is only valid for ordnance packs.");
+                }
+
+                if (flags != 0 || version != 1 || payload.Length != sizeof(double))
+                {
+                    throw new InvalidDataException("Incompatible ordnance fin hinge reference section.");
+                }
+
+                finHingeSection = payload;
             }
             else if (flags == 1)
             {

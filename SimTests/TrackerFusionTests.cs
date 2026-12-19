@@ -159,6 +159,91 @@ public sealed class TrackerFusionTests
     }
 
     [Fact]
+    public void GlobalGnnResolvesAntiSwapByMaximumCardinalityAndMinimumTotalCost()
+    {
+        TrackSlot[] tracks = new TrackSlot[8];
+        TrackerConfig cfg = MakeConfig(initM: 1, initN: 2);
+        uint nextId = 1;
+
+        // Dwell 0: two stationary firm tracks 170 m apart in cross-range.
+        var t0Pos = new Vec3d(10_000.0, 0.0, 5000.0);
+        var t1Pos = new Vec3d(10_000.0, 170.0, 5000.0);
+        TrackerAndFusion.Step(
+            tracks,
+            [
+                MakeAccepted3D(t0Pos, default, EntityHandle.Create(20, 1)),
+                MakeAccepted3D(t1Pos, default, EntityHandle.Create(21, 1)),
+            ],
+            0.0,
+            default,
+            default,
+            10.0e9,
+            in cfg,
+            ref nextId);
+        Assert.Equal(TrackLifecycleState.Firm, tracks[0].State);
+        Assert.Equal(TrackLifecycleState.Firm, tracks[1].State);
+        uint track0Id = tracks[0].TrackId;
+        uint track1Id = tracks[1].TrackId;
+
+        // Dwell 1 anti-swap geometry (costs are three-dimensional Mahalanobis d^2):
+        //   T0->D0 (~3.0, gated)   T0->D1 (~1.1, gated, the single cheapest edge)
+        //   T1->D0 (>25, forbidden) T1->D1 (~23.8, gated)
+        // Legacy greedy takes T0->D1 first and then T1->D0 is out of gate, leaving one
+        // detection unassociated (cardinality 1, total cost ~0.1). The global solver
+        // must reject that locally cheapest edge and choose T0->D0 + T1->D1
+        // (cardinality 2, total cost ~26.8): maximum cardinality outranks local cost.
+        var d0Pos = new Vec3d(10_000.0, -50.0, 5000.0);
+        var d1Pos = new Vec3d(10_000.0, 30.0, 5000.0);
+        TrackerAndFusion.Step(
+            tracks,
+            [
+                MakeAccepted3D(d0Pos, default, EntityHandle.Create(30, 1)),
+                MakeAccepted3D(d1Pos, default, EntityHandle.Create(31, 1)),
+            ],
+            0.1,
+            default,
+            default,
+            10.0e9,
+            in cfg,
+            ref nextId);
+
+        Assert.Equal(0.1, tracks[0].LastDetectionTimeS, 12);
+        Assert.Equal(0.1, tracks[1].LastDetectionTimeS, 12);
+        Assert.Equal(track0Id, tracks[0].TrackId);
+        Assert.Equal(track1Id, tracks[1].TrackId);
+        // T0 must have consumed the farther D0 and T1 the nearer D1: no identity swap.
+        OrdnanceTrackEstimate e0 = TrackerAndFusion.QueryOrdnanceTrackEstimate(tracks, track0Id, 0.1, in cfg);
+        OrdnanceTrackEstimate e1 = TrackerAndFusion.QueryOrdnanceTrackEstimate(tracks, track1Id, 0.1, in cfg);
+        Assert.True(e0.Valid && e1.Valid);
+        Assert.True(Math.Abs(e0.PositionM.Y - d0Pos.Y) < Math.Abs(e0.PositionM.Y - d1Pos.Y),
+            $"Track 0 estimate y={e0.PositionM.Y:F2} should be posterior to D0 y=-50, not D1 y=30.");
+        Assert.True(Math.Abs(e1.PositionM.Y - d1Pos.Y) < Math.Abs(e1.PositionM.Y - d0Pos.Y),
+            $"Track 1 estimate y={e1.PositionM.Y:F2} should be posterior to D1 y=30, not D0 y=-50.");
+
+        // Replaying the identical dwell from identical initial tracks is deterministic.
+        TrackSlot[] replay = new TrackSlot[8];
+        uint replayId = 1;
+        for (int cycle = 0; cycle < 2; cycle++)
+        {
+            CcmOutcome[] dwell = cycle == 0
+                ?
+                [
+                    MakeAccepted3D(t0Pos, default, EntityHandle.Create(20, 1)),
+                    MakeAccepted3D(t1Pos, default, EntityHandle.Create(21, 1)),
+                ]
+                :
+                [
+                    MakeAccepted3D(d0Pos, default, EntityHandle.Create(30, 1)),
+                    MakeAccepted3D(d1Pos, default, EntityHandle.Create(31, 1)),
+                ];
+            TrackerAndFusion.Step(replay, dwell, cycle * 0.1, default, default, 10.0e9, in cfg, ref replayId);
+        }
+
+        Assert.Equal(tracks.AsSpan(0, 2).ToArray(), replay.AsSpan(0, 2).ToArray());
+        Assert.Equal(nextId, replayId);
+    }
+
+    [Fact]
     public void HandlesHojAngleOnlyVelocityOnlyCoastToDropAndBoundedExtrapolation()
     {
         TrackSlot[] tracks = new TrackSlot[8];

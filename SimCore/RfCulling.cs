@@ -27,10 +27,35 @@ public static class RfCulling
     private const double UnitQuatTolerance = 1e-6;
 
     /// <summary>
-    /// Transmit antenna gain of an emitter toward <paramref name="receiverPosM"/>: mainlobe only
-    /// when the normalized emitted beam points within the emitter half-beamwidth of the
-    /// emitter-to-receiver direction; otherwise (or for missing/non-finite aiming) the absolute
-    /// sidelobe gain applies. Shared by 1-way RWR/ESM intercepts, jammer power and culling.
+    /// Frozen off-boresight antenna gain law shared by every TX/RX stage.
+    /// Full-sphere patterns (<c>HalfBeamwidthRad &gt;= pi - 1e-9</c>) return the mainlobe gain
+    /// identically. Directional patterns return
+    /// <c>max(SidelobeGainLin, MainlobeGainLin * 2^-(theta / HalfBeamwidthRad)^2)</c>
+    /// for the off-boresight angle <c>theta = acos(clamp(cosAngle))</c>. The result is
+    /// continuous, monotone non-increasing in theta, exactly half power at the half-beamwidth
+    /// (unless the sidelobe floor is higher), and never below the absolute sidelobe floor or
+    /// above the mainlobe gain. Pure and zero-allocation; callers supply the normalised dot
+    /// product of the antenna boresight and the direction toward the other terminal.
+    /// </summary>
+    public static double EvaluateAntennaGainLin(in RfAntennaPattern antenna, double cosAngle)
+    {
+        if (antenna.HalfBeamwidthRad >= Math.PI - 1e-9)
+        {
+            return antenna.MainlobeGainLin;
+        }
+
+        double cosine = cosAngle < -1.0 ? -1.0 : cosAngle > 1.0 ? 1.0 : cosAngle;
+        double thetaRad = Math.Acos(cosine);
+        double widthRatio = thetaRad / antenna.HalfBeamwidthRad;
+        double taperGainLin = antenna.MainlobeGainLin * Math.Pow(2.0, -(widthRatio * widthRatio));
+        return Math.Max(antenna.SidelobeGainLin, taperGainLin);
+    }
+
+    /// <summary>
+    /// Transmit antenna gain of an emitter toward <paramref name="receiverPosM"/> using the
+    /// frozen <see cref="EvaluateAntennaGainLin"/> taper. Missing/non-finite/invalid aiming
+    /// cannot claim mainlobe gain and uses the absolute sidelobe floor. Shared by 1-way
+    /// RWR/ESM intercepts, jammer power and culling.
     /// </summary>
     public static double ComputeEmitterGainTowardReceiver(in RfEmission emission, Vec3d receiverPosM)
     {
@@ -59,14 +84,15 @@ public static class RfCulling
 
         double invRange = 1.0 / Math.Sqrt(rangeSq);
         double aimDot = ((beam.X * dx) + (beam.Y * dy) + (beam.Z * dz)) * invRange;
-        return aimDot >= Math.Cos(emission.Antenna.HalfBeamwidthRad) ? emission.Antenna.MainlobeGainLin : sidelobeGain;
+        RfAntennaPattern emitterPattern = emission.Antenna;
+        return EvaluateAntennaGainLin(in emitterPattern, aimDot);
     }
 
     /// <summary>
-    /// Receive antenna gain of <paramref name="receiver"/> toward <paramref name="emitterPosM"/>:
-    /// full-sphere patterns (`HalfBeamwidthRad >= pi - 1e-9`) always use mainlobe gain; directional
-    /// receivers use mainlobe only when the unit receiver→emitter vector lies inside the cone about
-    /// <paramref name="receiverBoresightWorld"/>, otherwise absolute sidelobe gain.
+    /// Receive antenna gain of <paramref name="receiver"/> toward <paramref name="emitterPosM"/>
+    /// using the frozen <see cref="EvaluateAntennaGainLin"/> taper. Full-sphere patterns return
+    /// mainlobe gain identically; missing/non-finite/invalid boresight uses the absolute sidelobe
+    /// floor.
     /// </summary>
     public static double ComputeReceiverGainTowardEmitter(
         in RfReceiverSpec receiver,
@@ -98,7 +124,8 @@ public static class RfCulling
 
         double invRange = 1.0 / Math.Sqrt(rangeSq);
         double dot = ((boresight.X * dx) + (boresight.Y * dy) + (boresight.Z * dz)) * invRange;
-        return dot >= Math.Cos(receiver.Antenna.HalfBeamwidthRad) ? receiver.Antenna.MainlobeGainLin : sidelobeGain;
+        RfAntennaPattern receiverPattern = receiver.Antenna;
+        return EvaluateAntennaGainLin(in receiverPattern, dot);
     }
 
     /// <summary>
@@ -389,7 +416,6 @@ public static class RfCulling
             Span<double>.Empty,
             out stats,
             originAltitudeM,
-            fastCull: false,
             chaffClouds);
     }
 
@@ -425,7 +451,6 @@ public static class RfCulling
             survivingTotalLoss,
             out stats,
             originAltitudeM,
-            fastCull: true,
             chaffClouds);
     }
 
@@ -441,7 +466,6 @@ public static class RfCulling
         Span<double> survivingTotalLoss,
         out RfCullStats stats,
         double originAltitudeM,
-        bool fastCull,
         ReadOnlySpan<ChaffCloudDescriptor> chaffClouds)
     {
         if ((survivingRcsM2.Length > 0 || survivingTotalLoss.Length > 0) &&
@@ -469,7 +493,6 @@ public static class RfCulling
         Vec3d boresight = SimMath.SafeNormalize(radarBoresight);
         double cosHalfBeam = Math.Cos(radarRx.Antenna.HalfBeamwidthRad);
         bool fullSphere = radarRx.Antenna.HalfBeamwidthRad >= Math.PI - 1e-12;
-        bool hasSidelobeGain = radarRx.Antenna.SidelobeGainLin > 0.0;
         double rxAltMsl = radarPosM.Z + originAltitudeM;
         double wavelengthM = RfMath.SpeedOfLightMps / radarTx.CenterFrequencyHz;
         double combinedSysLoss = radarTx.SystemLossLin * radarRx.SystemLossLin;
@@ -512,236 +535,66 @@ public static class RfCulling
             RcsProfile rcs = t.Rcs;
             double rcsM2 = RfMath.QueryRcsM2(in rcs, dirLocal, dirLocal, radarTx.Band);
 
-            double totalLoss;
-            if (fastCull)
+            // Step 2: conservative mainlobe upper-bound range/MDS checks. Because the frozen
+            // taper satisfies Gsidelobe <= G(theta) <= Gmain everywhere, passing these bounds
+            // can never false-cull a target that the exact tapered link would receive.
+            double freeSpaceRxPowerW = RfMath.ComputeTwoWayReceivedPowerW(
+                radarTx.PeakPowerW,
+                radarTx.Antenna.MainlobeGainLin,
+                radarRx.Antenna.MainlobeGainLin,
+                wavelengthM,
+                rcsM2,
+                slantRangeM,
+                combinedSysLoss);
+            if (freeSpaceRxPowerW < radarRx.MinDetectableSignalW)
             {
-                bool inAperture = fullSphere;
-                if (!fullSphere)
-                {
-                    Vec3d radarToTarget = new Vec3d(-targetToRadarWorld.X, -targetToRadarWorld.Y, -targetToRadarWorld.Z);
-                    double dot = (radarToTarget.X * boresight.X) + (radarToTarget.Y * boresight.Y) + (radarToTarget.Z * boresight.Z);
-                    inAperture = dot >= cosHalfBeam;
-                }
-
-                if (inAperture)
-                {
-                    // Mainlobe ordering is identical to the public funnel.
-                    double mainlobeFreeSpaceW = RfMath.ComputeTwoWayReceivedPowerW(
-                        radarTx.PeakPowerW,
-                        radarTx.Antenna.MainlobeGainLin,
-                        radarRx.Antenna.MainlobeGainLin,
-                        wavelengthM,
-                        rcsM2,
-                        slantRangeM,
-                        combinedSysLoss);
-                    if (mainlobeFreeSpaceW < radarRx.MinDetectableSignalW)
-                    {
-                        culledRangeHorizon++;
-                        continue;
-                    }
-
-                    double avgAltM = 0.5 * (rxAltMsl + tgtAltMsl);
-                    double atmLossTwoWay = RfMath.ComputeAtmosphericLossLin(slantRangeM, radarTx.CenterFrequencyHz, avgAltM, twoWay: true);
-                    totalLoss = combinedSysLoss * atmLossTwoWay * chaffTwoWayLossLin;
-                    double maxRxPowerW = RfMath.ComputeTwoWayReceivedPowerW(
-                        radarTx.PeakPowerW,
-                        radarTx.Antenna.MainlobeGainLin,
-                        radarRx.Antenna.MainlobeGainLin,
-                        wavelengthM,
-                        rcsM2,
-                        slantRangeM,
-                        totalLoss);
-                    if (maxRxPowerW < radarRx.MinDetectableSignalW)
-                    {
-                        culledRangeHorizon++;
-                        continue;
-                    }
-                }
-                else if (!hasSidelobeGain)
-                {
-                    // The public funnel checks mainlobe range/MDS before aperture. Mirror that
-                    // attribution here so diagnostic stats stay identical to FilterTargets.
-                    double mainlobeFreeSpaceW = RfMath.ComputeTwoWayReceivedPowerW(
-                        radarTx.PeakPowerW,
-                        radarTx.Antenna.MainlobeGainLin,
-                        radarRx.Antenna.MainlobeGainLin,
-                        wavelengthM,
-                        rcsM2,
-                        slantRangeM,
-                        combinedSysLoss);
-                    if (mainlobeFreeSpaceW < radarRx.MinDetectableSignalW)
-                    {
-                        culledRangeHorizon++;
-                        continue;
-                    }
-
-                    double avgAltM = 0.5 * (rxAltMsl + tgtAltMsl);
-                    double atmLossTwoWay = RfMath.ComputeAtmosphericLossLin(slantRangeM, radarTx.CenterFrequencyHz, avgAltM, twoWay: true);
-                    double maxRxPowerW = RfMath.ComputeTwoWayReceivedPowerW(
-                        radarTx.PeakPowerW,
-                        radarTx.Antenna.MainlobeGainLin,
-                        radarRx.Antenna.MainlobeGainLin,
-                        wavelengthM,
-                        rcsM2,
-                        slantRangeM,
-                        combinedSysLoss * atmLossTwoWay * chaffTwoWayLossLin);
-                    if (maxRxPowerW < radarRx.MinDetectableSignalW)
-                    {
-                        culledRangeHorizon++;
-                        continue;
-                    }
-
-                    culledAperture++;
-                    continue;
-                }
-                else
-                {
-                    // Off-boresight with sidelobe gain: test the cheap sidelobe upper bound before
-                    // computing atmosphere. If it culls, attribute the rejection exactly as the
-                    // public mainlobe-first funnel would have reported it.
-                    double sidelobeFreeSpaceW = RfMath.ComputeTwoWayReceivedPowerW(
-                        radarTx.PeakPowerW,
-                        radarTx.Antenna.MainlobeGainLin,
-                        radarRx.Antenna.SidelobeGainLin,
-                        wavelengthM,
-                        rcsM2,
-                        slantRangeM,
-                        combinedSysLoss);
-                    if (sidelobeFreeSpaceW < radarRx.MinDetectableSignalW)
-                    {
-                        double mainlobeFreeSpaceW = RfMath.ComputeTwoWayReceivedPowerW(
-                            radarTx.PeakPowerW,
-                            radarTx.Antenna.MainlobeGainLin,
-                            radarRx.Antenna.MainlobeGainLin,
-                            wavelengthM,
-                            rcsM2,
-                            slantRangeM,
-                            combinedSysLoss);
-                        if (mainlobeFreeSpaceW < radarRx.MinDetectableSignalW)
-                        {
-                            culledRangeHorizon++;
-                            continue;
-                        }
-
-                        double attributionAltM = 0.5 * (rxAltMsl + tgtAltMsl);
-                        double attributionAtmLoss = RfMath.ComputeAtmosphericLossLin(slantRangeM, radarTx.CenterFrequencyHz, attributionAltM, twoWay: true);
-                        double mainlobeExactW = RfMath.ComputeTwoWayReceivedPowerW(
-                            radarTx.PeakPowerW,
-                            radarTx.Antenna.MainlobeGainLin,
-                            radarRx.Antenna.MainlobeGainLin,
-                            wavelengthM,
-                            rcsM2,
-                            slantRangeM,
-                            combinedSysLoss * attributionAtmLoss * chaffTwoWayLossLin);
-                        if (mainlobeExactW < radarRx.MinDetectableSignalW)
-                        {
-                            culledRangeHorizon++;
-                        }
-                        else
-                        {
-                            culledAperture++;
-                        }
-
-                        continue;
-                    }
-
-                    double avgAltM = 0.5 * (rxAltMsl + tgtAltMsl);
-                    double atmLossTwoWay = RfMath.ComputeAtmosphericLossLin(slantRangeM, radarTx.CenterFrequencyHz, avgAltM, twoWay: true);
-                    totalLoss = combinedSysLoss * atmLossTwoWay * chaffTwoWayLossLin;
-                    double sidelobeExactW = RfMath.ComputeTwoWayReceivedPowerW(
-                        radarTx.PeakPowerW,
-                        radarTx.Antenna.MainlobeGainLin,
-                        radarRx.Antenna.SidelobeGainLin,
-                        wavelengthM,
-                        rcsM2,
-                        slantRangeM,
-                        totalLoss);
-                    if (sidelobeExactW < radarRx.MinDetectableSignalW)
-                    {
-                        // Sidelobe upper bound passed, so the mainlobe upper bound also passed.
-                        // Public attribution is range if the mainlobe exact check would have failed.
-                        double mainlobeExactW = RfMath.ComputeTwoWayReceivedPowerW(
-                            radarTx.PeakPowerW,
-                            radarTx.Antenna.MainlobeGainLin,
-                            radarRx.Antenna.MainlobeGainLin,
-                            wavelengthM,
-                            rcsM2,
-                            slantRangeM,
-                            totalLoss);
-                        if (mainlobeExactW < radarRx.MinDetectableSignalW)
-                        {
-                            culledRangeHorizon++;
-                        }
-                        else
-                        {
-                            culledAperture++;
-                        }
-
-                        continue;
-                    }
-                }
+                culledRangeHorizon++;
+                continue;
             }
-            else
+
+            double avgAltM = 0.5 * (rxAltMsl + tgtAltMsl);
+            double atmLossTwoWay = RfMath.ComputeAtmosphericLossLin(slantRangeM, radarTx.CenterFrequencyHz, avgAltM, twoWay: true);
+            double totalLoss = combinedSysLoss * atmLossTwoWay * chaffTwoWayLossLin;
+
+            double maxRxPowerW = RfMath.ComputeTwoWayReceivedPowerW(
+                radarTx.PeakPowerW,
+                radarTx.Antenna.MainlobeGainLin,
+                radarRx.Antenna.MainlobeGainLin,
+                wavelengthM,
+                rcsM2,
+                slantRangeM,
+                totalLoss);
+
+            if (maxRxPowerW < radarRx.MinDetectableSignalW)
             {
-                double freeSpaceRxPowerW = RfMath.ComputeTwoWayReceivedPowerW(
-                    radarTx.PeakPowerW,
-                    radarTx.Antenna.MainlobeGainLin,
-                    radarRx.Antenna.MainlobeGainLin,
-                    wavelengthM,
-                    rcsM2,
-                    slantRangeM,
-                    combinedSysLoss);
-                if (freeSpaceRxPowerW < radarRx.MinDetectableSignalW)
+                culledRangeHorizon++;
+                continue;
+            }
+
+            // Step 3: outside the half-beamwidth cone apply the continuous tapered receive gain.
+            // The absolute sidelobe gain is only a lower bound on the taper, not its value near
+            // the cone edge, so using it as an exact culling gain would false-cull. ESA scan loss
+            // is omitted here, keeping this check an upper bound on FrontEndReceiver's gain.
+            if (!fullSphere)
+            {
+                Vec3d radarToTarget = new Vec3d(-targetToRadarWorld.X, -targetToRadarWorld.Y, -targetToRadarWorld.Z);
+                double dot = (radarToTarget.X * boresight.X) + (radarToTarget.Y * boresight.Y) + (radarToTarget.Z * boresight.Z);
+                if (dot < cosHalfBeam)
                 {
-                    culledRangeHorizon++;
-                    continue;
-                }
-
-                double avgAltM = 0.5 * (rxAltMsl + tgtAltMsl);
-                double atmLossTwoWay = RfMath.ComputeAtmosphericLossLin(slantRangeM, radarTx.CenterFrequencyHz, avgAltM, twoWay: true);
-                totalLoss = combinedSysLoss * atmLossTwoWay * chaffTwoWayLossLin;
-
-                double maxRxPowerW = RfMath.ComputeTwoWayReceivedPowerW(
-                    radarTx.PeakPowerW,
-                    radarTx.Antenna.MainlobeGainLin,
-                    radarRx.Antenna.MainlobeGainLin,
-                    wavelengthM,
-                    rcsM2,
-                    slantRangeM,
-                    totalLoss);
-
-                if (maxRxPowerW < radarRx.MinDetectableSignalW)
-                {
-                    culledRangeHorizon++;
-                    continue;
-                }
-
-                // Step 3: Aperture / FOV dot product + absolute sidelobe gain check.
-                if (!fullSphere)
-                {
-                    Vec3d radarToTarget = new Vec3d(-targetToRadarWorld.X, -targetToRadarWorld.Y, -targetToRadarWorld.Z);
-                    double dot = (radarToTarget.X * boresight.X) + (radarToTarget.Y * boresight.Y) + (radarToTarget.Z * boresight.Z);
-                    if (dot < cosHalfBeam)
+                    RfAntennaPattern rxPattern = radarRx.Antenna;
+                    double taperGainLin = EvaluateAntennaGainLin(in rxPattern, dot);
+                    double taperedRxPowerW = RfMath.ComputeTwoWayReceivedPowerW(
+                        radarTx.PeakPowerW,
+                        radarTx.Antenna.MainlobeGainLin,
+                        taperGainLin,
+                        wavelengthM,
+                        rcsM2,
+                        slantRangeM,
+                        totalLoss);
+                    if (taperedRxPowerW < radarRx.MinDetectableSignalW)
                     {
-                        if (!hasSidelobeGain)
-                        {
-                            culledAperture++;
-                            continue;
-                        }
-
-                        double sidelobeRxPowerW = RfMath.ComputeTwoWayReceivedPowerW(
-                            radarTx.PeakPowerW,
-                            radarTx.Antenna.MainlobeGainLin,
-                            radarRx.Antenna.SidelobeGainLin,
-                            wavelengthM,
-                            rcsM2,
-                            slantRangeM,
-                            totalLoss);
-                        if (sidelobeRxPowerW < radarRx.MinDetectableSignalW)
-                        {
-                            culledAperture++;
-                            continue;
-                        }
+                        culledAperture++;
+                        continue;
                     }
                 }
             }

@@ -551,10 +551,11 @@ public static class SarhSeekerKernel
             return diag with { CulledPower = true };
         }
 
-        // Leg 1 transmit gain from the ACTUAL emitted boresight (C.1/C.2).
-        double cosHalfTx = Math.Cos(emission.Antenna.HalfBeamwidthRad);
+        // Leg 1 transmit gain from the ACTUAL emitted boresight (C.1/C.2) through the
+        // shared frozen off-boresight taper.
         double txDot = Dot(beamDir, u1);
-        double txGain = txDot >= cosHalfTx ? emission.Antenna.MainlobeGainLin : emission.Antenna.SidelobeGainLin;
+        RfAntennaPattern emissionPattern = emission.Antenna;
+        double txGain = RfCulling.EvaluateAntennaGainLin(in emissionPattern, txDot);
         diag = diag with { TxGainLin = txGain };
         if (!double.IsFinite(txGain) || txGain <= 0.0)
         {
@@ -575,7 +576,8 @@ public static class SarhSeekerKernel
         double rxMain = spec.Receiver.Antenna.MainlobeGainLin;
         double rxSide = spec.Receiver.Antenna.SidelobeGainLin;
         double receiveDot = Dot(receiveBoresightWorld, u2);
-        double rxGain = receiveDot >= Math.Cos(rxHalfBeam) ? rxMain : rxSide;
+        RfAntennaPattern seekerPattern = spec.Receiver.Antenna;
+        double rxGain = RfCulling.EvaluateAntennaGainLin(in seekerPattern, receiveDot);
         diag = diag with { RxGainLin = rxGain };
         if (!double.IsFinite(rxGain) || rxGain <= 0.0)
         {
@@ -1005,8 +1007,7 @@ public static class SarhSeekerKernel
         Vec3d uToIlluminator = Scale(toIlluminator, 1.0 / rangeM);
         Vec3d rearBoresight = Scale(missileForward, -1.0);
         RfAntennaPattern rear = spec.RearReferenceAntenna;
-        double cosHalfRear = Math.Cos(rear.HalfBeamwidthRad);
-        double rearGain = Dot(rearBoresight, uToIlluminator) >= cosHalfRear ? rear.MainlobeGainLin : rear.SidelobeGainLin;
+        double rearGain = RfCulling.EvaluateAntennaGainLin(in rear, Dot(rearBoresight, uToIlluminator));
         if (!double.IsFinite(rearGain) || rearGain <= 0.0)
         {
             return false;
@@ -1036,9 +1037,8 @@ public static class SarhSeekerKernel
             return false;
         }
 
-        double txGain = Dot(beamDir, txToMissile) >= Math.Cos(emission.Antenna.HalfBeamwidthRad)
-            ? emission.Antenna.MainlobeGainLin
-            : emission.Antenna.SidelobeGainLin;
+        RfAntennaPattern rearTxPattern = emission.Antenna;
+        double txGain = RfCulling.EvaluateAntennaGainLin(in rearTxPattern, Dot(beamDir, txToMissile));
         if (!double.IsFinite(txGain) || txGain <= 0.0)
         {
             return false;
@@ -1155,13 +1155,21 @@ public static class SarhSeekerKernel
         }
 
         Vec3d jDir = Scale(jr, 1.0 / jRange);
-        double jGain = Dot(receiveBoresightWorld, jDir) >= Math.Cos(receivePattern.HalfBeamwidthRad)
-            ? receivePattern.MainlobeGainLin
-            : receivePattern.SidelobeGainLin;
+        double jGain = RfCulling.EvaluateAntennaGainLin(in receivePattern, Dot(receiveBoresightWorld, jDir));
         if (!double.IsFinite(jGain) || jGain <= 0.0)
         {
             return 0.0;
         }
+
+        // Jammer transmit pattern toward the missile uses the same frozen taper as
+        // FrontEndReceiver's jammer link; invalid/missing aiming falls to sidelobe floor.
+        double jamTxGain = RfCulling.ComputeEmitterGainTowardReceiver(in jam, missilePosM);
+        if (!double.IsFinite(jamTxGain) || jamTxGain <= 0.0)
+        {
+            return 0.0;
+        }
+
+        double jammerErpW = (jam.PeakPowerW * jamTxGain) / jam.SystemLossLin;
 
         double jAlt = jam.PositionM.Z + originAlt;
         double mslAlt = missilePosM.Z + originAlt;
@@ -1189,7 +1197,7 @@ public static class SarhSeekerKernel
         double bwRatio = Math.Min(1.0, receiver.BandwidthHz / Math.Max(1.0, jam.BandwidthHz));
         double jamLambda = RfMath.SpeedOfLightMps / jam.CenterFrequencyHz;
         return RfMath.ComputeOneWayReceivedPowerW(
-            jam.ErpW,
+            jammerErpW,
             1.0,
             jGain,
             jamLambda,

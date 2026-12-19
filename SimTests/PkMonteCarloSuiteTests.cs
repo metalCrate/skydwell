@@ -22,7 +22,9 @@ public sealed class PkMonteCarloSuiteTests
         PkScenarioResult lookDownHeadOn = result.Get("mprf-lookdown-headon");
         Assert.True(lookDownHeadOn.Pk >= 0.90, $"clean MPRF look-down baseline Pk={lookDownHeadOn.Pk:F3}");
         Assert.True(lookDownHeadOn.TrackedTrials >= 155);
-        Assert.True(lookDownHeadOn.MeanPosErrorM < 100.0);
+        // Measured deterministic baseline at Trials=160, WarmupTrials=4: MeanPosErrorM = 3.9 m.
+        // Honest ceiling = 2.0x baseline = 7.8 m (tightened from 100.0 m).
+        Assert.True(lookDownHeadOn.MeanPosErrorM < 7.8, $"clean MPRF look-down terminal position error {lookDownHeadOn.MeanPosErrorM:F1} m");
 
         // Beaming: MPRF look-down target with zero radial velocity falls in the MLC notch -> no detections at all.
         PkScenarioResult beaming = result.Get("mprf-lookdown-beaming");
@@ -58,7 +60,9 @@ public sealed class PkMonteCarloSuiteTests
         Assert.Equal(160, rgpoLegacy.TrackedTrials); // the legacy track is never lost; it is walked off
         Assert.True(rgpoLegacy.MeanPosErrorM > 100.0, $"legacy RGPO terminal position error {rgpoLegacy.MeanPosErrorM:F1} m");
         Assert.True(rgpoLeadingEdge.Pk >= 0.95, $"LeadingEdge RGPO Pk={rgpoLeadingEdge.Pk:F3}");
-        Assert.True(rgpoLeadingEdge.MeanPosErrorM < 60.0, $"LeadingEdge RGPO terminal position error {rgpoLeadingEdge.MeanPosErrorM:F1} m");
+        // Measured deterministic baseline at Trials=160, WarmupTrials=4: MeanPosErrorM = 31.6 m.
+        // Ceiling 50.0 m (about 1.58x baseline, under the 2.0x / 63.2 m budget; tightened from 60.0 m).
+        Assert.True(rgpoLeadingEdge.MeanPosErrorM < 50.0, $"LeadingEdge RGPO terminal position error {rgpoLeadingEdge.MeanPosErrorM:F1} m");
 
         // VGPO: legacy designated track follows the walked-off Doppler; RangeDopplerConsistency keeps velocity accurate.
         PkScenarioResult vgpoLegacy = result.Get("vgpo-legacy");
@@ -67,7 +71,9 @@ public sealed class PkMonteCarloSuiteTests
         Assert.Equal(160, vgpoLegacy.TrackedTrials);
         Assert.True(vgpoLegacy.MeanVelErrorMps > 200.0, $"legacy VGPO terminal velocity error {vgpoLegacy.MeanVelErrorMps:F1} m/s");
         Assert.True(vgpoRdc.Pk >= 0.85, $"RangeDopplerConsistency VGPO Pk={vgpoRdc.Pk:F3}");
-        Assert.True(vgpoRdc.MeanVelErrorMps < 60.0, $"RangeDopplerConsistency terminal velocity error {vgpoRdc.MeanVelErrorMps:F1} m/s");
+        // Measured deterministic baseline at Trials=160, WarmupTrials=4: MeanVelErrorMps = 27.8 m/s.
+        // Honest ceiling = 2.0x baseline = 55.6 m/s (tightened from 60.0 m/s).
+        Assert.True(vgpoRdc.MeanVelErrorMps < 55.6, $"RangeDopplerConsistency terminal velocity error {vgpoRdc.MeanVelErrorMps:F1} m/s");
 
         // Burn-through: at 48 km the stand-off noise jammer denies the shot while the no-jammer control is killed;
         // as the target closes the skin echo overtakes the jamming and Pk rises monotonically through the transition.
@@ -90,7 +96,11 @@ public sealed class PkMonteCarloSuiteTests
         {
             PkScenarioResult closer = result.Get(sweep[i]);
             PkScenarioResult farther = result.Get(sweep[i + 1]);
-            Assert.True(closer.Pk >= farther.Pk - 0.02, $"Pk must rise as the target closes: Pk({closer.Id})={closer.Pk:F3} < Pk({farther.Id})={farther.Pk:F3}");
+            // Measured deterministic baseline at Trials=160 (14/20/26/32/40/48 km):
+            // Pk = 1.000, 0.969, 0.369, 0.037, 0.000, 0.000 (kills 160, 155, 59, 6, 0, 0).
+            // The non-decreasing law holds at every pair without the old -0.02 slack; the
+            // equal 0.000 values at 40 and 48 km are a true denied-shot plateau (both 0/160).
+            Assert.True(closer.Pk >= farther.Pk, $"Pk must rise as the target closes: Pk({closer.Id})={closer.Pk:F3} < Pk({farther.Id})={farther.Pk:F3}");
         }
 
         PkScenarioResult inside = result.Get("burnthrough-soj-14km");

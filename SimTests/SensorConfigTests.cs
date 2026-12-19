@@ -262,7 +262,7 @@ public sealed class SensorConfigTests
         if (Directory.Exists(repoConfigs))
         {
             SimDefSet cfg = ConfigBaker.VerifyDirectory(repoConfigs);
-            Assert.Equal(0x06f3ab1fa295bd4fUL, cfg.ConfigSetHash);
+            Assert.Equal(0x4d45631092f45cc8UL, cfg.ConfigSetHash);
         }
     }
 

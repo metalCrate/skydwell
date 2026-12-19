@@ -594,6 +594,58 @@ public sealed class FrontEndEccmTests
     }
 
     [Fact]
+    public void OffBoresightJammerJustOutsideHalfBeamReceivesTaperedGainAndSurvives()
+    {
+        RfReceiverSpec rx = MakeRadarRx();
+        RfEmission tx = MakeRadarTx();
+        FrontEndConfig fe = MakeFeConfig() with { LookDownClutterSigma0Lin = 0.0, BypassCfarThreshold = true };
+        RfTargetDescriptor target = MakeTarget(new Vec3d(30_000, 200, 5000), new Vec3d(-250, 0, 0));
+        RfEmission aimed = new()
+        {
+            Emitter = EntityHandle.Create(60, 1),
+            Band = RfBand.X,
+            WaveformKind = RfWaveformKind.NoiseJammer,
+            Coherence = RfCoherenceMode.NonCoherent,
+            PositionM = new Vec3d(30_000, 0, 5000),
+            BeamDirection = new Vec3d(-1, 0, 0),
+            CenterFrequencyHz = 10.0e9,
+            BandwidthHz = 20.0e6,
+            PeakPowerW = 1000.0,
+            SystemLossLin = 1.2,
+            Antenna = new RfAntennaPattern { MainlobeGainLin = 100.0, HalfBeamwidthRad = 0.2, SidelobeGainLin = 10.0 },
+        };
+        RfDetection onAxis = EvaluateSingleTargetWithJammer(rx, tx, fe, target, [aimed], ReadOnlySpan<ChaffCloudDescriptor>.Empty, 1);
+        Assert.True(onAxis.JsRatioLin > 0.0);
+        Assert.True(onAxis.MainlobeJsRatioLin > 0.0);
+
+        // Jammer 0.055 rad off the radar boresight with a 0.05 rad receive half-beam:
+        // outside the mainlobe cone, so it belongs to the sidelobe interference bucket,
+        // but the continuous taper is 2000 * 2^-(0.055/0.05)^2 ~= 864.54, far above the
+        // 2.0 absolute sidelobe floor. The old step gave 2.0 / 2000 = 0.001 of on-axis
+        // jamming; the old exact-sidelobe culls could also have discarded this direction.
+        const double ThetaRad = 0.055;
+        Vec3d direction = new(Math.Cos(ThetaRad), Math.Sin(ThetaRad), 0.0);
+        Vec3d jammerPos = new(direction.X * 30_000.0, direction.Y * 30_000.0, 5000.0);
+        RfEmission nearOutside = aimed with
+        {
+            PositionM = jammerPos,
+            BeamDirection = new Vec3d(-direction.X, -direction.Y, 0.0),
+        };
+        RfDetection tapered = EvaluateSingleTargetWithJammer(rx, tx, fe, target, [nearOutside], ReadOnlySpan<ChaffCloudDescriptor>.Empty, 6);
+        Assert.True(tapered.JsRatioLin > 0.0, "Off-boresight jammer just outside the cone must still contribute noise.");
+        Assert.Equal(0.0, tapered.MainlobeJsRatioLin, 12);
+        Assert.Equal(tapered.JsRatioLin, tapered.SidelobeJsRatioLin, 12);
+        RfAntennaPattern rxPattern = rx.Antenna;
+        double expectedGain = RfCulling.EvaluateAntennaGainLin(in rxPattern, direction.X);
+        Assert.InRange(expectedGain, 864.0, 865.0);
+        Assert.True(expectedGain > rx.Antenna.SidelobeGainLin * 400.0);
+        double expectedRatio = expectedGain / rx.Antenna.MainlobeGainLin;
+        double measuredRatio = tapered.JsRatioLin / onAxis.JsRatioLin;
+        Assert.InRange(measuredRatio, expectedRatio * 0.99, expectedRatio * 1.01);
+        Assert.True(measuredRatio > 0.40, $"Tapered sidelobe-bucket jamming should survive at ~0.43x on-axis, got {measuredRatio:F4}.");
+    }
+
+    [Fact]
     public void FrontEndSplitsMainlobeAndSidelobeJammingForSidelobeCancellation()
     {
         RfReceiverSpec rx = MakeRadarRx(eccm: RfEccmCapabilities.SidelobeCancellation);
@@ -1247,7 +1299,7 @@ public sealed class FrontEndEccmTests
     }
 
     [Fact]
-    public void EsaSubarrayBeamwidthWidensReceivePatternForDetection()
+    public void EsaSubarrayBeamwidthWidensSmoothTaperedReceivePattern()
     {
         RfReceiverSpec rx = MakeRadarRx();
         double widenedHalfBeam = rx.Antenna.HalfBeamwidthRad * Math.Sqrt(2.0);
@@ -1271,8 +1323,30 @@ public sealed class FrontEndEccmTests
         int nWide = FrontEndReceiver.EvaluateRadarTargets([target], [], in widenedRxTx, in rx, in fe,
             new Vec3d(0, 0, 5000), default, new Vec3d(1, 0, 0), 0.0, RfRadarMode.Stt, ref rngWide, det);
         Assert.Equal(1, nWide);
-        Assert.True(det[0].SinrLin > narrowSinr * 100.0,
-            $"Widened receive beamwidth should place the target in the mainlobe instead of the sidelobe (wide SINR {det[0].SinrLin:E3}, narrow {narrowSinr:E3}).");
+        // This geometry sits at 0.0699 rad, just outside the 0.05 rad full-aperture
+        // half-beamwidth and just inside the sqrt(2)-widened effective half-beamwidth.
+        // The old discontinuous pattern jumped from 2.0 sidelobe to 1000.0 mainlobe here.
+        // Under the frozen continuous taper both receive gains are smooth values between
+        // the sidelobe floor and mainlobe gain: the narrowed aperture decays as
+        // 2000 * 2^-(0.0699/0.05)^2 ~= 516, while the widened effective aperture has half
+        // the gain, sqrt(2) the width and evaluates to 1000 * 2^-(theta/(sqrt(2)*0.05))^2
+        // ~= 507. Widening therefore stays near unity gain instead of producing a 100x step.
+        Vec3d targetDir = SimMath.SafeNormalize(new Vec3d(5000.0, 350.0, 0.0));
+        double cosAngle = targetDir.X;
+        RfAntennaPattern narrowPattern = rx.Antenna;
+        RfReceiverSpec effective = FrontEndReceiver.ComputeEffectiveReceiver(in rx, in widenedRxTx);
+        RfAntennaPattern widePattern = effective.Antenna;
+        double narrowGain = RfCulling.EvaluateAntennaGainLin(in narrowPattern, cosAngle);
+        double wideGain = RfCulling.EvaluateAntennaGainLin(in widePattern, cosAngle);
+        Assert.True(narrowGain > rx.Antenna.SidelobeGainLin * 100.0);
+        Assert.True(narrowGain < rx.Antenna.MainlobeGainLin);
+        Assert.True(wideGain > effective.Antenna.SidelobeGainLin * 100.0);
+        Assert.True(wideGain < effective.Antenna.MainlobeGainLin);
+        double expectedRatio = wideGain / narrowGain;
+        double actualRatio = det[0].SinrLin / narrowSinr;
+        Assert.InRange(actualRatio, expectedRatio * 0.98, expectedRatio * 1.02);
+        Assert.True(actualRatio < 1.05,
+            $"Widened smooth receive taper should stay near narrow-aperture gain (wide SINR {det[0].SinrLin:E3}, narrow {narrowSinr:E3}, expected ratio {expectedRatio:F4}).");
     }
 
     [Fact]

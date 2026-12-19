@@ -411,7 +411,21 @@ internal static class OrdnanceDynamics
         // Only actuators that are actually enabled may contribute to the shared
         // authority denominator. A zero throw limit means that actuator is absent
         // even if its geometric arm (or inert fin coefficients) remain nonzero.
-        double finAuth = guidance.FinMaxRad > 0.0
+        // Optional hinge-moment derating (FinHingeQRefPa > 0) scales the available
+        // fin deflection and deflection rate by 1 / (1 + qBar / qRef); qBar is the
+        // local dynamic pressure from the wind-relative speed computed above.
+        // qRef == 0 keeps the original arithmetic and trajectory bit-identical.
+        bool finDerated = guidance.FinHingeQRefPa > 0.0;
+        double finMaxRadEff = guidance.FinMaxRad;
+        double finRateRadpsEff = guidance.FinRateRadps;
+        if (finDerated)
+        {
+            double finHingeScale = 1.0 / (1.0 + (qBar / guidance.FinHingeQRefPa));
+            finMaxRadEff = guidance.FinMaxRad * finHingeScale;
+            finRateRadpsEff = guidance.FinRateRadps * finHingeScale;
+        }
+
+        double finAuth = finMaxRadEff > 0.0
             ? qBar * definition.ReferenceAreaM2 * guidance.FinCnPerRad * guidance.FinArmM
             : 0.0;
         double tvcAuth = guidance.TvcMaxRad > 0.0 && thrustN > 0.0 ? thrustN * guidance.TvcArmM : 0.0;
@@ -423,10 +437,10 @@ internal static class OrdnanceDynamics
         double tvcYawTarget = 0;
         if (totalAuth > 1e-6)
         {
-            if (guidance.FinMaxRad > 0)
+            if (finMaxRadEff > 0.0)
             {
-                finPitchTarget = Math.Clamp(desiredMomentY / totalAuth, -guidance.FinMaxRad, guidance.FinMaxRad);
-                finYawTarget = Math.Clamp(desiredMomentZ / totalAuth, -guidance.FinMaxRad, guidance.FinMaxRad);
+                finPitchTarget = Math.Clamp(desiredMomentY / totalAuth, -finMaxRadEff, finMaxRadEff);
+                finYawTarget = Math.Clamp(desiredMomentZ / totalAuth, -finMaxRadEff, finMaxRadEff);
             }
 
             if (thrustN > 0 && guidance.TvcMaxRad > 0)
@@ -436,8 +450,21 @@ internal static class OrdnanceDynamics
             }
         }
 
-        double finPitch = Slew(guidanceState.FinPitchRad, finPitchTarget, guidance.FinRateRadps * dt, guidance.FinMaxRad);
-        double finYaw = Slew(guidanceState.FinYawRad, finYawTarget, guidance.FinRateRadps * dt, guidance.FinMaxRad);
+        double finPitch = Slew(guidanceState.FinPitchRad, finPitchTarget, finRateRadpsEff * dt, finMaxRadEff);
+        double finYaw = Slew(guidanceState.FinYawRad, finYawTarget, finRateRadpsEff * dt, finMaxRadEff);
+        if (finDerated)
+        {
+            // Four fins share one radial deflection budget: clamp the (pitch, yaw)
+            // vector magnitude continuously to the derated maximum while preserving direction.
+            double finAngle = Math.Sqrt(finPitch * finPitch + finYaw * finYaw);
+            if (finAngle > finMaxRadEff && finAngle > 0.0)
+            {
+                double finScale = finMaxRadEff / finAngle;
+                finPitch *= finScale;
+                finYaw *= finScale;
+            }
+        }
+
         double tvcPitch = Slew(guidanceState.TvcPitchRad, tvcPitchTarget, guidance.TvcRateRadps * dt, guidance.TvcMaxRad);
         double tvcYaw = Slew(guidanceState.TvcYawRad, tvcYawTarget, guidance.TvcRateRadps * dt, guidance.TvcMaxRad);
         double tvcAngle = Math.Sqrt(tvcPitch * tvcPitch + tvcYaw * tvcYaw);

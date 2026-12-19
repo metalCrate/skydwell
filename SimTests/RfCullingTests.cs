@@ -631,8 +631,11 @@ public sealed class RfCullingTests
         var faceOrigin180Z = new Quatd(0, 0, 1, 0);
         RfTargetDescriptor[] targets =
         [
-            // 0: mainlobe survivor.
-            MakeRadarTarget(new Vec3d(40_000, 0, 1_000), faceOrigin180Z),
+            // 0: mainlobe survivor. At 35 km the continuous taper (~1715x at 0.0283 rad)
+            // still leaves enough two-way power for Stage-3 detection; at the old 40 km
+            // geometry the tapered signal fell below MDS even though the mainlobe upper
+            // bound kept the target in the culling funnel.
+            MakeRadarTarget(new Vec3d(35_000, 0, 1_000), faceOrigin180Z),
             // 1: off-boresight survivor via the sidelobe gain branch.
             MakeRadarTarget(new Vec3d(5_000, 1_000, 200), faceOrigin180Z),
             // 2: off-boresight, beyond free-space MDS even on the mainlobe; public attributes range/MDS.
@@ -747,7 +750,7 @@ public sealed class RfCullingTests
         int nDetA = FrontEndReceiver.EvaluateRadarTargets(filtered, [], in radarTx, in radarRx, in fe, lowPos, vel, boresight, 0.0, RfRadarMode.Tws, ref rngA, detA);
         int nDetB = FrontEndReceiver.EvaluateRadarTargetsPrevalidated(filtered, [], in radarTx, in radarRx, in fe, lowPos, vel, boresight, 0.0, RfRadarMode.Tws, rcsCache.AsSpan(0, nFast), lossCache.AsSpan(0, nFast), ref rngB, detB);
         Assert.Equal(nDetA, nDetB);
-        Assert.True(nDetA >= 2);
+        Assert.True(nDetA >= 2, $"public detections={nDetA}, prevalidated detections={nDetB}, filtered targets={nFast}; detected range={detA[0].RangeM:F1} m, SINR={detA[0].SinrLin:F3}");
         Assert.True(detA.AsSpan(0, nDetA).SequenceEqual(detB.AsSpan(0, nDetB)));
 
         // A zeroed RCS cache must eliminate detections, proving the prevalidated
@@ -805,17 +808,43 @@ public sealed class RfCullingTests
         var boresight = new Vec3d(1, 0, 0);
         var terrain = new CountingTerrainService();
         int[] indices = new int[1];
-        // Target at ~0.0699 rad: outside the configured full-aperture 0.05 rad reduce beam,
-        // inside the half-aperture sqrt(2)-widened 0.0707 rad receiver beam. Only the effective
-        // receiver (agile centre/BW and scaled gain/widened beam) passes the MDS/aperture cull.
-        RfTargetDescriptor target = MakeRadarTarget(new Vec3d(5000, 350, 5000), new Quatd(0, 0, 1, 0));
+        // Target at ~0.1095 rad. Under the frozen continuous taper the configured
+        // 2000x / 2.0-floor / 0.05 rad pattern has decayed to ~71.7x, below the MDS
+        // power threshold even though it is above the 2.0 sidelobe floor. The half-aperture
+        // sqrt(2)-widened effective receiver (1000x main, 1.0 floor, 0.0707 rad half-width)
+        // still gives ~189.4x and survives. The sweep at this geometry shows the MDS
+        // power threshold sits near 127-138x for these fixture parameters (y=450 both
+        // survive; y=620 neither survives). The old step fixture used 350 m (~0.0699 rad),
+        // where both patterns now give nearly the same ~510x instead of 2 vs 1000.
+        RfTargetDescriptor target = MakeRadarTarget(new Vec3d(5000, 550, 5000), new Quatd(0, 0, 1, 0));
         int configuredCount = RfCulling.FilterTargets([target], in tx, in rx, radarPos, boresight, terrain, indices, out RfCullStats configuredStats);
         RfReceiverSpec effectiveRx = FrontEndReceiver.ComputeEffectiveReceiver(in rx, in tx);
         int effectiveCount = RfCulling.FilterTargets([target], in tx, in effectiveRx, radarPos, boresight, terrain, indices, out RfCullStats effectiveStats);
+        RfAntennaPattern configuredRxPattern = rx.Antenna;
+        RfAntennaPattern effectiveRxPattern = effectiveRx.Antenna;
+        Vec3d targetDir = SimMath.SafeNormalize(new Vec3d(5000.0, 550.0, 0.0));
+        double configuredGain = RfCulling.EvaluateAntennaGainLin(in configuredRxPattern, targetDir.X);
+        double effectiveGain = RfCulling.EvaluateAntennaGainLin(in effectiveRxPattern, targetDir.X);
         Assert.Equal(0, configuredCount);
+        Assert.InRange(configuredGain, 71.0, 73.0);
+        Assert.InRange(effectiveGain, 188.0, 191.0);
         Assert.Equal(1, effectiveCount);
         Assert.True(effectiveStats.Survived == 1);
         Assert.True(configuredStats.CulledByAperture + configuredStats.CulledByRangeHorizonMds == 1);
+
+        // Just outside the cone the taper is far above the absolute sidelobe floor.
+        // The configured receiver at ~0.0599 rad has tapered gain ~738x; using the old
+        // exact sidelobe value 2.0x here would false-cull this target below MDS.
+        RfTargetDescriptor nearEdge = MakeRadarTarget(new Vec3d(5000, 300, 5000), new Quatd(0, 0, 1, 0));
+        int nearCount = RfCulling.FilterTargets([nearEdge], in tx, in rx, radarPos, boresight, terrain, indices, out RfCullStats nearStats);
+        Vec3d nearDir = SimMath.SafeNormalize(new Vec3d(5000.0, 300.0, 0.0));
+        RfAntennaPattern configuredPattern = rx.Antenna;
+        double nearGain = RfCulling.EvaluateAntennaGainLin(in configuredPattern, nearDir.X);
+        Assert.InRange(nearGain, 730.0, 750.0);
+        Assert.True(nearGain > rx.Antenna.SidelobeGainLin * 300.0);
+        Assert.Equal(1, nearCount);
+        Assert.Equal(1, nearStats.Survived);
+        Assert.Equal(0, nearStats.CulledByAperture);
     }
 
     [Fact]

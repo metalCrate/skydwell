@@ -496,6 +496,23 @@ public static class ConfigBaker
             encoding.Write(checked((uint)pack.Length) - SimDef.HeaderSize);
         }
 
+        if (role == "ordnance" && ordnanceGuidance is { FinHingeQRefPa: > 0.0 } guidanceWithHingeDerating)
+        {
+            // Optional role-local ordnance section 19 (flags=0, version=1): one f64 dynamic-pressure
+            // hinge-moment reference in Pa. Omitted when zero so legacy guided packs stay byte-identical.
+            pack.Position = pack.Length;
+            encoding.Write((ushort)19);
+            encoding.Write((ushort)0);
+            encoding.Write((ushort)1);
+            encoding.Write((ushort)0);
+            encoding.Write((uint)sizeof(double));
+            encoding.Write(guidanceWithHingeDerating.FinHingeQRefPa);
+            sectionCount++;
+            pack.Position = 14;
+            encoding.Write(sectionCount);
+            encoding.Write(checked((uint)pack.Length) - SimDef.HeaderSize);
+        }
+
         if (radarFrontEnd is not null || radarCcm is not null)
         {
             // Optional role-local radar section 14 (flags=0): per-radar front-end + CCM overrides.
@@ -811,6 +828,7 @@ public static class ConfigBaker
             string guidanceLawText = guidanceFields.OptionalText("guidance_law") ?? "pn_apn";
             string handoffModeText = guidanceFields.OptionalText("handoff_mode") ?? "omniscient_hobs";
             double nominalClosingSpeedMps = guidanceFields.OptionalNumber("nominal_closing_speed_mps") ?? 0.0;
+            double finHingeQRefPa = guidanceFields.OptionalNumber("fin_hinge_q_ref_pa") ?? 0.0;
             guidanceFields.Finish();
 
             OrdnanceNavigationSuite navigationSuite = navigationSuiteText switch
@@ -844,7 +862,7 @@ public static class ConfigBaker
                     midcourseHz, terminalHz, pnGain, apnGain, cnAlpha, cnMax, inducedDragK,
                     finCnPerRad, finArmM, finMaxRad, finRateRadps, tvcMaxRad, tvcRateRadps, tvcArmM,
                     maxAccelMps2, maxAoaRad, maxRateRadps, handoffConeRad, rateKp, aoaKp,
-                    navigationSuite, guidanceLaw, handoffMode, nominalClosingSpeedMps);
+                    navigationSuite, guidanceLaw, handoffMode, nominalClosingSpeedMps, finHingeQRefPa);
             }
             catch (ArgumentException error)
             {

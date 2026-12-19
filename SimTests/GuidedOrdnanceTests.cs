@@ -439,7 +439,8 @@ public sealed class GuidedOrdnanceTests
         string? guidanceLaw = null,
         string? handoffMode = null,
         double? nominalClosingSpeedMps = null,
-        double aoaKp = 5.0)
+        double aoaKp = 5.0,
+        double? finHingeQRefPa = null)
     {
         string tempDir = Path.Combine(Path.GetTempPath(), $"skydwell-guided-assets-{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempDir);
@@ -465,7 +466,8 @@ public sealed class GuidedOrdnanceTests
                 guidanceLaw: guidanceLaw,
                 handoffMode: handoffMode,
                 nominalClosingSpeedMps: nominalClosingSpeedMps,
-                aoaKp: aoaKp));
+                aoaKp: aoaKp,
+                finHingeQRefPa: finHingeQRefPa));
 
             File.WriteAllBytes(Path.Combine(tempDir, "air.simdef"), ConfigBaker.Bake(File.ReadAllText(airYaml)));
             File.WriteAllBytes(Path.Combine(tempDir, "ord.simdef"), ConfigBaker.Bake(File.ReadAllText(ordYaml)));
@@ -495,7 +497,8 @@ public sealed class GuidedOrdnanceTests
         string? guidanceLaw = null,
         string? handoffMode = null,
         double? nominalClosingSpeedMps = null,
-        double aoaKp = 5.0)
+        double aoaKp = 5.0,
+        double? finHingeQRefPa = null)
     {
         string motorBlock = hasMotor
             ? $"""
@@ -570,6 +573,12 @@ public sealed class GuidedOrdnanceTests
                 $"  nominal_closing_speed_mps: {nominalClosing.ToString(CultureInfo.InvariantCulture)}");
         }
 
+        if (finHingeQRefPa is { } finHingeQRef)
+        {
+            capabilities.Add(
+                $"  fin_hinge_q_ref_pa: {finHingeQRef.ToString(CultureInfo.InvariantCulture)}");
+        }
+
         return capabilities.Count == 0 ? yaml : yaml + "\n" + string.Join("\n", capabilities);
     }
 
@@ -590,6 +599,128 @@ public sealed class GuidedOrdnanceTests
             double mag = Math.Sqrt(g.TvcPitchRad * g.TvcPitchRad + g.TvcYawRad * g.TvcYawRad);
             Assert.True(mag <= tvcMax + 1e-12, $"TVC magnitude {mag:F6} exceeded TvcMaxRad={tvcMax:F6} at step {step}.");
         }
+    }
+
+    [Fact]
+    public void FinHingeDeratingRoundTripsOmitsZeroAndRejectsInvalidInputs()
+    {
+        byte[] legacy = ConfigBaker.Bake(BuildGuidedYaml());
+        byte[] explicitZero = ConfigBaker.Bake(BuildGuidedYaml(finHingeQRefPa: 0.0));
+        Assert.Equal(legacy, explicitZero);
+        Assert.Equal(-1, FindSectionPayloadOffset(legacy, 17));
+        Assert.Equal(-1, FindSectionPayloadOffset(legacy, 19));
+
+        const double QRefPa = 125_000.5;
+        byte[] positive = ConfigBaker.Bake(BuildGuidedYaml(finHingeQRefPa: QRefPa));
+        Assert.Equal(positive, ConfigBaker.Bake(BuildGuidedYaml(finHingeQRefPa: QRefPa)));
+        // Hinge derating is not a section-17 capability: a positive hinge reference
+        // alone emits section 19 and leaves section 17 absent.
+        Assert.Equal(-1, FindSectionPayloadOffset(positive, 17));
+        int offset = FindSectionPayloadOffset(positive, 19);
+        Assert.True(offset > 0, "Expected optional ordnance fin hinge section 19.");
+        int header = offset - SimDef.SectionHeaderSize;
+        Assert.Equal((ushort)19, BinaryPrimitives.ReadUInt16LittleEndian(positive.AsSpan(header, 2)));
+        Assert.Equal((ushort)0, BinaryPrimitives.ReadUInt16LittleEndian(positive.AsSpan(header + 2, 2)));
+        Assert.Equal((ushort)1, BinaryPrimitives.ReadUInt16LittleEndian(positive.AsSpan(header + 4, 2)));
+        Assert.Equal((ushort)0, BinaryPrimitives.ReadUInt16LittleEndian(positive.AsSpan(header + 6, 2)));
+        Assert.Equal(8u, BinaryPrimitives.ReadUInt32LittleEndian(positive.AsSpan(header + 8, 4)));
+        Assert.Equal(QRefPa, BinaryPrimitives.ReadDoubleLittleEndian(positive.AsSpan(offset, 8)));
+        SimDefSet loaded = SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>>
+        {
+            ["ordnance.simdef"] = positive,
+        });
+        OrdnanceGuidanceDefinition guidance = loaded.Ordnances["ordnance.simdef"].Guidance!;
+        Assert.Equal(QRefPa, guidance.FinHingeQRefPa);
+        Assert.False(guidance.HasNonDefaultCapabilities);
+
+        // Section 17 (when its capabilities are also non-default) precedes section 19.
+        byte[] combined = ConfigBaker.Bake(BuildGuidedYaml(
+            nominalClosingSpeedMps: 321.5,
+            finHingeQRefPa: QRefPa));
+        int capabilityOffset = FindSectionPayloadOffset(combined, 17);
+        int hingeOffset = FindSectionPayloadOffset(combined, 19);
+        Assert.True(capabilityOffset > 0);
+        Assert.True(hingeOffset > capabilityOffset);
+        OrdnanceGuidanceDefinition combinedGuidance = SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>>
+        {
+            ["ordnance.simdef"] = combined,
+        }).Ordnances["ordnance.simdef"].Guidance!;
+        Assert.Equal(321.5, combinedGuidance.NominalClosingSpeedMps);
+        Assert.Equal(QRefPa, combinedGuidance.FinHingeQRefPa);
+
+        foreach (double invalid in new[] { -1.0, double.NaN, double.PositiveInfinity, double.NegativeInfinity })
+        {
+            Assert.Throws<ArgumentOutOfRangeException>(() => new OrdnanceGuidanceDefinition(
+                25.0, 80.0, 4.0, 2.0, 24.0, 10.0, 0.03, 6.0, 1.1, 0.35, 8.0, 0.2, 8.0, 1.3,
+                400.0, 0.45, 6.0, 1.0471975511965976, 12.0, 5.0, finHingeQRefPa: invalid));
+            Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(
+                BuildGuidedYaml(finHingeQRefPa: invalid)));
+            byte[] tamperedPayload = (byte[])positive.Clone();
+            BinaryPrimitives.WriteDoubleLittleEndian(tamperedPayload.AsSpan(offset, 8), invalid);
+            Assert.Throws<InvalidDataException>(() => SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>>
+            {
+                ["ordnance.simdef"] = tamperedPayload,
+            }));
+        }
+
+        foreach ((int fieldOffset, ushort badValue) in new[] { (2, (ushort)1), (4, (ushort)2), (6, (ushort)1) })
+        {
+            byte[] tamperedHeader = (byte[])positive.Clone();
+            BinaryPrimitives.WriteUInt16LittleEndian(tamperedHeader.AsSpan(header + fieldOffset, 2), badValue);
+            Assert.Throws<InvalidDataException>(() => SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>>
+            {
+                ["ordnance.simdef"] = tamperedHeader,
+            }));
+        }
+
+        // Declared length 7 with matching total pack length is rejected by the layout check.
+        byte[] shortPayload = ((byte[])positive.Clone())[..^1];
+        BinaryPrimitives.WriteUInt32LittleEndian(shortPayload.AsSpan(header + 8, 4), 7);
+        BinaryPrimitives.WriteUInt32LittleEndian(shortPayload.AsSpan(16, 4), (uint)(shortPayload.Length - SimDef.HeaderSize));
+        Assert.Throws<InvalidDataException>(() => SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>>
+        {
+            ["ordnance.simdef"] = shortPayload,
+        }));
+
+        // Section 19 requires guided ordnance and is corrupt on any other role.
+        byte[] unguided = ConfigBaker.Bake(File.ReadAllText(
+            Path.Combine(AppContext.BaseDirectory, "OrdnanceFixtures", "synthetic-ordnance.yaml")));
+        Assert.Throws<InvalidDataException>(() => SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>>
+        {
+            ["ordnance.simdef"] = AppendFinHingeSection(unguided, 100_000.0),
+        }));
+        byte[] air = ConfigBaker.Bake(File.ReadAllText(
+            Path.Combine(AppContext.BaseDirectory, "FlightFixtures", "air.yaml")));
+        Assert.Throws<InvalidDataException>(() => SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>>
+        {
+            ["air.simdef"] = AppendFinHingeSection(air, 100_000.0),
+        }));
+    }
+
+    [Fact]
+    public void FinHingeDeratingLimitsThrowAndRateByLocalDynamicPressure()
+    {
+        const double QRefPa = 100_000.0;
+        SimDefSet legacy = LoadGuidedAssets(finMaxRad: 0.35, tvcMaxRad: 0.0, hasMotor: false, finCnPerRad: 0.5);
+        SimDefSet derated = LoadGuidedAssets(
+            finMaxRad: 0.35, tvcMaxRad: 0.0, hasMotor: false, finCnPerRad: 0.5, finHingeQRefPa: QRefPa);
+        Assert.Equal(0.0, legacy.Ordnances["ord.simdef"].Guidance!.FinHingeQRefPa);
+        Assert.Equal(QRefPa, derated.Ordnances["ord.simdef"].Guidance!.FinHingeQRefPa);
+
+        double legacyLowAltMax = MeasureFinResponse(legacy, new Vec3d(0, 0, 500), 0.0);
+        double deratedLowAltMax = MeasureFinResponse(derated, new Vec3d(0, 0, 500), QRefPa);
+        double deratedHighAltMax = MeasureFinResponse(derated, new Vec3d(0, 0, 15_000), QRefPa);
+
+        // At 500 m MSL and 800 m/s the local dynamic pressure is huge relative to qRef,
+        // so the available fin deflection collapses; at 15 km the thinner air keeps most
+        // of the fin authority. Both derated cases are below the legacy throw envelope.
+        Assert.True(legacyLowAltMax > 0.30, $"Legacy fin should reach near full throw (got {legacyLowAltMax:F4} rad).");
+        Assert.True(deratedLowAltMax > 0.0 && deratedLowAltMax < legacyLowAltMax * 0.60,
+            $"Low-altitude derated fin {deratedLowAltMax:F4} rad should be far below legacy {legacyLowAltMax:F4} rad.");
+        Assert.True(deratedHighAltMax > deratedLowAltMax * 1.8,
+            $"High-altitude fin {deratedHighAltMax:F4} rad should retain much more authority than low-altitude {deratedLowAltMax:F4} rad.");
+        Assert.True(deratedHighAltMax < legacyLowAltMax * 0.90,
+            $"Even at 15 km the thin-air derated fin {deratedHighAltMax:F4} rad should remain below legacy {legacyLowAltMax:F4} rad.");
     }
 
     [Fact]
@@ -1565,5 +1696,76 @@ public sealed class GuidedOrdnanceTests
             result.AsSpan(16, 4),
             checked((uint)(result.Length - SimDef.HeaderSize)));
         return result;
+    }
+
+    private static byte[] AppendFinHingeSection(byte[] pack, double qRefPa)
+    {
+        const int SectionBytes = SimDef.SectionHeaderSize + sizeof(double);
+        byte[] result = new byte[pack.Length + SectionBytes];
+        pack.CopyTo(result, 0);
+        int offset = pack.Length;
+        BinaryPrimitives.WriteUInt16LittleEndian(result.AsSpan(offset, 2), 19);
+        BinaryPrimitives.WriteUInt16LittleEndian(result.AsSpan(offset + 2, 2), 0);
+        BinaryPrimitives.WriteUInt16LittleEndian(result.AsSpan(offset + 4, 2), 1);
+        BinaryPrimitives.WriteUInt16LittleEndian(result.AsSpan(offset + 6, 2), 0);
+        BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(offset + 8, 4), sizeof(double));
+        BinaryPrimitives.WriteDoubleLittleEndian(result.AsSpan(offset + SimDef.SectionHeaderSize, 8), qRefPa);
+        ushort count = BinaryPrimitives.ReadUInt16LittleEndian(pack.AsSpan(14, 2));
+        BinaryPrimitives.WriteUInt16LittleEndian(result.AsSpan(14, 2), (ushort)(count + 1));
+        BinaryPrimitives.WriteUInt32LittleEndian(
+            result.AsSpan(16, 4),
+            checked((uint)(result.Length - SimDef.HeaderSize)));
+        return result;
+    }
+
+    private static double MeasureFinResponse(SimDefSet assets, Vec3d initialPosM, double qRefPa)
+    {
+        OrdnanceGuidanceDefinition guidance = assets.Ordnances["ord.simdef"].Guidance!;
+        var initial = new OrdnanceState(
+            initialPosM,
+            new Vec3d(800, 0, 0),
+            new Quatd(0, 0, 0, 1),
+            default,
+            0.0);
+        SimWorld world = SimWorld.CreateOrdnance(Dt, 11, 4, 8, assets, "ord.simdef", "air.simdef", in initial);
+        world.SetOrdnanceTrack(new OrdnanceTrackEstimate(
+            true,
+            new Vec3d(initialPosM.X + 5000.0, initialPosM.Y + 1800.0, initialPosM.Z),
+            default,
+            default));
+        AtmosphereService atmosphere = assets.Atmospheres["air.simdef"];
+        double maxFinRad = 0.0;
+        for (int step = 0; step < 36; step++)
+        {
+            OrdnanceState before = world.OrdnanceState;
+            double previousPitch = world.OrdnanceGuidanceState.FinPitchRad;
+            double previousYaw = world.OrdnanceGuidanceState.FinYawRad;
+            AtmosphereSample air = atmosphere.Sample(before.PositionM, before.FlightTimeS);
+            Vec3d relWind = new(
+                before.VelocityMps.X - air.WindMps.X,
+                before.VelocityMps.Y - air.WindMps.Y,
+                before.VelocityMps.Z - air.WindMps.Z);
+            double speed = Length(relWind);
+            double qBar = 0.5 * air.DensityKgM3 * speed * speed;
+            SimWorld.AdvanceSteps(ref world, default, 1, Dt);
+            OrdnanceGuidanceState next = world.OrdnanceGuidanceState;
+            double finMagnitude = Math.Sqrt(
+                (next.FinPitchRad * next.FinPitchRad) + (next.FinYawRad * next.FinYawRad));
+            maxFinRad = Math.Max(maxFinRad, finMagnitude);
+            if (qRefPa > 0.0)
+            {
+                double scale = 1.0 / (1.0 + (qBar / qRefPa));
+                double allowedMaxRad = guidance.FinMaxRad * scale;
+                double allowedStepRad = guidance.FinRateRadps * scale * Dt;
+                Assert.True(finMagnitude <= allowedMaxRad + 1e-10,
+                    $"step {step} at q={qBar:F0} Pa: fin magnitude {finMagnitude:F6} rad exceeded derated limit {allowedMaxRad:F6} rad.");
+                Assert.True(Math.Abs(next.FinPitchRad - previousPitch) <= allowedStepRad + 1e-10,
+                    $"step {step}: pitch fin slew exceeded derated step limit {allowedStepRad:F6} rad.");
+                Assert.True(Math.Abs(next.FinYawRad - previousYaw) <= allowedStepRad + 1e-10,
+                    $"step {step}: yaw fin slew exceeded derated step limit {allowedStepRad:F6} rad.");
+            }
+        }
+
+        return maxFinRad;
     }
 }

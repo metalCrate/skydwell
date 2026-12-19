@@ -17,7 +17,7 @@ namespace SimTests;
 public sealed class ReferenceConfigTests
 {
     private const double Dt = 1.0 / 120.0;
-    private const ulong ExpectedConfigSetHash = 0x06f3ab1fa295bd4fUL;
+    private const ulong ExpectedConfigSetHash = 0x4d45631092f45cc8UL;
     private const string AirKey = "standard-atmosphere.simdef";
     private const string TerrainKey = "flat-grass.simdef";
 
@@ -154,6 +154,15 @@ public sealed class ReferenceConfigTests
         Assert.NotNull(sarhMissile.SarhSeeker);
         Assert.Equal(OrdnanceSeekerKind.SemiActiveRadar, sarhMissile.SeekerKind);
         Assert.NotNull(sarhMissile.Guidance);
+        // Cold War SARH asset explicitly opts out of modern/legacy-default aids:
+        // vertical gyro (no INS/GNSS), LOBl/FOV-only handoff (no omniscient HOBS
+        // turn-in), angle-only PN (no APN/closing-speed aid), and no TVC.
+        Assert.Equal(OrdnanceNavigationSuite.VerticalGyro, sarhMissile.Guidance!.NavigationSuite);
+        Assert.Equal(OrdnanceHandoffMode.LoblFovOnly, sarhMissile.Guidance.HandoffMode);
+        Assert.Equal(OrdnanceGuidanceLaw.AngleOnlyPn, sarhMissile.Guidance.GuidanceLaw);
+        Assert.Equal(0.0, sarhMissile.Guidance.TvcMaxRad);
+        Assert.Equal(8.0, sarhMissile.Guidance.TvcRateRadps);
+        Assert.Equal(1.3, sarhMissile.Guidance.TvcArmM);
         SarhSeekerSpec seeker = sarhMissile.SarhSeeker!;
         // Seeker tuning matches the Cold War illuminator's X-band centre frequency
         // and is an independent passive receiver, not the radar's receiver.
@@ -172,6 +181,8 @@ public sealed class ReferenceConfigTests
         Assert.False(seeker.RequireRearReference);
         Assert.Equal(1500.0, seeker.HandoffRangeM);
         Assert.Equal(950.0, sarhMissile.Guidance!.NominalClosingSpeedMps);
+        // Strict 3D chi-square gate: nominal (>99.99% acceptance) without ~22-sigma outliers.
+        Assert.Equal(25.0, radar.Tracker.GateGamma);
     }
 
     [Fact]

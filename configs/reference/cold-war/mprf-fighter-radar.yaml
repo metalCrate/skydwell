@@ -61,7 +61,7 @@ tracker:
   init_n: 9
   coast_threshold_s: 2.0
   drop_threshold_s: 5.0
-  gate_gamma: 500.0
+  gate_gamma: 25.0
   default_angle_range_m: 100000.0
   accel_decay_tau_s: 1.5
   imm:
