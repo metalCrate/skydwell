@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -8,7 +9,7 @@ using Xunit;
 
 namespace RadarFitter.Tests;
 
-/// <summary>Regression tests for the findings of the independent review of commit 4ea8be1.</summary>
+/// <summary>Regression tests for the findings of independent reviews of commits 4ea8be1 and 267fc1e.</summary>
 public sealed class ReviewFixTests
 {
     [Fact]
@@ -243,6 +244,189 @@ public sealed class ReviewFixTests
         Assert.Equal(2, jsonExit);
         Assert.Contains("inside config_root", jsonErr, StringComparison.Ordinal);
         Assert.False(File.Exists(jsonInside));
+    }
+
+    [Fact]
+    public void OutputGuardResolvesDirectoryJunctionsAndLinkedInputsToRealTargets()
+    {
+        using var temp = new TempDirectory();
+        string configRoot = temp.Combine("configs");
+        string radarDir = Path.Combine(configRoot, "radars");
+        Directory.CreateDirectory(radarDir);
+        string radarPath = Path.Combine(radarDir, "cold-war.yaml");
+        File.Copy(TestPaths.ColdWarRadarYaml, radarPath);
+        string specYaml = MiniSpecs.OneParameter("waveform.system_loss_lin", 1.2, 6.0, radarYaml: radarPath, configRoot: configRoot);
+        string specPath = temp.Write("junction.fit.yaml", specYaml);
+
+        // A directory junction whose name has no "configs" segment points at the temp config_root. A write
+        // through it would land inside the authoring tree, so the guard must resolve the link and reject it.
+        string junction = temp.Combine("looks-like-output");
+        Assert.True(TryCreateDirectoryLink(junction, configRoot), "could not create a temporary directory junction for the output-guard regression test");
+        string viaJunction = Path.Combine(junction, "report.md");
+        (int junctionExit, string junctionOut, string junctionErr) = Cli.Run("fit", specPath, "--out-report", viaJunction);
+        Assert.Equal(2, junctionExit);
+        Assert.Equal(string.Empty, junctionOut);
+        Assert.Contains("inside config_root", junctionErr, StringComparison.Ordinal);
+        Assert.Contains("Usage:", junctionErr, StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(configRoot, "report.md")));
+
+        // File symlinks need extra privileges on Windows. Where the host allows them, a symlinked output file
+        // that targets the radar asset or the fit spec must be rejected and the targets left unchanged.
+        string linkedRadar = temp.Combine("radar-link.yaml");
+        if (TryCreateFileLink(linkedRadar, radarPath))
+        {
+            string before = File.ReadAllText(radarPath);
+            (int radarExit, string radarOut, string radarErr) = Cli.Run("fit", specPath, "--out-report", linkedRadar);
+            Assert.Equal(2, radarExit);
+            Assert.Equal(string.Empty, radarOut);
+            Assert.Contains("overwrite the radar YAML asset", radarErr, StringComparison.Ordinal);
+            Assert.Equal(before, File.ReadAllText(radarPath));
+
+            string linkedSpec = temp.Combine("spec-link.yaml");
+            Assert.True(TryCreateFileLink(linkedSpec, specPath));
+            (int specExit, _, string specErr) = Cli.Run("fit", specPath, "--out-report", linkedSpec);
+            Assert.Equal(2, specExit);
+            Assert.Contains("overwrite the fit spec", specErr, StringComparison.Ordinal);
+            Assert.Equal(specYaml, File.ReadAllText(specPath));
+        }
+
+        // The guard resolves links instead of banning them: a junction to an ordinary output directory is fine.
+        string realOut = temp.Combine("real-out");
+        Directory.CreateDirectory(realOut);
+        string outLink = temp.Combine("out-link");
+        Assert.True(TryCreateDirectoryLink(outLink, realOut), "could not create a temporary output-directory link");
+        string linkedReport = Path.Combine(realOut, "linked-report.md");
+        string requestedLinkedReport = Path.Combine(outLink, "linked-report.md");
+        (int okExit, string okOut, string okErr) = Cli.Run("fit", specPath, "--out-report", requestedLinkedReport);
+        Assert.Equal(0, okExit);
+        Assert.DoesNotContain("error:", okErr, StringComparison.Ordinal);
+        Assert.True(File.Exists(linkedReport));
+        Assert.Contains("Markdown report written: " + requestedLinkedReport, okOut, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void FailedSecondOutput_RollsBackFirstReportAndPreservesExistingTargets()
+    {
+        using var temp = new TempDirectory();
+        string specPath = temp.Write("rollback.fit.yaml", MiniSpecs.OneParameter("waveform.system_loss_lin", 1.2, 6.0));
+        string reportPath = temp.Combine("fit-report.md");
+        string jsonDirectory = temp.Combine("json-target-is-a-directory");
+        Directory.CreateDirectory(jsonDirectory);
+
+        // Report staging and commit succeed first, then the JSON commit fails because its target is a directory.
+        // The newly created report must be rolled back and stdout must stay empty on exit 1.
+        (int newExit, string newOut, string newErr) = Cli.Run("fit", specPath, "--out-report", reportPath, "--out-json", jsonDirectory);
+        Assert.Equal(1, newExit);
+        Assert.Equal(string.Empty, newOut);
+        Assert.Contains("error:", newErr, StringComparison.Ordinal);
+        Assert.Contains("directory exists at that path", newErr, StringComparison.Ordinal);
+        Assert.False(File.Exists(reportPath));
+        Assert.True(Directory.Exists(jsonDirectory));
+        AssertNoOutputStagingLeftovers(temp.Path);
+
+        // If the report target already existed, a failed JSON commit must restore its previous content.
+        const string previousReport = "PRE-EXISTING REPORT\n";
+        File.WriteAllText(reportPath, previousReport);
+        (int restoreExit, string restoreOut, string restoreErr) = Cli.Run("fit", specPath, "--out-report", reportPath, "--out-json", jsonDirectory);
+        Assert.Equal(1, restoreExit);
+        Assert.Equal(string.Empty, restoreOut);
+        Assert.Contains("error:", restoreErr, StringComparison.Ordinal);
+        Assert.Equal(previousReport, File.ReadAllText(reportPath));
+        Assert.True(Directory.Exists(jsonDirectory));
+        AssertNoOutputStagingLeftovers(temp.Path);
+
+        // Reverse failure: the first requested output (report) is itself a directory, so staging fails before
+        // either final file is touched; an existing JSON file must keep its previous content.
+        string jsonPath = temp.Combine("fit-summary.json");
+        const string previousJson = "PRE-EXISTING JSON\n";
+        File.WriteAllText(jsonPath, previousJson);
+        string reportDirectory = temp.Combine("report-target-is-a-directory");
+        Directory.CreateDirectory(reportDirectory);
+        (int firstExit, string firstOut, string firstErr) = Cli.Run("fit", specPath, "--out-json", jsonPath, "--out-report", reportDirectory);
+        Assert.Equal(1, firstExit);
+        Assert.Equal(string.Empty, firstOut);
+        Assert.Contains("error:", firstErr, StringComparison.Ordinal);
+        Assert.Equal(previousJson, File.ReadAllText(jsonPath));
+        Assert.True(Directory.Exists(reportDirectory));
+        AssertNoOutputStagingLeftovers(temp.Path);
+
+        // With both targets valid the transaction commits both files, replaces the old contents and reports
+        // the written paths on stdout as before.
+        (int okExit, string okOut, string okErr) = Cli.Run("fit", specPath, "--out-report", reportPath, "--out-json", jsonPath);
+        Assert.Equal(0, okExit);
+        Assert.DoesNotContain("error:", okErr, StringComparison.Ordinal);
+        Assert.Contains("Markdown report written: " + reportPath, okOut, StringComparison.Ordinal);
+        Assert.Contains("JSON summary written: " + jsonPath, okOut, StringComparison.Ordinal);
+        Assert.NotEqual(previousReport, File.ReadAllText(reportPath));
+        Assert.NotEqual(previousJson, File.ReadAllText(jsonPath));
+        AssertNoOutputStagingLeftovers(temp.Path);
+    }
+
+    private static void AssertNoOutputStagingLeftovers(string directory)
+    {
+        string[] leftovers = Directory.GetFiles(directory, "*", SearchOption.AllDirectories)
+            .Where(file => Path.GetFileName(file).Contains(".radarfit-", StringComparison.Ordinal))
+            .ToArray();
+        Assert.Empty(leftovers);
+    }
+
+    private static bool TryCreateDirectoryLink(string linkPath, string targetPath)
+    {
+        try
+        {
+            Directory.CreateSymbolicLink(linkPath, targetPath);
+            return Directory.Exists(linkPath);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
+        {
+            // Fall back to an NTFS junction, which does not require symlink privilege on Windows.
+        }
+
+        if (!OperatingSystem.IsWindows())
+        {
+            return false;
+        }
+
+        try
+        {
+            var startInfo = new ProcessStartInfo("cmd.exe")
+            {
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true,
+            };
+            startInfo.ArgumentList.Add("/c");
+            startInfo.ArgumentList.Add("mklink");
+            startInfo.ArgumentList.Add("/J");
+            startInfo.ArgumentList.Add(linkPath);
+            startInfo.ArgumentList.Add(targetPath);
+            using Process? process = Process.Start(startInfo);
+            if (process is null)
+            {
+                return false;
+            }
+
+            process.WaitForExit(10000);
+            return process.ExitCode == 0 && Directory.Exists(linkPath);
+        }
+        catch (Exception error) when (error is IOException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            return false;
+        }
+    }
+
+    private static bool TryCreateFileLink(string linkPath, string targetPath)
+    {
+        try
+        {
+            File.CreateSymbolicLink(linkPath, targetPath);
+            return File.Exists(linkPath);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
+        {
+            return false;
+        }
     }
 
     private static string ColdWarRadar() => File.ReadAllText(TestPaths.ColdWarRadarYaml);

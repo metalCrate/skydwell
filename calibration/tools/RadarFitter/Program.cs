@@ -350,17 +350,13 @@ public static class Program
         };
         FitReport report = BuildReport(spec, source, "fit", initialValues, initialResult, fittedValues, fittedResult, metadata, warnings);
 
-        string? writtenReport = null;
-        string? writtenJson = null;
-        if (!string.IsNullOrWhiteSpace(outReport))
-        {
-            writtenReport = ReportWriter.WriteOutputFile(outReport, ReportWriter.RenderMarkdown(report));
-        }
-
-        if (!string.IsNullOrWhiteSpace(outJson))
-        {
-            writtenJson = ReportWriter.WriteOutputFile(outJson, ReportWriter.RenderJson(report));
-        }
+        // Stage both documents and commit them together: an IO failure on either output rolls back the
+        // other one, so a failed fit never leaves a first report behind while exiting 1.
+        (string? writtenReport, string? writtenJson) = WriteFitOutputs(
+            outReport,
+            outJson,
+            ReportWriter.RenderMarkdown(report),
+            ReportWriter.RenderJson(report));
 
         WriteWarnings(stderr, warnings);
         stdout.Write(ReportWriter.RenderConsole(report));
@@ -504,9 +500,12 @@ public static class Program
             {
                 string reportFull = Path.GetFullPath(outReport);
                 string jsonFull = Path.GetFullPath(outJson);
-                if (string.Equals(reportFull, jsonFull, StringComparison.OrdinalIgnoreCase))
+                string? reportReal = TryResolveRealPath(reportFull);
+                string? jsonReal = TryResolveRealPath(jsonFull);
+                if (PathEquals(reportFull, jsonFull) ||
+                    (reportReal is not null && jsonReal is not null && PathEquals(reportReal, jsonReal)))
                 {
-                    error = $"--out-report and --out-json must name different files (both resolve to '{reportFull}')";
+                    error = $"--out-report and --out-json must name different files (both resolve to '{reportReal ?? reportFull}')";
                 }
             }
             catch (Exception pathError) when (pathError is ArgumentException or NotSupportedException or PathTooLongException)
@@ -542,29 +541,206 @@ public static class Program
             return $"option '{option}' has an invalid path '{path}': {error.Message}";
         }
 
-        if (string.Equals(full, Path.GetFullPath(spec.RadarYamlPath), StringComparison.OrdinalIgnoreCase))
+        // Resolve links/junctions in every existing output path component (including a symlinked file or a
+        // dangling link target). Containment and input-file checks use the real target, so a junction into
+        // config_root or a file symlink to the radar/spec cannot bypass the guard.
+        string? realOutput = TryResolveRealPath(full);
+        if (realOutput is null)
+        {
+            return $"option '{option}' path '{path}' could not be resolved through its existing path components; choose a plain output path";
+        }
+
+        string radarFull = Path.GetFullPath(spec.RadarYamlPath);
+        string? realRadar = TryResolveRealPath(radarFull) ?? radarFull;
+        if (PathEquals(realOutput, realRadar) || PathEquals(full, radarFull))
         {
             return $"option '{option}' path '{path}' would overwrite the radar YAML asset; choose a separate output path";
         }
 
-        if (string.Equals(full, Path.GetFullPath(spec.SpecPath), StringComparison.OrdinalIgnoreCase))
+        string specFull = Path.GetFullPath(spec.SpecPath);
+        string? realSpec = TryResolveRealPath(specFull) ?? specFull;
+        if (PathEquals(realOutput, realSpec) || PathEquals(full, specFull))
         {
             return $"option '{option}' path '{path}' would overwrite the fit spec; choose a separate output path";
         }
 
         string configRoot = Path.GetFullPath(spec.ConfigRootPath);
-        if (IsSameOrUnder(full, configRoot))
+        string realConfigRoot = TryResolveRealPath(configRoot) ?? configRoot;
+        if (IsSameOrUnder(realOutput, realConfigRoot) || IsSameOrUnder(full, configRoot))
         {
             return $"option '{option}' path '{path}' resolves inside config_root '{spec.ConfigRootPath}'; choose an output path outside the authoring root";
         }
 
-        string[] segments = full.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
+        if (HasConfigsSegment(realOutput) || HasConfigsSegment(full))
+        {
+            return $"option '{option}' path '{path}' resolves under a 'configs' directory; RadarFitter never writes under configs/";
+        }
+
+        return null;
+    }
+
+    private static bool PathEquals(string left, string right) => string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
+
+    private static bool HasConfigsSegment(string path)
+    {
+        string[] segments = path.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
         foreach (string segment in segments)
         {
             if (string.Equals(segment, "configs", StringComparison.OrdinalIgnoreCase))
             {
-                return $"option '{option}' path '{path}' resolves under a 'configs' directory; RadarFitter never writes under configs/";
+                return true;
             }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Resolves symlinks and junctions in existing components of a full path so guard checks compare real
+    /// targets. Non-existing trailing components are appended to the resolved parent. Returns null when the
+    /// link chain is too deep or unreadable, which the output guard treats as an unacceptable path.
+    /// </summary>
+    private static string? TryResolveRealPath(string fullPath)
+    {
+        try
+        {
+            string current = Path.GetFullPath(fullPath);
+            for (int pass = 0; pass < 32; pass++)
+            {
+                string next = ResolveExistingLinksOnce(current);
+                if (string.Equals(next, current, StringComparison.Ordinal))
+                {
+                    return next;
+                }
+
+                current = next;
+            }
+
+            return null;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return null;
+        }
+    }
+
+    private static string ResolveExistingLinksOnce(string fullPath)
+    {
+        string? root = Path.GetPathRoot(fullPath);
+        if (string.IsNullOrEmpty(root))
+        {
+            return fullPath;
+        }
+
+        string[] parts = fullPath[root.Length..].Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
+        string current = root;
+        for (int i = 0; i < parts.Length; i++)
+        {
+            string candidate = Path.Combine(current, parts[i]);
+            FileSystemInfo? info = TryGetFileSystemInfo(candidate);
+            if (info is null)
+            {
+                string? danglingTarget = TryGetLinkTarget(candidate);
+                if (danglingTarget is not null)
+                {
+                    current = Path.GetFullPath(danglingTarget, Path.GetDirectoryName(candidate) ?? current);
+                    for (int j = i + 1; j < parts.Length; j++)
+                    {
+                        current = Path.Combine(current, parts[j]);
+                    }
+
+                    return Path.GetFullPath(current);
+                }
+
+                current = candidate;
+                for (int j = i + 1; j < parts.Length; j++)
+                {
+                    current = Path.Combine(current, parts[j]);
+                }
+
+                return Path.GetFullPath(current);
+            }
+
+            FileSystemInfo? target;
+            try
+            {
+                target = info.ResolveLinkTarget(returnFinalTarget: true);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+            {
+                target = null;
+            }
+
+            if (target is null)
+            {
+                // A dangling file link may fail full target resolution; its raw link target still tells us where
+                // a write would land, so resolve that path (the next pass walks its existing prefix).
+                string? rawTarget;
+                try
+                {
+                    rawTarget = info.LinkTarget;
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+                {
+                    rawTarget = null;
+                }
+
+                if (!string.IsNullOrEmpty(rawTarget))
+                {
+                    current = Path.GetFullPath(rawTarget, Path.GetDirectoryName(candidate) ?? current);
+                    continue;
+                }
+            }
+
+            current = target is not null ? Path.GetFullPath(target.FullName) : candidate;
+        }
+
+        return Path.GetFullPath(current);
+    }
+
+    private static FileSystemInfo? TryGetFileSystemInfo(string path)
+    {
+        try
+        {
+            FileAttributes attributes = File.GetAttributes(path);
+            return (attributes & FileAttributes.Directory) != 0 ? new DirectoryInfo(path) : new FileInfo(path);
+        }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    private static string? TryGetLinkTarget(string path)
+    {
+        try
+        {
+            string? target = new FileInfo(path).LinkTarget;
+            if (!string.IsNullOrEmpty(target))
+            {
+                return target;
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            // Not a readable file link; try the directory view for a junction or dangling directory link.
+        }
+
+        try
+        {
+            string? target = new DirectoryInfo(path).LinkTarget;
+            if (!string.IsNullOrEmpty(target))
+            {
+                return target;
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            // Not a readable directory link either.
         }
 
         return null;
@@ -577,6 +753,178 @@ public static class Program
             (!Path.IsPathRooted(relative) && relative != ".." &&
                 !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) &&
                 !relative.StartsWith(".." + Path.AltDirectorySeparatorChar, StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// Writes the requested fit outputs as one best-effort transaction: both documents are rendered and staged
+    /// in their destination directories first, then each staged file replaces its target. If staging or either
+    /// commit fails, already-committed targets are rolled back (new files removed, pre-existing files restored
+    /// from hidden backups) and temporary files are removed before the original exception propagates as exit 1.
+    /// </summary>
+    private static (string? ReportPath, string? JsonPath) WriteFitOutputs(string? outReport, string? outJson, string reportContent, string jsonContent)
+    {
+        var staged = new List<(string FinalPath, string StagePath)>();
+        string? reportFinal = null;
+        string? jsonFinal = null;
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(outReport))
+            {
+                (reportFinal, string stage) = StageOutput(outReport, reportContent);
+                staged.Add((reportFinal, stage));
+            }
+
+            if (!string.IsNullOrWhiteSpace(outJson))
+            {
+                (jsonFinal, string stage) = StageOutput(outJson, jsonContent);
+                staged.Add((jsonFinal, stage));
+            }
+
+            var committed = new List<(string FinalPath, string? BackupPath)>();
+            try
+            {
+                foreach ((string finalPath, string stagePath) in staged)
+                {
+                    string? backupPath = null;
+                    bool backedUp = false;
+                    try
+                    {
+                        if (File.Exists(finalPath))
+                        {
+                            backupPath = Path.Combine(
+                                Path.GetDirectoryName(finalPath) ?? ".",
+                                "." + Path.GetFileName(finalPath) + ".radarfit-backup-" + Guid.NewGuid().ToString("N"));
+                            File.Move(finalPath, backupPath);
+                            backedUp = true;
+                        }
+
+                        File.Move(stagePath, finalPath, overwrite: true);
+                        committed.Add((finalPath, backupPath));
+                    }
+                    catch
+                    {
+                        if (backedUp && backupPath is not null && File.Exists(backupPath))
+                        {
+                            try
+                            {
+                                File.Move(backupPath, finalPath, overwrite: true);
+                            }
+                            catch (Exception restoreError) when (restoreError is IOException or UnauthorizedAccessException)
+                            {
+                                // Keep the original failure as the reported error; best-effort restore only.
+                            }
+                        }
+
+                        throw;
+                    }
+                }
+            }
+            catch
+            {
+                for (int i = committed.Count - 1; i >= 0; i--)
+                {
+                    (string finalPath, string? backupPath) = committed[i];
+                    try
+                    {
+                        if (File.Exists(finalPath))
+                        {
+                            File.Delete(finalPath);
+                        }
+
+                        if (backupPath is not null && File.Exists(backupPath))
+                        {
+                            File.Move(backupPath, finalPath, overwrite: true);
+                        }
+                    }
+                    catch (Exception rollbackError) when (rollbackError is IOException or UnauthorizedAccessException)
+                    {
+                        // Keep the original failure as the reported error; best-effort rollback only.
+                    }
+                }
+
+                throw;
+            }
+
+            foreach ((_, string? backupPath) in committed)
+            {
+                if (backupPath is null)
+                {
+                    continue;
+                }
+
+                try
+                {
+                    if (File.Exists(backupPath))
+                    {
+                        File.Delete(backupPath);
+                    }
+                }
+                catch (Exception cleanupError) when (cleanupError is IOException or UnauthorizedAccessException)
+                {
+                    // The new reports are committed; a leftover hidden backup is preferable to failing the fit.
+                }
+            }
+
+            return (reportFinal, jsonFinal);
+        }
+        finally
+        {
+            foreach ((_, string stagePath) in staged)
+            {
+                try
+                {
+                    if (File.Exists(stagePath))
+                    {
+                        File.Delete(stagePath);
+                    }
+                }
+                catch (Exception cleanupError) when (cleanupError is IOException or UnauthorizedAccessException)
+                {
+                    // Best-effort cleanup of a staging file.
+                }
+            }
+        }
+    }
+
+    private static (string FinalPath, string StagePath) StageOutput(string path, string content)
+    {
+        string finalPath = Path.GetFullPath(path);
+        if (Directory.Exists(finalPath))
+        {
+            throw new IOException($"cannot write report output '{finalPath}': a directory exists at that path");
+        }
+
+        string directory = Path.GetDirectoryName(finalPath) ?? ".";
+        if (!Directory.Exists(directory))
+        {
+            Directory.CreateDirectory(directory);
+        }
+
+        string stagePath = Path.Combine(
+            directory,
+            "." + Path.GetFileName(finalPath) + ".radarfit-stage-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            File.WriteAllText(stagePath, content, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        }
+        catch
+        {
+            try
+            {
+                if (File.Exists(stagePath))
+                {
+                    File.Delete(stagePath);
+                }
+            }
+            catch (Exception cleanupError) when (cleanupError is IOException or UnauthorizedAccessException)
+            {
+                // Best-effort cleanup of a partially written staging file.
+            }
+
+            throw;
+        }
+
+        return (finalPath, stagePath);
     }
 
     private static FitReport BuildReport(
