@@ -15,6 +15,7 @@
 - Use `rg`/`Select-String` for exact lookups: a known identifier, a table row, a line in a
   known file. Moldarium search is for "was this decided or tried before?", not for grep.
 - Before creating, replacing or restructuring a document in `Docs/`, read `Docs/WRITING-DOCS.md`.
+- Register a Moldarium objective (`objective_register`) and obtain user approval (`moldarium objective approve --as-user <event_id>`) before starting a new feature or calibration slice so reviews carry a confirmed objective link. For offline radar calibration with `RadarFitter`, follow [Docs/moldarium-procedure.md](Docs/moldarium-procedure.md).
 
 ## Skydwell review rule — no self-approval
 
@@ -29,16 +30,7 @@
 This checklist applies to the MilSim simulator checkout. The [specification index](Docs/INDEX.md) and [build templates](Docs/BUILD_ENFORCEMENT.md) define the layout and settings.
 
 - Run `dotnet format --verify-no-changes`.
-- Run `dotnet build -c Release` and `dotnet test -c Release --no-build`.
-- Run `dotnet test -c Release -p:SimInvariants=true` in a separate clean CI job to compile `SIM_INVARIANTS` into `SimCore` and `SimTests`.
-- Run `dotnet run --project SimCli -c Release -- verify-configs configs/`.
+- Run `dotnet build -c Release` and `dotnet test -c Release --no-build`. If `dotnet test` aborts at VSTest host startup with `Win32Exception (5)` in a desktop sandbox, run `dotnet SimTests/bin/Release/net8.0/Skydwell.XunitRunner.dll SimTests/bin/Release/net8.0/SimTests.dll` directly instead of writing ad-hoc reflection runners.
+- Run `dotnet test -c Release -p:SimInvariants=true` in a separate clean CI job to compile `SIM_INVARIANTS` into `SimCore` and `SimTests` (or build with `-p:SimInvariants=true` and run `Skydwell.XunitRunner.dll`, then rebuild normal Release afterward).
+- Run `dotnet run --project SimCli -c Release -- verify-configs configs/`. For new radar/platform/ordnance assets, prefer bake-time modular `component:`/`spec:` + `ref:`/`override:` files under `configs/components/` (see [CONTRACTS.md](Docs/CONTRACTS.md)) without churning unrelated packs.
 - Confirm the allocation, replay hash, RNG vector and scratch isolation gates reported in the [C# rules](Docs/CSHARP_MILSIM_RULES.md#6-verification). Check v1 scope and report commands, results, allocations and calibration changes in the handoff.
-
-## Phase 0B acceptance checks
-
-- Close [Ticket 0A](Docs/Tasks/PHASE_0A_DOC_REVIEW.md) before starting [Ticket 0B](Docs/Tasks/PHASE_0B_BOOTSTRAP.md). Run the Release build and tests, format verification and clean `SIM_INVARIANTS` job listed above. The config verification command and production asset baking become mandatory in Phase 1.
-- Compile each negative analyzer fixture in isolation. Verify that LINQ `.Where()`, `new System.Random()`, wall-clock access, an interpolated string expression, string concatenation, and explicit String.Concat fail for the diagnostic IDs specified in the build enforcement guide. Verify that the clean control compiles.
-- Warm the allocation fixture before measuring each simulation substep. The clean fixture must report zero allocated bytes per substep and zero Gen 0 collections during measurement. A deliberately allocating control must register nonzero bytes.
-- Verify the Xoroshiro128Plus and SplitMix64 reference vectors. On a pinned runner, compare full-state SHA-256 digests for repeated runs and a snapshot save/restore continuation. Assert that scratch evaluation leaves the live-world digest identical.
-- Run the [coordinate-frame tests](Docs/CONVENTIONS.md#coordinate-frame-tests). Demonstrate that the dedicated invariant build accepts the finite fixture and catches a deliberately injected nonfinite value.
-- Record the commands, results, expected analyzer IDs and measured allocation counters. Close 0B only after every required check has passed.
