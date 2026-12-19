@@ -21,8 +21,8 @@ public static class SarhSeekerKernel
 {
     private const double MinSnrForCramerRao = 1e-3;
     private const double MinSnrLin = 1e-30;
-    private const double LosAlpha = 0.65;
-    private const double LosRateBeta = 0.35;
+    private const double LosAlpha = 0.25;
+    private const double LosRateBeta = 0.03;
     private const double ClosingSmoothing = 0.6;
 
     public static readonly FrontEndConfig DefaultFrontEndConfig = new()
@@ -293,9 +293,9 @@ public static class SarhSeekerKernel
         {
             Vec3d predicted = RotateLos(prior.LosDirWorld, prior.LosRateWorldRadps, dtDetect);
             losDir = Normalize(Add(predicted, Scale(Sub(bestReturn.LosUnitMeasuredWorld, predicted), LosAlpha)));
-            Vec3d measuredRate = Scale(Cross(prior.LosDirWorld, bestReturn.LosUnitMeasuredWorld), 1.0 / dtDetect);
-            Vec3d blended = Add(Scale(prior.LosRateWorldRadps, 1.0 - LosRateBeta), Scale(measuredRate, LosRateBeta));
-            losRate = Sub(blended, Scale(losDir, Dot(blended, losDir)));
+            Vec3d innov = Cross(predicted, bestReturn.LosUnitMeasuredWorld);
+            losRate = Add(prior.LosRateWorldRadps, Scale(innov, LosRateBeta / dtDetect));
+            losRate = Sub(losRate, Scale(losDir, Dot(losRate, losDir)));
         }
         else
         {

@@ -620,7 +620,8 @@ public sealed class GuidedOrdnanceTests
                 maxSteps: 1200);
             Assert.True(world.OrdnanceGuidanceState.GuidanceInitialized);
             Assert.False(world.OrdnanceGuidanceState.HobsLatched);
-            Assert.True(minMiss < 2.0, $"Expected angle-only PN miss < 2 m (measured={measured}), got {minMiss:F3} m.");
+            double bound = measured ? 0.1 : 1.5;
+            Assert.True(minMiss < bound, $"Expected angle-only PN miss < {bound:F1} m (measured={measured}), got {minMiss:F3} m.");
         }
     }
 
@@ -647,7 +648,7 @@ public sealed class GuidedOrdnanceTests
             maxSteps: 1200);
         Assert.True(world.OrdnanceGuidanceState.GuidanceInitialized);
         Assert.False(world.OrdnanceGuidanceState.HobsLatched);
-        Assert.True(minMiss < 1.0, $"Expected Cartesian AngleOnlyPn miss < 1 m, got {minMiss:F3} m.");
+        Assert.True(minMiss < 0.1, $"Expected Cartesian AngleOnlyPn miss < 0.1 m, got {minMiss:F3} m.");
     }
 
     [Fact]

@@ -1730,17 +1730,12 @@ public sealed class SarhSeekerTests
                 world.TryGetOrdnanceState(missile, out sweepPrevM, out _) &&
                 world.TryGetAirframeState(target, out sweepPrevT, out _);
             Vec3d sweepRelPrev = havePrevPair ? Sub(sweepPrevM.PositionM, sweepPrevT.PositionM) : default;
-            if (spawning && world.Entities.IsAlive(missile) && world.TryGetOrdnanceSeekerState(missile, out SarhSeekerState pre) && pre.Lost)
-            {
-                spawning = false;
-            }
-
             if (spawning && run.SeekerEverLocked && world.Entities.IsAlive(missile) && world.TryGetAirframeState(target, out FlightState tState, out _) &&
                 world.TryGetOrdnanceState(missile, out OrdnanceState mState, out _))
             {
-                if (chaffLeg == "leg1" && step % 12 == 0)
+                if (chaffLeg == "leg1" && step % 12 == 0 && step < 480)
                 {
-                    // Clouds sit on the illuminator -> target segment, off the
+                    // Sustained screen on the illuminator -> target segment, off the
                     // missile -> target leg because the missile is offset in +Y.
                     if (world.TryGetAirframeState(shooter, out FlightState sState, out _))
                     {
@@ -1756,9 +1751,9 @@ public sealed class SarhSeekerTests
                         }
                     }
                 }
-                else if (chaffLeg == "leg2" && step % 6 == 0 && mState.PositionM.Y > 120.0)
+                else if (chaffLeg == "leg2" && step % 12 == 0 && step < 520 && mState.PositionM.Y > 120.0)
                 {
-                    // A forward screen on the missile -> target LOS, well away
+                    // Sustained forward screen on the missile -> target LOS, well away
                     // from the illuminator -> target leg (which lies at y ~= 0).
                     const double frac = 0.25;
                     var cloudPos = new Vec3d(
@@ -1767,7 +1762,7 @@ public sealed class SarhSeekerTests
                         mState.PositionM.Z + (frac * (tState.PositionM.Z - mState.PositionM.Z)));
                     SpawnChaffCloud(world, assets, cloudPos, target);
                 }
-                else if (chaffLeg == "offaxis" && step % 12 == 0)
+                else if (chaffLeg == "offaxis" && step % 12 == 0 && !run.SeekerEverLost)
                 {
                     // Non-obscuring resolved chaff: 800 m abeam of the target,
                     // clear of both the illuminator->target (y~0) and
@@ -2001,7 +1996,7 @@ public sealed class SarhSeekerTests
                 QuatZ(yaw),
                 default,
                 0.0);
-            var wh = new WarheadParameters(0.2, 22.0, 0.7, 5.0, 100.0, 2.0);
+            var wh = new WarheadParameters(0.2, 12.0, 0.7, 5.0, 100.0, 2.0);
             missile = world.SpawnOrdnance(assets, "sarh-ord.simdef", "air.simdef", in mslInit, owner: shooter, warhead: in wh, hasWarhead: hasWarhead, faction: 1);
             // Pure SARH binding is an illuminator hint only (track id 0 allowed).
             // Non-continuous SARH may bind the launcher's firm track for midcourse.
@@ -2033,8 +2028,8 @@ public sealed class SarhSeekerTests
         Assert.True(flyby.SeekerEverLocked, "Expected the no-warhead flyby control to acquire the same seeker track.");
         Assert.True(double.IsFinite(flyby.MinSweptCpaM) && flyby.MinSweptCpaM >= 0.0,
             $"Expected a finite exact swept CPA; got {flyby.MinSweptCpaM:R} m.");
-        Assert.True(flyby.MinSweptCpaM <= 22.0,
-            $"Expected the clear-LOS intercept trajectory to pass within the 22 m proximity radius; exact swept CPA={flyby.MinSweptCpaM:R} m.");
+        Assert.True(flyby.MinSweptCpaM <= 5.0,
+            $"Expected the clear-LOS intercept trajectory to pass within the 5 m proximity radius; exact swept CPA={flyby.MinSweptCpaM:R} m.");
         Console.WriteLine($"SARH_CLEAR_SWEPT_CPA_M={flyby.MinSweptCpaM:R}");
     }
 
@@ -2313,6 +2308,8 @@ public sealed class SarhSeekerTests
             {
                 firstLostAt = step + 1;
                 firstLostDiagnostics = world.GetSarhSeekerDiagnosticsForTest(missile);
+                // Once chaff breaks lock, stop chaff and break turn away from the missile's stale LOS
+                world.SetAirframeInput(target, new PlayerInput { ThrottleLin = 1.0, RollLin = 0.85, PitchLin = 0.7 });
             }
 
             if (world.Entities.IsAlive(target))
