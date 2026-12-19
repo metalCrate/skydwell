@@ -25,7 +25,10 @@ public sealed class Apg66ConfigTests
     private const string AirKey = "standard-atmosphere.simdef";
     private const string TerrainKey = "flat-grass.simdef";
     private const ulong Seed = 12345UL;
-    private const string ExpectedApg66PackSha256 = "7CFA4918A96C2AFFDE0E34EC74698BAC8D20EC504409BD38BE7B1295DB795EE2";
+    // Recalibrated RadarFitter values: seed 20261219, loss 0.1465637133.
+    private const double ExpectedMprfSystemLossLin = 3.238933885632245;
+    private const double ExpectedLprfSystemLossLin = 1.5966462219098325;
+    private const string ExpectedApg66PackSha256 = "D81A95003CBD560D042EFA24270FD05E5727B97128ED527E315F1CC598F640FF";
 
     [Fact]
     public void Apg66ModularAssetBakesAndResolvesEveryAuthoredModeProfile()
@@ -104,6 +107,7 @@ public sealed class Apg66ConfigTests
         // Root default is the look-down MPRF waveform.
         Assert.Equal(RfWaveformKind.PulseDopplerMprf, radar.Waveform.WaveformKind);
         Assert.Equal(RfPrfRegime.Mprf, radar.Waveform.PrfRegime);
+        Assert.Equal(ExpectedMprfSystemLossLin, radar.Waveform.SystemLossLin);
         Assert.Equal(7, radar.ModeProfiles.Length);
         AssertProfilePair(radar.ModeProfiles[0], RfRadarMode.Rws, RfPrfRegime.Mprf);
         AssertProfilePair(radar.ModeProfiles[1], RfRadarMode.Rws, RfPrfRegime.Lprf);
@@ -176,7 +180,9 @@ public sealed class Apg66ConfigTests
             Assert.Equal(9.8e9, resolved.Waveform.CenterFrequencyHz);
             Assert.Equal(8.0e6, resolved.Waveform.BandwidthHz);
             Assert.Equal(20000.0, resolved.Waveform.PeakPowerW);
-            Assert.Equal(1.6, resolved.Waveform.SystemLossLin);
+            Assert.Equal(
+                resolved.Waveform.PrfRegime == RfPrfRegime.Mprf ? ExpectedMprfSystemLossLin : ExpectedLprfSystemLossLin,
+                resolved.Waveform.SystemLossLin);
             Assert.True(resolved.Waveform.PulseWidthS * resolved.Waveform.PrfHz <= 1.0);
             Assert.Equal(radar.Receiver, resolved.Receiver);
             Assert.Equal(radar.FrontEnd, resolved.FrontEnd);
@@ -616,7 +622,9 @@ public sealed class Apg66ConfigTests
         Assert.Equal(pulseWidthS, waveform.PulseWidthS);
         Assert.Equal(4, waveform.HopSetSize);
         Assert.Equal(20000.0, waveform.PeakPowerW);
-        Assert.Equal(1.6, waveform.SystemLossLin);
+        Assert.Equal(
+            regime == RfPrfRegime.Mprf ? ExpectedMprfSystemLossLin : ExpectedLprfSystemLossLin,
+            waveform.SystemLossLin);
         Assert.True(waveform.PulseWidthS * waveform.PrfHz <= 1.0);
     }
 

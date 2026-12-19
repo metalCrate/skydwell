@@ -7,7 +7,9 @@
 # overrides PRF and pulse width for tighter tracking profiles where noted.
 #
 # Provenance tags: [SOURCE] public fact + unit conversion; [DERIVE] formula;
-# [MODEL] Skydwell tuning/modeling assumption, not an APG-66 specification.
+# [MODEL] Skydwell tuning/modeling assumption, not an APG-66 specification;
+# [CALIBRATED] [MODEL] value fitted by RadarFitter against sourced RL anchors
+# (calibration/f16a/apg66.fit.yaml and apg66-calibration-report.md).
 #
 # Public references (accessed 2026-12-19):
 #   [W]  Wikipedia, "AN/APG-66", https://en.wikipedia.org/wiki/AN/APG-66
@@ -56,5 +58,11 @@ spec:
   pulse_width_s: 0.000004
   # [MODEL] 20 kW = 20000 W peak, same modeled transmitter as MPRF.
   peak_power_w: 20000.0
-  # [MODEL] 1.6 linear = 10*log10(1.6) = 2.04 dB transmit/antenna RF loss.
-  system_loss_lin: 1.6
+  # [CALIBRATED] seed=20261219 loss=0.1465637133, fitted by RadarFitter
+  # (calibration/f16a/apg66.fit.yaml; report calibration/f16a/apg66-calibration-report.md)
+  # against anchor look-up-lprf-pd50. Fitted value 1.5966462219098325 linear =
+  # 10*log10(1.5966462219098325) = 2.03 dB, essentially confirming the authored
+  # [MODEL] 1.6 linear (2.04 dB); the fit sits inside its [1, 4] bound, not at it.
+  # [MODEL] Transmit/antenna RF loss for the RWS LPRF link; calibrated modeling
+  # parameter, not an APG-66 specification or measurement.
+  system_loss_lin: 1.5966462219098325

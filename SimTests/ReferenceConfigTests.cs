@@ -18,7 +18,7 @@ namespace SimTests;
 public sealed class ReferenceConfigTests
 {
     private const double Dt = 1.0 / 120.0;
-    private const ulong ExpectedConfigSetHash = 0x14ca2c1a38d0f7b8UL;
+    private const ulong ExpectedConfigSetHash = 0x28b84904b0e65c85UL;
     private const string AirKey = "standard-atmosphere.simdef";
     private const string TerrainKey = "flat-grass.simdef";
 

@@ -1,0 +1,199 @@
+# RadarFitter calibration specification: early F-16A Block 10 AN/APG-66.
+#
+# Target radar: configs/radars/an-apg-66.yaml (modular components under
+# configs/components/radar/apg66/). Only [DERIVE]/[MODEL] leaves are tuned; no
+# [SOURCE] hardware value is released and --allow-hardware-override is never used.
+#
+# Run from the repository root:
+#   dotnet run --project calibration/tools/RadarFitter -c Release --no-build -- validate-spec calibration/f16a/apg66.fit.yaml
+#   dotnet run --project calibration/tools/RadarFitter -c Release --no-build -- eval calibration/f16a/apg66.fit.yaml
+#   dotnet run --project calibration/tools/RadarFitter -c Release --no-build -- fit calibration/f16a/apg66.fit.yaml \
+#     --out-report calibration/f16a/apg66-calibration-report.md --out-json calibration/f16a/apg66-calibration-report.json
+#
+# Sources (accessed 2026-12-19):
+#   [FI] Forecast International, "AN/APG-66" archived equipment data table
+#        (2008-01-06), reproduced in de.wikipedia.org/wiki/AN/APG-66#Technische_Daten:
+#        APG-66(V)1 maximum range 150 km; look-up 45-75 km; look-down 37-55 km.
+#        These are band figures for the early family, not Block-10-specific
+#        measurements and they do not state target RCS or Pd. The anchors use the
+#        conventional 5 m^2 Swerling-1 head-on fighter target at Pd = 0.50:
+#        look-up takes the band midpoint 60 km; look-down takes the top of the
+#        published band 55 km (also the printed [GS] figure below). Tolerances
+#        span the published bands rather than pretending precision.
+#   [GS] GlobalSecurity.org, "AN/APG-66 Radar System":
+#        "In [look-down] mode, the AN/APG-66 can detect a fighter-size plane at a
+#        range of 34.5 Nautical miles (55.6 kilometers)." The printed conversion
+#        is inconsistent: 34.5 nmi * 1852 m/nmi = 63,894 m, not 55,600 m. The
+#        printed 55.6 km agrees with the top of [FI]'s 37-55 km look-down band, so
+#        the look-down anchor uses 55,000 m with a 9 km tolerance that spans
+#        [FI]'s 37-55 km band. The discrepancy is recorded, not silently reconciled.
+#   [W]  Wikipedia, "AN/APG-66": X-band coherent pulse-Doppler, mechanically
+#        scanned planar array; uplook uses low PRF for medium/high-altitude
+#        targets in low clutter, downlook uses medium PRF for detection in heavy
+#        clutter; 80 nmi (148.16 km) instrumented range; (V)2 later increased
+#        detection range to 83 km (clutter/jamming improvement, not this baseline).
+#   [RT] Radartutorial.eu, "AN/APG-66": instrumented range 80 NM (~150 km);
+#        (V)2 upgrade increased detection range from 65 to 83 km in heavy clutter
+#        and jamming. Used only as corroboration of the baseline band, not as a
+#        clean-weather Block 10 anchor.
+#   [GD] General Dynamics figure relayed on the Key Aero forum thread
+#        "Look-up detection range of the AN/APG-66/68 radar family" (2011-12-08):
+#        APG-66 range "about 40 nautical miles versus a closing, Phantom sized
+#        target" = 40 * 1852 = 74,080 m. A Phantom-sized target is larger than
+#        5 m^2 and the closure geometry is not stated, so this is corroborating
+#        context for the look-up band, not an anchor.
+#   [IEEE] M. Ringel, D. Mooney, W. Long, "F-16 Pulse Doppler Radar (AN/APG-66)
+#        Performance", IEEE Trans. Aerospace and Electronic Systems AES-19(1),
+#        1983, pp. 147-158, doi:10.1109/TAES.1983.309429. Describes medium-PRF
+#        pulse-Doppler downlook detection/false-alarm performance and range
+#        performance as a function of azimuth and radial velocity: a beaming
+#        target whose Doppler coincides with main-beam ground clutter is not
+#        detected. This motivates the one-sided beaming-notch guard below; the
+#        paper's curves are not transcribed here.
+#
+# Anchor roles and their interpretation:
+#   * look-up-lprf-pd50: RWS + LPRF (pilot override) look-up detection range at
+#     Pd 0.50 for 5 m^2, head-on, 250 m/s, Swerling 1. [FI] band 45-75 km ->
+#     expected 60,000 m, tolerance 15,000 m (one sigma spans the band). Co-altitude
+#     geometry keeps the target out of the LPRF blind-speed notch: at 2 kHz the
+#     unambiguous velocity is lambda*PRF/2 = 30.59 m/s and 250 m/s sits only
+#     0.27 m/s outside the eighth blind speed (radius 5 m/s), so a vertical
+#     offset would move the radial velocity into the notch at short range.
+#   * look-down-mprf-pd50: RWS + MPRF look-down detection range at Pd 0.50 for
+#     the same target. [FI] band 37-55 km / printed [GS] 55.6 km -> expected
+#     55,000 m, tolerance 9,000 m. Must be shorter than the look-up anchor, as
+#     [W]/[FI] state. The target is 2,000 m below the radar so the modeled
+#     boresight ground intercept lies inside the radio horizon (hasGroundClutterPatch)
+#     across the whole 5-90 km bracket.
+#   * look-down-beaming-notch: at 20 nmi = 37,040 m (inside the [FI] look-down
+#     band) a 90 deg beaming 5 m^2 target has zero ground-referenced radial
+#     velocity and is cancelled by the coherent MLC notch; Pd must stay <= 0.05
+#     ([IEEE]). Same 2,000 m look-down depression so the clutter patch exists.
+#   * look-down-firm-track: a look-down target inside the [FI]/[GS] detection
+#     envelope must be held as a Firm track by RWS within 4 s (about two 20 Hz
+#     raster revisits at the modeled 1 rad/s, 120 deg azimuth sweep). Expected
+#     46,000 m with tolerance 9,000 m; 80% of CRN trials is the acquisition
+#     criterion. This is a derived tracking expectation, not a published
+#     firm-track range, so it is down-weighted to 0.5 against the detection
+#     anchors. The target is 1,000 m below the radar so a horizontal 0 deg
+#     raster bar keeps it inside the 1.783 deg half-beam while still looking down.
+#
+# Parameters (2, well below the 4-anchor count). Both are [MODEL] RF-chain loss
+# leaves that multiply every link-budget term for their waveform, so each has a
+# distinct and identifiable physical role: the RWS MPRF link (look-down anchors)
+# and the RWS LPRF link (look-up anchor). Both are bounded at 1.0..4.0 linear
+# (0..6.02 dB transmit/antenna/processing RF loss), anchored at the authored 1.6
+# (2.04 dB). They are NOT free scale factors: a bound hit is reported honestly.
+# Receiver noise figure is left at authored 3.16 because absolute SNR-based
+# anchors only constrain noise_figure * system_loss; releasing both would be an
+# unidentifiable ridge and could slam one parameter into a bound. The look-down
+# head-on anchors are noise-limited in SimCore's current clutter kernel: mainlobe
+# ground clutter only enters a target's range cell when its range matches the
+# boresight ground intercept, and the MLC notch is a hard rejection of targets
+# with |ground radial velocity| <= mlc_notch_half_width_mps. Tuning
+# front_end.look_down_clutter_sigma0_lin or mlc_notch_half_width_mps therefore
+# leaves the head-on anchors flat and only moves the already-zero notch guard;
+# those leaves stay at legacy defaults. The MPRF loss carries the modeled
+# look-down processing/clutter degradation that the kernel does not otherwise
+# add to a head-on target return.
+#
+# The fitted profile losses live in the shared waveform components, so after
+# applying them mode_profiles[0], [2], [4], [6] (MPRF) and [1], [3], [5] (LPRF)
+# all inherit the same physical [MODEL] loss per waveform. No front_end block is
+# needed in the shipped asset and the legacy front-end defaults remain.
+radar_yaml: configs/radars/an-apg-66.yaml
+config_root: configs
+seed: 20261219
+trials: 40
+optimizer:
+  method: hybrid
+  max_evaluations: 160
+  restarts: 2
+  tolerance: 1.0e-4
+
+parameters:
+  - path: mode_profiles[0].waveform.system_loss_lin
+    min: 1.0
+    max: 4.0
+    scale: linear
+  - path: mode_profiles[1].waveform.system_loss_lin
+    min: 1.0
+    max: 4.0
+    scale: linear
+
+anchors:
+  # [FI]/[W] look-up LPRF detection: 45-75 km band -> 60 km midpoint at Pd 0.50.
+  - id: look-up-lprf-pd50
+    kind: detection_range
+    radar_mode: rws
+    prf_regime: lprf
+    geometry: look_up
+    radar_alt_m: 6000.0
+    target_alt_m: 6000.0
+    target_rcs_m2: 5.0
+    target_speed_mps: 250.0
+    target_aspect_deg: 0.0
+    swerling_case: 1
+    target_pd: 0.50
+    expected_range_m: 60000.0
+    range_min_m: 5000.0
+    range_max_m: 150000.0
+    tolerance_m: 15000.0
+    weight: 1.0
+
+  # [FI]/[GS] look-down MPRF detection: 37-55 km band -> 55 km top at Pd 0.50.
+  - id: look-down-mprf-pd50
+    kind: detection_range
+    radar_mode: rws
+    prf_regime: mprf
+    geometry: look_down
+    radar_alt_m: 6000.0
+    target_alt_m: 4000.0
+    target_rcs_m2: 5.0
+    target_speed_mps: 250.0
+    target_aspect_deg: 0.0
+    swerling_case: 1
+    target_pd: 0.50
+    expected_range_m: 55000.0
+    range_min_m: 5000.0
+    range_max_m: 90000.0
+    tolerance_m: 9000.0
+    weight: 1.0
+
+  # [IEEE]/[W] main-beam clutter notch: 90 deg beaming look-down target stays
+  # below Pd 0.05 at 20 nmi = 37,040 m.
+  - id: look-down-beaming-notch
+    kind: pd_at_range
+    radar_mode: rws
+    prf_regime: mprf
+    geometry: look_down
+    radar_alt_m: 6000.0
+    target_alt_m: 4000.0
+    range_m: 37040.0
+    target_rcs_m2: 5.0
+    target_speed_mps: 250.0
+    target_aspect_deg: 90.0
+    swerling_case: 1
+    max_pd: 0.05
+    tolerance_pd: 0.05
+    weight: 2.0
+
+  # [FI]/[GS] derived RWS firm-track expectation: 80% of trials Firm within 4 s
+  # at 46 km in look-down (band midpoint, 1,000 m below the radar).
+  - id: look-down-firm-track
+    kind: firm_track_range
+    radar_mode: rws
+    prf_regime: mprf
+    geometry: look_down
+    radar_alt_m: 6000.0
+    target_alt_m: 5000.0
+    target_rcs_m2: 5.0
+    target_speed_mps: 250.0
+    target_aspect_deg: 0.0
+    max_scan_time_s: 4.0
+    required_firm_fraction: 0.8
+    expected_range_m: 46000.0
+    range_min_m: 35000.0
+    range_max_m: 100000.0
+    tolerance_m: 9000.0
+    weight: 0.5

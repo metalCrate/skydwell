@@ -5,7 +5,9 @@
 # waveform; the pilot can explicitly select the LPRF look-up profile instead.
 #
 # Provenance tags: [SOURCE] public fact + unit conversion; [DERIVE] formula;
-# [MODEL] Skydwell tuning/modeling assumption, not an APG-66 specification.
+# [MODEL] Skydwell tuning/modeling assumption, not an APG-66 specification;
+# [CALIBRATED] [MODEL] value fitted by RadarFitter against sourced RL anchors
+# (calibration/f16a/apg66.fit.yaml and apg66-calibration-report.md).
 #
 # Public references (accessed 2026-12-19):
 #   [W]  Wikipedia, "AN/APG-66", https://en.wikipedia.org/wiki/AN/APG-66
@@ -57,5 +59,14 @@ spec:
   # [MODEL] 20 kW = 20000 W peak power, an order-of-magnitude 1970s X-band TWT
   # fighter value; the early-block transmitter power is not published here.
   peak_power_w: 20000.0
-  # [MODEL] 1.6 linear = 10*log10(1.6) = 2.04 dB transmit/antenna RF loss.
-  system_loss_lin: 1.6
+  # [CALIBRATED] seed=20261219 loss=0.1465637133, fitted by RadarFitter
+  # (calibration/f16a/apg66.fit.yaml; report calibration/f16a/apg66-calibration-report.md)
+  # against anchors look-down-mprf-pd50, look-down-firm-track and
+  # look-down-beaming-notch. Fitted value 3.238933885632245 linear =
+  # 10*log10(3.238933885632245) = 5.10 dB, replacing the authored [MODEL] 1.6
+  # linear (2.04 dB); the fit sits inside its [1, 4] bound, not at it.
+  # [MODEL] Transmit/antenna/processing RF loss for the RWS MPRF link. The
+  # 5.10 dB value is a calibrated modeling parameter that carries look-down
+  # processing/clutter degradation not otherwise added to a head-on return by
+  # the front-end kernel; it is not an APG-66 specification or measurement.
+  system_loss_lin: 3.238933885632245
