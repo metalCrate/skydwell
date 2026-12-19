@@ -1147,7 +1147,10 @@ public sealed partial class SimWorld
             OwnShipSensorError.Apply(in radarError, ref radarPosM, ref velMps, ref radarToWorld);
 
             Span<TrackSlot> tracks = GetRadarTrackSpan(i);
-            RfReceiverSpec baseRadarRx = radar.Receiver;
+            // Only a radar that emits no dwell this tick uses the base receiver's center frequency for its
+            // empty-outcome coast step below. Every emitting dwell passes the resolved profile's effective
+            // receiver center frequency to its own tracker step.
+            RfReceiverSpec coastBaseRadarRx = radar.Receiver;
             TrackerConfig trackerCfg = radar.Tracker;
             bool emittedThisTick = false;
 
@@ -1251,13 +1254,16 @@ public sealed partial class SimWorld
                         in radarCcm,
                         rfCcmOutcomeScratch!);
 
+                    // Emitting dwell: the tracker receives the resolved profile's effective receiver center
+                    // frequency (profile receiver retuned by any active frequency agility), never the base one.
+                    double profileTrackerCenterFrequencyHz = dwellRx.CenterFrequencyHz;
                     TrackerAndFusion.Step(
                         tracks,
                         rfCcmOutcomeScratch.AsSpan(0, outCount),
                         simTimeS,
                         radarPosM,
                         velMps,
-                        dwellRx.CenterFrequencyHz,
+                        profileTrackerCenterFrequencyHz,
                         in trackerCfg,
                         ref slotNextTrackId![i]);
                 }
@@ -1271,7 +1277,7 @@ public sealed partial class SimWorld
                     simTimeS,
                     radarPosM,
                     velMps,
-                    baseRadarRx.CenterFrequencyHz,
+                    coastBaseRadarRx.CenterFrequencyHz,
                     in trackerCfg,
                     ref slotNextTrackId![i]);
             }

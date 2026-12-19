@@ -777,6 +777,14 @@ public sealed class RadarModeProfileTests
         string yaml = BuildInvalidModeProfileYaml(mutation);
         InvalidDataException error = Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(yaml));
         Assert.NotEqual(string.Empty, error.Message);
+        if (mutation == "missing-top-level-aperture-field")
+        {
+            Assert.Contains("mechanical_slew_rate_radps", error.Message, StringComparison.Ordinal);
+        }
+        else if (mutation == "missing-top-level-peak-power")
+        {
+            Assert.Contains("peak_power_w", error.Message, StringComparison.Ordinal);
+        }
     }
 
     [Fact]
@@ -1072,6 +1080,78 @@ public sealed class RadarModeProfileTests
         SimWorld.AdvanceSteps(ref world, default, 8, Dt);
         Assert.True(world.Tick >= 8);
         Assert.Equal(32, Hash(in world).Length);
+    }
+
+    [Fact]
+    public void RuntimeProfileReceiverCenterFrequencyDrivesDetectionAndTracking()
+    {
+        const double ProfileFrequencyHz = 9.5e9;
+        string profileWaveform = MprfWaveformFields.Replace(
+            "center_frequency_hz: 10000000000.0",
+            "center_frequency_hz: 9500000000.0",
+            StringComparison.Ordinal);
+        string profileReceiver = SttReceiverFields.Replace(
+            "center_frequency_hz: 10000000000.0",
+            "center_frequency_hz: 9500000000.0",
+            StringComparison.Ordinal);
+        Assert.NotEqual(MprfWaveformFields, profileWaveform);
+        Assert.NotEqual(SttReceiverFields, profileReceiver);
+        string yaml = BaseRadarYaml + "\nmode_profiles:\n  - radar_mode: stt\n    waveform:\n" +
+            Indent(profileWaveform, 6) + "\n    receiver:\n" + Indent(profileReceiver, 6) + "\n";
+        SimDefSet assets = LoadAssetsWithRadar(yaml);
+        RadarDefinition radarDef = assets.Radars[RadarKey];
+        Assert.Equal(10.0e9, radarDef.Receiver.CenterFrequencyHz);
+        Assert.True(radarDef.ModeProfiles[0].HasReceiverOverride);
+        Assert.Equal(ProfileFrequencyHz, radarDef.ModeProfiles[0].Waveform.CenterFrequencyHz);
+        Assert.Equal(ProfileFrequencyHz, radarDef.ModeProfiles[0].Receiver.CenterFrequencyHz);
+
+        RadarCommand command = new()
+        {
+            PowerOn = true,
+            Mode = RfRadarMode.Stt,
+            OverridePrfRegime = true,
+            PrfRegime = RfPrfRegime.Mprf,
+        };
+        SimWorld world = CreateSingleRadarWorld(assets, 12345UL, command, out EntityHandle radar);
+        FlightState targetInit = Flight(30000.0, 0.0, 5000.0, 231.56, 0.0, 0.0, 0.0);
+        EntityHandle target = world.SpawnAirframe(assets, TargetKey, AirKey, TerrainKey, in targetInit, faction: 2);
+        world.SetAirframeInput(target, new PlayerInput { ThrottleLin = 0.0 });
+        bool sawEmission = false;
+        RfEmission observed = default;
+        RfRadarMode observedMode = default;
+        TrackSlot[] tracks = new TrackSlot[SimWorld.MaxTracksPerSlot];
+        for (int step = 0; step < 100; step++)
+        {
+            SimWorld.AdvanceSteps(ref world, default, 1, Dt);
+            ReadOnlySpan<RfEmission> emissions = world.GetRfBusEmissionsForTest();
+            ReadOnlySpan<RfRadarMode> modes = world.GetRfBusModesForTest();
+            for (int e = 0; e < emissions.Length; e++)
+            {
+                if (emissions[e].Emitter == radar)
+                {
+                    observed = emissions[e];
+                    observedMode = modes[e];
+                    sawEmission = true;
+                }
+            }
+        }
+
+        // The base receiver is tuned to 10 GHz; only the resolved profile's 9.5 GHz receiver can receive the
+        // 9.5 GHz profile transmission, so detection, Firm tracking and the estimate below exercise the
+        // profile receiver (including its center frequency) on the emitting tracker path.
+        Assert.True(sawEmission);
+        Assert.Equal(RfRadarMode.Stt, observedMode);
+        Assert.Equal(ProfileFrequencyHz, observed.CenterFrequencyHz);
+        Assert.Equal(RfPrfRegime.Mprf, observed.PrfRegime);
+        Assert.Equal(15000.0, observed.PrfHz);
+        Assert.Equal(RfWaveformKind.PulseDopplerMprf, observed.WaveformKind);
+        int count = world.GetActiveRadarTracks(radar, tracks);
+        Assert.True(CountFirmTarget(tracks, count, target) >= 1, "Expected a Firm target track when the non-base 9.5 GHz profile receiver is used.");
+        uint trackId = FirstFirmTrackId(tracks, count);
+        Assert.NotEqual(0u, trackId);
+        Assert.True(world.TryGetRadarTrackEstimate(radar, trackId, world.Tick * Dt, out OrdnanceTrackEstimate estimate));
+        Assert.True(estimate.Valid);
+        Assert.InRange(estimate.PositionM.X, 20000.0, 40000.0);
     }
 
     [Fact]
@@ -1769,7 +1849,12 @@ public sealed class RadarModeProfileTests
             case "invalid-ccm-slc-above-one":
                 return MutateProfile("      slc_null_depth_lin: 0.02\n", "      slc_null_depth_lin: 1.25\n");
             case "missing-top-level-aperture-field":
-                return Apg(BaseRadarYaml.Replace("  mechanical_slew_rate_radps: 2.0\n", string.Empty, StringComparison.Ordinal) + "\n" + ApgModeProfilesYaml);
+                {
+                    string baseMissing = BaseRadarYaml.Replace("  mechanical_slew_rate_radps: 2.0\n", string.Empty, StringComparison.Ordinal);
+                    Assert.NotEqual(BaseRadarYaml, baseMissing);
+                    return baseMissing + "\n" + ApgModeProfilesYaml;
+                }
+
             case "missing-top-level-peak-power":
                 {
                     string baseMissing = BaseRadarYaml.Replace(
@@ -2288,16 +2373,22 @@ public sealed class RadarModeProfileTests
 
     private static SimDefSet LoadRuntimeAssets()
     {
+        SimDefSet assets = LoadAssetsWithRadar(RuntimeRadarYaml);
+        Assert.Equal(6, assets.Radars[RadarKey].ModeProfiles.Length);
+        Assert.False(assets.Radars[RadarKey].ModeProfiles[3].FrontEnd.BypassCoherentFilter);
+        Assert.True(assets.Radars[RadarKey].ModeProfiles[4].FrontEnd.BypassCoherentFilter);
+        return assets;
+    }
+
+    private static SimDefSet LoadAssetsWithRadar(string radarYaml)
+    {
         string root = RepoConfigRoot();
         SortedDictionary<string, ReadOnlyMemory<byte>> packs = ConfigBaker.BakeDirectory(root);
-        packs[RadarKey] = ConfigBaker.Bake(RuntimeRadarYaml);
+        packs[RadarKey] = ConfigBaker.Bake(radarYaml);
         string basePlane = File.ReadAllText(Path.Combine(root, "synthetic-airframe.yaml"));
         packs[PlatformKey] = ConfigBaker.Bake(AppendRadarMount(basePlane, RadarKey));
         SimDefSet assets = SimDef.Load(packs);
         assets.VerifySensorMounts();
-        Assert.Equal(6, assets.Radars[RadarKey].ModeProfiles.Length);
-        Assert.False(assets.Radars[RadarKey].ModeProfiles[3].FrontEnd.BypassCoherentFilter);
-        Assert.True(assets.Radars[RadarKey].ModeProfiles[4].FrontEnd.BypassCoherentFilter);
         return assets;
     }
 
