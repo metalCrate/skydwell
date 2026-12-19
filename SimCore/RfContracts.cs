@@ -506,6 +506,8 @@ public readonly struct ImmModelParams
 
 public readonly struct TrackerConfig
 {
+    public const int DefaultMaxTracks = 16;
+
     public byte InitM { get; init; }
     public byte InitN { get; init; }
     public double CoastThresholdS { get; init; }
@@ -514,6 +516,14 @@ public readonly struct TrackerConfig
     public double DefaultAngleRangeM { get; init; }
     public double AccelDecayTauS { get; init; }
     public ImmModelParams Imm { get; init; }
+    public int MaxTracks { get; init; }
+
+    /// <summary>
+    /// Resolves the tracker's track capacity. A raw <see cref="MaxTracks"/> of zero is the
+    /// legacy/default sentinel (C# callers that omit the property) and means
+    /// <see cref="DefaultMaxTracks"/>; explicit configuration values are in [1, 256].
+    /// </summary>
+    public int ResolveMaxTracks() => MaxTracks == 0 ? DefaultMaxTracks : MaxTracks;
 }
 
 public struct TrackSlot

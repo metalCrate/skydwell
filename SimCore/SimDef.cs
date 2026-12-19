@@ -96,32 +96,78 @@ public static class SimDef
     public const int HeaderSize = 20;
     public const int SectionHeaderSize = 12;
     public const int MaxPackBytes = 16 * 1024 * 1024;
-    private static readonly SearchValues<char> InvalidPathCharacters = SearchValues.Create("<>:\"|?*");
+    private static readonly SearchValues<char> InvalidPackPathCharacters = CreateInvalidPackPathCharacters();
 
     public static ReadOnlySpan<byte> Magic => "SKYDEF\r\n"u8;
 
     public static string NormalizePackPath(string path)
     {
         ArgumentException.ThrowIfNullOrEmpty(path);
-        string normalized = path.Replace('\\', '/');
-        foreach (string part in normalized.Split('/'))
+        int segmentStart = 0;
+        bool needsSlashReplacement = false;
+        for (int index = 0; index <= path.Length; index++)
         {
-            if (part.Length == 0 || part is "." or ".." || part.EndsWith('.') || part.EndsWith(' ') ||
-                part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || part.AsSpan().IndexOfAny(InvalidPathCharacters) >= 0)
+            char character = index < path.Length ? path[index] : '/';
+            bool delimiter = index == path.Length || character == '/' || character == '\\';
+            if (!delimiter)
+            {
+                continue;
+            }
+
+            if (index < path.Length && character == '\\')
+            {
+                needsSlashReplacement = true;
+            }
+
+            int length = index - segmentStart;
+            if (length == 0)
             {
                 throw new InvalidDataException("A pack path must be a normalized relative file path.");
             }
 
-            foreach (char character in part)
+            ReadOnlySpan<char> part = path.AsSpan(segmentStart, length);
+            if ((length == 1 && part[0] == '.') ||
+                (length == 2 && part[0] == '.' && part[1] == '.') ||
+                part[^1] == '.' || part[^1] == ' ' ||
+                part.IndexOfAny(InvalidPackPathCharacters) >= 0)
             {
-                if (char.IsControl(character))
-                {
-                    throw new InvalidDataException("A pack path must not contain control characters.");
-                }
+                throw new InvalidDataException("A pack path must be a normalized relative file path.");
+            }
+
+            segmentStart = index + 1;
+        }
+
+        return needsSlashReplacement ? path.Replace('\\', '/') : path;
+    }
+
+    private static SearchValues<char> CreateInvalidPackPathCharacters()
+    {
+        var invalid = new HashSet<char>();
+        foreach (char character in Path.GetInvalidFileNameChars())
+        {
+            if (character != '/' && character != '\\')
+            {
+                invalid.Add(character);
             }
         }
 
-        return normalized;
+        foreach (char character in "<>:\"|?*")
+        {
+            invalid.Add(character);
+        }
+
+        for (int value = 0; value <= char.MaxValue; value++)
+        {
+            char character = (char)value;
+            if (char.IsControl(character))
+            {
+                invalid.Add(character);
+            }
+        }
+
+        char[] characters = new char[invalid.Count];
+        invalid.CopyTo(characters);
+        return SearchValues.Create(characters);
     }
 
     public static SimDefSet LoadDirectory(string assetRoot, IEnumerable<string> packPaths)
@@ -207,7 +253,7 @@ public static class SimDef
                 out ReadOnlySpan<byte> rwrQualitySection, out ReadOnlySpan<byte> airframePropulsionSection,
                 out ReadOnlySpan<byte> ewPodLimitsSection, out ReadOnlySpan<byte> seekerCcmSection,
                 out ReadOnlySpan<byte> radarStageSection, out ReadOnlySpan<byte> frontEndSection,
-                out ReadOnlySpan<byte> guidanceCapabilitySection);
+                out ReadOnlySpan<byte> guidanceCapabilitySection, out ReadOnlySpan<byte> radarMaxTracksSection);
             try
             {
                 switch (role)
@@ -366,6 +412,23 @@ public static class SimDef
                         break;
                     case SimDefRole.Radar:
                         RadarDefinition radar = ReadRadar(payload);
+                        if (!radarMaxTracksSection.IsEmpty)
+                        {
+                            int maxTracks = BinaryPrimitives.ReadInt32LittleEndian(radarMaxTracksSection);
+                            if (maxTracks < 1 || maxTracks > TrackerAndFusion.MaxTracks)
+                            {
+                                throw new InvalidDataException("Radar max_tracks is outside the supported range.");
+                            }
+
+                            Contracts.ApertureConfig maxTracksAperture = radar.Aperture;
+                            WaveformConfig maxTracksWaveform = radar.Waveform;
+                            Contracts.RfReceiverSpec maxTracksReceiver = radar.Receiver;
+                            Contracts.TrackerConfig maxTracksTracker = radar.Tracker with { MaxTracks = maxTracks };
+                            radar = new RadarDefinition(
+                                in maxTracksAperture, in maxTracksWaveform, in maxTracksReceiver, in maxTracksTracker,
+                                radar.FrontEnd, radar.Ccm);
+                        }
+
                         if (!radarStageSection.IsEmpty)
                         {
                             const int StageBytes = (8 * sizeof(double)) + (2 * sizeof(int)) + 2 + (7 * sizeof(double)) + 1;
@@ -607,7 +670,7 @@ public static class SimDef
         out ReadOnlySpan<byte> rwrQualitySection, out ReadOnlySpan<byte> airframePropulsionSection,
         out ReadOnlySpan<byte> ewPodLimitsSection, out ReadOnlySpan<byte> seekerCcmSection,
         out ReadOnlySpan<byte> radarStageSection, out ReadOnlySpan<byte> frontEndSection,
-        out ReadOnlySpan<byte> guidanceCapabilitySection)
+        out ReadOnlySpan<byte> guidanceCapabilitySection, out ReadOnlySpan<byte> radarMaxTracksSection)
     {
         gear = default;
         groundEffect = default;
@@ -625,6 +688,7 @@ public static class SimDef
         radarStageSection = default;
         frontEndSection = default;
         guidanceCapabilitySection = default;
+        radarMaxTracksSection = default;
         if (pack.Length < HeaderSize || pack.Length > MaxPackBytes || !pack[..8].SequenceEqual(Magic) ||
             BinaryPrimitives.ReadUInt16LittleEndian(pack[8..]) != 1 ||
             BinaryPrimitives.ReadUInt32LittleEndian(pack[16..]) != pack.Length - HeaderSize)
@@ -844,6 +908,22 @@ public static class SimDef
                 }
 
                 guidanceCapabilitySection = payload;
+            }
+            else if (id == 18)
+            {
+                // Optional role-local radar track-capacity section (flags=0, version=1, one LE i32).
+                // Unlike unknown optional sections, id 18 on another role is corrupt, not ignorable.
+                if (role != SimDefRole.Radar)
+                {
+                    throw new InvalidDataException("Radar max-tracks section is only valid for radar packs.");
+                }
+
+                if (flags != 0 || version != 1 || payload.Length != sizeof(int))
+                {
+                    throw new InvalidDataException("Incompatible radar max-tracks section.");
+                }
+
+                radarMaxTracksSection = payload;
             }
             else if (flags == 1)
             {

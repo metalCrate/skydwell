@@ -3,7 +3,7 @@ using SimCore.Contracts;
 
 namespace SimCore;
 
-internal sealed record BallisticSetup(
+internal readonly record struct BallisticSetup(
     BallisticDefinition Definition,
     IAtmosphereService Atmosphere,
     string BallisticPath,

@@ -6,7 +6,7 @@ namespace SimCore;
 
 public sealed partial class SimWorld
 {
-    private const uint MultiBodySchemaVersion = 16;
+    private const uint MultiBodySchemaVersion = 17;
     private const int MaxDispenseClouds = 16;
 
     private readonly bool isMultiBody;
@@ -14,13 +14,13 @@ public sealed partial class SimWorld
     private readonly byte[]? slotFaction;
     private readonly Vec3d[]? slotPrevPosM;
 
-    private readonly FlightSetup?[]? airframeSetups;
+    private readonly FlightSetup[]? airframeSetups;
     private readonly FlightState[]? airframeStates;
     private readonly Vec3d[]? airframePrevVelMps;
     private readonly PlayerInput[]? airframeInputs;
     private readonly SubsystemKills[]? airframeKills;
 
-    private readonly OrdnanceSetup?[]? ordnanceSetups;
+    private readonly OrdnanceSetup[]? ordnanceSetups;
     private readonly OrdnanceState[]? ordnancePrevStates;
     private readonly OrdnanceState[]? ordnanceStates;
     private readonly OrdnanceGuidanceState[]? ordnanceGuidanceStates;
@@ -30,7 +30,7 @@ public sealed partial class SimWorld
     private readonly bool[]? ordnanceHasWarhead;
     private readonly EntityHandle[]? ordnanceOwners;
 
-    private readonly BallisticSetup?[]? ballisticSetups;
+    private readonly BallisticSetup[]? ballisticSetups;
     private readonly BallisticState[]? ballisticStates;
     private readonly EntityHandle[]? ballisticOwners;
 
@@ -55,23 +55,25 @@ public sealed partial class SimWorld
         public CausalEvent Event;
     }
 
-    private SimWorld(double dt, ulong seed, int entityCapacity, int eventCapacity, ulong configSetHash, bool multiBody)
+    private SimWorld(double dt, ulong seed, int entityCapacity, int eventCapacity, ulong configSetHash, bool multiBody,
+        int? trackPoolCapacity = null)
         : this(dt, seed, entityCapacity, eventCapacity, configSetHash, null, default, null, default)
     {
         isMultiBody = multiBody;
         if (multiBody)
         {
+            int resolvedTrackPoolCapacity = ResolveTrackPoolCapacity(entityCapacity, trackPoolCapacity);
             slotKind = new SimEntityKind[entityCapacity];
             slotFaction = new byte[entityCapacity];
             slotPrevPosM = new Vec3d[entityCapacity];
 
-            airframeSetups = new FlightSetup?[entityCapacity];
+            airframeSetups = new FlightSetup[entityCapacity];
             airframeStates = new FlightState[entityCapacity];
             airframePrevVelMps = new Vec3d[entityCapacity];
             airframeInputs = new PlayerInput[entityCapacity];
             airframeKills = new SubsystemKills[entityCapacity];
 
-            ordnanceSetups = new OrdnanceSetup?[entityCapacity];
+            ordnanceSetups = new OrdnanceSetup[entityCapacity];
             ordnancePrevStates = new OrdnanceState[entityCapacity];
             ordnanceStates = new OrdnanceState[entityCapacity];
             ordnanceGuidanceStates = new OrdnanceGuidanceState[entityCapacity];
@@ -81,7 +83,7 @@ public sealed partial class SimWorld
             ordnanceHasWarhead = new bool[entityCapacity];
             ordnanceOwners = new EntityHandle[entityCapacity];
 
-            ballisticSetups = new BallisticSetup?[entityCapacity];
+            ballisticSetups = new BallisticSetup[entityCapacity];
             ballisticStates = new BallisticState[entityCapacity];
             ballisticOwners = new EntityHandle[entityCapacity];
 
@@ -89,14 +91,15 @@ public sealed partial class SimWorld
             pendingEvents = new CausalEvent[Math.Max(entityCapacity * 6, Math.Min(eventCapacity, 16384))];
             pendingReplays = new PendingFailureReplay[entityCapacity];
 
-            AllocateRfPools(entityCapacity);
+            AllocateRfPools(entityCapacity, resolvedTrackPoolCapacity);
         }
     }
 
     public bool IsMultiBody => isMultiBody;
 
-    public static SimWorld CreateMultiBody(double dt, ulong seed, int entityCapacity, int eventCapacity, ulong configSetHash) =>
-        new(dt, seed, entityCapacity, eventCapacity, configSetHash, multiBody: true);
+    public static SimWorld CreateMultiBody(double dt, ulong seed, int entityCapacity, int eventCapacity, ulong configSetHash,
+        int? trackPoolCapacity = null) =>
+        new(dt, seed, entityCapacity, eventCapacity, configSetHash, multiBody: true, trackPoolCapacity);
 
     public void SetFailureReplayStream(Stream? stream) => failureReplayStream = stream;
 
@@ -150,8 +153,10 @@ public sealed partial class SimWorld
 
         FlightState prepared = FlightDynamics.Prepare(initial);
         ResolveMounts(assets, airframe.SensorMounts, out RadarDefinition? radar, out SensorMountSpec radarMount, out RwrDefinition? rwr, out SensorMountSpec rwrMount, out EwPodDefinition? ewPod, out SensorMountSpec ewMount);
+        int trackOffset = ReserveRadarTrackBlock(radar);
         if (!Entities.TryAllocate(out EntityHandle handle))
         {
+            RollBackReservedTrackBlock(radar, trackOffset);
             throw new InvalidOperationException("Entity capacity exhausted.");
         }
 
@@ -168,6 +173,8 @@ public sealed partial class SimWorld
         airframePrevVelMps![idx] = prepared.VelocityMps;
         slotPrevPosM![idx] = prepared.PositionM;
         slotRadars![idx] = radar;
+        slotTrackOffsets![idx] = trackOffset;
+        slotTrackCounts![idx] = radar is null ? 0 : radar.Tracker.ResolveMaxTracks();
         slotRadarMounts![idx] = radarMount;
         InitializeRadarAperture(idx, radar);
         slotRwrs![idx] = rwr;
@@ -216,8 +223,10 @@ public sealed partial class SimWorld
 
         OrdnanceState prepared = OrdnanceDynamics.Prepare(in initial);
         ResolveMounts(assets, ordnanceDef.SensorMounts, out RadarDefinition? radar, out SensorMountSpec radarMount, out RwrDefinition? rwr, out SensorMountSpec rwrMount, out EwPodDefinition? ewPod, out SensorMountSpec ewMount);
+        int trackOffset = ReserveRadarTrackBlock(radar);
         if (!Entities.TryAllocate(out EntityHandle handle))
         {
+            RollBackReservedTrackBlock(radar, trackOffset);
             throw new InvalidOperationException("Entity capacity exhausted.");
         }
 
@@ -234,6 +243,8 @@ public sealed partial class SimWorld
         ordnanceSarhStates![idx] = default;
         slotPrevPosM![idx] = prepared.PositionM;
         slotRadars![idx] = radar;
+        slotTrackOffsets![idx] = trackOffset;
+        slotTrackCounts![idx] = radar is null ? 0 : radar.Tracker.ResolveMaxTracks();
         slotRadarMounts![idx] = radarMount;
         InitializeRadarAperture(idx, radar);
         slotRwrs![idx] = rwr;
@@ -269,8 +280,10 @@ public sealed partial class SimWorld
         Xoroshiro128Plus rngCopy = random[0];
         BallisticState prepared = BallisticDynamics.Prepare(balDef, in initial, applyDispersion, ref rngCopy);
         ResolveMounts(assets, balDef.SensorMounts, out RadarDefinition? radar, out SensorMountSpec radarMount, out RwrDefinition? rwr, out SensorMountSpec rwrMount, out EwPodDefinition? ewPod, out SensorMountSpec ewMount);
+        int trackOffset = ReserveRadarTrackBlock(radar);
         if (!Entities.TryAllocate(out EntityHandle handle))
         {
+            RollBackReservedTrackBlock(radar, trackOffset);
             throw new InvalidOperationException("Entity capacity exhausted.");
         }
 
@@ -285,6 +298,8 @@ public sealed partial class SimWorld
         ballisticOwners![idx] = owner;
         slotPrevPosM![idx] = prepared.PositionM;
         slotRadars![idx] = radar;
+        slotTrackOffsets![idx] = trackOffset;
+        slotTrackCounts![idx] = radar is null ? 0 : radar.Tracker.ResolveMaxTracks();
         slotRadarMounts![idx] = radarMount;
         InitializeRadarAperture(idx, radar);
         slotRwrs![idx] = rwr;
@@ -383,6 +398,38 @@ public sealed partial class SimWorld
             throw new InvalidOperationException("Causal event ring capacity exhausted.");
         }
 
+        // A chaff ballistic asset may mount a radar. Preflight the whole burst's
+        // contiguous radar track blocks, then release them so the per-cloud spawns
+        // below see the same arena state and cannot fail halfway through the burst.
+        ResolveMounts(assets, balDef.SensorMounts, out RadarDefinition? cloudRadar, out _, out _, out _, out _, out _);
+        if (cloudRadar is not null)
+        {
+            int perCloudTracks = cloudRadar.Tracker.ResolveMaxTracks();
+            Span<int> reservedOffsets = stackalloc int[MaxDispenseClouds];
+            int reservedCount = 0;
+            bool arenaFits = true;
+            for (; reservedCount < cloudCount; reservedCount++)
+            {
+                if (!TryAllocateTrackBlock(perCloudTracks, out int reservedOffset))
+                {
+                    arenaFits = false;
+                    break;
+                }
+
+                reservedOffsets[reservedCount] = reservedOffset;
+            }
+
+            for (int r = 0; r < reservedCount; r++)
+            {
+                FreeTrackBlock(reservedOffsets[r], perCloudTracks);
+            }
+
+            if (!arenaFits)
+            {
+                throw new InvalidOperationException("Radar track pool exhausted for chaff burst.");
+            }
+        }
+
         Vec3d ejectionWorldMps = FrameRotation.Rotate(parentBodyToWorld, ejectionVelocityBodyMps);
         if (!double.IsFinite(ejectionWorldMps.X) || !double.IsFinite(ejectionWorldMps.Y) || !double.IsFinite(ejectionWorldMps.Z))
         {
@@ -478,7 +525,7 @@ public sealed partial class SimWorld
     {
         EnsureMultiBody();
         if (!Entities.IsAlive(handle) || slotKind![handle.Index] != SimEntityKind.Ordnance ||
-            ordnanceSetups![handle.Index]?.Definition.Guidance is null)
+            ordnanceSetups![handle.Index].Definition.Guidance is null)
         {
             throw new ArgumentException("Handle does not reference a live guided ordnance.", nameof(handle));
         }
@@ -524,7 +571,7 @@ public sealed partial class SimWorld
     public bool TryGetOrdnanceSeekerState(EntityHandle handle, out SarhSeekerState seekerState)
     {
         if (isMultiBody && Entities.IsAlive(handle) && slotKind![handle.Index] == SimEntityKind.Ordnance &&
-            ordnanceSetups![handle.Index]?.Definition.SarhSeeker is not null)
+            ordnanceSetups![handle.Index].Definition.SarhSeeker is not null)
         {
             seekerState = ordnanceSarhStates![handle.Index];
             return true;
@@ -899,6 +946,8 @@ public sealed partial class SimWorld
 
             CheckRfInvariants(i);
         }
+
+        CheckTrackArenaInvariants();
     }
 #endif
 
@@ -1109,13 +1158,13 @@ public sealed partial class SimWorld
         slotFaction![idx] = 0;
         slotPrevPosM![idx] = default;
 
-        airframeSetups![idx] = null;
+        airframeSetups![idx] = default;
         airframeStates![idx] = default;
         airframePrevVelMps![idx] = default;
         airframeInputs![idx] = default;
         airframeKills![idx] = SubsystemKills.None;
 
-        ordnanceSetups![idx] = null;
+        ordnanceSetups![idx] = default;
         ordnancePrevStates![idx] = default;
         ordnanceStates![idx] = default;
         ordnanceGuidanceStates![idx] = default;
@@ -1125,7 +1174,7 @@ public sealed partial class SimWorld
         ordnanceHasWarhead![idx] = false;
         ordnanceOwners![idx] = default;
 
-        ballisticSetups![idx] = null;
+        ballisticSetups![idx] = default;
         ballisticStates![idx] = default;
         ballisticOwners![idx] = default;
         pendingDespawn![idx] = false;

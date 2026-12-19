@@ -11,12 +11,18 @@ namespace SimCore;
 /// </summary>
 public static class TrackerAndFusion
 {
+    /// <summary>
+    /// Maximum number of track slots accepted in one <c>tracks</c> span. This caps track
+    /// storage only; accepted outcome counts are bounded by the caller's buffer.
+    /// </summary>
     public const int MaxTracks = 256;
 
     /// <summary>
     /// Advances all tracks in <paramref name="tracks"/> to <paramref name="currentTimeS"/>,
     /// performs Mahalanobis gating and deterministic GNN association against accepted <paramref name="outcomes"/>,
     /// updates 2-model CV/CA IMM filters, and manages M-of-N initiation and coast-to-drop lifecycle.
+    /// <paramref name="tracks"/> is capped at <see cref="MaxTracks"/>; <paramref name="outcomes"/> is
+    /// caller-bounded (each outcome is scanned once and only accepted ones are indexed).
     /// </summary>
     public static void Step(
         Span<TrackSlot> tracks,
@@ -66,7 +72,12 @@ public static class TrackerAndFusion
             }
         }
 
-        // 2. Filter valid accepted outcomes into stackalloc index list and compute Mahalanobis cost matrix.
+        // 2. Filter valid accepted outcomes into a stackalloc index list. Scratch is
+        // O(nOutcomes + nTracks + nValidDets) bytes on the stack and zero heap:
+        // validDetIndices = 4*nOutcomes, trackToDet = 4*nTracks, detAssigned = nValidDets.
+        // outcomes are caller-bounded and deliberately not capped by MaxTracks (which limits
+        // the tracks span): SimWorld passes at most its detection/outcome scratch capacity
+        // max(16, entityCapacity*4), exposed as SimWorld.MaxRfDetectionsPerStep.
         Span<int> validDetIndices = stackalloc int[nOutcomes];
         int nValidDets = 0;
         for (int j = 0; j < nOutcomes; j++)
@@ -84,13 +95,12 @@ public static class TrackerAndFusion
 
         if (nTracks > 0 && nValidDets > 0)
         {
-            // Flat stackalloc cost matrix (MaxTracks x MaxTracks worst case would be large; use nTracks * nValidDets, capped at 65536 doubles?
-            // Wait: 256 * 256 * 8 = 512 KB could overflow stack! Cap stackalloc pair list or only store feasible pairs, or limit stackalloc size).
-            // Better: store flat array of feasible gated pairs! Wait: or greedy GNN by scanning or bounded stackalloc!
-            // If nTracks <= 64 and nValidDets <= 64, 64*64 = 4096 doubles = 32 KB (tiny!).
-            // For larger spans up to MaxTracks=256, iterative min-cost selection over trackToBestDet uses only O(nTracks + nValidDets) stackalloc!
-            // Iterative deterministic GNN: find the globally minimum gated (track, det) pair among unassigned tracks & dets.
-            // Since nTracks <= 256, this is 0 B heap, ~1 KB stack, and strictly deterministic!
+            // Iterative deterministic GNN: repeatedly select the globally minimum gated
+            // (track, det) pair among unassigned tracks and detections. No cost matrix is
+            // stored, so the only kernel scratch is the O(nOutcomes + nTracks + nValidDets)
+            // stackalloc above plus fixed-size local frames; heap allocation is zero.
+            // Time is O(nTracks * nValidDets * min(nTracks, nValidDets)) because gated costs
+            // are recomputed for remaining pairs on each selection pass.
             while (true)
             {
                 double bestCost = double.PositiveInfinity;
@@ -1442,11 +1452,6 @@ public static class TrackerAndFusion
             throw new ArgumentOutOfRangeException(nameof(tracks));
         }
 
-        if (outcomes.Length > MaxTracks)
-        {
-            throw new ArgumentOutOfRangeException(nameof(outcomes));
-        }
-
         if (!double.IsFinite(currentTimeS) ||
             !IsFiniteVec(sensorPosM) ||
             !IsFiniteVec(sensorVelMps) ||
@@ -1499,7 +1504,8 @@ public static class TrackerAndFusion
 
     internal static void ValidateConfig(in TrackerConfig config)
     {
-        if (config.InitM < 1 || config.InitN < config.InitM || config.InitN > 31 ||
+        if (config.MaxTracks < 0 || config.MaxTracks > MaxTracks ||
+            config.InitM < 1 || config.InitN < config.InitM || config.InitN > 31 ||
             !double.IsFinite(config.CoastThresholdS) || config.CoastThresholdS < 0.0 ||
             !double.IsFinite(config.DropThresholdS) || config.DropThresholdS <= config.CoastThresholdS ||
             !double.IsFinite(config.GateGamma) || config.GateGamma <= 0.0 ||

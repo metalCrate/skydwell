@@ -3,7 +3,7 @@ using SimCore.Contracts;
 
 namespace SimCore;
 
-internal sealed record FlightSetup(AirframeDefinition Definition, IAtmosphereService Atmosphere,
+internal readonly record struct FlightSetup(AirframeDefinition Definition, IAtmosphereService Atmosphere,
     string AirframePath, string AtmospherePath)
 {
     // Set only for an airframe that uses the ground.

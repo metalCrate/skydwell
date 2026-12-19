@@ -137,10 +137,9 @@ public sealed partial class SimWorld
             OrdnanceTrackEstimate datalinkEstimate = default;
             if (sourceRadar is not null && trackId != 0)
             {
-                int trackBase = (int)preferred.Index * MaxTracksPerSlot;
                 TrackerConfig sourceTracker = sourceRadar.Tracker;
                 datalinkEstimate = TrackerAndFusion.QueryOrdnanceTrackEstimate(
-                    slotTracks.AsSpan(trackBase, MaxTracksPerSlot),
+                    GetRadarTrackSpan((int)preferred.Index),
                     trackId,
                     simTimeS,
                     in sourceTracker);

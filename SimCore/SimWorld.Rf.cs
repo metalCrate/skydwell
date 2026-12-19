@@ -6,7 +6,9 @@ namespace SimCore;
 
 public sealed partial class SimWorld
 {
-    public const int MaxTracksPerSlot = 16;
+    public const int DefaultMaxTracksPerRadar = TrackerConfig.DefaultMaxTracks;
+    public const int MaxTracksPerSlot = DefaultMaxTracksPerRadar;
+    public const int MaxTrackPoolCapacity = 262144;
     private const int MaxDwellsPerRadar = 16;
 
     private static readonly FrontEndConfig DefaultFrontEndConfig = new()
@@ -38,7 +40,12 @@ public sealed partial class SimWorld
     private SensorMountSpec[]? slotRadarMounts;
     private RadarCommand[]? slotRadarCommands;
     private ApertureState[]? slotApertureStates;
-    private TrackSlot[]? slotTracks;
+    private TrackSlot[]? trackArena;
+    private int[]? slotTrackOffsets;
+    private int[]? slotTrackCounts;
+    private int[]? freeBlockOffsets;
+    private int[]? freeBlockLengths;
+    private int freeBlockCount;
     private uint[]? slotNextTrackId;
 
     private RwrDefinition?[]? slotRwrs;
@@ -95,13 +102,30 @@ public sealed partial class SimWorld
     private double[]? rfInCellChaffScratch;
     private int[]? rfResolvedChaffScratch;
 
-    private void AllocateRfPools(int entityCapacity)
+    public int TrackPoolCapacity => trackArena?.Length ?? 0;
+    public int MaxRfTargetsPerStep => isMultiBody ? Entities.Generations.Length : 0;
+    public int MaxRfDetectionsPerStep => isMultiBody ? Math.Max(16, Entities.Generations.Length * 4) : 0;
+
+    private void AllocateRfPools(int entityCapacity, int trackPoolCapacity)
     {
         slotRadars = new RadarDefinition?[entityCapacity];
         slotRadarMounts = new SensorMountSpec[entityCapacity];
         slotRadarCommands = new RadarCommand[entityCapacity];
         slotApertureStates = new ApertureState[entityCapacity];
-        slotTracks = new TrackSlot[entityCapacity * MaxTracksPerSlot];
+        trackArena = new TrackSlot[trackPoolCapacity];
+        slotTrackOffsets = new int[entityCapacity];
+        Array.Fill(slotTrackOffsets, -1);
+        slotTrackCounts = new int[entityCapacity];
+        freeBlockOffsets = new int[entityCapacity + 1];
+        freeBlockLengths = new int[entityCapacity + 1];
+        freeBlockCount = 0;
+        if (trackPoolCapacity > 0)
+        {
+            freeBlockOffsets[0] = 0;
+            freeBlockLengths[0] = trackPoolCapacity;
+            freeBlockCount = 1;
+        }
+
         slotNextTrackId = new uint[entityCapacity];
         for (int i = 0; i < entityCapacity; i++)
         {
@@ -157,6 +181,195 @@ public sealed partial class SimWorld
         rfChaffCloudScratch = new ChaffCloudDescriptor[entityCapacity];
         rfInCellChaffScratch = new double[entityCapacity];
         rfResolvedChaffScratch = new int[entityCapacity];
+    }
+
+    private static int ResolveTrackPoolCapacity(int entityCapacity, int? trackPoolCapacity)
+    {
+        if (trackPoolCapacity is int explicitCapacity)
+        {
+            if (explicitCapacity < 0 || explicitCapacity > MaxTrackPoolCapacity)
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(trackPoolCapacity),
+                    "Track pool capacity is outside the supported range.");
+            }
+
+            return explicitCapacity;
+        }
+
+        long defaultCapacity = Math.Max((long)entityCapacity * DefaultMaxTracksPerRadar, 256L);
+        if (defaultCapacity > MaxTrackPoolCapacity)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(trackPoolCapacity),
+                "Default track pool capacity is outside the supported range; pass an explicit trackPoolCapacity.");
+        }
+
+        return (int)defaultCapacity;
+    }
+
+    /// <summary>
+    /// Reserves a contiguous radar track block. Returns -1 for a radar-less mount
+    /// without touching the free list. Callers must run this before mutating the
+    /// entity pool, slot sensors or RNG so arena exhaustion is side-effect free.
+    /// </summary>
+    private int ReserveRadarTrackBlock(RadarDefinition? radar)
+    {
+        if (radar is null)
+        {
+            return -1;
+        }
+
+        int count = radar.Tracker.ResolveMaxTracks();
+        if (!TryAllocateTrackBlock(count, out int offset))
+        {
+            throw new InvalidOperationException(
+                "Radar track pool exhausted: no free block can satisfy the contiguous track request.");
+        }
+
+        return offset;
+    }
+
+    private void RollBackReservedTrackBlock(RadarDefinition? radar, int offset)
+    {
+        if (radar is not null)
+        {
+            FreeTrackBlock(offset, radar.Tracker.ResolveMaxTracks());
+        }
+    }
+
+    private bool TryAllocateTrackBlock(int count, out int offset)
+    {
+        if (count == 0)
+        {
+            offset = -1;
+            return true;
+        }
+
+        offset = -1;
+        if (count < 0 || trackArena is null || freeBlockOffsets is null || freeBlockLengths is null)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < freeBlockCount; i++)
+        {
+            int blockLength = freeBlockLengths[i];
+            if (blockLength < count)
+            {
+                continue;
+            }
+
+            offset = freeBlockOffsets[i];
+            if (blockLength == count)
+            {
+                for (int j = i; j < freeBlockCount - 1; j++)
+                {
+                    freeBlockOffsets[j] = freeBlockOffsets[j + 1];
+                    freeBlockLengths[j] = freeBlockLengths[j + 1];
+                }
+
+                freeBlockCount--;
+            }
+            else
+            {
+                freeBlockOffsets[i] = offset + count;
+                freeBlockLengths[i] = blockLength - count;
+            }
+
+            return true;
+        }
+
+        return false;
+    }
+
+    private void FreeTrackBlock(int offset, int count)
+    {
+        if (count <= 0)
+        {
+            return;
+        }
+
+        if (offset < 0 || trackArena is null || count > trackArena.Length - offset ||
+            freeBlockOffsets is null || freeBlockLengths is null)
+        {
+            throw new InvalidOperationException("Radar track block is outside the track arena.");
+        }
+
+        Array.Clear(trackArena, offset, count);
+        int insert = 0;
+        while (insert < freeBlockCount && freeBlockOffsets[insert] < offset)
+        {
+            insert++;
+        }
+
+        if (insert > 0 && freeBlockOffsets[insert - 1] + freeBlockLengths[insert - 1] > offset)
+        {
+            throw new InvalidOperationException("Radar track block overlaps a free block.");
+        }
+
+        if (insert < freeBlockCount && offset + count > freeBlockOffsets[insert])
+        {
+            throw new InvalidOperationException("Radar track block overlaps a free block.");
+        }
+
+        bool mergePrevious = insert > 0 &&
+            freeBlockOffsets[insert - 1] + freeBlockLengths[insert - 1] == offset;
+        bool mergeNext = insert < freeBlockCount && offset + count == freeBlockOffsets[insert];
+        if (mergePrevious && mergeNext)
+        {
+            freeBlockLengths[insert - 1] += count + freeBlockLengths[insert];
+            for (int j = insert; j < freeBlockCount - 1; j++)
+            {
+                freeBlockOffsets[j] = freeBlockOffsets[j + 1];
+                freeBlockLengths[j] = freeBlockLengths[j + 1];
+            }
+
+            freeBlockCount--;
+        }
+        else if (mergePrevious)
+        {
+            freeBlockLengths[insert - 1] += count;
+        }
+        else if (mergeNext)
+        {
+            freeBlockOffsets[insert] = offset;
+            freeBlockLengths[insert] += count;
+        }
+        else
+        {
+            if (freeBlockCount >= freeBlockOffsets.Length)
+            {
+                throw new InvalidOperationException("Radar free-block list capacity exceeded.");
+            }
+
+            for (int j = freeBlockCount; j > insert; j--)
+            {
+                freeBlockOffsets[j] = freeBlockOffsets[j - 1];
+                freeBlockLengths[j] = freeBlockLengths[j - 1];
+            }
+
+            freeBlockOffsets[insert] = offset;
+            freeBlockLengths[insert] = count;
+            freeBlockCount++;
+        }
+    }
+
+    private Span<TrackSlot> GetRadarTrackSpan(int slot)
+    {
+        int count = slotTrackCounts is null ? 0 : slotTrackCounts[slot];
+        if (count <= 0)
+        {
+            return Span<TrackSlot>.Empty;
+        }
+
+        int offset = slotTrackOffsets![slot];
+        if (trackArena is null || offset < 0 || offset > trackArena.Length - count)
+        {
+            throw new InvalidOperationException("Radar track block is outside the track arena.");
+        }
+
+        return trackArena.AsSpan(offset, count);
     }
 
     private void InitializeRadarAperture(uint idx, RadarDefinition? radar)
@@ -235,7 +448,7 @@ public sealed partial class SimWorld
     {
         EnsureMultiBody();
         if (!Entities.IsAlive(ordnanceHandle) || slotKind![ordnanceHandle.Index] != SimEntityKind.Ordnance ||
-            ordnanceSetups![ordnanceHandle.Index]?.Definition.Guidance is null)
+            ordnanceSetups![ordnanceHandle.Index].Definition.Guidance is null)
         {
             throw new ArgumentException("Handle does not reference a live guided ordnance.", nameof(ordnanceHandle));
         }
@@ -261,7 +474,7 @@ public sealed partial class SimWorld
     {
         EnsureMultiBody();
         if (!Entities.IsAlive(ordnanceHandle) || slotKind![ordnanceHandle.Index] != SimEntityKind.Ordnance ||
-            ordnanceSetups![ordnanceHandle.Index]?.Definition.Guidance is null)
+            ordnanceSetups![ordnanceHandle.Index].Definition.Guidance is null)
         {
             throw new ArgumentException("Handle does not reference a live guided ordnance.", nameof(ordnanceHandle));
         }
@@ -298,7 +511,7 @@ public sealed partial class SimWorld
     {
         EnsureMultiBody();
         if (!Entities.IsAlive(ordnanceHandle) || slotKind![ordnanceHandle.Index] != SimEntityKind.Ordnance ||
-            ordnanceSetups![ordnanceHandle.Index]?.Definition.Guidance is null)
+            ordnanceSetups![ordnanceHandle.Index].Definition.Guidance is null)
         {
             throw new ArgumentException("Handle does not reference a live guided ordnance.", nameof(ordnanceHandle));
         }
@@ -411,10 +624,9 @@ public sealed partial class SimWorld
     {
         if (isMultiBody && Entities.IsAlive(radarOwner) && slotRadars![radarOwner.Index] is { } radarDef && !IsRadarDisabled((int)radarOwner.Index))
         {
-            int trackBase = (int)radarOwner.Index * MaxTracksPerSlot;
             TrackerConfig trackerCfg = radarDef.Tracker;
             estimate = TrackerAndFusion.QueryOrdnanceTrackEstimate(
-                slotTracks.AsSpan(trackBase, MaxTracksPerSlot),
+                GetRadarTrackSpan((int)radarOwner.Index),
                 trackId,
                 queryTimeS,
                 in trackerCfg);
@@ -425,6 +637,21 @@ public sealed partial class SimWorld
         return false;
     }
 
+    /// <summary>
+    /// Number of track slots reserved for a live radar owner, or zero for an invalid
+    /// handle, a non-radar entity, or an inactive slot. Callers with capacities above
+    /// <see cref="MaxTracksPerSlot"/> size their destination span from this value.
+    /// </summary>
+    public int GetRadarTrackCapacity(EntityHandle handle)
+    {
+        if (!isMultiBody || !Entities.IsAlive(handle) || slotRadars![handle.Index] is null)
+        {
+            return 0;
+        }
+
+        return slotTrackCounts![handle.Index];
+    }
+
     public int GetActiveRadarTracks(EntityHandle radarOwner, Span<TrackSlot> destination)
     {
         EnsureMultiBody();
@@ -433,13 +660,13 @@ public sealed partial class SimWorld
             return 0;
         }
 
-        int trackBase = (int)radarOwner.Index * MaxTracksPerSlot;
+        Span<TrackSlot> tracks = GetRadarTrackSpan((int)radarOwner.Index);
         int written = 0;
-        for (int i = 0; i < MaxTracksPerSlot && written < destination.Length; i++)
+        for (int i = 0; i < tracks.Length && written < destination.Length; i++)
         {
-            if (slotTracks![trackBase + i].State != TrackLifecycleState.Dropped)
+            if (tracks[i].State != TrackLifecycleState.Dropped)
             {
-                destination[written++] = slotTracks[trackBase + i];
+                destination[written++] = tracks[i];
             }
         }
 
@@ -638,9 +865,8 @@ public sealed partial class SimWorld
             bool usedDesignated = false;
             if (cmd.DesignatedTrackId != 0)
             {
-                int trackBase = i * MaxTracksPerSlot;
                 OrdnanceTrackEstimate est = TrackerAndFusion.QueryOrdnanceTrackEstimate(
-                    slotTracks.AsSpan(trackBase, MaxTracksPerSlot),
+                    GetRadarTrackSpan(i),
                     cmd.DesignatedTrackId,
                     simTimeS,
                     in trackerCfg);
@@ -900,8 +1126,7 @@ public sealed partial class SimWorld
             OwnShipSensorError radarError = GetOwnShipSensorError(i);
             OwnShipSensorError.Apply(in radarError, ref radarPosM, ref velMps, ref radarToWorld);
 
-            int trackBase = i * MaxTracksPerSlot;
-            Span<TrackSlot> tracks = slotTracks.AsSpan(trackBase, MaxTracksPerSlot);
+            Span<TrackSlot> tracks = GetRadarTrackSpan(i);
             RfReceiverSpec radarRx = radar.Receiver;
             TrackerConfig trackerCfg = radar.Tracker;
             FrontEndConfig radarFrontEnd = radar.FrontEnd;
@@ -1034,7 +1259,7 @@ public sealed partial class SimWorld
         for (int w = 0; w < capacity; w++)
         {
             if (!Entities.Occupied[w] || pendingDespawn![w] || slotKind![w] != SimEntityKind.Ordnance ||
-                ordnanceSetups![w]?.Definition.Guidance is null)
+                ordnanceSetups![w].Definition.Guidance is null)
             {
                 continue;
             }
@@ -1055,7 +1280,7 @@ public sealed partial class SimWorld
                 continue;
             }
 
-            int trackBase = (int)sourceOwner.Index * MaxTracksPerSlot;
+            Span<TrackSlot> sourceTracks = GetRadarTrackSpan((int)sourceOwner.Index);
             uint trackId;
             TrackerConfig sourceTracker = sourceRadar.Tracker;
             if (activeSeeker)
@@ -1078,7 +1303,7 @@ public sealed partial class SimWorld
                             ordnanceSeekerCueMaxAngles![w],
                             ordnanceSeekerCueTimes![w]);
                         trackId = TrackerAndFusion.SelectBasketTrack(
-                            slotTracks.AsSpan(trackBase, MaxTracksPerSlot),
+                            sourceTracks,
                             simTimeS,
                             seekerSensorPosM,
                             in basket,
@@ -1087,9 +1312,9 @@ public sealed partial class SimWorld
                 }
                 else if (trackId == 0)
                 {
-                    for (int t = 0; t < MaxTracksPerSlot; t++)
+                    for (int t = 0; t < sourceTracks.Length; t++)
                     {
-                        ref readonly TrackSlot cand = ref slotTracks![trackBase + t];
+                        ref readonly TrackSlot cand = ref sourceTracks[t];
                         if (cand.State == TrackLifecycleState.Firm)
                         {
                             trackId = cand.TrackId;
@@ -1110,7 +1335,7 @@ public sealed partial class SimWorld
             }
 
             ordnanceTracks![w] = TrackerAndFusion.QueryOrdnanceTrackEstimate(
-                slotTracks.AsSpan(trackBase, MaxTracksPerSlot),
+                sourceTracks,
                 trackId,
                 simTimeS,
                 in sourceTracker);
@@ -1439,7 +1664,15 @@ public sealed partial class SimWorld
         slotRadarMounts![idx] = default;
         slotRadarCommands![idx] = default;
         slotApertureStates![idx] = default;
-        Array.Clear(slotTracks!, (int)idx * MaxTracksPerSlot, MaxTracksPerSlot);
+        int trackOffset = slotTrackOffsets![idx];
+        int trackCount = slotTrackCounts![idx];
+        if (trackCount > 0 || trackOffset >= 0)
+        {
+            FreeTrackBlock(trackOffset, trackCount);
+            slotTrackOffsets[idx] = -1;
+            slotTrackCounts[idx] = 0;
+        }
+
         slotNextTrackId![idx] = 1;
 
         slotRwrs![idx] = null;
@@ -1465,11 +1698,21 @@ public sealed partial class SimWorld
 
     private void CopyRfTo(SimWorld destination)
     {
+        if (trackArena is null || destination.trackArena is null || trackArena.Length != destination.trackArena.Length)
+        {
+            throw new InvalidOperationException("Snapshot track arena capacities do not match.");
+        }
+
         slotRadars!.CopyTo(destination.slotRadars!, 0);
         slotRadarMounts!.CopyTo(destination.slotRadarMounts!, 0);
         slotRadarCommands!.CopyTo(destination.slotRadarCommands!, 0);
         slotApertureStates!.CopyTo(destination.slotApertureStates!, 0);
-        slotTracks!.CopyTo(destination.slotTracks!, 0);
+        trackArena.CopyTo(destination.trackArena, 0);
+        slotTrackOffsets!.CopyTo(destination.slotTrackOffsets!, 0);
+        slotTrackCounts!.CopyTo(destination.slotTrackCounts!, 0);
+        freeBlockOffsets!.CopyTo(destination.freeBlockOffsets!, 0);
+        freeBlockLengths!.CopyTo(destination.freeBlockLengths!, 0);
+        destination.freeBlockCount = freeBlockCount;
         slotNextTrackId!.CopyTo(destination.slotNextTrackId!, 0);
 
         slotRwrs!.CopyTo(destination.slotRwrs!, 0);
@@ -1526,10 +1769,15 @@ public sealed partial class SimWorld
             writer.Write(ap.PrfScheduleStep);
             writer.Write(world.slotNextTrackId![slot]);
 
-            int trackBase = slot * MaxTracksPerSlot;
-            for (int t = 0; t < MaxTracksPerSlot; t++)
+            // Schema 17+: hash the slot's reserved track count followed by exactly its
+            // allocated arena slice in track order. Offsets and free-block placement are
+            // snapshot state but are not hashed, keeping the digest independent of pool
+            // address layout.
+            Span<TrackSlot> tracks = world.GetRadarTrackSpan(slot);
+            writer.Write(tracks.Length);
+            for (int t = 0; t < tracks.Length; t++)
             {
-                ref readonly TrackSlot trk = ref world.slotTracks![trackBase + t];
+                ref readonly TrackSlot trk = ref tracks[t];
                 writer.Write((byte)trk.State);
                 if (trk.State == TrackLifecycleState.Dropped)
                 {
@@ -1641,6 +1889,124 @@ public sealed partial class SimWorld
         }
     }
 
+    private void CheckTrackArenaInvariants()
+    {
+        int capacity = Entities.Generations.Length;
+        if (trackArena is null || slotTrackOffsets is null || slotTrackCounts is null ||
+            freeBlockOffsets is null || freeBlockLengths is null ||
+            slotTrackOffsets.Length != capacity || slotTrackCounts.Length != capacity ||
+            freeBlockOffsets.Length != capacity + 1 || freeBlockLengths.Length != capacity + 1 ||
+            freeBlockCount < 0 || freeBlockCount > freeBlockOffsets.Length)
+        {
+            throw new InvalidOperationException("Radar track arena structures are inconsistent.");
+        }
+
+        int arenaLength = trackArena.Length;
+        int freeTotal = 0;
+        for (int f = 0; f < freeBlockCount; f++)
+        {
+            int freeOffset = freeBlockOffsets[f];
+            int freeLength = freeBlockLengths[f];
+            if (freeLength <= 0 || freeOffset < 0 || freeLength > arenaLength - freeOffset)
+            {
+                throw new InvalidOperationException("Radar free-block list contains an invalid range.");
+            }
+
+            if (f > 0)
+            {
+                int previousOffset = freeBlockOffsets[f - 1];
+                int previousEnd = previousOffset + freeBlockLengths[f - 1];
+                if (freeOffset <= previousOffset || previousEnd >= freeOffset)
+                {
+                    throw new InvalidOperationException(
+                        "Radar free blocks must be sorted, non-overlapping, and fully coalesced.");
+                }
+            }
+
+            freeTotal += freeLength;
+        }
+
+        int allocatedTotal = 0;
+        for (int slot = 0; slot < capacity; slot++)
+        {
+            int offset = slotTrackOffsets[slot];
+            int count = slotTrackCounts[slot];
+            bool inactive = !Entities.Occupied[slot] || pendingDespawn![slot];
+            if (inactive)
+            {
+                if (offset != -1 || count != 0)
+                {
+                    throw new InvalidOperationException("Inactive slot must not own a radar track block.");
+                }
+
+                continue;
+            }
+
+            RadarDefinition? radar = slotRadars![slot];
+            if (radar is null)
+            {
+                if (offset != -1 || count != 0)
+                {
+                    throw new InvalidOperationException("Radar-less slot must not own a radar track block.");
+                }
+
+                continue;
+            }
+
+            int expectedCount = radar.Tracker.ResolveMaxTracks();
+            if (expectedCount < 1 || expectedCount > TrackerAndFusion.MaxTracks || count != expectedCount)
+            {
+                throw new InvalidOperationException("Active radar slot's track count does not match its configured capacity.");
+            }
+
+            if (offset < 0 || count > arenaLength - offset)
+            {
+                throw new InvalidOperationException("Active radar slot's track block lies outside the track arena.");
+            }
+
+            int end = offset + count;
+            for (int prior = 0; prior < slot; prior++)
+            {
+                int priorCount = slotTrackCounts[prior];
+                if (priorCount <= 0)
+                {
+                    continue;
+                }
+
+                int priorOffset = slotTrackOffsets[prior];
+                if (offset < priorOffset + priorCount && priorOffset < end)
+                {
+                    throw new InvalidOperationException("Radar track blocks overlap.");
+                }
+            }
+
+            for (int f = 0; f < freeBlockCount; f++)
+            {
+                int freeOffset = freeBlockOffsets[f];
+                int freeEnd = freeOffset + freeBlockLengths[f];
+                if (offset < freeEnd && freeOffset < end)
+                {
+                    throw new InvalidOperationException("Radar track block overlaps a free block.");
+                }
+            }
+
+            allocatedTotal += count;
+            for (int t = 0; t < count; t++)
+            {
+                ref readonly TrackSlot trk = ref trackArena[offset + t];
+                if (trk.State != TrackLifecycleState.Dropped)
+                {
+                    TrackerAndFusion.AssertTrackInvariants(in trk);
+                }
+            }
+        }
+
+        if (allocatedTotal + freeTotal != arenaLength)
+        {
+            throw new InvalidOperationException("Radar track arena partition does not cover its full capacity.");
+        }
+    }
+
     private void CheckRfInvariants(int slot)
     {
         if (slotRadars![slot] is not null)
@@ -1680,15 +2046,6 @@ public sealed partial class SimWorld
                 }
             }
 
-            int trackBase = slot * MaxTracksPerSlot;
-            for (int t = 0; t < MaxTracksPerSlot; t++)
-            {
-                ref readonly TrackSlot trk = ref slotTracks![trackBase + t];
-                if (trk.State != TrackLifecycleState.Dropped)
-                {
-                    TrackerAndFusion.AssertTrackInvariants(in trk);
-                }
-            }
         }
 
         if (slotEwPods![slot] is not null)

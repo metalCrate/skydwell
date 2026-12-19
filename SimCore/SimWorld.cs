@@ -82,7 +82,7 @@ public sealed partial class SimWorld
 
         ballisticState = ballistic is null
             ? default
-            : BallisticDynamics.Prepare(ballistic.Definition, in initialBallistic, applyBallisticDispersion, ref random[0]);
+            : BallisticDynamics.Prepare(ballistic.Value.Definition, in initialBallistic, applyBallisticDispersion, ref random[0]);
     }
 
     public double Dt { get; }
@@ -144,20 +144,20 @@ public sealed partial class SimWorld
             throw new InvalidOperationException("The world has no configured guided ordnance.");
         }
 
-        OrdnanceDynamics.ValidateTrackInput(in track, ordnance.Definition.Guidance);
+        OrdnanceDynamics.ValidateTrackInput(in track, ordnance.Value.Definition.Guidance);
         ordnanceTrack = track;
     }
 
     private uint SnapshotSchemaVersion => isMultiBody ? MultiBodySchemaVersion
         : ballistic is not null ? BallisticSchemaVersion
         : ordnance is not null
-        ? (ordnance.Definition.Guidance is not null ? GuidedOrdnanceSchemaVersion : OrdnanceSchemaVersion)
+        ? (ordnance.Value.Definition.Guidance is not null ? GuidedOrdnanceSchemaVersion : OrdnanceSchemaVersion)
         : flight is null ? ScaffoldSchemaVersion
-        : flight.Definition.Gear is not null ? 7u
-        : flight.Definition.Control is not null ? ControlFlightSchemaVersion
-        : flight.Definition.Fuel is not null ? FuelFlightSchemaVersion
-        : flight.Definition.ThrustLagS > 0 ? SpoolFlightSchemaVersion
-        : flight.Definition.HasTailFlowLag ? LaggedFlightSchemaVersion : FlightSchemaVersion;
+        : flight.Value.Definition.Gear is not null ? 7u
+        : flight.Value.Definition.Control is not null ? ControlFlightSchemaVersion
+        : flight.Value.Definition.Fuel is not null ? FuelFlightSchemaVersion
+        : flight.Value.Definition.ThrustLagS > 0 ? SpoolFlightSchemaVersion
+        : flight.Value.Definition.HasTailFlowLag ? LaggedFlightSchemaVersion : FlightSchemaVersion;
 
     public static SimWorld CreateFlight(double dt, ulong seed, int entityCapacity, int eventCapacity,
         SimDefSet assets, string airframePath, string atmospherePath, in FlightState initial, string? terrainPath = null)
@@ -257,16 +257,16 @@ public sealed partial class SimWorld
 
         if (ballistic is not null)
         {
-            ballisticState = BallisticDynamics.Step(ballistic, in ballisticState, Tick * Dt, Dt);
+            ballisticState = BallisticDynamics.Step(ballistic.Value, in ballisticState, Tick * Dt, Dt);
             return;
         }
 
         if (ordnance is not null)
         {
-            if (ordnance.Definition.Guidance is not null)
+            if (ordnance.Value.Definition.Guidance is not null)
             {
                 ordnanceState = OrdnanceDynamics.StepGuided(
-                    ordnance,
+                    ordnance.Value,
                     in ordnanceState,
                     in ordnanceGuidanceState,
                     in ordnanceTrack,
@@ -276,7 +276,7 @@ public sealed partial class SimWorld
             }
             else
             {
-                ordnanceState = OrdnanceDynamics.Step(ordnance, in ordnanceState, Tick * Dt, Dt);
+                ordnanceState = OrdnanceDynamics.Step(ordnance.Value, in ordnanceState, Tick * Dt, Dt);
             }
 
             return;
@@ -284,7 +284,7 @@ public sealed partial class SimWorld
 
         if (flight is not null)
         {
-            state = FlightDynamics.Step(flight, state, input, Tick * Dt, Dt, out AeroRanges outOfRange);
+            state = FlightDynamics.Step(flight.Value, state, input, Tick * Dt, Dt, out AeroRanges outOfRange);
             LastAerodynamicRanges = outOfRange;
             return;
         }
@@ -341,7 +341,7 @@ public sealed partial class SimWorld
             RequireUnitQuat(state.BodyToWorld, "Invalid flight attitude quaternion.");
             RequireFiniteVec3(state.BodyRatesRadps, "Nonfinite flight body rates.");
             if (!double.IsFinite(state.FuelBurnedKg) || state.FuelBurnedKg < 0.0 ||
-                FlightDynamics.Mass(flight.Definition, state.FuelBurnedKg).MassKg <= 0.0)
+                FlightDynamics.Mass(flight.Value.Definition, state.FuelBurnedKg).MassKg <= 0.0)
             {
                 throw new InvalidOperationException("Invalid flight mass or fuel state.");
             }
@@ -359,12 +359,12 @@ public sealed partial class SimWorld
             RequireUnitQuat(ordnanceState.BodyToWorld, "Invalid ordnance attitude quaternion.");
             RequireFiniteVec3(ordnanceState.BodyRatesRadps, "Nonfinite ordnance body rates.");
             if (!double.IsFinite(ordnanceState.FlightTimeS) || ordnanceState.FlightTimeS < 0.0 ||
-                ordnance.Definition.EvaluateMassKg(ordnanceState.FlightTimeS) <= 0.0)
+                ordnance.Value.Definition.EvaluateMassKg(ordnanceState.FlightTimeS) <= 0.0)
             {
                 throw new InvalidOperationException("Invalid ordnance mass or flight time.");
             }
 
-            if (ordnance.Definition.Guidance is not null &&
+            if (ordnance.Value.Definition.Guidance is not null &&
                 (!double.IsFinite(ordnanceGuidanceState.FinPitchRad) ||
                  !double.IsFinite(ordnanceGuidanceState.FinYawRad) ||
                  !double.IsFinite(ordnanceGuidanceState.TvcPitchRad) ||
@@ -374,9 +374,9 @@ public sealed partial class SimWorld
                 throw new InvalidOperationException("Nonfinite ordnance guidance state.");
             }
 
-            if (ordnance.Definition.Guidance is not null)
+            if (ordnance.Value.Definition.Guidance is not null)
             {
-                RequireValidOrdnanceTrack(in ordnanceTrack, ordnance.Definition.Guidance);
+                RequireValidOrdnanceTrack(in ordnanceTrack, ordnance.Value.Definition.Guidance);
             }
         }
 
@@ -386,7 +386,7 @@ public sealed partial class SimWorld
             RequireFiniteVec3(ballisticState.VelocityMps, "Nonfinite ballistic velocity.");
             if (!double.IsFinite(ballisticState.FlightTimeS) || ballisticState.FlightTimeS < 0.0 ||
                 !double.IsFinite(ballisticState.Intensity) || ballisticState.Intensity < 0.0 ||
-                ballistic.Definition.MassKg <= 0.0)
+                ballistic.Value.Definition.MassKg <= 0.0)
             {
                 throw new InvalidOperationException("Invalid ballistic state.");
             }
@@ -463,7 +463,8 @@ public sealed partial class SimWorld
     public static SimSnapshot CaptureSnapshot(in SimWorld world)
     {
         SimWorld copy = world.isMultiBody
-            ? CreateMultiBody(world.Dt, 0, world.Entities.Generations.Length, world.Events.Entries.Length, world.ConfigSetHash)
+            ? CreateMultiBody(world.Dt, 0, world.Entities.Generations.Length, world.Events.Entries.Length, world.ConfigSetHash,
+                world.TrackPoolCapacity)
             : new SimWorld(world.Dt, 0, world.Entities.Generations.Length, world.Events.Entries.Length,
                 world.ConfigSetHash, world.flight, world.state, world.ordnance, world.ordnanceState,
                 world.ballistic, world.ballisticState);
@@ -508,6 +509,7 @@ public sealed partial class SimWorld
         Dt == other.Dt && ConfigSetHash == other.ConfigSetHash && SnapshotSchemaVersion == other.SnapshotSchemaVersion &&
         Entities.Generations.Length == other.Entities.Generations.Length &&
         Events.Entries.Length == other.Events.Entries.Length &&
+        TrackPoolCapacity == other.TrackPoolCapacity &&
         string.Equals(flight?.AirframePath, other.flight?.AirframePath, StringComparison.Ordinal) &&
         string.Equals(flight?.AtmospherePath, other.flight?.AtmospherePath, StringComparison.Ordinal) &&
         string.Equals(flight?.TerrainPath, other.flight?.TerrainPath, StringComparison.Ordinal) &&
@@ -609,12 +611,12 @@ public sealed partial class SimWorld
             writer.Write(entry.Target.Raw);
         }
 
-        if (world.flight is not null)
+        if (world.flight is { } flightSetup)
         {
             writer.Write(world.SnapshotSchemaVersion);
-            writer.Write(world.flight.AirframePath);
-            writer.Write(world.flight.AtmospherePath);
-            if (world.flight.TerrainPath is { } terrainPath)
+            writer.Write(flightSetup.AirframePath);
+            writer.Write(flightSetup.AtmospherePath);
+            if (flightSetup.TerrainPath is { } terrainPath)
             {
                 writer.Write(terrainPath);
             }
@@ -626,10 +628,10 @@ public sealed partial class SimWorld
             writer.Write(attitude.Z);
             writer.Write(attitude.W);
             WriteVector(writer, world.state.BodyRatesRadps);
-            bool hasControl = world.flight.Definition.Control is not null;
-            bool hasFuel = hasControl || world.flight.Definition.Fuel is not null;
-            bool hasSpool = hasFuel || world.flight.Definition.ThrustLagS > 0;
-            if (hasSpool || world.flight.Definition.HasTailFlowLag)
+            bool hasControl = flightSetup.Definition.Control is not null;
+            bool hasFuel = hasControl || flightSetup.Definition.Fuel is not null;
+            bool hasSpool = hasFuel || flightSetup.Definition.ThrustLagS > 0;
+            if (hasSpool || flightSetup.Definition.HasTailFlowLag)
             {
                 WriteTailFlow(writer, world.state.TailFlow.Horizontal);
                 WriteTailFlow(writer, world.state.TailFlow.Vertical);
@@ -657,11 +659,11 @@ public sealed partial class SimWorld
                 writer.Write(control.LoadFactorLin);
             }
         }
-        else if (world.ordnance is not null)
+        else if (world.ordnance is { } ordnanceSetup)
         {
             writer.Write(world.SnapshotSchemaVersion);
-            writer.Write(world.ordnance.OrdnancePath);
-            writer.Write(world.ordnance.AtmospherePath);
+            writer.Write(ordnanceSetup.OrdnancePath);
+            writer.Write(ordnanceSetup.AtmospherePath);
             WriteVector(writer, world.ordnanceState.VelocityMps);
             Quatd attitude = world.ordnanceState.BodyToWorld;
             writer.Write(attitude.X);
@@ -670,7 +672,7 @@ public sealed partial class SimWorld
             writer.Write(attitude.W);
             WriteVector(writer, world.ordnanceState.BodyRatesRadps);
             writer.Write(world.ordnanceState.FlightTimeS);
-            if (world.ordnance.Definition.Guidance is not null)
+            if (ordnanceSetup.Definition.Guidance is not null)
             {
                 WriteVector(writer, world.ordnanceState.PositionM);
                 writer.Write(world.ordnanceGuidanceState.FinPitchRad);
@@ -685,11 +687,11 @@ public sealed partial class SimWorld
                 WriteOrdnanceTrackHash(writer, in world.ordnanceTrack);
             }
         }
-        else if (world.ballistic is not null)
+        else if (world.ballistic is { } ballisticSetup)
         {
             writer.Write(world.SnapshotSchemaVersion);
-            writer.Write(world.ballistic.BallisticPath);
-            writer.Write(world.ballistic.AtmospherePath);
+            writer.Write(ballisticSetup.BallisticPath);
+            writer.Write(ballisticSetup.AtmospherePath);
             WriteVector(writer, world.ballisticState.PositionM);
             WriteVector(writer, world.ballisticState.VelocityMps);
             writer.Write(world.ballisticState.FlightTimeS);

@@ -116,6 +116,7 @@ public static class ConfigBaker
         FrontEndConfig? ewPodFrontEnd = null;
         FrontEndConfig? seekerFrontEnd = null;
         OrdnanceGuidanceDefinition? ordnanceGuidance = null;
+        int? radarMaxTracks = null;
         switch (role)
         {
             case "atmosphere":
@@ -153,7 +154,7 @@ public static class ConfigBaker
                 break;
             case "radar":
                 ReadOptionalRadarStageConfigs(fields, out radarFrontEnd, out radarCcm);
-                WriteRadar(encoding, fields);
+                radarMaxTracks = WriteRadar(encoding, fields);
                 break;
             case "rwr":
                 rwrCoverage = ReadOptionalRwrCoverage(fields);
@@ -527,6 +528,23 @@ public static class ConfigBaker
             encoding.Write(cc.CrossEyeAngleScaleRad);
             encoding.Write(cc.CrossEyePhaseAnomalyTolRad);
             encoding.Write((byte)(cc.BypassCcmGates ? 1 : 0));
+            sectionCount++;
+            pack.Position = 14;
+            encoding.Write(sectionCount);
+            encoding.Write(checked((uint)pack.Length) - SimDef.HeaderSize);
+        }
+
+        if (radarMaxTracks is { } maxTracks && maxTracks != TrackerConfig.DefaultMaxTracks)
+        {
+            // Optional role-local radar section 18 (flags=0): per-radar TrackSlot capacity.
+            // Omitted for the default 16 so legacy radar packs stay byte-identical.
+            pack.Position = pack.Length;
+            encoding.Write((ushort)18);
+            encoding.Write((ushort)0);
+            encoding.Write((ushort)1);
+            encoding.Write((ushort)0);
+            encoding.Write((uint)sizeof(int));
+            encoding.Write(maxTracks);
             sectionCount++;
             pack.Position = 14;
             encoding.Write(sectionCount);
@@ -1602,12 +1620,12 @@ public static class ConfigBaker
         fields.Finish();
     }
 
-    private static void WriteRadar(BinaryWriter writer, Fields fields)
+    private static int WriteRadar(BinaryWriter writer, Fields fields)
     {
         WriteApertureConfig(writer, fields.Mapping("aperture"));
         WriteWaveformConfig(writer, fields.Mapping("waveform"));
         WriteReceiverSpec(writer, fields.Mapping("receiver"));
-        WriteTrackerConfig(writer, fields.Mapping("tracker"));
+        return WriteTrackerConfig(writer, fields.Mapping("tracker"));
     }
 
     private static void WriteRwr(BinaryWriter writer, Fields fields)
@@ -1980,8 +1998,20 @@ public static class ConfigBaker
         wf.Finish();
     }
 
-    private static void WriteTrackerConfig(BinaryWriter writer, Fields trk)
+    private static int WriteTrackerConfig(BinaryWriter writer, Fields trk)
     {
+        int maxTracks = TrackerConfig.DefaultMaxTracks;
+        if (trk.Has("max_tracks"))
+        {
+            string rawMaxTracks = trk.Text("max_tracks");
+            if (!int.TryParse(rawMaxTracks, NumberStyles.None, CultureInfo.InvariantCulture, out maxTracks) ||
+                maxTracks < 1 || maxTracks > TrackerAndFusion.MaxTracks)
+            {
+                throw new InvalidDataException(
+                    $"Expected integer in [1, {TrackerAndFusion.MaxTracks}] for 'max_tracks'.");
+            }
+        }
+
         writer.Write(ParseByte(trk.Text("init_m"), "init_m"));
         writer.Write(ParseByte(trk.Text("init_n"), "init_n"));
         writer.Write(trk.Number("coast_threshold_s"));
@@ -1998,6 +2028,7 @@ public static class ConfigBaker
         writer.Write(imm.Number("initial_accel_sigma_mps2"));
         imm.Finish();
         trk.Finish();
+        return maxTracks;
     }
 
     private static void WriteJammerParams(BinaryWriter writer, Fields jam)

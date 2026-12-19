@@ -3,7 +3,7 @@ using SimCore.Contracts;
 
 namespace SimCore;
 
-internal sealed record OrdnanceSetup(
+internal readonly record struct OrdnanceSetup(
     OrdnanceDefinition Definition,
     IAtmosphereService Atmosphere,
     string OrdnancePath,

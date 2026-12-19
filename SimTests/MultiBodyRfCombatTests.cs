@@ -981,7 +981,7 @@ public sealed class MultiBodyRfCombatTests
 
         // Basket state is covered by snapshot schema 16, hash and restore.
         SimSnapshot snapshot = SimWorld.CaptureSnapshot(in world);
-        Assert.Equal(16u, snapshot.Header.SchemaVersion);
+        Assert.Equal(17u, snapshot.Header.SchemaVersion);
         SimWorld scratchWorld = SimWorld.CreateMultiBody(Dt, 0UL, 8, 32, world.ConfigSetHash);
         SimWorld.CloneForScratch(in world, ref scratchWorld);
         Assert.True(SimWorld.TryRestoreSnapshot(in snapshot, ref scratchWorld));
@@ -1029,7 +1029,7 @@ public sealed class MultiBodyRfCombatTests
         // snapshotted/hashed, clearable and validated; zero errors preserve legacy behavior.
         world.SetOwnShipSensorError(missile, new Vec3d(12, -4, 1), new Vec3d(0.5, 0, 0), new Vec3d(0, 0, 0.05));
         SimSnapshot errorSnapshot = SimWorld.CaptureSnapshot(in world);
-        Assert.Equal(16u, errorSnapshot.Header.SchemaVersion);
+        Assert.Equal(17u, errorSnapshot.Header.SchemaVersion);
         SimWorld errorScratch = SimWorld.CreateMultiBody(Dt, 0UL, 8, 32, world.ConfigSetHash);
         SimWorld.CloneForScratch(in world, ref errorScratch);
         Assert.True(SimWorld.TryRestoreSnapshot(in errorSnapshot, ref errorScratch));

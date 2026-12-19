@@ -65,6 +65,7 @@ tracker:
   gate_gamma: 16.0
   default_angle_range_m: 30000.0
   accel_decay_tau_s: 1.5
+  max_tracks: 16                # optional integer [1, 256]; omit or 16 for the legacy 16-track pack
   imm:
     cv_process_noise_m2ps3: 2.0
     ca_process_noise_m2ps5: 25.0
@@ -73,6 +74,19 @@ tracker:
     initial_vel_sigma_mps: 30.0
     initial_accel_sigma_mps2: 15.0
 ```
+
+**Per-radar track capacity (`tracker.max_tracks`):** `role: radar` accepts an optional `max_tracks` key under
+`tracker:` as a strict decimal integer in `[1, 256]`. Reject `0`, negative values, values above `256`, floats
+such as `16.5`, nonnumeric values and unknown keys at bake time. Omitting the key means 16 and keeps the legacy
+pack byte-identical; explicit `max_tracks: 16` resolves to 16, emits no section and is byte-identical to
+omission. Every other valid value bakes to optional role-local radar section id `18` (`flags=0`, `version=1`,
+payload exactly 4 bytes: one little-endian signed `int32` `max_tracks`), accepted only on role `radar`; on load
+an absent section means 16, and a present section must be on `Radar` with exact length, flags and version and a
+value in `[1, 256]`, while section `18` on a non-radar role is rejected. The resolved capacity sizes the
+radar's `SimWorld` track slice and is exposed through `TrackerConfig.MaxTracks`/`ResolveMaxTracks()`; raw `0` is
+only a C# legacy/default sentinel and is never a valid authored or encoded value. Reference radar assets omit
+`max_tracks`, so packs and the config-set hash (`0x06f3ab1fa295bd4f`) are unchanged. The binary layout and arena
+contract are in `Docs/CONTRACTS.md` (`Per-radar track capacity and pooled TrackSlot arena`).
 
 **Gated NCTR (R2-D-8, audit #10):** add `nctr_hrr` and/or `nctr_jem` to `receiver.eccm_flags` and
 classify the target. `nctr_hrr` reports `HighRangeResolution` only for a coherent pulse-Doppler
