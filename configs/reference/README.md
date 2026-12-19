@@ -18,11 +18,24 @@ dotnet run --project SimCli -c Release -- verify-configs configs/
 ```
 
 At the time of writing that prints
-`atmospheres=1 terrains=1 config-set-hash=0x78bf4a1c32afbbb1 airframes=3`
+`atmospheres=1 terrains=1 config-set-hash=0x14ca2c1a38d0f7b8 airframes=3`
 (the current CLI summary only prints those fields; `SimTests/ReferenceConfigTests.cs`
-asserts the complete inventory: 5 radars, 1 RWR/ESM, 1 EW pod and 2 ordnance packs).
-The previous hash with the pre-tier WWII packs was `0x4d45631092f45cc8`.
-The hash moved because the two WWII packs changed. Freya's fixed 90-byte base
+asserts the complete inventory: 6 radars, 1 RWR/ESM, 1 EW pod and 2 ordnance packs).
+Five radars are the reference packages under `configs/reference/`; the sixth is the
+separately authored, modular early-F-16A AN/APG-66 reference at
+`configs/radars/an-apg-66.yaml` (see [Authored AN/APG-66 reference](#authored-anapg-66-reference-outside-configsreference)).
+
+The hash moved from `0x78bf4a1c32afbbb1` to `0x14ca2c1a38d0f7b8` solely because
+`BakeDirectory` now also emits the single new pack `radars/an-apg-66.simdef`
+(SHA-256 `7CFA4918A96C2AFFDE0E34EC74698BAC8D20EC504409BD38BE7B1295DB795EE2`).
+All 14 pre-existing packs are byte-identical, including every `reference/**` pack and
+the three root packs; only the generated `packs.txt` manifest changes to list the new
+pack. The APG-66 asset is the first shipped radar to author modular components and
+section `21` profiles, so adding it moves the config-set hash. The default
+`monte-carlo-pk` outcome digest remains `0x6d20f4d89a5dd4c9`.
+
+Before the APG-66 addition the hash was `0x78bf4a1c32afbbb1`; that value in turn
+moved from `0x4d45631092f45cc8` when the two WWII packs changed. Freya's fixed 90-byte base
 tracker payload changed: `init_m`/`init_n` went from `3`/`25` to `1`/`1`, and its
 omitted `imm:` now bakes the six fixed non-IMM defaults (`cv_process_noise_m2ps3: 2.0`,
 `ca_process_noise_m2ps5: 20.0`, `transition_cv_to_cv: 0.96`, `transition_ca_to_ca: 0.92`,
@@ -50,6 +63,46 @@ The sensor mount `asset:` paths are pack keys relative to `configs/`, so bake wi
 | Modern | `modern/arh-seeker.yaml` | `reference/modern/arh-seeker.simdef` | `radar`: small X-band ESA active radar seeker (monopulse, MPRF, 256 T/R modules) |
 | Modern | `modern/arh-missile.yaml` | `reference/modern/arh-missile.simdef` | `ordnance`: guided 6-DOF missile with motor, RCS and an onboard `radar` sensor mount to the ARH seeker |
 
+## Authored AN/APG-66 reference (outside `configs/reference/`)
+
+`configs/radars/an-apg-66.yaml` is a separately authored, provenance-tagged radar
+asset assembled from modular components under `configs/components/radar/apg66/`
+(`aperture.yaml`, `waveform-mprf.yaml`, `waveform-lprf.yaml`, `receiver.yaml`,
+`tracker.yaml`). Its modeled baseline is an early F-16A Block 10 (pre-OCU/pre-MLU
+and pre-APG-66(V)2) in an air-to-air-only scope: RWS, SAM (situational awareness,
+single-target track-and-scan), STT and ACM. Choosing that early baseline is a
+modeling scope decision: the cited public pages describe the APG-66 family, not a
+Block 10-specific datasheet, and variant-specific features (multi-target TWS,
+CW/SARH illumination, AMRAAM datalink, A2G/SAR/GMTI) are deliberately excluded.
+It is not one of the synthetic
+`configs/reference/` packages and is not covered by the blanket "every number is
+illustrative" warning at the top of this file: every numeric YAML block carries a
+`[SOURCE]`, `[DERIVE]` or `[MODEL]` tag and cites the public reference or formula.
+Those tags do not make it a calibrated reproduction; `[MODEL]` and `[DERIVE]`
+quantities remain Skydwell engineering choices.
+
+It authors seven `mode_profiles` entries over the existing schema: RWS+MPRF
+(default look-down), RWS+LPRF (pilot override), SAM+MPRF, SAM+LPRF, STT+MPRF
+(default, 15 kHz override), STT+LPRF (2.5 kHz override) and ACM+LPRF (4 kHz / 1 us
+override). The root `waveform` is look-down MPRF. Only the publicly evidenced
+`frequency_agility` ECCM flag is enabled. `hop_set_size: 4` is a `[MODEL]`
+four-channel choice: `[W]` attributes four operating frequencies to the Low-Power
+RF unit, `[TR]` says four within I/J band, and `[GS]` instead says 16 operating
+frequencies with the pilot selecting any four; no public hopping schedule exists.
+The RWS raster is a single co-altitude azimuth bar (`bar_count: 1`): the engine
+spaces multiple bars linearly across the full elevation half-width, so four bars
+over +/-60 deg would not illuminate 0 deg elevation, and the coarse raster cannot
+sweep the full elevation cone without a multi-second revisit. The +/-60 deg
+elevation half-width remains the steering/field-of-regard limit for SAM/STT. The
+tracker is a single-slot `kind: alpha_beta` with tuned gains `alpha_gain: 0.60` /
+`beta_gain: 0.30`, single-hit Firm initiation (`init_m: 1`/`init_n: 1`),
+`coast_threshold_s: 2.5`, `drop_threshold_s: 5.0`, `gate_gamma: 25.0`, `max_tracks: 1`
+and no authored `imm:` block.
+Optional `front_end`/`ccm` components are omitted, inheriting the legacy stage
+defaults with both bypass flags false. See
+[the APG-66 implementation handoff](../../Docs/Handoffs/APG66_REFERENCE_RADAR_IMPLEMENTATION.md)
+for sources, exact value derivations and verification evidence.
+
 ## What is modelled, and what is not
 
 ### WWII: Freya / Würzburg-Riese conical scan
@@ -73,8 +126,12 @@ apply. Freya sets `init_m: 1`/`init_n: 1` (first hit is Firm) and omits `max_tra
 after the second hit in the initiation window), authors `max_tracks: 1` so only one
 track slot exists, and keeps an inert `imm:` block. Both emit optional radar section
 `20` with kind `raw_blip` and zero gains; Freya omits `imm:` and bakes the fixed
-schema-valid non-IMM defaults. No shipped reference asset uses `alpha_beta`; that
-tier is available for authoring and is covered by the tracker-tier tests.
+schema-valid non-IMM defaults. No package inside `configs/reference/` uses
+`alpha_beta`; the separately authored AN/APG-66 asset outside this directory does
+(single track slot, gains 0.60/0.30, `init_m: 1`/`init_n: 1`, `gate_gamma: 25.0`,
+no `imm:` block), and that tier is covered by `Apg66ConfigTests` (bake/readback,
+RWS profile switching with zero warm allocations, and live single-target
+acquisition/retention for RWS MPRF and STT/ACM/SAM profiles) and the tracker-tier tests.
 
 Simplifications are deliberate and illustrative:
 
@@ -201,4 +258,18 @@ inflation) and `initial_vel_sigma_mps` (initial velocity variance), with default
 2.0 and 40.0 when omitted. `raw_blip` ignores `imm:` entirely. These are
 illustrative reference settings tuned to exercise the engine paths, not
 operational tracker designs. Changing a radar's dwell rate may require resizing
-`init_n`.
+`init_n`. The authored `configs/radars/an-apg-66.yaml` uses this `alpha_beta`
+tier explicitly: it authors tuned gains 0.60/0.30 and omits `imm:`, so the engine's
+default `q = 2.0 m^2/s^3` and initial velocity sigma 40.0 m/s apply; `max_tracks: 1`
+keeps the baseline single-target. Its `init_m: 1`/`init_n: 1` is a deliberate
+engine-fit choice: because initiation advances every 1/120 s tick and `init_n` is
+capped at 31, no M-of-N setting with M >= 2 can survive the ~2.09 s single-bar RWS
+revisit; single-hit Firm initiation lets RWS, SAM and STT/ACM all form tracks.
+Its `gate_gamma: 25.0` is the upper end of the tight 16.27-25.0 model band (chi-
+square(3) 99.9% is 16.266 and chi-square(4) 99.9% is 18.467). The engine's gating
+statistic adds a Doppler residual to the three position-Mahalanobis terms; in live
+`Apg66ConfigTests` runs 16.27 rejected valid alpha-beta detections during the first
+second of tracking, while 25.0 tracks the co-altitude target cleanly and remains
+far below the legacy 500.0 wide gate. The 2.5 s coast exceeds the ~2.09 s RWS
+revisit and the 5.0 s drop tolerates one missed pass; all of these are `[MODEL]`
+tuning values, not APG-66 specifications.

@@ -1,0 +1,88 @@
+# AN/APG-66 radar aperture component for Skydwell.
+#
+# Baseline: F-16A Block 10 (early production) with the original Westinghouse
+# AN/APG-66, pre-OCU/pre-MLU and pre-APG-66(V)2. This is a reusable
+# `radar_aperture` component; it is embedded into configs/radars/an-apg-66.yaml
+# at bake time and never emitted as a standalone pack.
+#
+# Provenance tags: [SOURCE] public fact + unit conversion; [DERIVE] formula;
+# [MODEL] Skydwell tuning/modeling assumption, not an APG-66 specification.
+#
+# Public references (accessed 2026-12-19):
+#   [W]  Wikipedia, "AN/APG-66", https://en.wikipedia.org/wiki/AN/APG-66
+#   [RT] Radartutorial.eu, "AN/APG-66",
+#        https://www.radartutorial.eu/19.kartei/08.airborne/karte015.en.html
+#
+# Units: gains are linear power ratios (not dBi/dB); half_beamwidth_rad is HALF
+# the full 3 dB beamwidth in radians; scan limits are HALF-widths in radians.
+component: radar_aperture
+spec:
+  # [SOURCE] [W][RT] mechanically scanned slotted planar array, not ESA.
+  steering: msa
+  # [MODEL] Single-pulse monopulse angle tracking is assumed for the 1970s
+  # fire-control tracker; the cited public summaries do not name the angle
+  # discriminator, so this is a modeling choice, not a sourced APG-66 fact.
+  angle_tracker: monopulse
+  antenna:
+    # [DERIVE] Planar aperture gain G = 4*pi*A_eff/lambda^2, with a modeled
+    # aperture efficiency eta_ap = 0.60 ([MODEL]; no public efficiency found).
+    # [SOURCE] [W] radiating planar array is 29 in wide x 19 in high:
+    #   width  = 29 * 0.0254 = 0.7366 m
+    #   height = 19 * 0.0254 = 0.4826 m
+    #   A_phys = 0.7366 * 0.4826 = 0.35548316 m^2
+    # [MODEL] center frequency f = 9.8 GHz = 9.8e9 Hz, so
+    #   lambda = c/f = 299792458 / 9.8e9 = 0.0305910671 m.
+    # G = 4*pi * 0.60 * 0.35548316 / 0.0305910671^2 = 2864.12 -> 2864.0 linear.
+    # 10^(34.57/10) = 2864.0 (34.57 dBi); mainlobe_gain_lin is the linear ratio.
+    mainlobe_gain_lin: 2864.0
+    # [DERIVE] Peak sidelobe is modeled at -25 dBc below the mainlobe ([MODEL]
+    # planar-array assumption). Absolute linear gain =
+    # 2864.0 * 10^(-25/10) = 2864.0 * 0.0031623 = 9.057 -> 9.06 linear.
+    # This is absolute linear gain (<= mainlobe_gain_lin), not relative dBc.
+    sidelobe_gain_lin: 9.06
+    # [DERIVE] The schema exposes one scalar beamwidth, so use the circular-
+    # equivalent Gaussian full 3 dB width from the same rounded gain:
+    #   theta_full = sqrt(16*ln(2)/G) = sqrt(11.0903549/2864.0)
+    #              = 0.06222805 rad (3.565 deg full 3 dB beamwidth).
+    # half_beamwidth_rad = theta_full / 2 = 0.03111403 -> 0.03111 rad
+    # (1.783 deg half-beamwidth). The real rectangular aperture is narrower in
+    # azimuth than elevation; that asymmetry is not representable here.
+    half_beamwidth_rad: 0.03111
+  # [SOURCE] [W][RT] search cone 120 deg x 120 deg; [RT] lists azimuth
+  # coverage +/-10, +/-30, or +/-60 deg. Full edge half-width =
+  # 60 * pi / 180 = 1.0471975512 rad for both axes. The scheduler uses one
+  # fixed field of regard for every mode; selectable azimuth sectors and the
+  # separate ACM 20x20 / 40x10 deg scan patterns are not modeled.
+  azimuth_half_width_rad: 1.0471975511965976
+  elevation_half_width_rad: 1.0471975511965976
+  # [MODEL] Engine raster/rate tuning, not APG-66 measured values:
+  #   bar_count 1 models the RWS MSA raster as a single co-altitude azimuth bar
+  #   at 0 deg elevation (BarElevation returns 0 when bar_count <= 1), matching
+  #   the other MSA reference styles. The +/-60 deg elevation half-width above
+  #   remains the steering/FOR limit for SAM/STT designation; it is not
+  #   rastered. The engine's coarse raster cannot sweep the full elevation cone
+  #   without many bars and multi-second revisit, so a single bar is chosen to
+  #   keep ordinary co-altitude targets inside the RWS mainlobe.
+  #   mechanical slew 1.0 rad/s (~57.3 deg/s) gives a 2.094 s full 120 deg
+  #   azimuth sweep. At search_rate_hz 20 Hz the beam advances 0.05 rad
+  #   (2.86 deg) per emitted dwell, inside the 3.565 deg full beamwidth.
+  #   dwell_budget_s_per_sec 0.25 supports 20 Hz search x 5 ms (0.10 s/s) plus
+  #   10 Hz SAM track x 5 ms (0.05 s/s), or 40 Hz STT x 5 ms (0.20 s/s).
+  #   nominal_dwell_s = 0.005 s = 5 ms gives 62.5 MPRF pulses (12.5 kHz) or
+  #   10 LPRF pulses (2 kHz) per coherent dwell.
+  bar_count: 1
+  mechanical_slew_rate_radps: 1.0
+  dwell_budget_s_per_sec: 0.25
+  nominal_dwell_s: 0.005
+  # [MODEL] RAM is intentionally not modeled (there is no ram profile); this
+  # positive 4 ms value is only a schema placeholder for the required field.
+  ram_dwell_s: 0.004
+  # [MODEL] Dwell emission rates per second: RWS raster 20 Hz, SAM track-and-
+  # scan update 10 Hz, terminal STT 40 Hz. Plausible 1970s MSA rates, not
+  # published APG-66 timing.
+  search_rate_hz: 20.0
+  track_rate_hz: 10.0
+  terminal_stt_rate_hz: 40.0
+  # [MODEL] Schema sentinel for a mechanically scanned single-aperture array:
+  # the MSA scheduler never partitions T/R modules, so 1 is required here.
+  total_tr_modules: 1

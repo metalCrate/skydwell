@@ -1,0 +1,138 @@
+# Reference radar: Westinghouse AN/APG-66 for an early F-16A Block 10.
+#
+# Baseline selection ([MODEL]): an early-production F-16A Block 10 with the
+# original AN/APG-66, pre-OCU/pre-MLU and pre-APG-66(V)2. The cited public
+# pages describe the APG-66 family, not a Block 10-specific datasheet; choosing
+# this early baseline is therefore a modeling scope decision. Variant-sensitive
+# capabilities associated with later upgrades, or outside air-to-air
+# skin-tracking, are deliberately not modeled.
+#
+# Scope of this authored reference:
+#   - Air-to-air only: RWS, SAM (Situational Awareness Mode; one designated
+#     target tracked while scanning, i.e. single-target track-while-scan; NOT a
+#     surface-to-air missile mode), STT and ACM. No multi-target TWS track
+#     files, VS, RAM, A2G, SAR, GMTI, ground mapping or Doppler beam-sharpening
+#     profiles. [TR] describes the family's A2G modes and SAM/TWS, [RT] lists
+#     TWS and ground mapping among V2 upgrades, and [W] calls the APG-66T a
+#     multi-target TWS variant; those multi-target/ground capabilities are out
+#     of scope here even where a later APG-66 variant had them. The `sam`
+#     profiles model only the engine's single designated target while scanning.
+#   - No CW illumination/SARH support, AMRAAM datalink or missile engagement
+#     modeling; STT is a skin-echo track only. [TR] describes CWI for Sparrow/
+#     Skyflash as an APG-66 family capability; [W] associates AMRAAM with the
+#     later OCU and CW illumination with V3. None is represented in this config.
+#   - No automatic PRF switching, bar interleaving or geometry-driven waveform
+#     selection. RWS defaults to MPRF; pilot-selected LPRF is explicit
+#     `OverridePrfRegime=true, PrfRegime=Lprf` on `rws`, selecting RWS+LPRF.
+#     STT defaults to MPRF and can likewise be overridden to LPRF. ACM uses
+#     LPRF only. See Docs/Tasks/KNOWN_ISSUES.md item 10.
+#   - No modern AESA/LPI/NCTR/ECCM capabilities are claimed. Only
+#     `frequency_agility` is enabled on the waveform and receiver, because [W]
+#     and [RT] describe jamming-resistant frequency agility. The four-channel
+#     hop set is a modeling choice: [W] attributes four operating frequencies
+#     to the Low-Power RF unit, [TR] says four within I/J band, while [GS] says
+#     16 operating frequencies with the pilot selecting any four; no public
+#     hopping schedule exists. The optional front_end/ccm stage components are
+#     omitted, so the engine's legacy stage defaults apply with both bypass
+#     flags false; no era-specific stage thresholds are evidenced.
+#
+# Provenance: every numeric block in this asset and its components is tagged
+# [SOURCE] (public reference + unit conversion), [DERIVE] (formula shown), or
+# [MODEL] (Skydwell tuning/modeling assumption). All labels are part of the
+# authoring record; [MODEL] and [DERIVE] values are not APG-66 specifications.
+#
+# Public references (accessed 2026-12-19):
+#   [W]  Wikipedia, "AN/APG-66", https://en.wikipedia.org/wiki/AN/APG-66
+#        - X-band coherent pulse-Doppler, mechanically scanned slotted planar
+#          array, 29 in x 19 in, 120 x 120 deg search cone, +/-60 deg azimuth.
+#        - Uplook uses low PRF; downlook uses medium PRF; jamming-resistant
+#          frequency agility; four operating frequencies in the Low-Power RF
+#          unit; V3 variant adds CW illumination; APG-66T is a multi-target TWS
+#          variant.
+#   [RT] Radartutorial.eu, "AN/APG-66",
+#        https://www.radartutorial.eu/19.kartei/08.airborne/karte015.en.html
+#        - X-band fully coherent pulse-Doppler, azimuth coverage +/-60 deg,
+#          frequency agility, TWT transmitter; V2 upgrade summary lists TWS and
+#          ground mapping/Doppler beam sharpening.
+#   [GS] GlobalSecurity.org, "AN/APG-66 Radar System",
+#        https://www.globalsecurity.org/military/systems/aircraft/systems/an-apg-66.htm
+#        - 1970s/early-1980s F-16A/B primary sensor, flat-plate array; primary
+#          air-combat mode is look-down; qualitative account of 16 operating
+#          frequencies with pilot selection of any four. Its "10 to 15
+#          Megahertz" medium-PRF statement is an evident unit inconsistency and
+#          is not used for any numeric block.
+#   [TR] "Info About the F-16 Fighting Falcon... Volume 3",
+#        https://web.deu.edu.tr/atiksu/ana44/bilgi3.html
+#        - Tertiary F-16 summary; describes single-target track, situation
+#          awareness (track-while-scan of a specific target) and ACM modes, and
+#          also presents CWI and A2G modes as APG-66 family capabilities. It
+#          mixes variants, so it is used for qualitative mode vocabulary rather
+#          than Block 10-specific hardware claims or numeric fields.
+#
+# The tracker is a 1970s fixed-gain alpha-beta filter (`kind: alpha_beta`) with
+# one track slot and single-hit Firm initiation; it intentionally omits `imm:`.
+# The RWS raster is modeled as one co-altitude azimuth bar; the +/-60 deg
+# elevation half-width remains the SAM/STT steering limit. See aperture.yaml
+# and tracker.yaml for the engine-fit rationale.
+#
+# Baked pack key: radars/an-apg-66.simdef. The reusable components live under
+# configs/components/radar/apg66/ and are validated by BakeDirectory without
+# producing standalone packs. Existing configs/reference/* YAML is untouched.
+role: radar
+aperture:
+  ref: components/radar/apg66/aperture.yaml
+waveform:
+  ref: components/radar/apg66/waveform-mprf.yaml
+receiver:
+  ref: components/radar/apg66/receiver.yaml
+tracker:
+  ref: components/radar/apg66/tracker.yaml
+mode_profiles:
+  # 1) RWS default: first authored RWS profile, MPRF look-down. Matches the
+  #    root base waveform; selected when OverridePrfRegime is false.
+  - radar_mode: rws
+    waveform:
+      ref: components/radar/apg66/waveform-mprf.yaml
+  # 2) RWS LPRF: pilot-selectable look-up. Shares the rws radar_mode but is
+  #    selected only with OverridePrfRegime=true and PrfRegime=lprf.
+  - radar_mode: rws
+    waveform:
+      ref: components/radar/apg66/waveform-lprf.yaml
+  # 3) SAM default: MPRF track-and-scan. First authored SAM entry, therefore
+  #    the default whenever OverridePrfRegime is false.
+  - radar_mode: sam
+    waveform:
+      ref: components/radar/apg66/waveform-mprf.yaml
+  # 4) SAM LPRF: explicit override for look-up track-and-scan.
+  - radar_mode: sam
+    waveform:
+      ref: components/radar/apg66/waveform-lprf.yaml
+  # 5) STT default: MPRF with a dedicated-track PRF override. [MODEL] Raising
+  #    PRF from the 12.5 kHz search value to 15.0 kHz = 15000.0 Hz gives more
+  #    pulses in the fixed 5 ms dwell (75 vs 62.5) for the tracked target;
+  #    pulse width stays 1.0 us, so duty = 15000 * 1.0e-6 = 0.015 (1.5%).
+  - radar_mode: stt
+    waveform:
+      ref: components/radar/apg66/waveform-mprf.yaml
+      override:
+        prf_hz: 15000.0
+  # 6) STT LPRF: explicit low-PRF single-target track. [MODEL] PRF raised to
+  #    2.5 kHz = 2500.0 Hz from the 2.0 kHz search value to shorten revisit
+  #    and give 12.5 pulses per 5 ms dwell while keeping the 4.0 us pulse
+  #    (duty = 2500 * 4.0e-6 = 0.010, 1.0%).
+  - radar_mode: stt
+    waveform:
+      ref: components/radar/apg66/waveform-lprf.yaml
+      override:
+        prf_hz: 2500.0
+  # 7) ACM LPRF (only ACM profile): close-in boresight/vertical scan. [MODEL]
+  #    PRF 4.0 kHz = 4000.0 Hz and pulse width 1.0 us = 1.0e-6 s: short pulse
+  #    for close-in range discrimination and 20 pulses per 5 ms dwell; duty =
+  #    4000 * 1.0e-6 = 0.004 (0.4%). ACM uses the shared aperture field of
+  #    regard; the real 20x20 / 40x10 deg ACM scan patterns are not modeled.
+  - radar_mode: acm
+    waveform:
+      ref: components/radar/apg66/waveform-lprf.yaml
+      override:
+        prf_hz: 4000.0
+        pulse_width_s: 0.000001

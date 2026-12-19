@@ -1,0 +1,60 @@
+# AN/APG-66 receiver component (two-way radar).
+#
+# Baseline: F-16A Block 10 (early production), original AN/APG-66,
+# pre-OCU/pre-MLU and pre-APG-66(V)2. No modern AESA/NCTR/LPI claims.
+#
+# Provenance tags: [SOURCE] public fact + unit conversion; [DERIVE] formula;
+# [MODEL] Skydwell tuning/modeling assumption, not an APG-66 specification.
+#
+# Public references (accessed 2026-12-19):
+#   [W]  Wikipedia, "AN/APG-66", https://en.wikipedia.org/wiki/AN/APG-66
+#   [RT] Radartutorial.eu, "AN/APG-66",
+#        https://www.radartutorial.eu/19.kartei/08.airborne/karte015.en.html
+component: rf_receiver
+spec:
+  # [SOURCE] [W][RT] coherent X-band pulse-Doppler fire-control radar with a
+  # mechanically scanned slotted planar array, used in the two-way skin-echo role.
+  role: two_way_radar
+  passband: x
+  coherence: coherent_pulse_doppler
+  # [MODEL] Monopulse angle tracking is assumed, as in aperture.yaml; public
+  # summaries do not name the discriminator.
+  angle_tracker: monopulse
+  steering: msa
+  # [MODEL] Vertical linear polarization inferred from [W]'s horizontal
+  # radiating slots; not explicitly stated in the sources.
+  polarization: vertical
+  # [SOURCE] [W][RT] jamming-resistant frequency agility. Only this evidenced
+  # flag is enabled; no modern ECCM/NCTR bits are copied onto this 1970s set.
+  eccm_flags: [frequency_agility]
+  # [MODEL] Receiver tunes to the 9.8 GHz = 9.8e9 Hz nominal waveform centre and
+  # covers the full 8.0 MHz = 8.0e6 Hz agile span. When frequency agility is
+  # active the engine retunes the effective receiver to the emitted 1.6 MHz
+  # channel, so the authored receiver bandwidth is the wideband acquisition span.
+  center_frequency_hz: 9800000000.0
+  bandwidth_hz: 8000000.0
+  # [MODEL] 3.16 linear = 10^(5.0/10) = 3.162 -> 3.16, i.e. a 5.0 dB receiver
+  # noise figure. Representative 1970s microwave receiver, not a sourced value.
+  noise_figure_lin: 3.16
+  # [MODEL] Minimum detectable signal gate 1.0e-17 W. This is below the thermal
+  # noise in the emitted channel, so it is non-binding at tactical ranges and
+  # is not a claimed APG-66 sensitivity figure.
+  min_detectable_signal_w: 1.0e-17
+  # [MODEL] 1.5 linear = 10*log10(1.5) = 1.76 dB receive RF loss. Combined with
+  # the waveform's 1.6 linear transmit loss the modeled RF chain is 2.4 linear
+  # (3.80 dB) round-trip before atmospheric and target losses.
+  system_loss_lin: 1.5
+  antenna:
+    # [DERIVE] Same planar aperture as aperture.yaml:
+    # A_phys = 29*0.0254 * 19*0.0254 = 0.35548316 m^2; eta_ap = 0.60 ([MODEL]);
+    # f = 9.8e9 Hz -> lambda = 0.0305910671 m;
+    # G = 4*pi * 0.60 * 0.35548316 / 0.0305910671^2 = 2864.12 -> 2864.0 linear
+    # (34.57 dBi; 10^(34.57/10) ~= 2864.0). Linear power ratio, not dBi.
+    mainlobe_gain_lin: 2864.0
+    # [DERIVE] -25 dBc peak-sidelobe [MODEL] assumption:
+    # absolute G_sl = 2864.0 * 10^(-25/10) = 9.057 -> 9.06 linear (<= mainlobe).
+    sidelobe_gain_lin: 9.06
+    # [DERIVE] Circular-equivalent full 3 dB width from the rounded G:
+    # sqrt(16*ln(2)/2864.0) = 0.06222805 rad (3.565 deg); HALF-width =
+    # 0.03111403 -> 0.03111 rad (1.783 deg half-beamwidth).
+    half_beamwidth_rad: 0.03111

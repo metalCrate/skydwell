@@ -1,0 +1,60 @@
+# AN/APG-66 look-up / close-in low-PRF (LPRF) waveform component.
+#
+# Baseline: F-16A Block 10 (early production), original AN/APG-66,
+# pre-OCU/pre-MLU and pre-APG-66(V)2. Used for the pilot-selectable RWS look-up
+# profile (explicit PRF override), STT LPRF, and close-in ACM LPRF. The base
+# component describes the longer-range look-up/STT waveform; the asset
+# overrides PRF and pulse width for tighter tracking profiles where noted.
+#
+# Provenance tags: [SOURCE] public fact + unit conversion; [DERIVE] formula;
+# [MODEL] Skydwell tuning/modeling assumption, not an APG-66 specification.
+#
+# Public references (accessed 2026-12-19):
+#   [W]  Wikipedia, "AN/APG-66", https://en.wikipedia.org/wiki/AN/APG-66
+#   [RT] Radartutorial.eu, "AN/APG-66",
+#        https://www.radartutorial.eu/19.kartei/08.airborne/karte015.en.html
+component: rf_waveform
+spec:
+  # [SOURCE] [W] uplook uses a low pulse-repetition frequency for medium/high-
+  # altitude targets in low clutter; [W][RT] X-band coherent pulse-Doppler.
+  band: x
+  kind: pulse_doppler_lprf
+  coherence: coherent_pulse_doppler
+  prf_regime: lprf
+  # [MODEL] Same inference as waveform-mprf.yaml: [W]'s radiating horizontal
+  # slots imply vertical linear polarization; not explicitly stated publicly.
+  polarization: vertical
+  # [SOURCE] [W] jamming-resistant frequency agility. Only this publicly
+  # evidenced flag is enabled; no SLB/SLC, leading-edge, LPI, PRI-jitter,
+  # home-on-jam or NCTR claims for the early APG-66.
+  eccm_flags: [frequency_agility]
+  # [MODEL] Hopped-channel count set to four, as in waveform-mprf.yaml: [W]
+  # attributes four operating frequencies to the Low-Power RF unit, [TR] says
+  # four within I/J band, and [GS] says 16 total with pilot selection of any
+  # four. No public hopping schedule exists; applying the four-channel set to
+  # the LPRF waveform is a Skydwell choice. Engine requires hop_set_size > 1
+  # for frequency_agility to take effect.
+  hop_set_size: 4
+  # [MODEL] Representative X-band tuning f = 9.8 GHz = 9.8e9 Hz, same nominal
+  # point as MPRF; exact early-block channel frequencies are not public here.
+  center_frequency_hz: 9800000000.0
+  # [MODEL] Total agile span chosen as a modest 1970s 8.0 MHz = 8.0e6 Hz span;
+  # four channels 2.0 MHz apart, emitted instantaneous bandwidth
+  # 0.8 * 2.0 = 1.6 MHz, nominal range resolution c/(2B) = 93.7 m. Same modeled
+  # agile exciter span as the MPRF component; not a sourced APG-66 bandwidth.
+  bandwidth_hz: 8000000.0
+  # [MODEL] 2.0 kHz = 2000 Hz representative low PRF. Pulse width 4.0 us =
+  # 4.0e-6 s (longer than MPRF for look-up energy). Duty cycle =
+  # 2000 * 4.0e-6 = 0.008 (0.8%, <= 1.0). Unambiguous radial velocity at
+  # 9.8 GHz = lambda * PRF / 2 = 0.0305911 * 2000 / 2 = 30.59 m/s; the
+  # engine's coherent LPRF blind-speed notch therefore applies around multiples
+  # of 30.59 m/s. Because front_end is omitted, the legacy coherent blind-speed
+  # half-width 5.0 m/s applies; that notch width is an engine default, not an
+  # APG-66 specification. LPRF is an explicit look-up/close-in choice, not an
+  # automatic fallback.
+  prf_hz: 2000.0
+  pulse_width_s: 0.000004
+  # [MODEL] 20 kW = 20000 W peak, same modeled transmitter as MPRF.
+  peak_power_w: 20000.0
+  # [MODEL] 1.6 linear = 10*log10(1.6) = 2.04 dB transmit/antenna RF loss.
+  system_loss_lin: 1.6

@@ -1,0 +1,61 @@
+# AN/APG-66 look-down medium-PRF (MPRF) waveform component.
+#
+# Baseline: F-16A Block 10 (early production), original AN/APG-66,
+# pre-OCU/pre-MLU and pre-APG-66(V)2. Look-down MPRF is the default RWS
+# waveform; the pilot can explicitly select the LPRF look-up profile instead.
+#
+# Provenance tags: [SOURCE] public fact + unit conversion; [DERIVE] formula;
+# [MODEL] Skydwell tuning/modeling assumption, not an APG-66 specification.
+#
+# Public references (accessed 2026-12-19):
+#   [W]  Wikipedia, "AN/APG-66", https://en.wikipedia.org/wiki/AN/APG-66
+#   [RT] Radartutorial.eu, "AN/APG-66",
+#        https://www.radartutorial.eu/19.kartei/08.airborne/karte015.en.html
+#   [GS] GlobalSecurity.org, "AN/APG-66 Radar System",
+#        https://www.globalsecurity.org/military/systems/aircraft/systems/an-apg-66.htm
+component: rf_waveform
+spec:
+  # [SOURCE] [W][RT][GS] X-band, fully coherent pulse-Doppler; schema
+  # `pulse_doppler_mprf` represents the medium-PRF look-down waveform that [W]
+  # and [GS] describe for low-altitude/cluttered looks. This is not a claim
+  # that the real radar switches PRF automatically: selection here is explicit.
+  band: x
+  kind: pulse_doppler_mprf
+  coherence: coherent_pulse_doppler
+  prf_regime: mprf
+  # [MODEL] [W] says the planar array has radiating horizontal slots. A narrow
+  # slot's electric field is normal to its long axis, so vertical linear
+  # polarization is modeled; the cited sources do not state polarization
+  # explicitly. This is not copied from the synthetic Cold War/AESA examples.
+  polarization: vertical
+  # [SOURCE] [W] "jamming resistant frequency agility"; [RT] also associates
+  # some APG-66 modes with frequency agility. Only this publicly evidenced flag
+  # is enabled: no SLB/SLC, leading-edge, LPI, PRI-jitter, home-on-jam or NCTR
+  # claims are made for the early APG-66.
+  eccm_flags: [frequency_agility]
+  # [MODEL] Hopped-channel count set to four. [W] attributes four operating
+  # frequencies to the Low-Power RF unit and [TR] says four within I/J band,
+  # while [GS] says 16 operating frequencies with the pilot selecting any four.
+  # No public hopping schedule exists; using all four modeled channels on both
+  # the MPRF and LPRF waveforms is a Skydwell choice. The engine requires
+  # hop_set_size > 1 for frequency_agility to take effect.
+  hop_set_size: 4
+  # [MODEL] Representative X-band tuning f = 9.8 GHz = 9.8e9 Hz; exact early-
+  # block channel frequencies are not public in the sources used here.
+  center_frequency_hz: 9800000000.0
+  # [MODEL] Total agile span chosen as a modest 1970s 8.0 MHz = 8.0e6 Hz span.
+  # With hop_set_size 4 the engine spaces channels 8.0/4 = 2.0 MHz apart and
+  # emits 0.8 * 2.0 = 1.6 MHz instantaneous bandwidth; nominal range resolution
+  # c/(2B) = 93.7 m. Not a sourced APG-66 bandwidth.
+  bandwidth_hz: 8000000.0
+  # [MODEL] 12.5 kHz = 12500 Hz representative medium PRF for a 1970s X-band
+  # fighter set. Pulse width 1.0 us = 1.0e-6 s. Duty cycle =
+  # prf_hz * pulse_width_s = 12500 * 1.0e-6 = 0.0125 (1.25%, <= 1.0).
+  # Public summaries describe MPRF operation but give no reliable exact PRF.
+  prf_hz: 12500.0
+  pulse_width_s: 0.000001
+  # [MODEL] 20 kW = 20000 W peak power, an order-of-magnitude 1970s X-band TWT
+  # fighter value; the early-block transmitter power is not published here.
+  peak_power_w: 20000.0
+  # [MODEL] 1.6 linear = 10*log10(1.6) = 2.04 dB transmit/antenna RF loss.
+  system_loss_lin: 1.6

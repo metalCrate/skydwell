@@ -18,7 +18,7 @@ namespace SimTests;
 public sealed class ReferenceConfigTests
 {
     private const double Dt = 1.0 / 120.0;
-    private const ulong ExpectedConfigSetHash = 0x78bf4a1c32afbbb1UL;
+    private const ulong ExpectedConfigSetHash = 0x14ca2c1a38d0f7b8UL;
     private const string AirKey = "standard-atmosphere.simdef";
     private const string TerrainKey = "flat-grass.simdef";
 
@@ -33,6 +33,7 @@ public sealed class ReferenceConfigTests
     private const string ArhSeekerKey = "reference/modern/arh-seeker.simdef";
     private const string ArhMissileKey = "reference/modern/arh-missile.simdef";
     private const string SarhMissileKey = "reference/cold-war/sarh-missile.simdef";
+    private const string Apg66RadarKey = "radars/an-apg-66.simdef";
 
     private const string FreyaTestPlatformKey = "test/reference-radar-platform-freya.simdef";
     private const string WurzburgTestPlatformKey = "test/reference-radar-platform-wurzburg.simdef";
@@ -58,7 +59,7 @@ public sealed class ReferenceConfigTests
         Assert.Equal(2, first.Ordnances.Count);
         Assert.Empty(first.Ballistics);
         Assert.Empty(first.DlzTables);
-        Assert.Equal(5, first.Radars.Count);
+        Assert.Equal(6, first.Radars.Count);
         Assert.Single(first.Rwrs);
         Assert.Single(first.EwPods);
 
@@ -69,6 +70,7 @@ public sealed class ReferenceConfigTests
         Assert.True(first.Radars.ContainsKey(ColdWarRadarKey));
         Assert.True(first.Radars.ContainsKey(AesaRadarKey));
         Assert.True(first.Radars.ContainsKey(ArhSeekerKey));
+        Assert.True(first.Radars.ContainsKey(Apg66RadarKey));
         Assert.True(first.Rwrs.ContainsKey(RwrEsmKey));
         Assert.True(first.EwPods.ContainsKey(DrfmPodKey));
         Assert.True(first.Ordnances.ContainsKey(ArhMissileKey));

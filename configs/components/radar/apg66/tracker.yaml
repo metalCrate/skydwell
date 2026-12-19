@@ -1,0 +1,67 @@
+# Reusable tracker component: Westinghouse AN/APG-66 (early F-16A Block 10).
+#
+# Baseline selection ([MODEL]): F-16A Block 10 (early production) original
+# AN/APG-66, pre-OCU/pre-MLU and pre-APG-66(V)2. Public sources describe the
+# APG-66 family, not a Block 10-specific tracker datasheet. Modeled as a 1970s
+# fixed-gain digital alpha-beta tracker with one track file, not a modern IMM.
+#
+# Reused by configs/radars/an-apg-66.yaml only. All tracker values are [MODEL]
+# tuning: none is a published APG-66 tracker constant. The fixed gains alpha
+# 0.60 / beta 0.30 were tuned for stable live tracking at the 25-40 Hz STT/ACM
+# update cadence and the 10 Hz SAM / scanned RWS revisit cadence; they are not
+# sourced hardware values.
+#
+# Sources for the qualitative tracker context:
+#   [W]  Wikipedia, "AN/APG-66", https://en.wikipedia.org/wiki/AN/APG-66
+#   [RT] Radartutorial.eu, "AN/APG-66",
+#        https://www.radartutorial.eu/19.kartei/08.airborne/karte015.en.html
+#   [TR] "Info About the F-16 Fighting Falcon... Volume 3",
+#        https://web.deu.edu.tr/atiksu/ana44/bilgi3.html (tertiary summary;
+#        covers the APG-66 family and mixes variants, so used only for general
+#        single-target-track / situation-awareness / ACM vocabulary).
+component: radar_tracker
+spec:
+  # [MODEL] Fixed-gain alpha-beta filter with tuned gains (not engine defaults).
+  # Only valid for kind alpha_beta; IMM Kalman fields are intentionally omitted.
+  kind: alpha_beta
+  alpha_gain: 0.60
+  beta_gain: 0.30
+  # [MODEL] Single-hit Firm initiation (init_m 1, init_n 1). The engine advances
+  # an M-of-N initiation window on every simulation tick (1/120 s), including
+  # non-emitting ticks, and caps init_n at 31 ticks (~0.258 s). That cannot
+  # bridge a 120 deg mechanical RWS revisit (~2.094 s at 1 rad/s below), so any
+  # M >= 2 tuning would make RWS tracks expire before the second hit. Single-hit
+  # initiation is therefore modeled for every mode so the tracker is usable;
+  # false alarms are controlled by the legacy Pfa 1e-6. This is an engine-fit
+  # modeling choice, not a claim about the historical APG-66 initiation logic.
+  init_m: 1
+  init_n: 1
+  # [MODEL] Coast for 2.5 s and drop at 5.0 s. The single-bar RWS raster revisits
+  # a fixed bearing every ~2.094 s, so 2.5 s keeps a Firm RWS track from
+  # coasting on the next pass; 5.0 s tolerates one missed pass plus a revisit.
+  # STT/ACM (40 Hz) and SAM (10 Hz) refresh far faster. Not a sourced APG-66
+  # lifecycle value.
+  coast_threshold_s: 2.5
+  drop_threshold_s: 5.0
+  # [MODEL] Association gate 25.0: the upper end of the realistic tight-gate
+  # band 16.27-25.0 chosen for this 1970s alpha-beta tracker (same numeric bound
+  # as the Cold War reference, far below the legacy 500.0 wide gate). For
+  # reference, chi2(3) 99.9% is 16.266 and chi2(4) 99.9% is 18.467; the engine
+  # sums three position-Mahalanobis terms plus a Doppler residual term, so 25.0
+  # is intentionally less strict than a pure 3-DOF 99.9% point. The extra margin
+  # is needed: live Apg66ConfigTests showed 16.27 rejecting valid detections
+  # during the first second of alpha-beta tracking, while 25.0 tracks cleanly.
+  # This is a model tuning value, not an APG-66 specification.
+  gate_gamma: 25.0
+  # [MODEL] Plausible 60 km tracker angle-only fallback range, matching the
+  # reference MSA fighter's order of magnitude; not an APG-66 specification.
+  default_angle_range_m: 60000.0
+  # [MODEL] Alpha-beta acceleration-decay time constant 1.5 s, engine default;
+  # no published APG-66 tracker value exists and alpha-beta does not use it for
+  # state propagation, so it is kept as a benign model default.
+  accel_decay_tau_s: 1.5
+  # [MODEL] One track slot. The early baseline is modeled as a single-target
+  # tracker across RWS/SAM/STT/ACM; [TR] describes SAM as tracking one specific
+  # target while scanning. Multi-target TWS track files ([W]'s APG-66T variant,
+  # [RT]'s V2 TWS upgrade) are outside this baseline.
+  max_tracks: 1
