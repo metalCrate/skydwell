@@ -1,6 +1,6 @@
 # AN/APG-66 RadarFitter calibration handoff
 
-Status: current
+Status: current — independently approved on `1f39820689c87a646097cf4aa81cc5ef1a3e1bee` (re-review `#1145`, outcome `#1147`, findings none)
 
 ## Objective and scope
 
@@ -272,8 +272,30 @@ an independently published firm-track measurement; that status is unchanged
 and stated above. The reviewer did static review only and did not independently
 rerun the gates; the gate evidence remains lead-run.
 
-**Round 2 — re-review on this fix revision.** Pending at the time this handoff
-is committed; requested through the project-bound Moldarium server linked to
-approved batch `1141` of objective `apg66-radar-calibration`. The closure
-commit records the reviewed full SHA, run ID, outcome ID, verdict, findings
-and report path, and preserves the round-1 report unchanged.
+**Round 2 — re-review request `#1145` on fix revision
+`1f39820689c87a646097cf4aa81cc5ef1a3e1bee`.** Run
+`9c2e7ae24879443f80615eafddd5d76d`, outcome **`#1147`**, verdict
+**`approved`**, findings **none** (`[]`), completed in 71.9 s, linked to
+objective `apg66-radar-calibration`, batch `1141`. Report:
+[Docs/Handoffs/review-1145-9c2e7ae24879443f80615eafddd5d76d.md](review-1145-9c2e7ae24879443f80615eafddd5d76d.md),
+SHA-256 `fb3fd799817f2866488d47b5ea9d96a73b7b1208f7dd97d3873dd8f4bd068d7d`.
+The reviewer confirmed **M1 resolved** (expected 46,000 m +/- 9,000 m with
+equality band [37,000, 55,000] m, arithmetic shown in header/comments, report
+records target 46,000 m, fitted 54,029.083 m, residual +0.89212), **L1
+resolved** (MPRF `[0],[2],[4]`; LPRF `[1],[3],[5],[6]`), and **L2 resolved**
+(the log entry is in the fix commit and the handoff refers to that actual
+update). It checked the reported residuals and loss arithmetic as consistent,
+found applied values match the report, noted the `parameter_hit_bound` warning
+and that the bound was not widened, and judged applying 4.0 as the best in-box
+fit defensible under the stated modeling limits with the censored optimum
+disclosed in spec, YAML, reports and handoff. LPRF remains interior; hash/pack
+expectations are consistent; no `[SOURCE]` hardware value or other pack YAML
+changed. The reviewer restated as a scope note that the firm-track anchor
+remains a disclosed, down-weighted derived expectation and found it creates no
+new technical inconsistency. The review was static over the supplied diff,
+reports, comments and cross-document claims; the reviewer did not rerun gates
+or independently recompute hashes/test counts, so those remain lead-run
+evidence. Final approved source/test/config revision is
+`1f39820689c87a646097cf4aa81cc5ef1a3e1bee`; the docs-only closure commit adds
+this approved review report and handoff/log/checklist/ROADMAP bookkeeping. No
+source, test, config or report changed after `1f39820`.
