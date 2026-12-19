@@ -25,3 +25,7 @@ Commands are the checklist gates on the fix commit (full SHA in Git):
 - Focused classes: `EoIrEnvironmentTests` 15/15, `FlareBallisticTests` 10/10.
 
 Round 2 independent review is requested on the fix commit; its report and outcome are recorded separately.
+
+## Round 2 outcome
+
+Independent Pi run `6fa4ca2b84bd4b49a43e59cd2ba0c823` (request `1175`, prior outcome `1174`) reviewed fix commit `40b03a9a44d707ed6b7864febbd9876fb587eeef` and returned **`APPROVED`** with outcome `1176` and no findings. The report is preserved at [review-1175-6fa4ca2b84bd4b49a43e59cd2ba0c823.md](review-1175-6fa4ca2b84bd4b49a43e59cd2ba0c823.md). It confirms all six Round-1 findings are resolved, the diff remains within the authorized Phase 4A scope, and the contracts/handoff counts are consistent. The reviewer noted that its run was static (no commands executed), so the gate results above remain lead-run evidence; automated checkpoint warnings are process telemetry and are not cleared by the verdict.
