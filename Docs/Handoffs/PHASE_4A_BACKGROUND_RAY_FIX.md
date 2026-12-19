@@ -1,6 +1,6 @@
 # Phase 4A follow-up — curved-Earth background ray termination
 
-Status: implemented, pending independent review
+Status: implemented and independently reviewed
 
 ## Defect
 
@@ -47,4 +47,8 @@ The computation is in-place and allocation-free; no public signatures changed.
 | `dotnet run --project SimCli -c Release --no-build -- verify-configs configs/` | `atmospheres=1 terrains=1 config-set-hash=0x0e611e8b752f5590 airframes=3` |
 | Focused `EoIrEnvironmentTests` | 19/19 passed |
 
-Independent Moldarium review of the fix commit is requested; its run/outcome and report are recorded after approval.
+## Independent review
+
+Independent Pi run `f9dc514f3da24258b18ca5df8d9d63dd` (request `1181`, thinking high) reviewed fix commit `85830d4240bb9b7b2042fa32a87c0782f3efca0d` and returned **`APPROVED`** with outcome `1182` and no findings. Its report is preserved at [review-1181-f9dc514f3da24258b18ca5df8d9d63dd.md](review-1181-f9dc514f3da24258b18ca5df8d9d63dd.md).
+
+The reviewer confirmed the quadratic clearance matches the documented curved datum, the stable roots select the earliest non-positive clearance interval, hit position/normal/material/range come from the straight-ray parameter, generic probe elevation and range recovery are consistent, the tests exercise the real behaviors, and docs align with no public API or allocation change. The review was static (reviewer executed no commands), so the gate table above is lead-run evidence. The reviewer also noted that the new Moldarium objective `phase-4a-background-ray-fix` (event `1180`) is proposed rather than user-approved in Moldarium; this approval covers the code and documentation only and is not by itself authorization for Slice 4B.
