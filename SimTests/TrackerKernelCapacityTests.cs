@@ -367,6 +367,49 @@ public sealed class TrackerKernelCapacityTests
         Assert.Equal(1u, nextId);
     }
 
+    [Fact]
+    public void StepScratchStaysBoundedForOutcomeSpansBeyondFormerStackAllocation()
+    {
+        // 262144 outcomes would have needed a 1 MiB stackalloc for the old index array.
+        // Kernel scratch is now bounded by the track count, independent of outcome count.
+        const int outcomeCount = 262144;
+        const int trackCapacity = 3;
+        CcmOutcome[] outcomes = new CcmOutcome[outcomeCount];
+        TrackSlot[] tracks = new TrackSlot[trackCapacity];
+        TrackerConfig cfg = MakeConfig(trackCapacity, initM: 3, initN: 4);
+        uint nextId = 1;
+
+        // First dwell: three real detections at the very start, followed by 262141 rejected outcomes.
+        for (int j = 0; j < trackCapacity; j++)
+        {
+            outcomes[j] = TargetOutcome(j, 0.0);
+        }
+
+        TrackerAndFusion.Step(tracks, outcomes, 0.0, default, default, SensorCenterFreqHz, in cfg, ref nextId);
+        Assert.Equal(trackCapacity, CountActive(tracks));
+        Assert.Equal(4u, nextId);
+
+        // Second dwell: the real detections sit at the final three indices, so association and
+        // update must scan the entire outcome span before finding them.
+        for (int j = 0; j < trackCapacity; j++)
+        {
+            outcomes[j] = default;
+            outcomes[outcomeCount - trackCapacity + j] = TargetOutcome(j, 0.1);
+        }
+
+        TrackerAndFusion.Step(tracks, outcomes, 0.1, default, default, SensorCenterFreqHz, in cfg, ref nextId);
+        Assert.Equal(trackCapacity, CountActive(tracks));
+        Assert.Equal(4u, nextId);
+        for (int slot = 0; slot < trackCapacity; slot++)
+        {
+            Assert.Equal(TrackLifecycleState.Tentative, tracks[slot].State);
+            Assert.Equal((uint)(slot + 1), tracks[slot].TrackId);
+            Assert.Equal(TargetHint(slot), tracks[slot].LastTargetHint);
+            Assert.Equal(0.1, tracks[slot].LastDetectionTimeS, 9);
+            Assert.Equal(0.1, tracks[slot].LastUpdateTimeS, 9);
+        }
+    }
+
     private static CcmOutcome[][] BuildAllocationFrames(int outcomeCount, int acceptedAngleLessFillers, int frameCount)
     {
         CcmOutcome[][] frames = new CcmOutcome[frameCount][];

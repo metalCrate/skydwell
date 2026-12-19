@@ -1769,10 +1769,11 @@ public sealed partial class SimWorld
             writer.Write(ap.PrfScheduleStep);
             writer.Write(world.slotNextTrackId![slot]);
 
-            // Schema 17+: hash the slot's reserved track count followed by exactly its
-            // allocated arena slice in track order. Offsets and free-block placement are
-            // snapshot state but are not hashed, keeping the digest independent of pool
-            // address layout.
+            // Schema 17+: hash the slot's reserved arena offset and track count followed by
+            // exactly its allocated slice in track order. Placement is semantically
+            // relevant because allocation is first-fit; the free-block list is hashed once
+            // after all slots in WriteMultiBodyHash.
+            writer.Write(world.slotTrackOffsets![slot]);
             Span<TrackSlot> tracks = world.GetRadarTrackSpan(slot);
             writer.Write(tracks.Length);
             for (int t = 0; t < tracks.Length; t++)

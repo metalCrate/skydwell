@@ -458,6 +458,98 @@ public sealed class RadarTrackPoolTests
     }
 
     [Fact]
+    public void StateHashCoversTrackArenaPlacementAndFreeBlockLayout()
+    {
+        const int entityCapacity = 6;
+        const int eventCapacity = 32;
+        const int poolCapacity = 20;
+        SimDefSet assets = LoadAssets(8, 12);
+
+        EntityHandle Spawn8(SimWorld target) =>
+            target.SpawnAirframe(assets, PlatformKey(8), "air.simdef", null, PlatformInit(), faction: 1);
+
+        // Both histories end with live radars in slots 0 and 1 at generations 3 and 2,
+        // no active tracks, and the same free block [16, 20). Only the two radar track
+        // offsets differ: swapped has slot 0 at offset 8 and slot 1 at offset 0.
+        SimWorld swapped = SimWorld.CreateMultiBody(Dt, 909UL, entityCapacity, eventCapacity, assets.ConfigSetHash, trackPoolCapacity: poolCapacity);
+        EntityHandle swappedA = Spawn8(swapped);
+        EntityHandle swappedB = Spawn8(swapped);
+        Assert.Equal((uint)0, swappedA.Index);
+        Assert.Equal((uint)1, swappedB.Index);
+        Assert.True(swapped.Despawn(swappedA));
+        EntityHandle dummy = swapped.SpawnAirframe(assets, "target.simdef", "air.simdef", null, TargetInit(0, 1), faction: 2);
+        Assert.Equal((uint)0, dummy.Index);
+        Assert.Equal(2u, dummy.Generation);
+        Assert.True(swapped.Despawn(swappedB));
+        EntityHandle swappedB2 = Spawn8(swapped);
+        Assert.Equal((uint)1, swappedB2.Index);
+        Assert.Equal(2u, swappedB2.Generation);
+        Assert.True(swapped.Despawn(dummy));
+        EntityHandle swappedA2 = Spawn8(swapped);
+        Assert.Equal((uint)0, swappedA2.Index);
+        Assert.Equal(3u, swappedA2.Generation);
+
+        SimWorld canonical = SimWorld.CreateMultiBody(Dt, 909UL, entityCapacity, eventCapacity, assets.ConfigSetHash, trackPoolCapacity: poolCapacity);
+        EntityHandle canonicalA = Spawn8(canonical);
+        EntityHandle canonicalB = Spawn8(canonical);
+        Assert.Equal((uint)0, canonicalA.Index);
+        Assert.Equal((uint)1, canonicalB.Index);
+        Assert.True(canonical.Despawn(canonicalB));
+        EntityHandle canonicalB2 = Spawn8(canonical);
+        Assert.Equal((uint)1, canonicalB2.Index);
+        Assert.Equal(2u, canonicalB2.Generation);
+        Assert.True(canonical.Despawn(canonicalA));
+        EntityHandle canonicalA2 = Spawn8(canonical);
+        Assert.Equal((uint)0, canonicalA2.Index);
+        Assert.Equal(2u, canonicalA2.Generation);
+        Assert.True(canonical.Despawn(canonicalA2));
+        EntityHandle canonicalA3 = Spawn8(canonical);
+        Assert.Equal((uint)0, canonicalA3.Index);
+        Assert.Equal(3u, canonicalA3.Generation);
+
+        // Identical occupied slots, generations, radar definitions, empty track slices and free blocks.
+        Assert.Equal(2, CountOccupied(swapped));
+        Assert.Equal(2, CountOccupied(canonical));
+        Assert.Equal(swapped.Entities.Generations[0], canonical.Entities.Generations[0]);
+        Assert.Equal(swapped.Entities.Generations[1], canonical.Entities.Generations[1]);
+        Assert.Equal(3u, swapped.Entities.Generations[0]);
+        Assert.Equal(2u, swapped.Entities.Generations[1]);
+        Assert.Equal(8, swapped.GetRadarTrackCapacity(swappedA2));
+        Assert.Equal(8, swapped.GetRadarTrackCapacity(swappedB2));
+        Assert.Equal(8, canonical.GetRadarTrackCapacity(canonicalA3));
+        Assert.Equal(8, canonical.GetRadarTrackCapacity(canonicalB2));
+        TrackSlot[] probe = new TrackSlot[8];
+        Assert.Equal(0, swapped.GetActiveRadarTracks(swappedA2, probe));
+        Assert.Equal(0, swapped.GetActiveRadarTracks(swappedB2, probe));
+        Assert.Equal(0, canonical.GetActiveRadarTracks(canonicalA3, probe));
+        Assert.Equal(0, canonical.GetActiveRadarTracks(canonicalB2, probe));
+
+        byte[] swappedHash = new byte[32];
+        byte[] canonicalHash = new byte[32];
+        SimWorld.ComputeStateHash(in swapped, swappedHash);
+        SimWorld.ComputeStateHash(in canonical, canonicalHash);
+        Assert.NotEqual(swappedHash, canonicalHash);
+
+        // First-fit placement changes future allocation: freeing slot 0 in the swapped layout
+        // yields a coalesced [8, 20) free block that accepts a 12-track radar, while the
+        // canonical layout leaves only [0, 8) and [16, 20) and must reject it atomically.
+        Assert.True(swapped.Despawn(swappedA2));
+        EntityHandle twelve = swapped.SpawnAirframe(assets, PlatformKey(12), "air.simdef", null, PlatformInit(), faction: 1);
+        Assert.Equal((uint)0, twelve.Index);
+        Assert.Equal(12, swapped.GetRadarTrackCapacity(twelve));
+        Assert.True(canonical.Despawn(canonicalA3));
+        byte[] beforeFailure = new byte[32];
+        byte[] afterFailure = new byte[32];
+        SimWorld.ComputeStateHash(in canonical, beforeFailure);
+        Assert.Throws<InvalidOperationException>(() =>
+            canonical.SpawnAirframe(assets, PlatformKey(12), "air.simdef", null, PlatformInit(), faction: 1));
+        SimWorld.ComputeStateHash(in canonical, afterFailure);
+        Assert.Equal(beforeFailure, afterFailure);
+        Assert.False(canonical.Entities.Occupied[0]);
+        Assert.Equal(8, canonical.GetRadarTrackCapacity(canonicalB2));
+    }
+
+    [Fact]
     public void RadarSpawnFailureIsAtomicWhenTrackPoolIsExhausted()
     {
         SimDefSet assets = LoadAssets(1, 2, 4, 6);

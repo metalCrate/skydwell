@@ -16,13 +16,16 @@ public static class TrackerAndFusion
     /// storage only; accepted outcome counts are bounded by the caller's buffer.
     /// </summary>
     public const int MaxTracks = 256;
+    private const int AssignedOutcomeTableSize = 512;
+    private const int AssignedOutcomeTableMask = AssignedOutcomeTableSize - 1;
 
     /// <summary>
     /// Advances all tracks in <paramref name="tracks"/> to <paramref name="currentTimeS"/>,
     /// performs Mahalanobis gating and deterministic GNN association against accepted <paramref name="outcomes"/>,
     /// updates 2-model CV/CA IMM filters, and manages M-of-N initiation and coast-to-drop lifecycle.
-    /// <paramref name="tracks"/> is capped at <see cref="MaxTracks"/>; <paramref name="outcomes"/> is
-    /// caller-bounded (each outcome is scanned once and only accepted ones are indexed).
+    /// <paramref name="tracks"/> is capped at <see cref="MaxTracks"/>; <paramref name="outcomes"/> has
+    /// no kernel cap (the caller bounds it) and kernel scratch stays bounded by the track count,
+    /// independent of the outcome count.
     /// </summary>
     public static void Step(
         Span<TrackSlot> tracks,
@@ -72,62 +75,52 @@ public static class TrackerAndFusion
             }
         }
 
-        // 2. Filter valid accepted outcomes into a stackalloc index list. Scratch is
-        // O(nOutcomes + nTracks + nValidDets) bytes on the stack and zero heap:
-        // validDetIndices = 4*nOutcomes, trackToDet = 4*nTracks, detAssigned = nValidDets.
-        // outcomes are caller-bounded and deliberately not capped by MaxTracks (which limits
-        // the tracks span): SimWorld passes at most its detection/outcome scratch capacity
-        // max(16, entityCapacity*4), exposed as SimWorld.MaxRfDetectionsPerStep.
-        Span<int> validDetIndices = stackalloc int[nOutcomes];
-        int nValidDets = 0;
-        for (int j = 0; j < nOutcomes; j++)
-        {
-            if (outcomes[j].Accepted)
-            {
-                validDetIndices[nValidDets++] = j;
-            }
-        }
+        // 2. Deterministic GNN association over accepted outcomes. Scratch is bounded by
+        // nTracks and independent of nOutcomes, so outcomes remain caller-bounded with no
+        // arbitrary cap and no stack allocation proportional to the outcome count:
+        // trackToOutcome is 4*nTracks bytes and assignedOutcomes is a fixed 512-entry
+        // open-addressed set (2 KiB) holding at most one accepted outcome index per track.
+        // Heap allocation is zero.
+        Span<int> trackToOutcome = stackalloc int[nTracks];
+        trackToOutcome.Fill(-1);
+        Span<int> assignedOutcomes = stackalloc int[AssignedOutcomeTableSize];
+        assignedOutcomes.Fill(-1);
 
-        Span<int> trackToDet = stackalloc int[nTracks];
-        trackToDet.Fill(-1);
-        Span<bool> detAssigned = stackalloc bool[nValidDets];
-        detAssigned.Clear();
-
-        if (nTracks > 0 && nValidDets > 0)
+        if (nTracks > 0 && nOutcomes > 0)
         {
             // Iterative deterministic GNN: repeatedly select the globally minimum gated
             // (track, det) pair among unassigned tracks and detections. No cost matrix is
-            // stored, so the only kernel scratch is the O(nOutcomes + nTracks + nValidDets)
-            // stackalloc above plus fixed-size local frames; heap allocation is zero.
-            // Time is O(nTracks * nValidDets * min(nTracks, nValidDets)) because gated costs
+            // stored, so the only kernel scratch is the O(nTracks) stackalloc above plus
+            // fixed-size local frames; heap allocation is zero. Time is
+            // O(nTracks * nOutcomes * min(nTracks, nAssociatedAccepted)) because gated costs
             // are recomputed for remaining pairs on each selection pass.
             while (true)
             {
                 double bestCost = double.PositiveInfinity;
                 int bestTrack = -1;
-                int bestDetSlot = -1;
+                int bestOutcome = -1;
 
                 for (int i = 0; i < nTracks; i++)
                 {
-                    if (trackToDet[i] >= 0 || tracks[i].State == TrackLifecycleState.Dropped)
+                    if (trackToOutcome[i] >= 0 || tracks[i].State == TrackLifecycleState.Dropped)
                     {
                         continue;
                     }
 
-                    for (int k = 0; k < nValidDets; k++)
+                    for (int j = 0; j < nOutcomes; j++)
                     {
-                        if (detAssigned[k])
+                        if (!outcomes[j].Accepted || IsAssignedOutcome(assignedOutcomes, j))
                         {
                             continue;
                         }
 
-                        RfDetection det = outcomes[validDetIndices[k]].Detection;
+                        RfDetection det = outcomes[j].Detection;
                         double d2 = ComputeMahalanobisDistanceSq(in tracks[i], in det, sensorPosM, sensorVelMps, sensorCenterFreqHz, in config);
                         if (d2 <= config.GateGamma && d2 < bestCost)
                         {
                             bestCost = d2;
                             bestTrack = i;
-                            bestDetSlot = k;
+                            bestOutcome = j;
                         }
                     }
                 }
@@ -137,8 +130,8 @@ public static class TrackerAndFusion
                     break;
                 }
 
-                trackToDet[bestTrack] = bestDetSlot;
-                detAssigned[bestDetSlot] = true;
+                trackToOutcome[bestTrack] = bestOutcome;
+                MarkAssignedOutcome(assignedOutcomes, bestOutcome);
             }
         }
 
@@ -151,10 +144,10 @@ public static class TrackerAndFusion
                 continue;
             }
 
-            int detSlot = trackToDet[i];
-            if (detSlot >= 0)
+            int outcomeIndex = trackToOutcome[i];
+            if (outcomeIndex >= 0)
             {
-                RfDetection det = outcomes[validDetIndices[detSlot]].Detection;
+                RfDetection det = outcomes[outcomeIndex].Detection;
                 UpdateTrackWithDetection(ref trk, in det, currentTimeS, sensorPosM, sensorVelMps, sensorCenterFreqHz, in config);
             }
             else if (trk.State == TrackLifecycleState.Tentative)
@@ -164,9 +157,9 @@ public static class TrackerAndFusion
         }
 
         // 4. Initiate new tentative tracks from unassociated accepted detections.
-        for (int k = 0; k < nValidDets; k++)
+        for (int j = 0; j < nOutcomes; j++)
         {
-            if (detAssigned[k])
+            if (!outcomes[j].Accepted || IsAssignedOutcome(assignedOutcomes, j))
             {
                 continue;
             }
@@ -186,7 +179,7 @@ public static class TrackerAndFusion
                 break; // Fixed-capacity buffer full
             }
 
-            RfDetection det = outcomes[validDetIndices[k]].Detection;
+            RfDetection det = outcomes[j].Detection;
             if ((det.Mask & (MeasurementMask.Azimuth | MeasurementMask.Elevation)) != (MeasurementMask.Azimuth | MeasurementMask.Elevation))
             {
                 continue;
@@ -1423,6 +1416,38 @@ public static class TrackerAndFusion
     private static Vec3d VecSub(Vec3d a, Vec3d b) => new(a.X - b.X, a.Y - b.Y, a.Z - b.Z);
     private static Vec3d VecScale(Vec3d a, double s) => new(a.X * s, a.Y * s, a.Z * s);
     private static double VecLengthSq(Vec3d a) => (a.X * a.X) + (a.Y * a.Y) + (a.Z * a.Z);
+
+    private static int AssignedOutcomeTableSlot(int outcomeIndex) =>
+        (int)(((uint)outcomeIndex * 2654435761u) & (uint)AssignedOutcomeTableMask);
+
+    private static bool IsAssignedOutcome(ReadOnlySpan<int> table, int outcomeIndex)
+    {
+        for (int slot = AssignedOutcomeTableSlot(outcomeIndex); ; slot = (slot + 1) & AssignedOutcomeTableMask)
+        {
+            int existing = table[slot];
+            if (existing < 0)
+            {
+                return false;
+            }
+
+            if (existing == outcomeIndex)
+            {
+                return true;
+            }
+        }
+    }
+
+    private static void MarkAssignedOutcome(Span<int> table, int outcomeIndex)
+    {
+        for (int slot = AssignedOutcomeTableSlot(outcomeIndex); ; slot = (slot + 1) & AssignedOutcomeTableMask)
+        {
+            if (table[slot] < 0)
+            {
+                table[slot] = outcomeIndex;
+                return;
+            }
+        }
+    }
 
     private static double WrapAnglePi(double rad)
     {

@@ -1150,6 +1150,16 @@ public sealed partial class SimWorld
 
             WriteRfHash(in world, i, writer);
         }
+
+        // Track arena free-block layout is part of the allocation state: first-fit placement
+        // determines whether later radar spawns fit. Slot offsets/counts are hashed with each
+        // radar in WriteRfHash.
+        writer.Write(world.freeBlockCount);
+        for (int f = 0; f < world.freeBlockCount; f++)
+        {
+            writer.Write(world.freeBlockOffsets![f]);
+            writer.Write(world.freeBlockLengths![f]);
+        }
     }
 
     private void ClearSoaSlot(uint idx)
