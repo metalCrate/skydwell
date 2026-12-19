@@ -265,8 +265,19 @@ public static class ReportWriter
 
     private static string FormatLoss(double loss) => double.IsFinite(loss) ? loss.ToString("G8", CultureInfo.InvariantCulture) : "+inf";
 
-    /// <summary>Builds the copy-paste YAML patch snippet with the <c>[CALIBRATED]</c> header comment.</summary>
-    public static string BuildYamlPatch(IReadOnlyList<FitParameter> parameters, IReadOnlyList<double> values, ulong seed, double loss, string? radarPath = null)
+    /// <summary>
+    /// Builds the copy-paste YAML patch snippet with the <c>[CALIBRATED]</c> header comment.
+    /// <paramref name="supportingDefaults"/> carries raw scalar values for sibling fields of blocks that the
+    /// candidate patcher had to auto-create (a missing tracker.imm, front_end or ccm block); they are inserted
+    /// first so the fitted parameter leaves overwrite them and the emitted block is complete after a manual merge.
+    /// </summary>
+    public static string BuildYamlPatch(
+        IReadOnlyList<FitParameter> parameters,
+        IReadOnlyList<double> values,
+        ulong seed,
+        double loss,
+        string? radarPath = null,
+        IReadOnlyList<KeyValuePair<string, string>>? supportingDefaults = null)
     {
         ArgumentNullException.ThrowIfNull(parameters);
         ArgumentNullException.ThrowIfNull(values);
@@ -276,9 +287,17 @@ public static class ReportWriter
         }
 
         var root = new SnippetNode();
+        if (supportingDefaults is not null)
+        {
+            foreach (KeyValuePair<string, string> supporting in supportingDefaults)
+            {
+                InsertSnippetValue(root, supporting.Key.Split('.'), 0, supporting.Value);
+            }
+        }
+
         for (int i = 0; i < parameters.Count; i++)
         {
-            InsertSnippetValue(root, parameters[i].Path.Split('.'), 0, values[i]);
+            InsertSnippetValue(root, parameters[i].Path.Split('.'), 0, FormatPatchValue(values[i]));
         }
 
         var builder = new StringBuilder();
@@ -633,7 +652,7 @@ public static class ReportWriter
 
         public List<SnippetItem>? Sequence { get; set; }
 
-        public double? Leaf { get; set; }
+        public string? Leaf { get; set; }
     }
 
     private sealed class SnippetEntry
@@ -660,7 +679,7 @@ public static class ReportWriter
         public SnippetNode Node { get; } = new();
     }
 
-    private static void InsertSnippetValue(SnippetNode root, string[] segments, int position, double value)
+    private static void InsertSnippetValue(SnippetNode root, string[] segments, int position, string value)
     {
         SnippetNode current = root;
         for (int i = position; i < segments.Length; i++)
@@ -759,9 +778,9 @@ public static class ReportWriter
     {
         string pad = new(' ', indent);
         SnippetNode node = entry.Node;
-        if (node.Leaf.HasValue)
+        if (node.Leaf is not null)
         {
-            builder.Append(pad).Append(entry.Key).Append(": ").Append(FormatPatchValue(node.Leaf.Value)).Append('\n');
+            builder.Append(pad).Append(entry.Key).Append(": ").Append(node.Leaf).Append('\n');
             return;
         }
 
@@ -801,9 +820,9 @@ public static class ReportWriter
             SnippetEntry entry = node.Map[i];
             string prefix = i == 0 ? itemPad + "- " : childPad;
             SnippetNode child = entry.Node;
-            if (child.Leaf.HasValue)
+            if (child.Leaf is not null)
             {
-                builder.Append(prefix).Append(entry.Key).Append(": ").Append(FormatPatchValue(child.Leaf.Value)).Append('\n');
+                builder.Append(prefix).Append(entry.Key).Append(": ").Append(child.Leaf).Append('\n');
             }
             else
             {

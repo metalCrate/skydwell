@@ -229,10 +229,12 @@ public sealed class ScenarioCliTests
         (int badOptionExit, _, string badOptionErr) = Cli.Run("validate-spec", "whatever.fit.yaml", "--out-json", "x.json");
         Assert.Equal(2, badOptionExit);
         Assert.Contains("only valid for the fit command", badOptionErr, StringComparison.Ordinal);
+        Assert.Contains("Usage:", badOptionErr, StringComparison.Ordinal);
 
         (int danglingExit, _, string danglingErr) = Cli.Run("fit", "whatever.fit.yaml", "--out-report");
         Assert.Equal(2, danglingExit);
         Assert.Contains("requires a non-empty path", danglingErr, StringComparison.Ordinal);
+        Assert.Contains("Usage:", danglingErr, StringComparison.Ordinal);
 
         (int unknownOptionExit, _, string unknownOptionErr) = Cli.Run("eval", "whatever.fit.yaml", "--bogus");
         Assert.Equal(2, unknownOptionExit);

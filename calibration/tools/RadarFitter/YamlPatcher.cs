@@ -8,9 +8,14 @@ using SimCli;
 using SimCore;
 using SimCore.Contracts;
 using YamlDotNet.Core;
+using YamlDotNet.Core.Events;
 using YamlDotNet.RepresentationModel;
 
 namespace RadarFitter;
+
+// RadarFitter resolves and patches radar YAML locally but never writes sources. Parsing and component
+// resolution deliberately mirror SimCli.ConfigBaker: bounded reads, no anchors/aliases/tags or merge keys,
+// bounded YAML nesting, and component references confined to config_root without traversing links.
 
 /// <summary>Raised when a candidate parameter vector cannot be baked into a valid radar definition.</summary>
 public sealed class InvalidCandidateException : Exception
@@ -121,6 +126,11 @@ public sealed class RadarSource
         ("initial_accel_sigma_mps2", "20.0"),
     ];
 
+    // Mirrors SimCli.ConfigBaker's MaxYamlCharacters, YAML nesting limit and MaxComponentDepth.
+    private const int MaxYamlCharacters = 1024 * 1024;
+    private const int MaxYamlNestingDepth = 16;
+    private const int MaxComponentNestingDepth = 4;
+
     private readonly YamlMappingNode resolvedRoot;
     private readonly List<ParameterBinding> bindings;
 
@@ -162,10 +172,27 @@ public sealed class RadarSource
             throw new FitSpecException($"radar_yaml file not found: {radarPath}");
         }
 
+        try
+        {
+            if ((File.GetAttributes(radarPath) & FileAttributes.ReparsePoint) != 0)
+            {
+                throw new FitSpecException($"radar YAML '{radarPath}' must not be a link or reparse point");
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            throw new FitSpecException($"unable to read radar YAML '{radarPath}': {error.Message}", error);
+        }
+
         string source;
         try
         {
-            source = File.ReadAllText(radarPath);
+            source = ReadBoundedYaml(radarPath);
+            ValidateYamlStructure(source, $"radar YAML '{radarPath}'");
+        }
+        catch (InvalidDataException error)
+        {
+            throw new FitSpecException($"radar YAML '{radarPath}': {error.Message}", error);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
@@ -177,6 +204,18 @@ public sealed class RadarSource
         if (!string.Equals(role, "radar", StringComparison.Ordinal))
         {
             throw new FitSpecException($"radar_yaml '{radarPath}' must be a 'role: radar' asset (found role '{role ?? "<missing>"}')");
+        }
+
+        // Validate the raw authored asset and its components with the real baker before any parameter
+        // patching. Auto-created blocks are a candidate/proposal convenience; they must never make an
+        // otherwise invalid authored radar (for example an imm_kalman radar missing tracker.imm) pass.
+        try
+        {
+            _ = ConfigBaker.Bake(source, configRoot);
+        }
+        catch (Exception error) when (error is InvalidDataException or ArgumentException or YamlException or InvalidOperationException or IOException or FormatException or OverflowException)
+        {
+            throw new FitSpecException($"radar YAML '{radarPath}' does not bake into a valid radar definition: {error.Message}", error);
         }
 
         YamlMappingNode resolved;
@@ -206,15 +245,7 @@ public sealed class RadarSource
             bindings.Add(BindParameter(resolved, modeProfileCount, parameter, radarPath));
         }
 
-        var radarSource = new RadarSource(radarPath, configRoot, resolved, modeProfileCount, bindings);
-
-        // The authored configuration must itself bake and load; otherwise every fit would be meaningless.
-        if (!radarSource.TryBuildCandidate(spec.Parameters, radarSource.ReadInitialValues(spec.Parameters), out _, out string? baseError))
-        {
-            throw new FitSpecException($"radar YAML '{radarPath}' does not bake into a valid radar definition: {baseError}");
-        }
-
-        return radarSource;
+        return new RadarSource(radarPath, configRoot, resolved, modeProfileCount, bindings);
     }
 
     /// <summary>Reads the authored value for each parameter from the resolved radar YAML (before any bound clamping).</summary>
@@ -239,6 +270,91 @@ public sealed class RadarSource
 
         return values;
     }
+
+    /// <summary>
+    /// Returns extra sibling defaults (raw YAML scalar text) that a mergeable patch proposal needs when a
+    /// fitted parameter targets a block the authored radar omitted and the candidate patcher auto-created:
+    /// all six <c>tracker.imm</c> fields, or the complete legacy <c>front_end</c>/<c>ccm</c> block at the root
+    /// or on a mode profile. Tuned leaves are filled with their fitted values; the rest keep the same defaults
+    /// used to bake the candidate. Blocks already present in the authored radar produce no extra entries, so
+    /// only the tuned leaves are proposed for them.
+    /// </summary>
+    public IReadOnlyList<KeyValuePair<string, string>> GetSupportingPatchValues(IReadOnlyList<FitParameter> parameters, IReadOnlyList<double> values)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
+        ArgumentNullException.ThrowIfNull(values);
+        if (parameters.Count != bindings.Count || values.Count != bindings.Count)
+        {
+            throw new ArgumentException("Parameter/value lists do not match the bindings captured at load time.");
+        }
+
+        var tuned = new Dictionary<string, string>(StringComparer.Ordinal);
+        for (int i = 0; i < bindings.Count; i++)
+        {
+            if (!string.Equals(parameters[i].Path, bindings[i].Path, StringComparison.Ordinal))
+            {
+                throw new ArgumentException($"Parameter at index {i} ('{parameters[i].Path}') does not match the loaded spec binding ('{bindings[i].Path}').");
+            }
+
+            if (!double.IsFinite(values[i]))
+            {
+                throw new InvalidCandidateException($"parameter '{bindings[i].Path}' received a non-finite value");
+            }
+
+            tuned[CanonicalBindingPath(bindings[i])] = FormatNumber(values[i]);
+        }
+
+        var result = new List<KeyValuePair<string, string>>();
+        if (bindings.Exists(binding => binding.Kind == BindingKind.TrackerImm) &&
+            TryGetMapping(resolvedRoot, "tracker", out YamlNode? trackerNode) && trackerNode is YamlMappingNode trackerMapping &&
+            !TryGetMapping(trackerMapping, "imm", out _))
+        {
+            foreach ((string key, string defaultValue) in ImmDefaults)
+            {
+                string path = "tracker.imm." + key;
+                result.Add(new KeyValuePair<string, string>(path, tuned.TryGetValue(path, out string? fitted) ? fitted : defaultValue));
+            }
+        }
+
+        var seenBlocks = new HashSet<string>(StringComparer.Ordinal);
+        foreach (ParameterBinding binding in bindings)
+        {
+            if (binding.Kind is not (BindingKind.FrontEnd or BindingKind.Ccm))
+            {
+                continue;
+            }
+
+            string blockName = binding.Kind == BindingKind.FrontEnd ? "front_end" : "ccm";
+            string prefix = binding.ProfileIndex >= 0
+                ? "mode_profiles[" + binding.ProfileIndex.ToString(CultureInfo.InvariantCulture) + "]."
+                : string.Empty;
+            string blockPath = prefix + blockName;
+            if (!seenBlocks.Add(blockPath))
+            {
+                continue;
+            }
+
+            YamlMappingNode scope = binding.ProfileIndex >= 0 ? GetProfileScope(resolvedRoot, binding.ProfileIndex) : resolvedRoot;
+            if (TryGetMapping(scope, blockName, out _))
+            {
+                continue;
+            }
+
+            (string Key, string Value)[] defaults = binding.Kind == BindingKind.FrontEnd ? FrontEndDefaults() : CcmDefaults();
+            foreach ((string key, string defaultValue) in defaults)
+            {
+                string path = blockPath + "." + key;
+                result.Add(new KeyValuePair<string, string>(path, tuned.TryGetValue(path, out string? fitted) ? fitted : defaultValue));
+            }
+        }
+
+        return result;
+    }
+
+    private static string CanonicalBindingPath(ParameterBinding binding) =>
+        binding.ProfileIndex >= 0
+            ? "mode_profiles[" + binding.ProfileIndex.ToString(CultureInfo.InvariantCulture) + "]." + binding.Tail
+            : binding.Tail;
 
     /// <summary>
     /// Builds a radar definition from physical parameter values. Never throws for an invalid candidate:
@@ -743,6 +859,91 @@ public sealed class RadarSource
     // patched document can be handed to ConfigBaker.Bake(patchedYaml, configRoot) with no refs left.
     // ---------------------------------------------------------------------------------------------
 
+    /// <summary>Reads at most ConfigBaker's 1 MiB YAML character budget from a file without writing anything.</summary>
+    private static string ReadBoundedYaml(string path)
+    {
+        using var reader = new StreamReader(path, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        var buffer = new char[MaxYamlCharacters + 1];
+        int length = reader.ReadBlock(buffer, 0, buffer.Length);
+        if (length > MaxYamlCharacters)
+        {
+            throw new InvalidDataException("YAML asset exceeds the supported size.");
+        }
+
+        return new string(buffer, 0, length);
+    }
+
+    /// <summary>
+    /// Mirrors ConfigBaker.ValidateYamlStructure: rejects anchors, aliases, explicit tags, merge keys,
+    /// non-scalar or duplicate mapping keys, and nesting deeper than 16. Called for the radar YAML and for
+    /// every referenced component before they are parsed into the representational model.
+    /// </summary>
+    private static void ValidateYamlStructure(string source, string description)
+    {
+        try
+        {
+            var parser = new Parser(new StringReader(source));
+            int depth = 0;
+            while (parser.MoveNext())
+            {
+                switch (parser.Current)
+                {
+                    case AnchorAlias:
+                    case NodeEvent node when !node.Anchor.IsEmpty || !node.Tag.IsEmpty:
+                        throw new InvalidDataException("YAML aliases, anchors and explicit tags are unsupported.");
+                    case MappingStart or SequenceStart:
+                        if (++depth > MaxYamlNestingDepth)
+                        {
+                            throw new InvalidDataException("YAML nesting exceeds the supported depth.");
+                        }
+
+                        break;
+                    case MappingEnd or SequenceEnd:
+                        depth--;
+                        break;
+                }
+            }
+
+            var yaml = new YamlStream();
+            yaml.Load(new StringReader(source));
+            foreach (YamlDocument document in yaml.Documents)
+            {
+                ValidateYamlMappingKeys(document.RootNode);
+            }
+        }
+        catch (YamlException error)
+        {
+            throw new InvalidDataException($"{description} is not valid YAML: {error.Message}", error);
+        }
+    }
+
+    private static void ValidateYamlMappingKeys(YamlNode node)
+    {
+        switch (node)
+        {
+            case YamlMappingNode mapping:
+                var keys = new HashSet<string>(StringComparer.Ordinal);
+                foreach (KeyValuePair<YamlNode, YamlNode> pair in mapping.Children)
+                {
+                    if (pair.Key is not YamlScalarNode { Value: string key } || key == "<<" || !keys.Add(key))
+                    {
+                        throw new InvalidDataException("YAML mappings require unique scalar keys and no merge keys.");
+                    }
+
+                    ValidateYamlMappingKeys(pair.Value);
+                }
+
+                break;
+            case YamlSequenceNode sequence:
+                foreach (YamlNode child in sequence.Children)
+                {
+                    ValidateYamlMappingKeys(child);
+                }
+
+                break;
+        }
+    }
+
     private static YamlMappingNode ParseMapping(string source, string description)
     {
         try
@@ -931,25 +1132,85 @@ public sealed class RadarSource
             throw new InvalidDataException($"circular component reference '{normalized}'");
         }
 
-        string fullRoot = Path.GetFullPath(configRoot);
-        string fullPath = Path.GetFullPath(Path.Combine(fullRoot, normalized.Replace('/', Path.DirectorySeparatorChar)));
-        string relative = Path.GetRelativePath(fullRoot, fullPath);
-        if (Path.IsPathRooted(relative) || relative == ".." ||
-            relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) ||
-            relative.StartsWith(".." + Path.AltDirectorySeparatorChar, StringComparison.Ordinal))
+        if (active.Count >= MaxComponentNestingDepth)
         {
-            throw new InvalidDataException($"component reference '{normalized}' escapes the config root");
+            throw new InvalidDataException($"component nesting exceeds the maximum depth of {MaxComponentNestingDepth}");
         }
 
-        if (!File.Exists(fullPath))
+        string fullRoot = Path.GetFullPath(configRoot);
+        FileAttributes rootAttributes;
+        try
         {
-            throw new InvalidDataException($"unable to load component '{normalized}': file not found under config root '{fullRoot}'");
+            rootAttributes = File.GetAttributes(fullRoot);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            throw new InvalidDataException($"unable to load component '{normalized}': {error.Message}", error);
+        }
+
+        if ((rootAttributes & FileAttributes.ReparsePoint) != 0)
+        {
+            throw new InvalidDataException("component source root must not be a link or reparse point");
+        }
+
+        if ((rootAttributes & FileAttributes.Directory) == 0)
+        {
+            throw new InvalidDataException("component source root must be a directory");
+        }
+
+        // Resolve and validate every path segment the same way ConfigBaker's file component resolver
+        // does: stay under config_root and refuse reparse points (symlinks/junctions) on the way.
+        string fullPath = fullRoot;
+        string[] pathParts = normalized.Split('/');
+        for (int index = 0; index < pathParts.Length; index++)
+        {
+            fullPath = Path.Combine(fullPath, pathParts[index]);
+            string full = Path.GetFullPath(fullPath);
+            string relative = Path.GetRelativePath(fullRoot, full);
+            if (relative == "." || Path.IsPathRooted(relative) || relative == ".." ||
+                relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) ||
+                relative.StartsWith(".." + Path.AltDirectorySeparatorChar, StringComparison.Ordinal))
+            {
+                throw new InvalidDataException($"component reference '{normalized}' escapes the config root");
+            }
+
+            FileAttributes attributes;
+            try
+            {
+                attributes = File.GetAttributes(full);
+            }
+            catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
+            {
+                throw new InvalidDataException($"unable to load component '{normalized}': file not found under config root '{fullRoot}'");
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                throw new InvalidDataException($"unable to load component '{normalized}': {error.Message}", error);
+            }
+
+            if ((attributes & FileAttributes.ReparsePoint) != 0)
+            {
+                throw new InvalidDataException($"component reference '{normalized}' must not traverse links");
+            }
+
+            bool directory = (attributes & FileAttributes.Directory) != 0;
+            if ((index < pathParts.Length - 1 && !directory) || (index == pathParts.Length - 1 && directory))
+            {
+                throw new InvalidDataException($"component reference '{normalized}' is not a regular file under the config root");
+            }
+
+            fullPath = full;
         }
 
         string source;
         try
         {
-            source = File.ReadAllText(fullPath);
+            source = ReadBoundedYaml(fullPath);
+            ValidateYamlStructure(source, $"component '{normalized}'");
+        }
+        catch (InvalidDataException error)
+        {
+            throw new InvalidDataException($"unable to load component '{normalized}': {error.Message}", error);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {

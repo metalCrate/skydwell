@@ -77,12 +77,14 @@ public static class Program
                 if (command != "fit")
                 {
                     stderr.WriteLine($"error: option '{arg}' is only valid for the fit command");
+                    stderr.Write(Usage);
                     return 2;
                 }
 
                 if (i + 1 >= args.Length || string.IsNullOrWhiteSpace(args[i + 1]) || args[i + 1].StartsWith("--", StringComparison.Ordinal))
                 {
                     stderr.WriteLine($"error: option '{arg}' requires a non-empty path argument");
+                    stderr.Write(Usage);
                     return 2;
                 }
 
@@ -228,6 +230,11 @@ public static class Program
     {
         FitSpec spec = FitSpecLoader.Load(specPath, allowHardwareOverride);
         RadarSource source = RadarSource.Load(spec);
+        if (!TryValidateOutputPaths(outReport, outJson, spec, stderr))
+        {
+            return 2;
+        }
+
         double[] authored = source.ReadInitialValues(spec.Parameters);
         List<ReportWarning> warnings = BuildSpecWarnings(spec);
         ComputeInitialPoint(spec, authored, out double[] initialU, out double[] initialValues, warnings);
@@ -482,6 +489,96 @@ public static class Program
         return warnings;
     }
 
+    /// <summary>
+    /// Guards the fit command's report outputs before any optimization or write. The tool never writes
+    /// inside the resolved config root (including any configs/ directory) or over one of its input files;
+    /// an offending path is an exit-2 usage error and no output file is produced.
+    /// </summary>
+    private static bool TryValidateOutputPaths(string? outReport, string? outJson, FitSpec spec, TextWriter stderr)
+    {
+        string? error = ValidateOutputPath(outReport, "--out-report", spec)
+            ?? ValidateOutputPath(outJson, "--out-json", spec);
+        if (error is null && !string.IsNullOrWhiteSpace(outReport) && !string.IsNullOrWhiteSpace(outJson))
+        {
+            try
+            {
+                string reportFull = Path.GetFullPath(outReport);
+                string jsonFull = Path.GetFullPath(outJson);
+                if (string.Equals(reportFull, jsonFull, StringComparison.OrdinalIgnoreCase))
+                {
+                    error = $"--out-report and --out-json must name different files (both resolve to '{reportFull}')";
+                }
+            }
+            catch (Exception pathError) when (pathError is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                error = "invalid output path: " + pathError.Message;
+            }
+        }
+
+        if (error is null)
+        {
+            return true;
+        }
+
+        stderr.WriteLine("error: " + error);
+        stderr.Write(Usage);
+        return false;
+    }
+
+    private static string? ValidateOutputPath(string? path, string option, FitSpec spec)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return null;
+        }
+
+        string full;
+        try
+        {
+            full = Path.GetFullPath(path);
+        }
+        catch (Exception error) when (error is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return $"option '{option}' has an invalid path '{path}': {error.Message}";
+        }
+
+        if (string.Equals(full, Path.GetFullPath(spec.RadarYamlPath), StringComparison.OrdinalIgnoreCase))
+        {
+            return $"option '{option}' path '{path}' would overwrite the radar YAML asset; choose a separate output path";
+        }
+
+        if (string.Equals(full, Path.GetFullPath(spec.SpecPath), StringComparison.OrdinalIgnoreCase))
+        {
+            return $"option '{option}' path '{path}' would overwrite the fit spec; choose a separate output path";
+        }
+
+        string configRoot = Path.GetFullPath(spec.ConfigRootPath);
+        if (IsSameOrUnder(full, configRoot))
+        {
+            return $"option '{option}' path '{path}' resolves inside config_root '{spec.ConfigRootPath}'; choose an output path outside the authoring root";
+        }
+
+        string[] segments = full.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
+        foreach (string segment in segments)
+        {
+            if (string.Equals(segment, "configs", StringComparison.OrdinalIgnoreCase))
+            {
+                return $"option '{option}' path '{path}' resolves under a 'configs' directory; RadarFitter never writes under configs/";
+            }
+        }
+
+        return null;
+    }
+
+    private static bool IsSameOrUnder(string fullPath, string directory)
+    {
+        string relative = Path.GetRelativePath(directory, fullPath);
+        return relative == "." ||
+            (!Path.IsPathRooted(relative) && relative != ".." &&
+                !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) &&
+                !relative.StartsWith(".." + Path.AltDirectorySeparatorChar, StringComparison.Ordinal));
+    }
+
     private static FitReport BuildReport(
         FitSpec spec,
         RadarSource source,
@@ -554,8 +651,11 @@ public static class Program
             });
         }
 
+        IReadOnlyList<KeyValuePair<string, string>> supportingDefaults = isFit
+            ? source.GetSupportingPatchValues(spec.Parameters, fittedValues!)
+            : [];
         string patch = isFit
-            ? ReportWriter.BuildYamlPatch(spec.Parameters, fittedValues!, spec.Seed, fittedResult!.Loss, spec.RadarYaml)
+            ? ReportWriter.BuildYamlPatch(spec.Parameters, fittedValues!, spec.Seed, fittedResult!.Loss, spec.RadarYaml, supportingDefaults)
             : string.Empty;
 
         return new FitReport

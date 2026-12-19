@@ -787,7 +787,7 @@ public static class FitSpecLoader
                 throw new FitSpecException($"{context} ('{path}'): {error.Message}", error);
             }
 
-            if (!seen.Add(path))
+            if (!seen.Add(CanonicalParameterPath(path)))
             {
                 throw new FitSpecException($"duplicate parameter path '{path}' in parameters[{index}]");
             }
@@ -809,6 +809,28 @@ public static class FitSpecLoader
         }
 
         return parameters;
+    }
+
+    /// <summary>
+    /// Canonical spelling of a parameter path for duplicate detection. HardwarePolicy.ParseIndex accepts
+    /// leading zeros, so mode_profiles[00] and mode_profiles[0] address the same field and must collide.
+    /// </summary>
+    private static string CanonicalParameterPath(string path)
+    {
+        HardwarePolicy.TrySplitPath(path, out string[] segments, out _);
+        for (int i = 0; i < segments.Length; i++)
+        {
+            if (segments[i].StartsWith("mode_profiles[", StringComparison.Ordinal))
+            {
+                int index = HardwarePolicy.ParseIndex(segments[i]);
+                if (index >= 0)
+                {
+                    segments[i] = "mode_profiles[" + index.ToString(CultureInfo.InvariantCulture) + "]";
+                }
+            }
+        }
+
+        return string.Join('.', segments);
     }
 
     private static ParameterScale ParseScale(string text, string path) => text switch

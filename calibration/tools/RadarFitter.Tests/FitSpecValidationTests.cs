@@ -41,6 +41,7 @@ public sealed class FitSpecValidationTests
             ("probability above one", valid.Replace("    target_pd: 0.50", "    target_pd: 1.5", StringComparison.Ordinal), "target_pd"),
             ("malformed anchor id", valid.Replace("id: look-up-detection", "id: bad id!", StringComparison.Ordinal), "id"),
             ("duplicate parameter path", valid.Replace("- path: receiver.noise_figure_lin", "- path: waveform.system_loss_lin", StringComparison.Ordinal), "duplicate"),
+            ("duplicate leading-zero profile path", valid.Replace("- path: waveform.system_loss_lin", "- path: mode_profiles[00].waveform.system_loss_lin", StringComparison.Ordinal).Replace("- path: receiver.noise_figure_lin", "- path: mode_profiles[0].waveform.system_loss_lin", StringComparison.Ordinal), "duplicate"),
             ("unknown anchor kind", valid.Replace("kind: detection_range", "kind: magic_range", StringComparison.Ordinal), "kind"),
             ("unknown geometry", valid.Replace("geometry: look_up", "geometry: sideways", StringComparison.Ordinal), "geometry"),
             ("non-finite aspect", valid.Replace("target_aspect_deg: 0.0", "target_aspect_deg: .nan", StringComparison.Ordinal), "target_aspect_deg"),

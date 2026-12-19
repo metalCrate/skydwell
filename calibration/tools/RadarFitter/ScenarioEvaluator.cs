@@ -65,9 +65,14 @@ public sealed class EvaluationResult
 /// two-entity <see cref="SimWorld"/> (carrier airframe with the candidate radar mounted, plus a target
 /// airframe) with real aperture scheduling, RF culling, front-end detection and tracker fusion.</description></item>
 /// </list>
-/// Common random numbers: trial <c>t</c> of anchor <c>a</c> always uses
+/// Seeding and common random numbers: trial <c>t</c> of anchor <c>a</c> always uses
 /// <see cref="DeriveTrialSeed"/>(<c>spec.Seed</c>, <c>a</c>, <c>t</c>) as its seed, for every candidate radar and
-/// every range step, so differences between candidates reflect physics rather than Monte Carlo noise.
+/// every range step. Direct-RF anchors reseed the RNG for each range evaluation, so candidates see identical
+/// draws at the same range. Closed-loop tracking anchors create a fresh <see cref="SimWorld"/> from the same
+/// trial seed, but SimWorld consumes one persistent RNG stream whose draw count depends on candidate-dependent
+/// early exits (minimum detectable signal, MLC notch, HPRF eclipsing, LPRF blind speed). Tracking-anchor seeds
+/// are common across candidates, but realized draws are not guaranteed to stay aligned draw-for-draw when two
+/// candidates take different early-exit paths; results are still deterministic for a fixed candidate and seed.
 /// </summary>
 public sealed class ScenarioEvaluator
 {
@@ -707,8 +712,11 @@ public sealed class ScenarioEvaluator
     /// bracket: SimValue = range_min_m and the shortfall is penalised by ((target - Pd(min)) / target)^2. If
     /// Pd(range_max) still meets the target the crossing lies above the bracket: SimValue = range_max_m and the
     /// excess is penalised by ((Pd(max) - target) / (1 - target))^2. Otherwise exactly 14 bisection steps are
-    /// run, keeping the low side that still meets target_pd (Pd is monotone non-increasing in range for a fixed
-    /// CRN seed set) and reporting the midpoint of the final bracket with zero AdditionalLoss.
+    /// run, keeping the low side that still meets target_pd and reporting the midpoint of the final bracket
+    /// with zero AdditionalLoss. This treats empirical Pd(R) as monotonically non-increasing in range; that is
+    /// the expected trend for a fixed trial seed set, but SimCore's HPRF eclipsing, LPRF blind-speed notches and
+    /// MLC/notch effects can make Pd(R) non-monotone. On such radars bisection returns one crossing found by
+    /// the low-side rule, not a guaranteed maximum detection range. Use pd_at_range to probe those features.
     /// </summary>
     private (AnchorResult Result, int Evaluations) EvaluateDetectionRange(CandidateRadar radar, FitAnchor anchor, int anchorIndex)
     {
