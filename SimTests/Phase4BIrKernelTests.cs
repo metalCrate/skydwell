@@ -24,28 +24,39 @@ public sealed class Phase4BIrKernelTests
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Naming", "CA1707:Identifiers should not contain underscores", Justification = "Task-required test name in the Phase 4B acceptance matrix.")]
     public void Radiometry_NoEntityIdentityLeak_Test()
     {
-        // The kernel receives only physical radiometry: the same emitted primitive is
-        // evaluated twice under conceptually different producers (an aircraft and a flare)
-        // by two independent callers. Because no label crosses the interface, the complete
-        // state, track estimate, diagnostics and state hash must be bit-identical.
+        // The kernel receives only physical radiometry: two separately constructed primitive
+        // instances with identical physical values are evaluated under conceptually different
+        // producers (an aircraft and a flare) by two independent callers. Because no label
+        // crosses the interface, the complete state, track estimate, diagnostics and state
+        // hash must be bit-identical, while a genuinely different radiometric spectrum must
+        // produce observably different diagnostics (so the equality is not vacuous).
         OpticalEnvironment environment = LoadNightEnvironment();
         var sensorPos = new Vec3d(0, 0, 5000);
         foreach (IrSeekerKind kind in new[] { IrSeekerKind.Gen1Reticle, IrSeekerKind.Gen2Rosette, IrSeekerKind.Gen3TwoColor })
         {
             IrSeekerSpec spec = IrSeekerSpec.Default(kind);
-            var values = default(SpectralBandValues);
-            values[(int)SpectralBand.MwirCont] = 500.0;
-            values[(int)SpectralBand.MwirPlume] = 120.0;
-            values[(int)SpectralBand.Swir] = 260.0;
-            RadiantPrimitive emittedByAircraft = new()
+            static RadiantPrimitive MakePrimitive(double mwirCont, double mwirPlume, double swir)
             {
-                PositionM = new Vec3d(RangeM, 0, 5000),
-                VelocityMps = new Vec3d(0, -30.0, 0),
-                ProjectedAreaM2 = 0.05,
-                IntensitiesWsr = values,
-            };
+                var bands = default(SpectralBandValues);
+                bands[(int)SpectralBand.MwirCont] = mwirCont;
+                bands[(int)SpectralBand.MwirPlume] = mwirPlume;
+                bands[(int)SpectralBand.Swir] = swir;
+                return new RadiantPrimitive
+                {
+                    PositionM = new Vec3d(RangeM, 0, 5000),
+                    VelocityMps = new Vec3d(0, -30.0, 0),
+                    ProjectedAreaM2 = 0.05,
+                    IntensitiesWsr = bands,
+                };
+            }
+
+            // Two distinct instances with the same physical values: an aircraft-like emitter and
+            // a flare-like emitter with identical band intensities. No producer label is passed.
+            RadiantPrimitive emittedByAircraft = MakePrimitive(mwirCont: 500.0, mwirPlume: 120.0, swir: 260.0);
+            RadiantPrimitive emittedByFlare = MakePrimitive(mwirCont: 500.0, mwirPlume: 120.0, swir: 260.0);
+            Assert.Equal(emittedByAircraft, emittedByFlare);
             IrRun aircraft = Run(spec, environment, sensorPos, [emittedByAircraft]);
-            IrRun flare = Run(spec, environment, sensorPos, [emittedByAircraft]);
+            IrRun flare = Run(spec, environment, sensorPos, [emittedByFlare]);
 
             static byte[] StateBytes(IrRun run)
             {
@@ -64,21 +75,68 @@ public sealed class Phase4BIrKernelTests
             Assert.Equal(aircraft.State, flare.State);
             Assert.True(aircraft.Tone, $"{kind} should track the shared physical emitter.");
             Assert.True(aircraft.MaxSnr > 0.0);
+
+            // Radiometric control: a different band mix at the same geometry is treated differently.
+            // This confirms the run actually consumes the physical spectrum rather than returning a
+            // constant irrespective of input.
+            var differentValues = new SpectralBandValues();
+            differentValues[(int)SpectralBand.MwirCont] = 60.0;
+            differentValues[(int)SpectralBand.MwirPlume] = 300.0;
+            differentValues[(int)SpectralBand.Swir] = 1000.0;
+            RadiantPrimitive differentSpectrum = new()
+            {
+                PositionM = new Vec3d(RangeM, 0, 5000),
+                VelocityMps = new Vec3d(0, -30.0, 0),
+                ProjectedAreaM2 = 0.05,
+                IntensitiesWsr = differentValues,
+            };
+            IrRun different = Run(spec, environment, sensorPos, [differentSpectrum]);
+            Assert.NotEqual(aircraft.Diagnostics, different.Diagnostics);
+            Assert.NotEqual(StateBytes(aircraft), StateBytes(different));
         }
 
-        // Structural guard: the kernel's public surface names no entity/flare/faction or
-        // afterburner label; only physical/state types are accepted.
+        // Structural guard: the kernel's public surface, and the state/diagnostics/spec records it
+        // consumes or produces, name no entity/flare/faction or afterburner label in method names,
+        // parameter names/types, return types, fields or properties; only physical/state types are used.
         string[] forbidden = ["Entity", "Flare", "Faction", "Afterburner", "IsDecoy", "Threat"];
+        static void AssertNoLabel(string owner, string member, string typeName, string[] forbiddenWords)
+        {
+            Assert.DoesNotContain(forbiddenWords, word =>
+                member.Contains(word, StringComparison.Ordinal) ||
+                typeName.Contains(word, StringComparison.Ordinal));
+        }
+
         foreach (MethodInfo method in typeof(IrSeekerKernel).GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly))
         {
-            Assert.DoesNotContain(forbidden, word =>
-                method.Name.Contains(word, StringComparison.Ordinal) ||
-                method.GetParameters().Any(p => p.ParameterType.Name.Contains(word, StringComparison.Ordinal)));
+            AssertNoLabel(nameof(IrSeekerKernel), method.Name, method.ReturnType.Name, forbidden);
+            foreach (ParameterInfo parameter in method.GetParameters())
+            {
+                AssertNoLabel(nameof(IrSeekerKernel), parameter.Name ?? string.Empty, parameter.ParameterType.Name, forbidden);
+            }
         }
 
-        foreach (PropertyInfo property in typeof(IrSeekerKernel).GetProperties(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly))
+        foreach (FieldInfo field in typeof(IrSeekerKernel).GetFields(BindingFlags.Public | BindingFlags.Static | BindingFlags.Instance | BindingFlags.DeclaredOnly))
         {
-            Assert.DoesNotContain(forbidden, word => property.Name.Contains(word, StringComparison.Ordinal));
+            AssertNoLabel(nameof(IrSeekerKernel), field.Name, field.FieldType.Name, forbidden);
+        }
+
+        foreach (PropertyInfo property in typeof(IrSeekerKernel).GetProperties(BindingFlags.Public | BindingFlags.Static | BindingFlags.Instance | BindingFlags.DeclaredOnly))
+        {
+            AssertNoLabel(nameof(IrSeekerKernel), property.Name, property.PropertyType.Name, forbidden);
+        }
+
+        foreach (Type recordType in new[] { typeof(IrSeekerState), typeof(IrSeekerDiagnostics), typeof(IrSeekerSpec) })
+        {
+            const BindingFlags Surface = BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly;
+            foreach (FieldInfo field in recordType.GetFields(Surface))
+            {
+                AssertNoLabel(recordType.Name, field.Name, field.FieldType.Name, forbidden);
+            }
+
+            foreach (PropertyInfo property in recordType.GetProperties(Surface))
+            {
+                AssertNoLabel(recordType.Name, property.Name, property.PropertyType.Name, forbidden);
+            }
         }
     }
 

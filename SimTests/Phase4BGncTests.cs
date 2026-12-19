@@ -243,6 +243,55 @@ public sealed class Phase4BGncTests
         };
         ArgumentException error = Assert.Throws<ArgumentException>(() => definition.WithSensorMounts([mount]));
         Assert.Contains("single inline seeker", error.Message, StringComparison.OrdinalIgnoreCase);
+
+        // The datalink/fusion branch is distinct from the sensor-mount branch: an analog rate loop also
+        // rejects a SARH seeker that enables midcourse datalink, even with no sensor mounts installed.
+        static SarhSeekerSpec MakeSarh(bool midcourseDatalink) => new(
+            new RfReceiverSpec
+            {
+                Role = RfReceiverRole.OneWayIntercept,
+                Passband = RfBand.X,
+                Coherence = RfCoherenceMode.CoherentPulseDoppler,
+                AngleTracker = RfAngleTrackerKind.Monopulse,
+                Steering = RfSteeringKind.Msa,
+                Polarization = RfPolarization.Horizontal,
+                EccmFlags = RfEccmCapabilities.None,
+                CenterFrequencyHz = 10.0e9,
+                BandwidthHz = 2.0e6,
+                NoiseFigureLin = 3.0,
+                MinDetectableSignalW = 1.0e-16,
+                SystemLossLin = 2.0,
+                Antenna = new RfAntennaPattern { MainlobeGainLin = 80.0, SidelobeGainLin = 0.3, HalfBeamwidthRad = 0.25 },
+            },
+            0.5,
+            80.0,
+            50.0,
+            1.0,
+            2.0,
+            requireContinuousIllumination: false,
+            requireRearReference: false,
+            midcourseDatalinkEnabled: midcourseDatalink,
+            handoffRangeM: 30000.0,
+            rearReferenceAntenna: default);
+
+        ArgumentException datalinkError = Assert.Throws<ArgumentException>(() => definition.WithSarhSeeker(MakeSarh(midcourseDatalink: true)));
+        Assert.Contains("midcourse datalink", datalinkError.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Null(definition.SarhSeeker);
+
+        // An inline SARH seeker without midcourse datalink remains a valid single-channel analog fit.
+        OrdnanceDefinition inlineSarh = definition.WithSarhSeeker(MakeSarh(midcourseDatalink: false));
+        Assert.NotNull(inlineSarh.SarhSeeker);
+        Assert.False(inlineSarh.SarhSeeker!.MidcourseDatalinkEnabled);
+
+        // The same datalink-enabled SARH seeker is accepted by the digital hybrid computer; the
+        // rejection is analog-loop-specific rather than a malformed seeker fixture.
+        SimDefSet digitalAssets = LoadAssets("");
+        OrdnanceDefinition digital = digitalAssets.Ordnances["ord.simdef"];
+        Assert.Equal(GuidanceComputerKind.DigitalHybridGnc, digital.Guidance!.GuidanceComputerKind);
+        Assert.Null(digital.SarhSeeker);
+        OrdnanceDefinition digitalSarh = digital.WithSarhSeeker(MakeSarh(midcourseDatalink: true));
+        Assert.NotNull(digitalSarh.SarhSeeker);
+        Assert.True(digitalSarh.SarhSeeker!.MidcourseDatalinkEnabled);
     }
 
     [Fact]

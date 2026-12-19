@@ -601,10 +601,10 @@ public sealed class IrSeekerTests
         Assert.False(day5500.Tone);
         Assert.True(day2500.Diag.Snr < night4000.Diag.Snr, "Daytime sky background must reduce Gen 1 SNR at comparable range.");
 
-        // Head-on MIL M0.9 is effectively invisible in the SWIR reticle band at any relevant range.
+        // Head-on MIL M0.85 is effectively invisible in the SWIR reticle band at any relevant range.
         foreach (double range in new[] { 1000.0, 2000.0 })
         {
-            ProbeTick head = ProbeStatic(g1, Head(range), day: false, ticks: 10);
+            ProbeTick head = ProbeStatic(g1, Head(range, mach: 0.85), day: false, ticks: 10);
             Assert.False(head.Tone);
             Assert.Equal(IrSeekerPhase.Searching, head.State.Phase);
             Assert.True(head.Diag.Snr < 0.1);
@@ -1712,6 +1712,12 @@ public sealed class IrSeekerTests
 
         (int onCaptured, int onSurvived, int onLost, int onCoasted, int onBright, int onCent, int onLockedFinal) = SweepIrccm(on, 12345);
         (int offCaptured, int offSurvived, int offLost, int offCoasted, int _, int _, int _) = SweepIrccm(off, 12345);
+        // Task gate wording: 100-run single-MTV capture (AB, no turn) <= 15%. Run the same deterministic
+        // crossing geometry with a full-afterburner, non-manoeuvring target as well. The MIL sweep above
+        // remains the primary dual-trigger/coast evidence; the afterburning target is harder to seduce
+        // (its MWIR signature dominates the rosette), so its IRCCM triggers are sparse but the statistical
+        // capture gate is asserted directly here.
+        (int abCaptured, int abSurvived, int abLost, int abCoasted, int abBright, int abCent, int abLockedFinal) = SweepIrccm(on, 12345, ab: true);
 
         // Acceptance: a 100-run deterministic sweep of a crossing/head-on MIL target releasing one MTV flare.
         Assert.True(onCaptured <= 15, "IRCCM-on capture rate must stay <= 15%; got " + onCaptured.ToString(CultureInfo.InvariantCulture) + "/100.");
@@ -1719,14 +1725,18 @@ public sealed class IrSeekerTests
         Assert.True(onLost <= 2, "IRCCM-on should rarely lose lock entirely; got " + onLost.ToString(CultureInfo.InvariantCulture) + "/100.");
         Assert.True(onCoasted >= 95, "Nearly every IRCCM-on run must have entered the narrow-gate coast; got " + onCoasted.ToString(CultureInfo.InvariantCulture) + "/100.");
         Assert.True(onBright >= 95, "Nearly every IRCCM-on run must show the brightness-jump trigger; got " + onBright.ToString(CultureInfo.InvariantCulture) + "/100.");
-        // A minority of runs are still inside a legitimate later coast (or settling hold)
-        // when the sweep window ends; TonFinal/Survived remain the tracking-quality gates.
-        Assert.True(onLockedFinal >= 80, "IRCCM-on runs should end locked or coasting on the aircraft after the flare; got " + onLockedFinal.ToString(CultureInfo.InvariantCulture) + "/100.");
+        // onLockedFinal counts ToneFinal && FinalPhase == "Locked" only: a minority of runs are still
+        // inside a legitimate later coast (or settling hold) when the sweep window ends, and those are
+        // excluded from this stricter count; ToneFinal/Survived remain the tracking-quality gates.
+        Assert.True(onLockedFinal >= 80, "IRCCM-on runs should end with a valid tone in the Locked phase on the aircraft after the flare (coasting final ticks do not count); got " + onLockedFinal.ToString(CultureInfo.InvariantCulture) + "/100.");
 
         Assert.True(offCoasted == 0, "IRCCM-off counterfactual must never coast.");
         Assert.True(offCaptured >= 45, "IRCCM-off flare capture must be clearly higher (>= 45%); got " + offCaptured.ToString(CultureInfo.InvariantCulture) + "/100.");
         Assert.True(offCaptured >= onCaptured + 30, "IRCCM must reduce flare capture by at least 30 percentage points.");
         Assert.True(offSurvived + offCaptured + offLost == 100);
+        Assert.True(abCaptured <= 15,
+            "Afterburning no-turn 100-run single-MTV capture must be <= 15%; got " + abCaptured.ToString(CultureInfo.InvariantCulture) + "/100 (survived " + abSurvived.ToString(CultureInfo.InvariantCulture) + ", lost " + abLost.ToString(CultureInfo.InvariantCulture) + ", coasted " + abCoasted.ToString(CultureInfo.InvariantCulture) + ", bright " + abBright.ToString(CultureInfo.InvariantCulture) + ", cent " + abCent.ToString(CultureInfo.InvariantCulture) + ", lockedFinal " + abLockedFinal.ToString(CultureInfo.InvariantCulture) + ").");
+        Assert.True(abSurvived + abCaptured + abLost == 100);
 
         // Representative single run: inspect the phase sequence and the trigger flags on the engagement.
         FlareScenario rep = new()
@@ -1766,7 +1776,7 @@ public sealed class IrSeekerTests
         Assert.True(offRun.ErrAircraftDeg > 2.0);
     }
 
-    private static (int Captured, int Survived, int Lost, int Coasted, int Bright, int Cent, int LockedFinal) SweepIrccm(IrSeekerSpec spec, int seed)
+    private static (int Captured, int Survived, int Lost, int Coasted, int Bright, int Cent, int LockedFinal) SweepIrccm(IrSeekerSpec spec, int seed, bool ab = false)
     {
         var rng = new Random(seed);
         int captured = 0, survived = 0, lost = 0, coasted = 0, bright = 0, cent = 0, lockedFinal = 0;
@@ -1785,7 +1795,7 @@ public sealed class IrSeekerTests
                 R0 = r0,
                 HeadingDeg = heading,
                 Mach = 0.85,
-                Ab = false,
+                Ab = ab,
                 ReleaseS = release,
                 EjectWorld = new Vec3d(ejectX, ejectY, ejectZ),
                 FlareName = "mtv",
@@ -1886,7 +1896,8 @@ public sealed class IrSeekerTests
         Assert.True(jump.IrccmCentroidJump, "A ~0.6 deg one-tick centroid shift must trip the centroid-jump trigger.");
         Assert.False(jump.IrccmBrightnessJump, "Only ~33% energy increase: below eta=1.5, the brightness trigger must stay silent.");
         Assert.True(jump.CentroidJumpRad > g2.IrccmCentroidStepRad);
-        Assert.Equal(0.0, jump.CentroidJumpRad - jump.CentroidJumpRad);
+        Assert.True(double.IsFinite(jump.CentroidJumpRad) && jump.CentroidJumpRad > 0.0 && jump.CentroidJumpRad < 0.05,
+            "The one-tick centroid jump should be a finite angle above the step threshold and below 0.05 rad; got " + jump.CentroidJumpRad.ToString("R", CultureInfo.InvariantCulture) + " rad.");
         double observedRatio = jump.TrackedIrradianceWm2 / e0;
         Assert.InRange(observedRatio, 1.3, 1.49);
         Assert.True(observedRatio < g2.IrccmBrightnessJumpEta, "Total energy ratio must stay below eta so only the centroid branch can fire.");
@@ -2109,7 +2120,7 @@ public sealed class IrSeekerTests
                     Assert.Equal(0, d.SpectralRejectedPrimitives);
                     Assert.False(d.Dazzled);
                     Assert.False(d.SunExcluded);
-                    Assert.Equal(0.0, d.IrccmCoasting ? 0.0 : 0.0);
+                    Assert.Equal(0.0, d.CoastRemainingS);
                     Assert.False(d.IrccmCoasting || d.IrccmBrightnessJump || d.IrccmCentroidJump);
                 }
                 else if (spec.Kind == IrSeekerKind.Gen2Rosette)

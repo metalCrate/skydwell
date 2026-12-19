@@ -567,13 +567,16 @@ public sealed class Phase4BEoIrAssetTests
             File.WriteAllBytes(Path.Combine(tempDir, "pod.simdef"), ConfigBaker.Bake(podYaml));
             File.WriteAllBytes(Path.Combine(tempDir, "dircm.simdef"), ConfigBaker.Bake(
                 "role: dircm\nkind: laser\nemission_bands: [mwir_cont]\npower_w: 0.000001\njitter_sigma_rad: 0.0\nmax_slew_rate_radps: 10.0"));
-            SimDefSet assets = SimDef.LoadDirectory(tempDir, ["air.simdef", "pod.simdef", "dircm.simdef"]);
+            File.WriteAllBytes(Path.Combine(tempDir, "missile.simdef"), ConfigBaker.Bake(BuildIrMissileYaml("gen2_rosette")));
+            SimDefSet assets = SimDef.LoadDirectory(tempDir, ["air.simdef", "pod.simdef", "dircm.simdef", "missile.simdef"]);
 
-            SimWorld Create(out EntityHandle podOut)
+            SimWorld Create(out EntityHandle podOut, out EntityHandle missileOut)
             {
                 SimWorld w = SimWorld.CreateMultiBody(Dt, 91UL, 4, 32, assets.ConfigSetHash);
                 var podState = new OrdnanceState(new Vec3d(0, -6000, 5000), new Vec3d(200, 0, 0), new Quatd(0, 0, 0, 1), default, 0.0);
                 podOut = w.SpawnOrdnance(assets, "pod.simdef", "air.simdef", in podState);
+                var missileState = new OrdnanceState(new Vec3d(0, 1000, 5000), new Vec3d(300, 0, 0), new Quatd(0, 0, 0, 1), default, 0.0);
+                missileOut = w.SpawnOrdnance(assets, "missile.simdef", "air.simdef", in missileState);
                 var cue = new DircmCue
                 {
                     Valid = true,
@@ -589,15 +592,18 @@ public sealed class Phase4BEoIrAssetTests
 
             var clouds = new CloudVolumeField(4);
             _ = clouds.Add(new Vec3d(200.0, -6300.0, 4700.0), new Vec3d(600.0, -5700.0, 5300.0), 5.0e-4);
-            var sunDir = new Vec3d(0.2, 0.1, 0.97);
-            SimWorld source = Create(out EntityHandle sourcePod);
+            // Put the sun ~9.6 deg off the missile's +X boresight (and well above the horizon), so a
+            // world with the authored sun direction excludes this IR seeker's solar cone. The default
+            // fresh world keeps +Z, outside the cone.
+            var sunDir = new Vec3d(1.0, 0.17, 0.08);
+            SimWorld source = Create(out EntityHandle sourcePod, out EntityHandle sourceMissile);
             source.SetEoIrCloudField(clouds);
             source.SetEoIrSunDirectionWorld(sunDir);
 
-            SimWorld clone = Create(out EntityHandle clonePod);
+            SimWorld clone = Create(out EntityHandle clonePod, out EntityHandle cloneMissile);
             SimWorld.CloneForScratch(in source, ref clone);
             SimSnapshot snapshot = SimWorld.CaptureSnapshot(in source);
-            SimWorld restored = Create(out EntityHandle restoredPod);
+            SimWorld restored = Create(out EntityHandle restoredPod, out EntityHandle restoredMissile);
             Assert.True(SimWorld.TryRestoreSnapshot(in snapshot, ref restored));
 
             SimWorld.AdvanceSteps(ref source, default, 2, Dt);
@@ -624,6 +630,30 @@ public sealed class Phase4BEoIrAssetTests
             AssertCloudBlocked(source, sourcePod);
             AssertCloudBlocked(clone, clonePod);
             AssertCloudBlocked(restored, restoredPod);
+
+            // Sun-direction propagation is observed through its physical effect on a blind IR seeker,
+            // not just inferred from the cloud beam: the source world's near-boresight sun excludes the
+            // solar cone, and CloneForScratch plus snapshot restore must reproduce that exclusion.
+            static void AssertSunExcluded(SimWorld w, EntityHandle missile)
+            {
+                Assert.True(w.TryGetIrSeekerState(missile, out IrSeekerState irState, out IrSeekerDiagnostics irDiag));
+                Assert.Equal(IrSeekerPhase.Searching, irState.Phase);
+                Assert.True(irDiag.SunExcluded, $"The world's near-boresight sun must be excluded for the IR seeker; phase={irState.Phase}, dazzled={irDiag.Dazzled}, snr={irDiag.Snr}.");
+                Assert.False(irDiag.Dazzled);
+            }
+
+            AssertSunExcluded(source, sourceMissile);
+            AssertSunExcluded(clone, cloneMissile);
+            AssertSunExcluded(restored, restoredMissile);
+
+            // Control: a fresh world that was not authored with this sun direction does not exclude the
+            // seeker. If the clone/restore test observed only cloud propagation, this control would
+            // also pass in the cloned worlds and the sun half of the regression would be vacuous.
+            SimWorld fresh = Create(out _, out EntityHandle freshMissile);
+            SimWorld.AdvanceSteps(ref fresh, default, 2, Dt);
+            Assert.True(fresh.TryGetIrSeekerState(freshMissile, out IrSeekerState freshState, out IrSeekerDiagnostics freshDiag));
+            Assert.Equal(IrSeekerPhase.Searching, freshState.Phase);
+            Assert.False(freshDiag.SunExcluded, "A fresh world with the default +Z sun must not report solar exclusion for the +X seeker.");
         }
         finally
         {
