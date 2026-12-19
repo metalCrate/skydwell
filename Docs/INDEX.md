@@ -48,6 +48,7 @@ Asset calibration statuses are separate from document statuses.
 
 ## Domain and research notes
 
+- **Phase 4 (EO/IR Seekers, CPU IIR & Multi-Sensor Fusion):** [Phase 4 architecture synthesis](design/PHASE_4_EOIR_ARCHITECTURE.md), [adversarial guardrails](Reports/EOIR_GUARDRAILS.md), [radiometry & countermeasures](Reports/EOIR_SPECIF_01.md), [seekers, CPU IIR & passive sensors](Reports/EOIR_SPECIF_02.md), and [cross-domain fusion & datalinks](Reports/EOIR_SPECIF_03.md)
 - [Sensor unification and v1 scope](design/SENSOR_UNIFICATION.md)
 - [Sensor taxonomy](research/SENSORS_01.md) and [sensor processing](design/SENSORS_PROCESSING.md)
 - [Five-station flight model](design/SIMPLIFIED_FM.md) and [common simulation problems](design/COMMON_PROBLEMS.md)
