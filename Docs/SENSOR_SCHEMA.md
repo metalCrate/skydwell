@@ -60,6 +60,7 @@ receiver:
     sidelobe_gain_lin: 0.5
     half_beamwidth_rad: 0.03
 tracker:
+  kind: imm_kalman              # optional: imm_kalman (default) | alpha_beta | raw_blip; see "Tracker tiers" below
   init_m: 3
   init_n: 5
   coast_threshold_s: 2.0
@@ -77,6 +78,45 @@ tracker:
     initial_accel_sigma_mps2: 15.0
 ```
 
+**Tracker tiers (audit #9, `tracker.kind`):** `role: radar` accepts an optional `kind` under `tracker:` with the strict values `imm_kalman`, `alpha_beta` or `raw_blip`; omitting it means `imm_kalman` and keeps the legacy pack byte-identical. The tier selects the per-radar tracking filter: `imm_kalman` is the unchanged 9-state CV/CA IMM; `alpha_beta` is a fixed-gain alpha-beta tracker; `raw_blip` models an analog-scope plot feed with no kinematic filtering, no velocity/acceleration estimate and no predictive extrapolation. All three tiers share M-of-N initiation (`init_m`/`init_n`), global GNN association with Mahalanobis gating (`gate_gamma`), the `max_tracks` capacity and the `coast_threshold_s`/`drop_threshold_s` lifecycle. The full per-tier state, math, query and invariant contract is in `Docs/CONTRACTS.md` (`Radar tracker tiers (audit #9)`).
+
+```yaml
+# alpha_beta tier: gains are optional and default to 0.45 / 0.15
+tracker:
+  kind: alpha_beta
+  alpha_gain: 0.45              # alpha_beta only; finite in (0, 1]
+  beta_gain: 0.15               # alpha_beta only; finite in (0, 1]
+  init_m: 2
+  init_n: 9
+  coast_threshold_s: 4.0
+  drop_threshold_s: 10.0
+  gate_gamma: 25.0
+  default_angle_range_m: 120000.0
+  accel_decay_tau_s: 1.5        # inert for non-IMM tiers
+  # imm: optional for alpha_beta/raw_blip; omitted = fixed schema-valid defaults
+```
+
+```yaml
+# raw_blip tier: single-track WWII acquisition radar
+tracker:
+  kind: raw_blip
+  max_tracks: 1
+  init_m: 2
+  init_n: 9
+  coast_threshold_s: 4.0
+  drop_threshold_s: 10.0
+  gate_gamma: 500.0
+  default_angle_range_m: 120000.0
+  accel_decay_tau_s: 1.5
+```
+
+- `alpha_gain` and `beta_gain` are accepted only when `kind: alpha_beta`. Each is optional and defaults to `0.45` / `0.15`; an explicit value must be a finite number in `(0, 1]` (`0`, negative values, values above `1`, NaN and infinities are rejected at bake time). Authoring either key under `imm_kalman`, `raw_blip` or an omitted `kind` is rejected, even with the default value. Omitted keys bake as concrete resolved gains (`0.45` / `0.15`); the raw-`0.0` C# sentinel is never written to section `20`.
+- `imm:` is required for `kind: imm_kalman`. It is optional for `alpha_beta` and `raw_blip`; when omitted, the baker writes the fixed schema-valid defaults `cv_process_noise_m2ps3: 2.0`, `ca_process_noise_m2ps5: 20.0`, `transition_cv_to_cv: 0.96`, `transition_ca_to_ca: 0.92`, `initial_vel_sigma_mps: 40.0`, `initial_accel_sigma_mps2: 20.0` into the unchanged 90-byte base tracker payload. An explicitly authored `imm:` mapping is written as authored and must satisfy the shared validation rules. `alpha_beta` reuses `cv_process_noise_m2ps3` as its process-noise `q` and `initial_vel_sigma_mps` as its initial per-axis velocity standard deviation; its other four `imm` values are inert. `raw_blip` ignores all six `imm` values, which exist only to keep the fixed base payload schema-valid. None of the non-IMM tiers uses `ca_process_noise_m2ps5`, the transition probabilities, `initial_accel_sigma_mps2` or `accel_decay_tau_s`.
+- `alpha_beta` initializes velocity from the measured Doppler radial component when a Doppler bit is present (otherwise zero), then updates position and velocity from position residuals only: full Range+Az+El updates reset to a diagonal covariance and apply `p += alpha*r`, `v += (beta/dtMeas)*r`; angles-only updates project out the radial residual at the predicted range so the range state is not corrupted; partial non-angle masks are lifecycle/bookkeeping only with acceleration zeroed. Prediction advances `p += v*dt`, sets acceleration to zero, and inflates the position/velocity variance diagonals by `q*dt^3/3` and `q*dt`; `CaState` mirrors `CvState` and mode weights are exactly `(1, 0)`. GNN gating keeps the Doppler residual term using the velocity state seeded at initialization and the velocity covariance derived from position-residual updates; after initialization Doppler only refreshes `LastRangeRateMps` as a diagnostic on full position updates. Queries return `p + v*dt`, velocity `v` and zero acceleration until the track drops; there is no acceleration decay.
+- `raw_blip` stores only the last plotted world position in `CvState.X[0..2]` with zero velocity/acceleration and a diagonal covariance; `CaState` mirrors `CvState` and mode weights are exactly `(1, 0)`. A full Range+Az+El detection overwrites the plotted position and covariance; an angles-only detection keeps the last plotted position, records the measured `LastAzRad`/`LastElRad`, sets `IsAngleOnly`, and keeps zero velocity/acceleration. Doppler is ignored everywhere in the tier: it never updates the state or `LastRangeRateMps`, is excluded from GNN gating, and a Doppler-only detection cannot associate. Queries return the last plotted position with zero velocity and zero acceleration for any `dt >= 0`; there is no extrapolation. The track still transitions `Firm -> Coasting` at `coast_threshold_s` and drops at `drop_threshold_s`; `init_m: 1` makes the first hit Firm immediately, while `init_m: 2` requires a second hit in the initiation window before the track is Firm/queryable.
+- The tier and gains are encoded as optional role-local radar section id `20` (`flags=0`, `version=1`, payload exactly 17 bytes: one `u8` `RadarTrackerKind` byte, little-endian `f64` `AlphaGain`, little-endian `f64` `BetaGain`). Section `20` is emitted only when `kind` is not `imm_kalman`: `alpha_beta` writes its resolved gains (`0.45`/`0.15` when omitted), and `raw_blip` writes `0.0`/`0.0`. An absent section means `ImmKalman`/`0.0`/`0.0`. On load, section `20` is accepted only on role `radar`, with exact length, flags and version, and with kind byte `alpha_beta` or `raw_blip`; `imm_kalman` or undefined kind bytes, wrong lengths/flags/versions, and section `20` on a non-radar role are rejected. Encoded gains are concrete: a decoded `alpha_beta` section must carry raw `AlphaGain` and `BetaGain` each finite and strictly in `(0, 1]` — raw `0.0` is not a wire sentinel, so both-zero and partial-zero pairs are rejected — and a `raw_blip` section must carry `0.0` for both raw gains. The raw-`0.0` C# default sentinel applies only to in-memory `TrackerConfig` callers and YAML omission; the baker always writes resolved gains. The fixed 90-byte `TrackerConfig` definition payload is unchanged (two `u8`, five little-endian `f64` threshold/gate fields, six little-endian `f64` `ImmModelParams`), and no snapshot/schema field changes.
+- Reference configs: `wwii/freya-1940.yaml` authors `kind: raw_blip`, `init_m: 1`, `init_n: 1` and omits `imm:` (default 16-slot capacity); `wwii/wuerzburg-riese-1943.yaml` authors `kind: raw_blip`, `max_tracks: 1`, keeps `init_m: 2`/`init_n: 9` and an inert `imm:` block. Cold War and Modern reference radars omit `kind` and remain `imm_kalman` with byte-identical packs. The reference config-set hash is `0x78bf4a1c32afbbb1` (previously `0x4d45631092f45cc8`; the earlier Cold War stage-config change moved `0x06f3ab1fa295bd4f` to `0x4d45631092f45cc8`).
+
 **Per-radar track capacity (`tracker.max_tracks`):** `role: radar` accepts an optional `max_tracks` key under
 `tracker:` as a strict decimal integer in `[1, 256]`. Reject `0`, negative values, values above `256`, floats
 such as `16.5`, nonnumeric values and unknown keys at bake time. Omitting the key means 16 and keeps the legacy
@@ -86,9 +126,10 @@ payload exactly 4 bytes: one little-endian signed `int32` `max_tracks`), accepte
 an absent section means 16, and a present section must be on `Radar` with exact length, flags and version and a
 value in `[1, 256]`, while section `18` on a non-radar role is rejected. The resolved capacity sizes the
 radar's `SimWorld` track slice and is exposed through `TrackerConfig.MaxTracks`/`ResolveMaxTracks()`; raw `0` is
-only a C# legacy/default sentinel and is never a valid authored or encoded value. Reference radar assets omit
-`max_tracks`, so packs are unchanged by that optional section. The reference Cold War config updates changed the config-set hash from `0x06f3ab1fa295bd4f` to `0x4d45631092f45cc8`. The binary layout and arena
-contract are in `Docs/CONTRACTS.md` (`Per-radar track capacity and pooled TrackSlot arena`).
+only a C# legacy/default sentinel and is never a valid authored or encoded value. Cold War and Modern reference
+radar assets omit `max_tracks`; `wwii/wuerzburg-riese-1943.yaml` authors `max_tracks: 1` under `kind: raw_blip`.
+`max_tracks` is independent of the tracker tier (Freya keeps the default 16-slot capacity). The binary layout and
+arena contract are in `Docs/CONTRACTS.md` (`Per-radar track capacity and pooled TrackSlot arena`).
 
 **Gated NCTR (R2-D-8, audit #10):** add `nctr_hrr` and/or `nctr_jem` to `receiver.eccm_flags` and
 classify the target. `nctr_hrr` reports `HighRangeResolution` only for a coherent pulse-Doppler

@@ -504,9 +504,25 @@ public readonly struct ImmModelParams
     public double InitialAccelSigmaMps2 { get; init; }
 }
 
+/// <summary>
+/// Era-appropriate radar tracker tier (audit #9). <see cref="ImmKalman"/> is the legacy
+/// default 9-state CV/CA IMM filter. <see cref="AlphaBeta"/> is a fixed-gain alpha-beta
+/// tracker for Cold War digital/analog-assisted track-while-scan sets. <see cref="RawBlip"/>
+/// is the WWII analog-scope model: raw plotted positions with no kinematic filtering,
+/// no velocity/acceleration estimate, and no predictive coasting.
+/// </summary>
+public enum RadarTrackerKind : byte
+{
+    ImmKalman = 0,
+    AlphaBeta = 1,
+    RawBlip = 2,
+}
+
 public readonly struct TrackerConfig
 {
     public const int DefaultMaxTracks = 16;
+    public const double DefaultAlphaGain = 0.45;
+    public const double DefaultBetaGain = 0.15;
 
     public byte InitM { get; init; }
     public byte InitN { get; init; }
@@ -517,6 +533,21 @@ public readonly struct TrackerConfig
     public double AccelDecayTauS { get; init; }
     public ImmModelParams Imm { get; init; }
     public int MaxTracks { get; init; }
+    public RadarTrackerKind Kind { get; init; }
+
+    /// <summary>
+    /// Alpha-beta position gain. Zero is the C# default sentinel and resolves to
+    /// <see cref="DefaultAlphaGain"/>; only valid when <see cref="Kind"/> is
+    /// <see cref="RadarTrackerKind.AlphaBeta"/>.
+    /// </summary>
+    public double AlphaGain { get; init; }
+
+    /// <summary>
+    /// Alpha-beta velocity gain. Zero is the C# default sentinel and resolves to
+    /// <see cref="DefaultBetaGain"/>; only valid when <see cref="Kind"/> is
+    /// <see cref="RadarTrackerKind.AlphaBeta"/>.
+    /// </summary>
+    public double BetaGain { get; init; }
 
     /// <summary>
     /// Resolves the tracker's track capacity. A raw <see cref="MaxTracks"/> of zero is the
@@ -524,6 +555,12 @@ public readonly struct TrackerConfig
     /// <see cref="DefaultMaxTracks"/>; explicit configuration values are in [1, 256].
     /// </summary>
     public int ResolveMaxTracks() => MaxTracks == 0 ? DefaultMaxTracks : MaxTracks;
+
+    /// <summary>Resolves the alpha-beta position gain; raw 0.0 means <see cref="DefaultAlphaGain"/>.</summary>
+    public double ResolveAlphaGain() => AlphaGain == 0.0 ? DefaultAlphaGain : AlphaGain;
+
+    /// <summary>Resolves the alpha-beta velocity gain; raw 0.0 means <see cref="DefaultBetaGain"/>.</summary>
+    public double ResolveBetaGain() => BetaGain == 0.0 ? DefaultBetaGain : BetaGain;
 }
 
 public struct TrackSlot

@@ -55,6 +55,8 @@ receiver:
     sidelobe_gain_lin: 1.0
     half_beamwidth_rad: 0.035
 tracker:
+  kind: raw_blip
+  max_tracks: 1
   init_m: 2
   init_n: 9
   coast_threshold_s: 4.0

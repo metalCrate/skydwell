@@ -43,6 +43,18 @@ public static class ConfigBaker
     private const int MaxYamlCharacters = 1024 * 1024;
     private const int MaxComponentDepth = 4;
 
+    // Schema-valid IMM values written into the fixed base tracker payload when `imm:` is
+    // omitted for a non-IMM tier (alpha_beta / raw_blip). They keep the base binary layout
+    // unchanged. AlphaBeta reuses cv_process_noise_m2ps3 as its predict inflation drive and
+    // initial_vel_sigma_mps for initial velocity variance; RawBlip ignores all six, and the
+    // other four fields remain inert for both non-IMM tiers.
+    private const double NonImmDefaultCvProcessNoiseM2ps3 = 2.0;
+    private const double NonImmDefaultCaProcessNoiseM2ps5 = 20.0;
+    private const double NonImmDefaultTransitionCvToCv = 0.96;
+    private const double NonImmDefaultTransitionCaToCa = 0.92;
+    private const double NonImmDefaultInitialVelSigmaMps = 40.0;
+    private const double NonImmDefaultInitialAccelSigmaMps2 = 20.0;
+
     public static SortedDictionary<string, ReadOnlyMemory<byte>> BakeDirectory(string sourceRoot)
     {
         string root = Path.GetFullPath(sourceRoot);
@@ -433,6 +445,9 @@ public static class ConfigBaker
         FrontEndConfig? seekerFrontEnd = null;
         OrdnanceGuidanceDefinition? ordnanceGuidance = null;
         int? radarMaxTracks = null;
+        RadarTrackerKind radarTrackerKind = RadarTrackerKind.ImmKalman;
+        double radarAlphaGain = 0.0;
+        double radarBetaGain = 0.0;
         switch (role)
         {
             case "atmosphere":
@@ -470,7 +485,7 @@ public static class ConfigBaker
                 break;
             case "radar":
                 ReadOptionalRadarStageConfigs(fields, out radarFrontEnd, out radarCcm);
-                radarMaxTracks = WriteRadar(encoding, fields);
+                radarMaxTracks = WriteRadar(encoding, fields, out radarTrackerKind, out radarAlphaGain, out radarBetaGain);
                 break;
             case "rwr":
                 rwrCoverage = ReadOptionalRwrCoverage(fields);
@@ -878,6 +893,26 @@ public static class ConfigBaker
             encoding.Write((ushort)0);
             encoding.Write((uint)sizeof(int));
             encoding.Write(maxTracks);
+            sectionCount++;
+            pack.Position = 14;
+            encoding.Write(sectionCount);
+            encoding.Write(checked((uint)pack.Length) - SimDef.HeaderSize);
+        }
+
+        if (radarTrackerKind != RadarTrackerKind.ImmKalman)
+        {
+            // Optional role-local radar section 20 (flags=0, version=1, 17 bytes):
+            // one tier byte, LE f64 resolved alpha gain, LE f64 resolved beta gain.
+            // Omitted for imm_kalman so legacy radar packs remain byte-identical.
+            pack.Position = pack.Length;
+            encoding.Write((ushort)20);
+            encoding.Write((ushort)0);
+            encoding.Write((ushort)1);
+            encoding.Write((ushort)0);
+            encoding.Write((uint)(sizeof(byte) + (2 * sizeof(double))));
+            encoding.Write((byte)radarTrackerKind);
+            encoding.Write(radarAlphaGain);
+            encoding.Write(radarBetaGain);
             sectionCount++;
             pack.Position = 14;
             encoding.Write(sectionCount);
@@ -1988,12 +2023,17 @@ public static class ConfigBaker
         fields.Finish();
     }
 
-    private static int WriteRadar(BinaryWriter writer, Fields fields)
+    private static int WriteRadar(
+        BinaryWriter writer,
+        Fields fields,
+        out RadarTrackerKind kind,
+        out double alphaGain,
+        out double betaGain)
     {
         WriteApertureConfig(writer, fields.Mapping("aperture"));
         WriteWaveformConfig(writer, fields.Mapping("waveform"));
         WriteReceiverSpec(writer, fields.Mapping("receiver"));
-        return WriteTrackerConfig(writer, fields.Mapping("tracker"));
+        return WriteTrackerConfig(writer, fields.Mapping("tracker"), out kind, out alphaGain, out betaGain);
     }
 
     private static void WriteRwr(BinaryWriter writer, Fields fields)
@@ -2366,7 +2406,12 @@ public static class ConfigBaker
         wf.Finish();
     }
 
-    private static int WriteTrackerConfig(BinaryWriter writer, Fields trk)
+    private static int WriteTrackerConfig(
+        BinaryWriter writer,
+        Fields trk,
+        out RadarTrackerKind kind,
+        out double alphaGain,
+        out double betaGain)
     {
         int maxTracks = TrackerConfig.DefaultMaxTracks;
         if (trk.Has("max_tracks"))
@@ -2380,6 +2425,46 @@ public static class ConfigBaker
             }
         }
 
+        string kindText = trk.OptionalText("kind") ?? "imm_kalman";
+        kind = kindText switch
+        {
+            "imm_kalman" => RadarTrackerKind.ImmKalman,
+            "alpha_beta" => RadarTrackerKind.AlphaBeta,
+            "raw_blip" => RadarTrackerKind.RawBlip,
+            _ => throw new InvalidDataException($"Unknown radar tracker kind '{kindText}'."),
+        };
+        alphaGain = 0.0;
+        betaGain = 0.0;
+        if (kind == RadarTrackerKind.AlphaBeta)
+        {
+            double resolvedAlpha = TrackerConfig.DefaultAlphaGain;
+            if (trk.Has("alpha_gain"))
+            {
+                resolvedAlpha = trk.Number("alpha_gain");
+                if (!double.IsFinite(resolvedAlpha) || resolvedAlpha <= 0.0 || resolvedAlpha > 1.0)
+                {
+                    throw new InvalidDataException("'alpha_gain' must be a finite number in (0, 1].");
+                }
+            }
+
+            double resolvedBeta = TrackerConfig.DefaultBetaGain;
+            if (trk.Has("beta_gain"))
+            {
+                resolvedBeta = trk.Number("beta_gain");
+                if (!double.IsFinite(resolvedBeta) || resolvedBeta <= 0.0 || resolvedBeta > 1.0)
+                {
+                    throw new InvalidDataException("'beta_gain' must be a finite number in (0, 1].");
+                }
+            }
+
+            alphaGain = resolvedAlpha;
+            betaGain = resolvedBeta;
+        }
+        else if (trk.Has("alpha_gain") || trk.Has("beta_gain"))
+        {
+            throw new InvalidDataException("'alpha_gain' and 'beta_gain' are only valid when tracker.kind is 'alpha_beta'.");
+        }
+
         writer.Write(ParseByte(trk.Text("init_m"), "init_m"));
         writer.Write(ParseByte(trk.Text("init_n"), "init_n"));
         writer.Write(trk.Number("coast_threshold_s"));
@@ -2387,14 +2472,32 @@ public static class ConfigBaker
         writer.Write(trk.Number("gate_gamma"));
         writer.Write(trk.Number("default_angle_range_m"));
         writer.Write(trk.Number("accel_decay_tau_s"));
-        Fields imm = trk.Mapping("imm");
-        writer.Write(imm.Number("cv_process_noise_m2ps3"));
-        writer.Write(imm.Number("ca_process_noise_m2ps5"));
-        writer.Write(imm.Number("transition_cv_to_cv"));
-        writer.Write(imm.Number("transition_ca_to_ca"));
-        writer.Write(imm.Number("initial_vel_sigma_mps"));
-        writer.Write(imm.Number("initial_accel_sigma_mps2"));
-        imm.Finish();
+        Fields? imm = trk.OptionalMapping("imm");
+        if (imm is null)
+        {
+            if (kind == RadarTrackerKind.ImmKalman)
+            {
+                throw new InvalidDataException("Missing key 'imm'.");
+            }
+
+            writer.Write(NonImmDefaultCvProcessNoiseM2ps3);
+            writer.Write(NonImmDefaultCaProcessNoiseM2ps5);
+            writer.Write(NonImmDefaultTransitionCvToCv);
+            writer.Write(NonImmDefaultTransitionCaToCa);
+            writer.Write(NonImmDefaultInitialVelSigmaMps);
+            writer.Write(NonImmDefaultInitialAccelSigmaMps2);
+        }
+        else
+        {
+            writer.Write(imm.Number("cv_process_noise_m2ps3"));
+            writer.Write(imm.Number("ca_process_noise_m2ps5"));
+            writer.Write(imm.Number("transition_cv_to_cv"));
+            writer.Write(imm.Number("transition_ca_to_ca"));
+            writer.Write(imm.Number("initial_vel_sigma_mps"));
+            writer.Write(imm.Number("initial_accel_sigma_mps2"));
+            imm.Finish();
+        }
+
         trk.Finish();
         return maxTracks;
     }

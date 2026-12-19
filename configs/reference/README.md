@@ -18,9 +18,10 @@ dotnet run --project SimCli -c Release -- verify-configs configs/
 ```
 
 At the time of writing that prints
-`atmospheres=1 terrains=1 config-set-hash=0x4d45631092f45cc8 airframes=3`
+`atmospheres=1 terrains=1 config-set-hash=0x78bf4a1c32afbbb1 airframes=3`
 (the current CLI summary only prints those fields; `SimTests/ReferenceConfigTests.cs`
 asserts the complete inventory: 5 radars, 1 RWR/ESM, 1 EW pod and 2 ordnance packs).
+The previous hash with the pre-tier WWII packs was `0x4d45631092f45cc8`.
 The sensor mount `asset:` paths are pack keys relative to `configs/`, so bake with
 `configs/` as the source root rather than this subdirectory.
 
@@ -28,8 +29,8 @@ The sensor mount `asset:` paths are pack keys relative to `configs/`, so bake wi
 
 | Package | File | Baked pack key | Role / traits exercised |
 | --- | --- | --- | --- |
-| WWII | `wwii/freya-1940.yaml` | `reference/wwii/freya-1940.simdef` | `radar`: MSA mechanical search, non-coherent LPRF pulse, VHF band, `conical_scan` angle tracking, AM-jammable |
-| WWII | `wwii/wuerzburg-riese-1943.yaml` | `reference/wwii/wuerzburg-riese-1943.simdef` | `radar`: MSA mechanical acquisition/track, non-coherent LPRF pulse, UHF band, `conical_scan` angle tracking, AM-jammable |
+| WWII | `wwii/freya-1940.yaml` | `reference/wwii/freya-1940.simdef` | `radar`: MSA mechanical search, non-coherent LPRF pulse, VHF band, `conical_scan` angle tracking, AM-jammable; `raw_blip` tracker with `init_m: 1`/`init_n: 1` and default 16-slot capacity |
+| WWII | `wwii/wuerzburg-riese-1943.yaml` | `reference/wwii/wuerzburg-riese-1943.simdef` | `radar`: MSA mechanical acquisition/track, non-coherent LPRF pulse, UHF band, `conical_scan` angle tracking, AM-jammable; `raw_blip` tracker with `init_m: 2`/`init_n: 9` and `max_tracks: 1` |
 | Cold War | `cold-war/mprf-fighter.yaml` | `reference/cold-war/mprf-fighter.simdef` | `airframe`: synthetic fighter platform carrying the MPRF radar (RCS + radar mount) |
 | Cold War | `cold-war/mprf-fighter-radar.yaml` | `reference/cold-war/mprf-fighter-radar.simdef` | `radar`: MSA mechanically scanned, coherent MPRF pulse-Doppler, X band, monopulse, limited ECCM (`slb`, `leading_edge`) |
 | Cold War | `cold-war/sarh-missile.yaml` | `reference/cold-war/sarh-missile.simdef` | `ordnance`: guided 6-DOF passive SARH missile with inline `seeker:` receiver/spec (X-band, gimbal, Doppler gate, coast/drop lifecycle, continuous illumination) |
@@ -50,6 +51,21 @@ both the aperture and the receiver, with no ECCM flags. `CounterCountermeasureGa
 therefore applies the conical-scan AM angle bias to these receivers, while the
 monopulse receivers in the later packages are immune (see
 `ReferenceConfigTests.WorldWarTwoConicalScanRadarsAreAmBiasedWhileMonopulseIsImmune`).
+
+Both WWII radars author `tracker.kind: raw_blip`, so they no longer run the digital
+9-state IMM or extrapolate tracks. The tracker stores only the last plotted world
+position with zero velocity/acceleration and a diagonal position covariance; a
+Range+Az+El detection overwrites that plot, an angle-only detection keeps the last
+plotted position and records the measured angles, and a query returns the last
+plotted position with zero velocity/acceleration until the track drops. GNN
+gating/initiation and the `coast_threshold_s`/`drop_threshold_s` lifecycle still
+apply. Freya sets `init_m: 1`/`init_n: 1` (first hit is Firm) and omits `max_tracks`
+(default 16-slot capacity). Würzburg-Riese keeps `init_m: 2`/`init_n: 9` (Firm only
+after the second hit in the initiation window), authors `max_tracks: 1` so only one
+track slot exists, and keeps an inert `imm:` block. Both emit optional radar section
+`20` with kind `raw_blip` and zero gains; Freya omits `imm:` and bakes the fixed
+schema-valid non-IMM defaults. No shipped reference asset uses `alpha_beta`; that
+tier is available for authoring and is covered by the tracker-tier tests.
 
 Simplifications are deliberate and illustrative:
 
@@ -160,10 +176,20 @@ receiver are the engine's existing `role: rwr` / `role: ew_pod` standalone asset
 ## Tracker tuning note
 
 `TrackerConfig.InitM`/`InitN` count tracker updates (simulation ticks), not radar
-dwells. Reference trackers therefore size `init_n` to cover their dwell cadence
-(e.g. Freya's 10 Hz search cadence with 3 hits and a 25-update window; 30 Hz STT
-sets with 2 hits in 9; the modern 60 Hz sets with 2 hits in 5) and use a wide
-association gate (`gate_gamma: 500`) so the first track update can bridge the
-closing-speed prediction uncertainty of a new track. These are illustrative
-reference settings tuned to exercise the engine paths, not operational tracker
-designs. Changing a radar's dwell rate may require resizing `init_n`.
+dwells, and apply to every tracker tier. The Cold War and Modern radars omit
+`tracker.kind` and remain on the default `imm_kalman` tier: they size `init_n` to
+cover their dwell cadence (the Cold War MPRF radar uses 2 hits in 9 and the modern
+sets use 2 hits in 5) and use a wide association gate (`gate_gamma: 500`; the Cold
+War MPRF radar uses the strict 3D chi-square gate `gate_gamma: 25.0`) so the first
+track update can bridge the closing-speed prediction uncertainty of a new track.
+
+The WWII radars use `kind: raw_blip`, which never extrapolates: Freya's first plot
+is Firm (`init_m: 1`/`init_n: 1`, default 16-slot capacity), while Würzburg-Riese
+needs 2 hits in 9 updates and is limited to one track slot (`max_tracks: 1`). An
+`alpha_beta` radar defaults to `alpha_gain: 0.45`/`beta_gain: 0.15`; its optional
+`imm:` block is used only for `cv_process_noise_m2ps3` (prediction variance
+inflation) and `initial_vel_sigma_mps` (initial velocity variance), with defaults
+2.0 and 40.0 when omitted. `raw_blip` ignores `imm:` entirely. These are
+illustrative reference settings tuned to exercise the engine paths, not
+operational tracker designs. Changing a radar's dwell rate may require resizing
+`init_n`.

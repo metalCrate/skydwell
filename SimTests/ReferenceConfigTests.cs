@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Security.Cryptography;
 using SimCli;
 using SimCore;
 using SimCore.Contracts;
@@ -17,7 +18,7 @@ namespace SimTests;
 public sealed class ReferenceConfigTests
 {
     private const double Dt = 1.0 / 120.0;
-    private const ulong ExpectedConfigSetHash = 0x4d45631092f45cc8UL;
+    private const ulong ExpectedConfigSetHash = 0x78bf4a1c32afbbb1UL;
     private const string AirKey = "standard-atmosphere.simdef";
     private const string TerrainKey = "flat-grass.simdef";
 
@@ -110,6 +111,69 @@ public sealed class ReferenceConfigTests
         CcmOutcome aesaOutcome = EvaluateAmDeceivedDetection(aesa);
         Assert.True(aesaOutcome.Accepted);
         Assert.Equal(0.0, aesaOutcome.InducedAngleBiasRad, 9);
+    }
+
+    [Fact]
+    public void ReferenceRadarPackHashesPinLegacyImmAndWorldWarTwoRawBlipTiers()
+    {
+        SortedDictionary<string, ReadOnlyMemory<byte>> packs = ConfigBaker.BakeDirectory(RepoConfigRoot());
+
+        // Unchanged legacy imm_kalman radars must stay byte-identical to the pre-tier baseline
+        // (no section 20 emitted): these are golden regression hashes from main @ 6d39114.
+        Assert.Equal("3106BC72172776012ACF0309B8A747A3C546D0FF3DCE3396AF9B33C1BEB355C6", PackSha256(packs[ColdWarRadarKey]));
+        Assert.Equal("C839495E399BE4E9BBEB424365B58CD5D9F437AB17DDD2B587A6C1A25EB7CF51", PackSha256(packs[AesaRadarKey]));
+        Assert.Equal("7C12F1FAFE1B181C07A60ED113893E03825FD404B72257543977FAF683AC201C", PackSha256(packs[ArhSeekerKey]));
+        Assert.Equal("7617790227E05EE7012BC874A55039CDBF6619727F4BD4A49F0886DEF6D8A40F", PackSha256(packs[RwrEsmKey]));
+
+        // The two WWII raw_blip packs change (section 20, plus section 18 for Würzburg).
+        Assert.Equal("F52C63F6E7C126DB9CF88169F387189E4EE4656194D1B271FC2FA59A7CB27CF0", PackSha256(packs[FreyaKey]));
+        Assert.Equal("08C0DD6CAA1412A7082B207212920F7E1123FDDCFB8293726072F4C7D1EF404C", PackSha256(packs[WurzburgKey]));
+    }
+
+    [Fact]
+    public void WorldWarTwoRadarsUseRawBlipWhileColdWarAndModernRadarsRemainImmKalman()
+    {
+        SimDefSet assets = LoadReferenceAssets(withTestPlatforms: false);
+
+        // Freya: raw blips, first detection is Firm, default 16-slot capacity, omitted imm gets fixed defaults.
+        RadarDefinition freya = assets.Radars[FreyaKey];
+        Assert.Equal(RadarTrackerKind.RawBlip, freya.Tracker.Kind);
+        Assert.Equal(1, freya.Tracker.InitM);
+        Assert.Equal(1, freya.Tracker.InitN);
+        Assert.Equal(0, freya.Tracker.MaxTracks);
+        Assert.Equal(TrackerConfig.DefaultMaxTracks, freya.Tracker.ResolveMaxTracks());
+        Assert.Equal(0.0, freya.Tracker.AlphaGain);
+        Assert.Equal(0.0, freya.Tracker.BetaGain);
+        Assert.Equal(2.0, freya.Tracker.Imm.CvProcessNoiseM2ps3);
+        Assert.Equal(20.0, freya.Tracker.Imm.CaProcessNoiseM2ps5);
+        Assert.Equal(0.96, freya.Tracker.Imm.TransitionCvToCv);
+        Assert.Equal(0.92, freya.Tracker.Imm.TransitionCaToCa);
+        Assert.Equal(40.0, freya.Tracker.Imm.InitialVelSigmaMps);
+        Assert.Equal(20.0, freya.Tracker.Imm.InitialAccelSigmaMps2);
+
+        // Würzburg-Riese: raw blips but a single-slot fire-control plot, authored imm preserved though inert.
+        RadarDefinition wurzburg = assets.Radars[WurzburgKey];
+        Assert.Equal(RadarTrackerKind.RawBlip, wurzburg.Tracker.Kind);
+        Assert.Equal(1, wurzburg.Tracker.MaxTracks);
+        Assert.Equal(1, wurzburg.Tracker.ResolveMaxTracks());
+        Assert.Equal(2, wurzburg.Tracker.InitM);
+        Assert.Equal(9, wurzburg.Tracker.InitN);
+        Assert.Equal(0.0, wurzburg.Tracker.AlphaGain);
+        Assert.Equal(0.0, wurzburg.Tracker.BetaGain);
+        Assert.Equal(2.0, wurzburg.Tracker.Imm.CvProcessNoiseM2ps3);
+        Assert.Equal(20.0, wurzburg.Tracker.Imm.CaProcessNoiseM2ps5);
+        Assert.Equal(30.0, wurzburg.Tracker.Imm.InitialVelSigmaMps);
+        Assert.Equal(15.0, wurzburg.Tracker.Imm.InitialAccelSigmaMps2);
+
+        // Cold War MPRF, modern AESA and ARH seeker keep the legacy IMM tier and zero raw gains.
+        foreach (string key in new[] { ColdWarRadarKey, AesaRadarKey, ArhSeekerKey })
+        {
+            RadarDefinition radar = assets.Radars[key];
+            Assert.Equal(RadarTrackerKind.ImmKalman, radar.Tracker.Kind);
+            Assert.Equal(0.0, radar.Tracker.AlphaGain);
+            Assert.Equal(0.0, radar.Tracker.BetaGain);
+            Assert.Equal(TrackerConfig.DefaultMaxTracks, radar.Tracker.ResolveMaxTracks());
+        }
     }
 
     [Fact]
@@ -455,6 +519,8 @@ public sealed class ReferenceConfigTests
 
         throw new DirectoryNotFoundException("Could not locate the repository configs/ directory from the test host.");
     }
+
+    private static string PackSha256(ReadOnlyMemory<byte> pack) => Convert.ToHexString(SHA256.HashData(pack.Span));
 
     private static SimDefSet LoadReferenceAssets(bool withTestPlatforms)
     {

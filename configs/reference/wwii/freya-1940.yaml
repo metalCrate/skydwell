@@ -55,17 +55,11 @@ receiver:
     sidelobe_gain_lin: 0.5
     half_beamwidth_rad: 0.12
 tracker:
-  init_m: 3
-  init_n: 25
+  kind: raw_blip
+  init_m: 1
+  init_n: 1
   coast_threshold_s: 5.0
   drop_threshold_s: 15.0
   gate_gamma: 500.0
   default_angle_range_m: 180000.0
   accel_decay_tau_s: 2.0
-  imm:
-    cv_process_noise_m2ps3: 5.0
-    ca_process_noise_m2ps5: 25.0
-    transition_cv_to_cv: 0.97
-    transition_ca_to_ca: 0.93
-    initial_vel_sigma_mps: 40.0
-    initial_accel_sigma_mps2: 10.0

@@ -1997,7 +1997,7 @@ public sealed partial class SimWorld
                 ref readonly TrackSlot trk = ref trackArena[offset + t];
                 if (trk.State != TrackLifecycleState.Dropped)
                 {
-                    TrackerAndFusion.AssertTrackInvariants(in trk);
+                    TrackerAndFusion.AssertTrackInvariants(in trk, radar.Tracker.Kind);
                 }
             }
         }

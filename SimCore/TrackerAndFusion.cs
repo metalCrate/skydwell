@@ -21,6 +21,7 @@ public static class TrackerAndFusion
     private const int ExactComponentMaxTracks = 32;
     private const int ExactComponentMaxDetections = 32;
     private const int TrackVisitedWordCount = MaxTracks / 64;
+    private const double NonImmCovarianceFloor = 1e-6;
 
     /// <summary>
     /// Advances all tracks in <paramref name="tracks"/> to <paramref name="currentTimeS"/>,
@@ -62,8 +63,20 @@ public static class TrackerAndFusion
 
             if (dt > 0.0)
             {
-                ImmModelParams imm = config.Imm;
-                PredictImm(ref trk, dt, in imm);
+                if (config.Kind == RadarTrackerKind.AlphaBeta)
+                {
+                    PredictAlphaBeta(ref trk, dt, in config);
+                }
+                else if (config.Kind == RadarTrackerKind.RawBlip)
+                {
+                    PredictRawBlip(ref trk);
+                }
+                else
+                {
+                    ImmModelParams imm = config.Imm;
+                    PredictImm(ref trk, dt, in imm);
+                }
+
                 trk.LastUpdateTimeS = currentTimeS;
             }
 
@@ -159,7 +172,7 @@ public static class TrackerAndFusion
         {
             if (tracks[i].State != TrackLifecycleState.Dropped)
             {
-                AssertTrackInvariants(in tracks[i]);
+                AssertTrackInvariants(in tracks[i], config.Kind);
             }
         }
 #endif
@@ -202,7 +215,7 @@ public static class TrackerAndFusion
 
             if (!double.IsFinite(trk.LastUpdateTimeS) || !double.IsFinite(trk.LastDetectionTimeS) ||
                 trk.LastDetectionTimeS > trk.LastUpdateTimeS ||
-                !AreModeProbsValid(in trk) ||
+                !AreModeProbsValid(in trk, config.Kind) ||
                 !IsTrackStateFinite(in trk))
             {
                 throw new ArgumentOutOfRangeException(nameof(tracks), "Track state, mode probabilities, or timestamps are invalid.");
@@ -217,6 +230,28 @@ public static class TrackerAndFusion
             if (queryTimeS - trk.LastDetectionTimeS >= config.DropThresholdS)
             {
                 return default;
+            }
+
+            if (config.Kind == RadarTrackerKind.AlphaBeta)
+            {
+                Vec3d pAb = new(trk.CvState.X[0], trk.CvState.X[1], trk.CvState.X[2]);
+                Vec3d vAb = new(trk.CvState.X[3], trk.CvState.X[4], trk.CvState.X[5]);
+                if (dt == 0.0)
+                {
+                    return new OrdnanceTrackEstimate(true, pAb, vAb, default);
+                }
+
+                return new OrdnanceTrackEstimate(true, VecAdd(pAb, VecScale(vAb, dt)), vAb, default);
+            }
+
+            if (config.Kind == RadarTrackerKind.RawBlip)
+            {
+                // Analog scope blip: last plotted position only, with no extrapolation or rate estimate.
+                return new OrdnanceTrackEstimate(
+                    true,
+                    new Vec3d(trk.CvState.X[0], trk.CvState.X[1], trk.CvState.X[2]),
+                    default,
+                    default);
             }
 
             GetCombinedState(in trk, out Vec3d p, out Vec3d v, out Vec3d a);
@@ -342,7 +377,15 @@ public static class TrackerAndFusion
         BuildSphericalCovariance(range, det.AzRad, det.ElRad, rangeSigma, angleSigma, out Span9Cov rCart);
 
         trk = default;
-        if ((det.Mask & MeasurementMask.Doppler) != 0)
+        if (config.Kind == RadarTrackerKind.AlphaBeta)
+        {
+            InitializeAlphaBetaTrack(ref trk, in det, posCart, losUnit, sensorVelMps, sensorCenterFreqHz, in rCart, in config);
+        }
+        else if (config.Kind == RadarTrackerKind.RawBlip)
+        {
+            InitializeRawBlipTrack(ref trk, posCart, in rCart);
+        }
+        else if ((det.Mask & MeasurementMask.Doppler) != 0)
         {
             double lambda = RfMath.SpeedOfLightMps / GetEffectiveFrequencyHz(in det, sensorCenterFreqHz);
             double vRadialWorld = (-0.5 * det.DopplerHz * lambda) + VecDot(losUnit, sensorVelMps);
@@ -370,8 +413,16 @@ public static class TrackerAndFusion
         trk.Nctr = det.Nctr;
         trk.LastAzRad = det.AzRad;
         trk.LastElRad = det.ElRad;
-        trk.ModeProbCv = 0.5;
-        trk.ModeProbCa = 0.5;
+        if (config.Kind == RadarTrackerKind.ImmKalman)
+        {
+            trk.ModeProbCv = 0.5;
+            trk.ModeProbCa = 0.5;
+        }
+        else
+        {
+            trk.ModeProbCv = 1.0;
+            trk.ModeProbCa = 0.0;
+        }
     }
 
     private static void UpdateTrackWithDetection(
@@ -383,6 +434,7 @@ public static class TrackerAndFusion
         double sensorCenterFreqHz,
         in TrackerConfig config)
     {
+        double previousDetectionTimeS = trk.LastDetectionTimeS;
         trk.LastDetectionTimeS = currentTimeS;
         trk.LastTargetHint = det.Target;
         if (trk.State == TrackLifecycleState.Coasting)
@@ -418,6 +470,26 @@ public static class TrackerAndFusion
         if (det.Nctr != NctrKind.None)
         {
             trk.Nctr = det.Nctr;
+        }
+
+        if (config.Kind == RadarTrackerKind.AlphaBeta)
+        {
+            UpdateAlphaBetaTrack(
+                ref trk,
+                in det,
+                previousDetectionTimeS,
+                currentTimeS,
+                sensorPosM,
+                sensorVelMps,
+                sensorCenterFreqHz,
+                in config);
+            return;
+        }
+
+        if (config.Kind == RadarTrackerKind.RawBlip)
+        {
+            UpdateRawBlipTrack(ref trk, in det, sensorPosM);
+            return;
         }
 
         if (hasRange && hasAngles)
@@ -519,6 +591,324 @@ public static class TrackerAndFusion
                 UpdateDopplerJoseph(ref trk.CaState, losUnit, zDopWorld, vrSigma * vrSigma);
             }
         }
+    }
+
+    private static void SetDiagonalCovariance(
+        ref ImmFilterState state,
+        double p0,
+        double p1,
+        double p2,
+        double v0,
+        double v1,
+        double v2,
+        double a0,
+        double a1,
+        double a2)
+    {
+        for (int i = 0; i < 81; i++)
+        {
+            state.P[i] = 0.0;
+        }
+
+        state.P[0] = p0;
+        state.P[10] = p1;
+        state.P[20] = p2;
+        state.P[30] = v0;
+        state.P[40] = v1;
+        state.P[50] = v2;
+        state.P[60] = a0;
+        state.P[70] = a1;
+        state.P[80] = a2;
+    }
+
+    private static double DiagonalComponent(in Span9Cov covariance, int axis) =>
+        covariance.M[(axis * 3) + axis];
+
+    private static void InitializeAlphaBetaTrack(
+        ref TrackSlot trk,
+        in RfDetection det,
+        Vec3d posCart,
+        Vec3d losUnit,
+        Vec3d sensorVelMps,
+        double sensorCenterFreqHz,
+        in Span9Cov rCart,
+        in TrackerConfig config)
+    {
+        double vx = 0.0;
+        double vy = 0.0;
+        double vz = 0.0;
+        if ((det.Mask & MeasurementMask.Doppler) != 0)
+        {
+            double lambda = RfMath.SpeedOfLightMps / GetEffectiveFrequencyHz(in det, sensorCenterFreqHz);
+            double vrMeas = -0.5 * det.DopplerHz * lambda;
+            trk.LastRangeRateMps = vrMeas;
+            double vRadialWorld = vrMeas + VecDot(losUnit, sensorVelMps);
+            vx = losUnit.X * vRadialWorld;
+            vy = losUnit.Y * vRadialWorld;
+            vz = losUnit.Z * vRadialWorld;
+        }
+
+        trk.CvState.X[0] = posCart.X;
+        trk.CvState.X[1] = posCart.Y;
+        trk.CvState.X[2] = posCart.Z;
+        trk.CvState.X[3] = vx;
+        trk.CvState.X[4] = vy;
+        trk.CvState.X[5] = vz;
+        trk.CvState.X[6] = 0.0;
+        trk.CvState.X[7] = 0.0;
+        trk.CvState.X[8] = 0.0;
+        double velVar = config.Imm.InitialVelSigmaMps * config.Imm.InitialVelSigmaMps;
+        velVar = Math.Max(NonImmCovarianceFloor, velVar);
+        SetDiagonalCovariance(
+            ref trk.CvState,
+            Math.Max(NonImmCovarianceFloor, DiagonalComponent(in rCart, 0)),
+            Math.Max(NonImmCovarianceFloor, DiagonalComponent(in rCart, 1)),
+            Math.Max(NonImmCovarianceFloor, DiagonalComponent(in rCart, 2)),
+            velVar,
+            velVar,
+            velVar,
+            NonImmCovarianceFloor,
+            NonImmCovarianceFloor,
+            NonImmCovarianceFloor);
+        trk.ModeProbCv = 1.0;
+        trk.ModeProbCa = 0.0;
+        trk.CaState = trk.CvState;
+    }
+
+    private static void InitializeRawBlipTrack(ref TrackSlot trk, Vec3d posCart, in Span9Cov rCart)
+    {
+        trk.CvState.X[0] = posCart.X;
+        trk.CvState.X[1] = posCart.Y;
+        trk.CvState.X[2] = posCart.Z;
+        trk.CvState.X[3] = 0.0;
+        trk.CvState.X[4] = 0.0;
+        trk.CvState.X[5] = 0.0;
+        trk.CvState.X[6] = 0.0;
+        trk.CvState.X[7] = 0.0;
+        trk.CvState.X[8] = 0.0;
+        SetDiagonalCovariance(
+            ref trk.CvState,
+            Math.Max(NonImmCovarianceFloor, DiagonalComponent(in rCart, 0)),
+            Math.Max(NonImmCovarianceFloor, DiagonalComponent(in rCart, 1)),
+            Math.Max(NonImmCovarianceFloor, DiagonalComponent(in rCart, 2)),
+            NonImmCovarianceFloor,
+            NonImmCovarianceFloor,
+            NonImmCovarianceFloor,
+            NonImmCovarianceFloor,
+            NonImmCovarianceFloor,
+            NonImmCovarianceFloor);
+        trk.ModeProbCv = 1.0;
+        trk.ModeProbCa = 0.0;
+        trk.CaState = trk.CvState;
+    }
+
+    private static void PredictAlphaBeta(ref TrackSlot trk, double dt, in TrackerConfig config)
+    {
+        double q = config.Imm.CvProcessNoiseM2ps3;
+        double dt2 = dt * dt;
+        double dt3 = dt2 * dt;
+        double posInflation = (dt3 / 3.0) * q;
+        double velInflation = dt * q;
+        for (int axis = 0; axis < 3; axis++)
+        {
+            trk.CvState.X[axis] += trk.CvState.X[3 + axis] * dt;
+            trk.CvState.X[6 + axis] = 0.0;
+            trk.CvState.P[(axis * 9) + axis] += posInflation;
+            trk.CvState.P[((3 + axis) * 9) + (3 + axis)] += velInflation;
+        }
+
+        trk.ModeProbCv = 1.0;
+        trk.ModeProbCa = 0.0;
+        trk.CaState = trk.CvState;
+    }
+
+    private static void PredictRawBlip(ref TrackSlot trk)
+    {
+        // No predictive coasting: the last plotted coordinates remain where the scope drew them.
+        for (int i = 3; i < 9; i++)
+        {
+            trk.CvState.X[i] = 0.0;
+        }
+
+        trk.ModeProbCv = 1.0;
+        trk.ModeProbCa = 0.0;
+        trk.CaState = trk.CvState;
+    }
+
+    private static void ApplyAlphaBetaAxisUpdate(
+        ref TrackSlot trk,
+        int axis,
+        double residual,
+        double alpha,
+        double velGain)
+    {
+        trk.CvState.X[axis] += alpha * residual;
+        trk.CvState.X[3 + axis] += velGain * residual;
+        trk.CvState.X[6 + axis] = 0.0;
+    }
+
+    private static void UpdateAlphaBetaTrack(
+        ref TrackSlot trk,
+        in RfDetection det,
+        double previousDetectionTimeS,
+        double currentTimeS,
+        Vec3d sensorPosM,
+        Vec3d sensorVelMps,
+        double sensorCenterFreqHz,
+        in TrackerConfig config)
+    {
+        bool hasAz = (det.Mask & MeasurementMask.Azimuth) != 0;
+        bool hasEl = (det.Mask & MeasurementMask.Elevation) != 0;
+        bool hasAngles = hasAz && hasEl;
+        bool hasRange = (det.Mask & MeasurementMask.Range) != 0;
+        bool hasDoppler = (det.Mask & MeasurementMask.Doppler) != 0;
+        double angleSigma = Math.Max(1e-4, det.AngleSigmaRad);
+        double dtMeas = Math.Max(currentTimeS - previousDetectionTimeS, 1e-3);
+        double alpha = config.ResolveAlphaGain();
+        double beta = config.ResolveBetaGain();
+        double velGain = beta / dtMeas;
+
+        if (hasRange && hasAngles)
+        {
+            trk.IsAngleOnly = false;
+            double range = Math.Max(1.0, det.RangeM);
+            double rangeSigma = Math.Max(0.5, det.RangeSigmaM);
+            SphericalToCartesian(sensorPosM, range, det.AzRad, det.ElRad, out Vec3d zCart, out _);
+            BuildSphericalCovariance(range, det.AzRad, det.ElRad, rangeSigma, angleSigma, out Span9Cov rCart);
+
+            double r0 = zCart.X - trk.CvState.X[0];
+            double r1 = zCart.Y - trk.CvState.X[1];
+            double r2 = zCart.Z - trk.CvState.X[2];
+            ApplyAlphaBetaAxisUpdate(ref trk, 0, r0, alpha, velGain);
+            ApplyAlphaBetaAxisUpdate(ref trk, 1, r1, alpha, velGain);
+            ApplyAlphaBetaAxisUpdate(ref trk, 2, r2, alpha, velGain);
+
+            double p0 = Math.Max(NonImmCovarianceFloor, DiagonalComponent(in rCart, 0));
+            double p1 = Math.Max(NonImmCovarianceFloor, DiagonalComponent(in rCart, 1));
+            double p2 = Math.Max(NonImmCovarianceFloor, DiagonalComponent(in rCart, 2));
+            double velGainSq = velGain * velGain;
+            SetDiagonalCovariance(
+                ref trk.CvState,
+                p0,
+                p1,
+                p2,
+                Math.Max(NonImmCovarianceFloor, velGainSq * p0),
+                Math.Max(NonImmCovarianceFloor, velGainSq * p1),
+                Math.Max(NonImmCovarianceFloor, velGainSq * p2),
+                NonImmCovarianceFloor,
+                NonImmCovarianceFloor,
+                NonImmCovarianceFloor);
+
+            if (hasDoppler)
+            {
+                // Diagnostic raw range-rate only; AlphaBeta state is driven by position residuals.
+                double lambda = RfMath.SpeedOfLightMps / GetEffectiveFrequencyHz(in det, sensorCenterFreqHz);
+                trk.LastRangeRateMps = -0.5 * det.DopplerHz * lambda;
+            }
+        }
+        else if (hasAngles)
+        {
+            // Angle-only / VS strobe: correct the transverse position/velocity at the predicted
+            // range only. Projecting out the radial residual keeps the 3D range state intact.
+            trk.IsAngleOnly = true;
+            double predX = trk.CvState.X[0];
+            double predY = trk.CvState.X[1];
+            double predZ = trk.CvState.X[2];
+            double dx = predX - sensorPosM.X;
+            double dy = predY - sensorPosM.Y;
+            double dz = predZ - sensorPosM.Z;
+            double predRange = Math.Max(1.0, Math.Sqrt((dx * dx) + (dy * dy) + (dz * dz)));
+            SphericalToCartesian(sensorPosM, predRange, det.AzRad, det.ElRad, out Vec3d zTrans, out _);
+            double invRange = 1.0 / predRange;
+            double ux = dx * invRange;
+            double uy = dy * invRange;
+            double uz = dz * invRange;
+            double rx = zTrans.X - predX;
+            double ry = zTrans.Y - predY;
+            double rz = zTrans.Z - predZ;
+            double radial = (rx * ux) + (ry * uy) + (rz * uz);
+            rx -= radial * ux;
+            ry -= radial * uy;
+            rz -= radial * uz;
+            ApplyAlphaBetaAxisUpdate(ref trk, 0, rx, alpha, velGain);
+            ApplyAlphaBetaAxisUpdate(ref trk, 1, ry, alpha, velGain);
+            ApplyAlphaBetaAxisUpdate(ref trk, 2, rz, alpha, velGain);
+        }
+        else
+        {
+            if (hasRange)
+            {
+                trk.IsAngleOnly = false;
+            }
+
+            for (int axis = 0; axis < 3; axis++)
+            {
+                trk.CvState.X[6 + axis] = 0.0;
+            }
+        }
+
+        trk.ModeProbCv = 1.0;
+        trk.ModeProbCa = 0.0;
+        trk.CaState = trk.CvState;
+    }
+
+    private static void UpdateRawBlipTrack(ref TrackSlot trk, in RfDetection det, Vec3d sensorPosM)
+    {
+        bool hasAz = (det.Mask & MeasurementMask.Azimuth) != 0;
+        bool hasEl = (det.Mask & MeasurementMask.Elevation) != 0;
+        bool hasAngles = hasAz && hasEl;
+        bool hasRange = (det.Mask & MeasurementMask.Range) != 0;
+        double angleSigma = Math.Max(1e-4, det.AngleSigmaRad);
+
+        if (hasRange && hasAngles)
+        {
+            trk.IsAngleOnly = false;
+            double range = Math.Max(1.0, det.RangeM);
+            double rangeSigma = Math.Max(0.5, det.RangeSigmaM);
+            SphericalToCartesian(sensorPosM, range, det.AzRad, det.ElRad, out Vec3d zCart, out _);
+            BuildSphericalCovariance(range, det.AzRad, det.ElRad, rangeSigma, angleSigma, out Span9Cov rCart);
+            trk.CvState.X[0] = zCart.X;
+            trk.CvState.X[1] = zCart.Y;
+            trk.CvState.X[2] = zCart.Z;
+            for (int i = 3; i < 9; i++)
+            {
+                trk.CvState.X[i] = 0.0;
+            }
+
+            SetDiagonalCovariance(
+                ref trk.CvState,
+                Math.Max(NonImmCovarianceFloor, DiagonalComponent(in rCart, 0)),
+                Math.Max(NonImmCovarianceFloor, DiagonalComponent(in rCart, 1)),
+                Math.Max(NonImmCovarianceFloor, DiagonalComponent(in rCart, 2)),
+                NonImmCovarianceFloor,
+                NonImmCovarianceFloor,
+                NonImmCovarianceFloor,
+                NonImmCovarianceFloor,
+                NonImmCovarianceFloor,
+                NonImmCovarianceFloor);
+        }
+        else
+        {
+            if (hasAngles)
+            {
+                // Angle-only contact: retain the last plotted range/position, record the angles
+                // (already stored by the common update path), and keep a zero-rate state.
+                trk.IsAngleOnly = true;
+            }
+            else if (hasRange)
+            {
+                trk.IsAngleOnly = false;
+            }
+
+            for (int i = 3; i < 9; i++)
+            {
+                trk.CvState.X[i] = 0.0;
+            }
+        }
+
+        trk.ModeProbCv = 1.0;
+        trk.ModeProbCa = 0.0;
+        trk.CaState = trk.CvState;
     }
 
     private static void AdvanceInitiationWindow(ref TrackSlot trk, bool hit, in TrackerConfig config)
@@ -949,8 +1339,11 @@ public static class TrackerAndFusion
         bool hasRange = (det.Mask & MeasurementMask.Range) != 0;
         bool hasDoppler = (det.Mask & MeasurementMask.Doppler) != 0;
 
-        if (!hasAz && !hasEl && !hasRange && !hasDoppler)
+        if (!hasAz && !hasEl && !hasRange &&
+            (!hasDoppler || config.Kind == RadarTrackerKind.RawBlip))
         {
+            // RawBlip has no velocity state, so a Doppler-only return carries no plotted position
+            // and cannot be associated. Doppler is likewise excluded from RawBlip gating below.
             return double.PositiveInfinity;
         }
 
@@ -1093,7 +1486,7 @@ public static class TrackerAndFusion
             }
         }
 
-        if (hasDoppler)
+        if (hasDoppler && config.Kind != RadarTrackerKind.RawBlip)
         {
             Vec3d losUnit = SimMath.SafeNormalize(VecSub(predPos, sensorPosM));
             double lambda = RfMath.SpeedOfLightMps / GetEffectiveFrequencyHz(in det, sensorCenterFreqHz);
@@ -1839,7 +2232,7 @@ public static class TrackerAndFusion
 
             if (!double.IsFinite(trk.LastUpdateTimeS) || !double.IsFinite(trk.LastDetectionTimeS) ||
                 trk.LastUpdateTimeS > currentTimeS || trk.LastDetectionTimeS > trk.LastUpdateTimeS ||
-                !AreModeProbsValid(in trk) ||
+                !AreModeProbsValid(in trk, config.Kind) ||
                 !IsTrackStateFinite(in trk))
             {
                 throw new ArgumentOutOfRangeException(nameof(tracks), "Active track contains invalid state, mode probabilities, or timestamps.");
@@ -1871,7 +2264,8 @@ public static class TrackerAndFusion
 
     internal static void ValidateConfig(in TrackerConfig config)
     {
-        if (config.MaxTracks < 0 || config.MaxTracks > MaxTracks ||
+        if (!Enum.IsDefined(config.Kind) ||
+            config.MaxTracks < 0 || config.MaxTracks > MaxTracks ||
             config.InitM < 1 || config.InitN < config.InitM || config.InitN > 31 ||
             !double.IsFinite(config.CoastThresholdS) || config.CoastThresholdS < 0.0 ||
             !double.IsFinite(config.DropThresholdS) || config.DropThresholdS <= config.CoastThresholdS ||
@@ -1887,16 +2281,43 @@ public static class TrackerAndFusion
         {
             throw new ArgumentOutOfRangeException(nameof(config));
         }
+
+        if (config.Kind == RadarTrackerKind.AlphaBeta)
+        {
+            double alpha = config.ResolveAlphaGain();
+            double beta = config.ResolveBetaGain();
+            if (!double.IsFinite(alpha) || alpha <= 0.0 || alpha > 1.0 ||
+                !double.IsFinite(beta) || beta <= 0.0 || beta > 1.0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(config));
+            }
+        }
+        else if (config.AlphaGain != 0.0 || config.BetaGain != 0.0)
+        {
+            // Gains are valid only for the AlphaBeta tier; NaN also satisfies this non-zero check.
+            throw new ArgumentOutOfRangeException(nameof(config));
+        }
     }
 
     private static bool IsFiniteVec(Vec3d v) => double.IsFinite(v.X) && double.IsFinite(v.Y) && double.IsFinite(v.Z);
 
-    private static bool AreModeProbsValid(in TrackSlot trk) =>
-        double.IsFinite(trk.ModeProbCv) &&
-        double.IsFinite(trk.ModeProbCa) &&
-        trk.ModeProbCv > 0.0 &&
-        trk.ModeProbCa > 0.0 &&
-        Math.Abs((trk.ModeProbCv + trk.ModeProbCa) - 1.0) <= 1e-9;
+    private static bool AreModeProbsValid(in TrackSlot trk, RadarTrackerKind kind)
+    {
+        if (!double.IsFinite(trk.ModeProbCv) || !double.IsFinite(trk.ModeProbCa))
+        {
+            return false;
+        }
+
+        if (kind == RadarTrackerKind.ImmKalman)
+        {
+            return trk.ModeProbCv > 0.0 &&
+                trk.ModeProbCa > 0.0 &&
+                Math.Abs((trk.ModeProbCv + trk.ModeProbCa) - 1.0) <= 1e-9;
+        }
+
+        // Non-IMM tiers keep the single CV-shaped state at weight one and the CA weight at zero.
+        return trk.ModeProbCv == 1.0 && trk.ModeProbCa == 0.0;
+    }
 
     private static bool IsTrackStateFinite(in TrackSlot trk)
     {
@@ -1920,13 +2341,50 @@ public static class TrackerAndFusion
     }
 
 #if SIM_INVARIANTS
-    internal static void AssertTrackInvariants(in TrackSlot trk)
+    internal static void AssertTrackInvariants(in TrackSlot trk, RadarTrackerKind kind)
     {
-        if (!double.IsFinite(trk.ModeProbCv) || !double.IsFinite(trk.ModeProbCa) ||
-            trk.ModeProbCv <= 0.0 || trk.ModeProbCa <= 0.0 ||
-            Math.Abs((trk.ModeProbCv + trk.ModeProbCa) - 1.0) > 1e-9)
+        bool validModes = kind == RadarTrackerKind.ImmKalman
+            ? double.IsFinite(trk.ModeProbCv) && double.IsFinite(trk.ModeProbCa) &&
+              trk.ModeProbCv > 0.0 && trk.ModeProbCa > 0.0 &&
+              Math.Abs((trk.ModeProbCv + trk.ModeProbCa) - 1.0) <= 1e-9
+            : double.IsFinite(trk.ModeProbCv) && double.IsFinite(trk.ModeProbCa) &&
+              trk.ModeProbCv == 1.0 && trk.ModeProbCa == 0.0;
+        if (!validModes)
         {
-            throw new InvalidOperationException("IMM mode probabilities violated unity invariant.");
+            throw new InvalidOperationException("Track mode probabilities violated the tier invariant.");
+        }
+
+        if (kind != RadarTrackerKind.ImmKalman)
+        {
+            for (int axis = 0; axis < 3; axis++)
+            {
+                if (trk.CvState.X[6 + axis] != 0.0 || trk.CaState.X[6 + axis] != 0.0)
+                {
+                    throw new InvalidOperationException("Non-IMM tracker acceleration state must be exactly zero.");
+                }
+
+                if (kind == RadarTrackerKind.RawBlip &&
+                    (trk.CvState.X[3 + axis] != 0.0 || trk.CaState.X[3 + axis] != 0.0))
+                {
+                    throw new InvalidOperationException("RawBlip tracker velocity state must be exactly zero.");
+                }
+            }
+
+            for (int i = 0; i < 9; i++)
+            {
+                if (trk.CaState.X[i] != trk.CvState.X[i])
+                {
+                    throw new InvalidOperationException("Non-IMM CA state must mirror CV state.");
+                }
+            }
+
+            for (int i = 0; i < 81; i++)
+            {
+                if (trk.CaState.P[i] != trk.CvState.P[i])
+                {
+                    throw new InvalidOperationException("Non-IMM CA covariance must mirror CV covariance.");
+                }
+            }
         }
 
         AssertCovariancePd(in trk.CvState.P);

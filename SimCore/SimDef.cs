@@ -254,7 +254,7 @@ public static class SimDef
                 out ReadOnlySpan<byte> ewPodLimitsSection, out ReadOnlySpan<byte> seekerCcmSection,
                 out ReadOnlySpan<byte> radarStageSection, out ReadOnlySpan<byte> frontEndSection,
                 out ReadOnlySpan<byte> guidanceCapabilitySection, out ReadOnlySpan<byte> radarMaxTracksSection,
-                out ReadOnlySpan<byte> finHingeSection);
+                out ReadOnlySpan<byte> finHingeSection, out ReadOnlySpan<byte> radarTrackerSection);
             try
             {
                 switch (role)
@@ -521,6 +521,64 @@ public static class SimDef
                             radar = new RadarDefinition(in aperture, in waveform, in receiver, in tracker, frontEnd, ccm);
                         }
 
+                        if (!radarTrackerSection.IsEmpty)
+                        {
+                            const int TrackerTierBytes = sizeof(byte) + (2 * sizeof(double));
+                            if (radarTrackerSection.Length != TrackerTierBytes)
+                            {
+                                throw new InvalidDataException("Incompatible radar tracker tier section.");
+                            }
+
+                            ReadOnlySpan<byte> tier = radarTrackerSection;
+                            byte kindByte = tier[0];
+                            tier = tier[1..];
+                            double alphaGain = ReadDouble(ref tier);
+                            double betaGain = ReadDouble(ref tier);
+                            if (kindByte is not ((byte)Contracts.RadarTrackerKind.AlphaBeta or (byte)Contracts.RadarTrackerKind.RawBlip))
+                            {
+                                throw new InvalidDataException(
+                                    "Radar tracker tier section must carry alpha_beta or raw_blip.");
+                            }
+
+                            // The encoded section carries concrete gains, never the C# raw-0.0 default
+                            // sentinel: the baker emits resolved alpha-beta gains (and zero gains for
+                            // raw_blip). Reject a hand-framed zero/partial-zero or out-of-range gain
+                            // here so the wire format stays unambiguous.
+                            if (kindByte == (byte)Contracts.RadarTrackerKind.AlphaBeta)
+                            {
+                                if (!IsValidWireAlphaBetaGain(alphaGain) || !IsValidWireAlphaBetaGain(betaGain))
+                                {
+                                    throw new InvalidDataException(
+                                        "Alpha-beta radar tracker tier gains must be finite and within (0, 1].");
+                                }
+                            }
+                            else if (alphaGain != 0.0 || betaGain != 0.0)
+                            {
+                                throw new InvalidDataException("Raw-blip radar tracker tier gains must be zero.");
+                            }
+
+                            Contracts.ApertureConfig tierAperture = radar.Aperture;
+                            WaveformConfig tierWaveform = radar.Waveform;
+                            Contracts.RfReceiverSpec tierReceiver = radar.Receiver;
+                            Contracts.TrackerConfig tierTracker = radar.Tracker with
+                            {
+                                Kind = (Contracts.RadarTrackerKind)kindByte,
+                                AlphaGain = alphaGain,
+                                BetaGain = betaGain,
+                            };
+                            try
+                            {
+                                TrackerAndFusion.ValidateConfig(in tierTracker);
+                            }
+                            catch (ArgumentException error)
+                            {
+                                throw new InvalidDataException("Radar tracker tier gains are invalid for the section kind.", error);
+                            }
+
+                            radar = new RadarDefinition(
+                                in tierAperture, in tierWaveform, in tierReceiver, in tierTracker, radar.FrontEnd, radar.Ccm);
+                        }
+
                         radars.Add(pack.Key, radar);
                         break;
                     case SimDefRole.Rwr:
@@ -689,7 +747,7 @@ public static class SimDef
         out ReadOnlySpan<byte> ewPodLimitsSection, out ReadOnlySpan<byte> seekerCcmSection,
         out ReadOnlySpan<byte> radarStageSection, out ReadOnlySpan<byte> frontEndSection,
         out ReadOnlySpan<byte> guidanceCapabilitySection, out ReadOnlySpan<byte> radarMaxTracksSection,
-        out ReadOnlySpan<byte> finHingeSection)
+        out ReadOnlySpan<byte> finHingeSection, out ReadOnlySpan<byte> radarTrackerSection)
     {
         gear = default;
         groundEffect = default;
@@ -709,6 +767,7 @@ public static class SimDef
         guidanceCapabilitySection = default;
         radarMaxTracksSection = default;
         finHingeSection = default;
+        radarTrackerSection = default;
         if (pack.Length < HeaderSize || pack.Length > MaxPackBytes || !pack[..8].SequenceEqual(Magic) ||
             BinaryPrimitives.ReadUInt16LittleEndian(pack[8..]) != 1 ||
             BinaryPrimitives.ReadUInt32LittleEndian(pack[16..]) != pack.Length - HeaderSize)
@@ -960,6 +1019,22 @@ public static class SimDef
                 }
 
                 finHingeSection = payload;
+            }
+            else if (id == 20)
+            {
+                // Optional role-local radar tracker-tier section 20 (flags=0, version=1, 17 bytes:
+                // one tier byte + LE f64 alpha gain + LE f64 beta gain). On other roles it is corrupt.
+                if (role != SimDefRole.Radar)
+                {
+                    throw new InvalidDataException("Radar tracker tier section is only valid for radar packs.");
+                }
+
+                if (flags != 0 || version != 1 || payload.Length != sizeof(byte) + (2 * sizeof(double)))
+                {
+                    throw new InvalidDataException("Incompatible radar tracker tier section.");
+                }
+
+                radarTrackerSection = payload;
             }
             else if (flags == 1)
             {
@@ -1757,6 +1832,9 @@ public static class SimDef
         bytes = bytes[8..];
         return value;
     }
+
+    private static bool IsValidWireAlphaBetaGain(double gain) =>
+        double.IsFinite(gain) && gain > 0.0 && gain <= 1.0;
 
     private static byte ReadByte(ref ReadOnlySpan<byte> bytes)
     {
