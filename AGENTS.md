@@ -18,6 +18,7 @@
 ## Skydwell review rule — no self-approval
 
 - Anyone who wrote or changed the work under review may explain it and fix findings. Only an independent reviewer may sign off that revision or verify those fixes. Starting another session under the same identity does not establish independence.
+- For authorized Pi reviews, use the project-bound MCP server. Call `review_request` with the full SHA, then `review_run` with the request ID and `review_wait` with the run ID. If a tool is missing or fails, report the error and IDs before trying another route. The runtime review helper is retired.
 - Keep the review report in Git under `Docs/Handoffs/`. Record the reviewer, reviewed Git commit, scope, evidence, verdict and outstanding finding IDs. Preserve earlier rounds.
 - Publish each review and recheck in Moldarium with the ticket, reviewer identity and session, full reviewed Git SHA, report path and report commit, verdict and all open IDs with severity and owner. Use explicit "none" for an empty list. Record pending review separately from a completed review.
 - Changes to reviewed content require a new review of the affected scope. A report-only commit can cite the original reviewed SHA. Resolve discrepancies between Git and Moldarium before closure. Only the user accepts Moldarium knowledge records.
