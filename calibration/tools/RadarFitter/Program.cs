@@ -789,6 +789,13 @@ public static class Program
                     bool backedUp = false;
                     try
                     {
+                        // Directory targets fail at commit time (after staging and any earlier commits), so
+                        // the rollback below removes/restores the first output instead of leaving it behind.
+                        if (Directory.Exists(finalPath))
+                        {
+                            throw new IOException($"cannot write report output '{finalPath}': a directory exists at that path");
+                        }
+
                         if (File.Exists(finalPath))
                         {
                             backupPath = Path.Combine(
@@ -889,11 +896,6 @@ public static class Program
     private static (string FinalPath, string StagePath) StageOutput(string path, string content)
     {
         string finalPath = Path.GetFullPath(path);
-        if (Directory.Exists(finalPath))
-        {
-            throw new IOException($"cannot write report output '{finalPath}': a directory exists at that path");
-        }
-
         string directory = Path.GetDirectoryName(finalPath) ?? ".";
         if (!Directory.Exists(directory))
         {

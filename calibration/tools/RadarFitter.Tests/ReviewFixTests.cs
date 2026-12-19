@@ -335,8 +335,8 @@ public sealed class ReviewFixTests
         Assert.True(Directory.Exists(jsonDirectory));
         AssertNoOutputStagingLeftovers(temp.Path);
 
-        // Reverse failure: the first requested output (report) is itself a directory, so staging fails before
-        // either final file is touched; an existing JSON file must keep its previous content.
+        // Reverse failure: the first requested output (report) is itself a directory, so the first commit
+        // fails before either final file is touched; an existing JSON file must keep its previous content.
         string jsonPath = temp.Combine("fit-summary.json");
         const string previousJson = "PRE-EXISTING JSON\n";
         File.WriteAllText(jsonPath, previousJson);
@@ -359,6 +359,54 @@ public sealed class ReviewFixTests
         Assert.Contains("JSON summary written: " + jsonPath, okOut, StringComparison.Ordinal);
         Assert.NotEqual(previousReport, File.ReadAllText(reportPath));
         Assert.NotEqual(previousJson, File.ReadAllText(jsonPath));
+        AssertNoOutputStagingLeftovers(temp.Path);
+    }
+
+    [Fact]
+    public void CommitTimeBackupFailureOnSecondOutput_RollsBackFirstCommitAndPreservesLockedJson()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return; // FileShare.None does not prevent a same-volume rename on Unix; the directory-target case covers commit rollback there.
+        }
+
+        using var temp = new TempDirectory();
+        string specPath = temp.Write("locked-rollback.fit.yaml", MiniSpecs.OneParameter("waveform.system_loss_lin", 1.2, 6.0));
+        string reportPath = temp.Combine("fit-report.md");
+        string jsonPath = temp.Combine("fit-summary.json");
+        const string previousJson = "LOCKED PRE-EXISTING JSON\n";
+        File.WriteAllText(jsonPath, previousJson);
+
+        // Case 1: a newly created report commits first; the second output already exists but is held exclusively
+        // by another handle, so backing it up for replacement fails at commit time and the new report is removed.
+        using (var jsonLock = new FileStream(jsonPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            (int exit, string stdout, string stderr) = Cli.Run("fit", specPath, "--out-report", reportPath, "--out-json", jsonPath);
+            Assert.Equal(1, exit);
+            Assert.Equal(string.Empty, stdout);
+            Assert.Contains("error:", stderr, StringComparison.Ordinal);
+            Assert.False(File.Exists(reportPath));
+            Assert.True(File.Exists(jsonPath));
+        }
+
+        Assert.Equal(previousJson, File.ReadAllText(jsonPath));
+        AssertNoOutputStagingLeftovers(temp.Path);
+
+        // Case 2: an existing report is backed up and replaced by the first commit; when the second output's
+        // backup fails, the first commit is undone and the report is restored byte-for-byte from its backup.
+        const string previousReport = "PRE-EXISTING REPORT\n";
+        File.WriteAllText(reportPath, previousReport);
+        using (var jsonLock = new FileStream(jsonPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            (int exit, string stdout, string stderr) = Cli.Run("fit", specPath, "--out-report", reportPath, "--out-json", jsonPath);
+            Assert.Equal(1, exit);
+            Assert.Equal(string.Empty, stdout);
+            Assert.Contains("error:", stderr, StringComparison.Ordinal);
+            Assert.True(File.Exists(reportPath));
+        }
+
+        Assert.Equal(previousReport, File.ReadAllText(reportPath));
+        Assert.Equal(previousJson, File.ReadAllText(jsonPath));
         AssertNoOutputStagingLeftovers(temp.Path);
     }
 
