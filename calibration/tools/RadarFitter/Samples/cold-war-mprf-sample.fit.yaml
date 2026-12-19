@@ -1,0 +1,164 @@
+# RadarFitter sample fit specification: Cold War MPRF fighter radar (9.5 GHz, MSA, RWS/STT).
+#
+# This is a representative calibration exercise, not a claim about the real AN/APG-66.
+# Every RL anchor below is a target for a 5 m^2 fighter-class target at 250 m/s. The
+# authored radar is the starting point; RadarFitter tunes the three [DERIVE]/[MODEL]
+# parameters below to minimise the weighted squared residuals. Run from the repository root:
+#
+#   dotnet run --project calibration/tools/RadarFitter -c Release --no-build -- \
+#     validate-spec calibration/tools/RadarFitter/Samples/cold-war-mprf-sample.fit.yaml
+#   dotnet run --project calibration/tools/RadarFitter -c Release --no-build -- \
+#     eval calibration/tools/RadarFitter/Samples/cold-war-mprf-sample.fit.yaml
+#   dotnet run --project calibration/tools/RadarFitter -c Release --no-build -- \
+#     fit calibration/tools/RadarFitter/Samples/cold-war-mprf-sample.fit.yaml \
+#     --out-report sample-report.md --out-json sample-summary.json
+#
+# The fit runs 160 evaluations with 20 Monte Carlo trials per anchor and takes roughly
+# 45 seconds on a desktop CPU. Outputs are written to the current directory; the radar
+# YAML is never modified. Review the proposal patch before pasting any part of it.
+#
+# A cold-war radar file is legacy single-waveform (no mode_profiles), so no prf_regime is
+# authored on these anchors; they all use the radar's only profile/base waveform.
+radar_yaml: configs/reference/cold-war/mprf-fighter-radar.yaml
+config_root: configs
+seed: 123456789
+trials: 20
+optimizer:
+  method: hybrid
+  max_evaluations: 160
+  restarts: 2
+  tolerance: 1.0e-4
+
+# Three parameters, five anchors: not underdetermined by count, and each parameter has a
+# distinct physical role reflected in the anchors:
+#   * min_detectable_signal_w is a hard receiver sensitivity floor. The authored radar
+#     uses 1e-17 W, far below the skin return at its noise-limited crossing. Raising the
+#     floor lets the receiver threshold, not the SNR, decide where Pd at range falls to
+#     0.50. It is tuned on a log10 scale because the useful box spans six decades.
+#   * search_rate_hz controls how many dwells the mechanical raster places inside the
+#     beam while it sweeps past the target, so it sets how quickly the tracker can build
+#     a firm track. Authored 20 Hz is too sparse for the firm-track RL targets. Firm-track
+#     range moves in plateaus as the pass timing changes, so fitted values are not unique.
+#   * transition_ca_to_ca is the IMM probability of staying in the constant-acceleration
+#     model. It governs how the tracker extrapolates through a sustained 5 g turn and is
+#     tuned on the track-RMS anchor. The box starts at 0.90: lowering it below the
+#     authored 0.92 degrades maneuver tracking without helping any other anchor.
+parameters:
+  - path: receiver.min_detectable_signal_w
+    min: 1.0e-18
+    max: 1.0e-12
+    scale: log10
+  - path: aperture.search_rate_hz
+    min: 5.0
+    max: 80.0
+    scale: linear
+  - path: tracker.imm.transition_ca_to_ca
+    min: 0.90
+    max: 0.995
+    scale: linear
+
+anchors:
+  # RL claim: detection range at Pd = 0.50 is 40 nm (74,080 m). Geometry: radar 6000 m,
+  # target 9000 m, 5 m^2, 250 m/s head-on, SW1. Bracket 5..150 km; the authored radar
+  # crosses Pd 0.50 at ~106.5 km, well beyond the claim.
+  - id: detection-40nm
+    kind: detection_range
+    radar_mode: rws
+    geometry: look_up
+    radar_alt_m: 6000.0
+    target_alt_m: 9000.0
+    target_rcs_m2: 5.0
+    target_speed_mps: 250.0
+    target_aspect_deg: 0.0
+    swerling_case: 1
+    target_pd: 0.50
+    expected_range_m: 74080.0
+    range_min_m: 5000.0
+    range_max_m: 150000.0
+    tolerance_m: 3000.0
+    weight: 1.0
+
+  # RL claim: a look-down, beam-aspect target (radial rate near zero) stays below the
+  # mainlobe clutter notch: Pd at 20 nm (37,040 m) must not exceed 0.05. This is an
+  # upper-bound RL, residual = max(0, Pd - max_pd), weight 2.0. The authored notch already
+  # meets the claim; the anchor guards against a fitted radar that breaks it.
+  - id: beaming-notch
+    kind: pd_at_range
+    radar_mode: rws
+    geometry: look_down
+    radar_alt_m: 8000.0
+    target_alt_m: 1500.0
+    range_m: 37040.0
+    target_rcs_m2: 5.0
+    target_speed_mps: 250.0
+    target_aspect_deg: 90.0
+    swerling_case: 1
+    max_pd: 0.05
+    tolerance_pd: 0.05
+    weight: 2.0
+
+  # RL claim: in RWS the radar builds a firm track on at least 80% of trials within a 4 s
+  # scan at 46 km against a look-down target 1000 m below. The cold-war MSA keeps its
+  # elevation boresight at 0 deg, so this target is inside the mainlobe only beyond about
+  # 30 km; the bracket starts there. Bracket endpoints are search bounds, not RL claims.
+  - id: firm-track-lookdown
+    kind: firm_track_range
+    radar_mode: rws
+    geometry: look_down
+    radar_alt_m: 6000.0
+    target_alt_m: 5000.0
+    target_rcs_m2: 5.0
+    target_speed_mps: 250.0
+    target_aspect_deg: 0.0
+    max_scan_time_s: 4.0
+    required_firm_fraction: 0.8
+    expected_range_m: 46000.0
+    range_min_m: 30000.0
+    range_max_m: 120000.0
+    tolerance_m: 3000.0
+    weight: 1.0
+
+  # RL claim: the same 80%/4 s firm-track criterion at 50.5 km against a co-altitude
+  # target. The authored 20 Hz raster reaches ~58.3 km here because the target is on the
+  # elevation boresight all the way in; the fit has to trade this against the look-down
+  # claim, since a higher search rate extends both.
+  - id: firm-track-coalt
+    kind: firm_track_range
+    radar_mode: rws
+    geometry: look_up
+    radar_alt_m: 6000.0
+    target_alt_m: 6000.0
+    target_rcs_m2: 5.0
+    target_speed_mps: 250.0
+    target_aspect_deg: 0.0
+    max_scan_time_s: 4.0
+    required_firm_fraction: 0.8
+    expected_range_m: 50500.0
+    range_min_m: 5000.0
+    range_max_m: 150000.0
+    tolerance_m: 3000.0
+    weight: 1.0
+
+  # RL claim: while the radar tracks a target pulling a sustained 5 g turn for 6 s at
+  # 25 km in STT, the 3-D position RMS error is 170 m. The tracker is scored after a
+  # 1.5 s warm-up; samples without a Firm/Coasting estimate count as range_m errors.
+  # The authored cold-war radar already meets this claim: its aperture has zero elevation
+  # field of regard, so STT cue requests are rejected and the tracker coasts between
+  # raster passes; manoeuvre RMS is dominated by that raster/coast behaviour rather than
+  # by filter noise. The fitted value must not degrade it. tolerance_m is the RMS
+  # tolerance in metres.
+  - id: track-rms-5g
+    kind: track_rms_error
+    radar_mode: stt
+    geometry: look_up
+    radar_alt_m: 6000.0
+    target_alt_m: 6000.0
+    range_m: 25000.0
+    target_rcs_m2: 5.0
+    target_speed_mps: 250.0
+    target_aspect_deg: 0.0
+    target_maneuver_g: 5.0
+    duration_s: 6.0
+    expected_pos_rms_m: 170.0
+    tolerance_m: 20.0
+    weight: 1.0
