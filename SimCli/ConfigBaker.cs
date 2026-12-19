@@ -143,6 +143,17 @@ public static class ConfigBaker
                     throw new InvalidDataException("A component reference must already be normalized.");
                 }
 
+                FileAttributes rootAttributes = File.GetAttributes(fullRoot);
+                if ((rootAttributes & FileAttributes.ReparsePoint) != 0)
+                {
+                    throw new InvalidDataException("The component source root must not be a link.");
+                }
+
+                if ((rootAttributes & FileAttributes.Directory) == 0)
+                {
+                    throw new InvalidDataException("The component source root must be a directory.");
+                }
+
                 string[] parts = normalized.Split('/');
                 string current = fullRoot;
                 for (int index = 0; index < parts.Length; index++)
@@ -2707,14 +2718,14 @@ public static class ConfigBaker
                     }
                     else
                     {
-                        ThrowOnActiveReferenceCycle(value);
+                        ValidateNestedReferenceGraph(value);
                         RejectNestedReferences(value);
                         resolved = CloneNode(value);
                     }
                 }
                 else
                 {
-                    ThrowOnActiveReferenceCycle(value);
+                    ValidateNestedReferenceGraph(value);
                     RejectNestedReferences(value);
                     resolved = CloneNode(value);
                 }
@@ -2725,7 +2736,7 @@ public static class ConfigBaker
             return result;
         }
 
-        private void ThrowOnActiveReferenceCycle(YamlNode node)
+        private void ValidateNestedReferenceGraph(YamlNode node)
         {
             switch (node)
             {
@@ -2735,13 +2746,12 @@ public static class ConfigBaker
                         if (pair.Key is YamlScalarNode { Value: string key })
                         {
                             if (key == "ref" && pair.Value is YamlScalarNode { Value: string raw } &&
-                                IsValidatedComponentPath(raw, out string normalized) &&
-                                active.Any(path => ComponentPathComparer.Equals(path, normalized)))
+                                IsValidatedComponentPath(raw, out string normalized))
                             {
-                                throw new InvalidDataException($"Circular component reference '{normalized}'.");
+                                ValidateReferencedComponentGraph(normalized);
                             }
 
-                            ThrowOnActiveReferenceCycle(pair.Value);
+                            ValidateNestedReferenceGraph(pair.Value);
                         }
                     }
 
@@ -2749,10 +2759,34 @@ public static class ConfigBaker
                 case YamlSequenceNode sequence:
                     foreach (YamlNode child in sequence.Children)
                     {
-                        ThrowOnActiveReferenceCycle(child);
+                        ValidateNestedReferenceGraph(child);
                     }
 
                     break;
+            }
+        }
+
+        private void ValidateReferencedComponentGraph(string normalized)
+        {
+            if (active.Any(path => ComponentPathComparer.Equals(path, normalized)))
+            {
+                throw new InvalidDataException($"Circular component reference '{normalized}'.");
+            }
+
+            if (active.Count >= MaxComponentDepth)
+            {
+                throw new InvalidDataException($"Component nesting exceeds the maximum depth of {MaxComponentDepth}.");
+            }
+
+            ComponentDocument document = LoadComponent(normalized);
+            active.Add(normalized);
+            try
+            {
+                ValidateNestedReferenceGraph(document.Spec);
+            }
+            finally
+            {
+                active.RemoveAt(active.Count - 1);
             }
         }
 

@@ -1,6 +1,7 @@
 using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
@@ -106,19 +107,117 @@ public sealed class ConfigCompositionTests
     [Fact]
     public void ModularRadarIsByteIdenticalToInline()
     {
-        string inlineYaml = File.ReadAllText(Path.Combine(RepoConfigRoot(), "reference", "modern", "aesa-radar.yaml"));
+        string inlineYaml = File.ReadAllText(Path.Combine(RepoConfigRoot(), "reference", "modern", "aesa-radar.yaml")) +
+            "\nfront_end:\n  false_alarm_probability_pfa: 1.0e-4\n  cfar_reference_cells_half_n: 4\n" +
+            "  non_coherent_integrations_n: 3\n  origin_altitude_m: 250.0\n  bypass_cfar_threshold: true\n" +
+            "ccm:\n  slb_guard_ratio_lin: 6.0\n  range_rate_consistency_tol_mps: 55.0\n  bypass_ccm_gates: true\n";
         var types = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["aperture"] = "radar_aperture",
             ["waveform"] = "rf_waveform",
             ["receiver"] = "rf_receiver",
             ["tracker"] = "radar_tracker",
+            ["front_end"] = "rf_front_end",
+            ["ccm"] = "rf_ccm",
         };
         (string modularYaml, Dictionary<string, string> resolver) = SplitSimple(inlineYaml, types);
         byte[] inlinePack = ConfigBaker.Bake(inlineYaml);
         byte[] modularPack = ConfigBaker.Bake(modularYaml, Resolver(resolver));
         Assert.Equal(inlinePack, modularPack);
         Assert.Equal(SHA256.HashData(inlinePack), SHA256.HashData(modularPack));
+    }
+
+    [Fact]
+    public void ExtendedOrdnanceAndBallisticAllowlistEntriesComposeByteIdentically()
+    {
+        string sarhBase = File.ReadAllText(Path.Combine(RepoConfigRoot(), "reference", "cold-war", "sarh-missile.yaml"));
+        string ordnanceInline = sarhBase.Replace("seeker:\n",
+            "seeker:\n  front_end:\n    false_alarm_probability_pfa: 5.0e-6\n    monopulse_slope_km: 2.2\n" +
+            "    bypass_cfar_threshold: true\n  ccm:\n    conical_scan_am_sensitivity_rad: 0.22\n" +
+            "    leading_edge_range_gate_m: 120.0\n    bypass_ccm_gates: true\n", StringComparison.Ordinal) +
+            "\nrcs:\n  nose_m2: 0.02\n  beam_m2: 0.15\n  tail_m2: 0.05\n";
+        (string ordnanceModular, Dictionary<string, string> ordnanceResolver) = SplitSarhSource(ordnanceInline);
+        Assert.Contains("ref: components/sarh-rcs.yaml", ordnanceModular, StringComparison.Ordinal);
+        Assert.Contains("ref: components/sarh-seeker-front-end.yaml", ordnanceResolver["components/sarh-seeker.yaml"], StringComparison.Ordinal);
+        Assert.Contains("ref: components/sarh-seeker-ccm.yaml", ordnanceResolver["components/sarh-seeker.yaml"], StringComparison.Ordinal);
+        byte[] ordnanceInlinePack = ConfigBaker.Bake(ordnanceInline);
+        byte[] ordnanceModularPack = ConfigBaker.Bake(ordnanceModular, Resolver(ordnanceResolver));
+        Assert.Equal(ordnanceInlinePack, ordnanceModularPack);
+        Assert.Equal(SHA256.HashData(ordnanceInlinePack), SHA256.HashData(ordnanceModularPack));
+
+        const string BallisticInline = """
+            role: ballistic
+            kind: chaff
+            mass_kg: 0.2
+            caliber_m: 0.05
+            dispersion_rad: 0.0
+            cd_curve:
+              - [0.0, 1.2]
+              - [2.0, 1.2]
+            rcs:
+              nose_m2: 0.05
+              beam_m2: 0.4
+              tail_m2: 0.1
+            decoy:
+              bloom_time_s: 0.1
+              bloom_area_multiplier: 15.0
+              burn_time_s: 10.0
+              peak_intensity: 1.0
+            peak_rcs_m2: 30.0
+            chaff_obscuration:
+              initial_radius_m: 2.0
+              max_cloud_radius_m: 20.0
+              bloom_time_s: 0.5
+              extinction_cross_section_m2_per_kg: 2500.0
+              band_extinction_scale: 1.0
+              resonance_frequency_hz: 10000000000.0
+              resonance_half_width_hz: 2000000000.0
+              doppler_spread_mps: 3.0
+            """;
+        (string ballisticModular, Dictionary<string, string> ballisticResolver) = SplitSimple(BallisticInline,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["rcs"] = "rcs_profile",
+                ["decoy"] = "ballistic_decoy",
+                ["chaff_obscuration"] = "chaff_obscuration",
+            });
+        byte[] ballisticInlinePack = ConfigBaker.Bake(BallisticInline);
+        byte[] ballisticModularPack = ConfigBaker.Bake(ballisticModular, Resolver(ballisticResolver));
+        Assert.Equal(ballisticInlinePack, ballisticModularPack);
+        Assert.Equal(SHA256.HashData(ballisticInlinePack), SHA256.HashData(ballisticModularPack));
+    }
+
+    [Fact]
+    public void RwrAndEwPodAllowlistEntriesComposeByteIdentically()
+    {
+        string rwrInline = File.ReadAllText(Path.Combine(RepoConfigRoot(), "reference", "modern", "rwr-esm.yaml")) +
+            "\nfront_end:\n  false_alarm_probability_pfa: 1.0e-5\n  cfar_reference_cells_half_n: 6\n" +
+            "  non_coherent_integrations_n: 2\n  origin_altitude_m: 120.0\n  bypass_cfar_threshold: true\n";
+        (string rwrModular, Dictionary<string, string> rwrResolver) = SplitSimple(rwrInline,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["receiver"] = "rf_receiver",
+                ["front_end"] = "rf_front_end",
+            });
+        byte[] rwrInlinePack = ConfigBaker.Bake(rwrInline);
+        byte[] rwrModularPack = ConfigBaker.Bake(rwrModular, Resolver(rwrResolver));
+        Assert.Equal(rwrInlinePack, rwrModularPack);
+        Assert.Equal(SHA256.HashData(rwrInlinePack), SHA256.HashData(rwrModularPack));
+
+        string ewInline = File.ReadAllText(Path.Combine(RepoConfigRoot(), "reference", "modern", "drfm-pod.yaml")) +
+            "\nfront_end:\n  false_alarm_probability_pfa: 2.0e-5\n  glint_factor: 0.1\n  bypass_coherent_filter: true\n";
+        (string ewModular, Dictionary<string, string> ewResolver) = SplitSimple(ewInline,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["receiver"] = "rf_receiver",
+                ["waveform"] = "rf_waveform",
+                ["jammer"] = "ew_jammer",
+                ["front_end"] = "rf_front_end",
+            });
+        byte[] ewInlinePack = ConfigBaker.Bake(ewInline);
+        byte[] ewModularPack = ConfigBaker.Bake(ewModular, Resolver(ewResolver));
+        Assert.Equal(ewInlinePack, ewModularPack);
+        Assert.Equal(SHA256.HashData(ewInlinePack), SHA256.HashData(ewModularPack));
     }
 
     [Fact]
@@ -316,16 +415,23 @@ public sealed class ConfigCompositionTests
         Assert.Contains("Circular", cycleError.Message, StringComparison.Ordinal);
 
         var deep = new Dictionary<string, string>(StringComparer.Ordinal);
-        for (int index = 1; index <= 6; index++)
+        deep["components/d1.yaml"] = """
+            component: ordnance_seeker
+            spec:
+              receiver:
+                ref: components/d2.yaml
+            """;
+        for (int index = 2; index <= 6; index++)
         {
             deep[$"components/d{index}.yaml"] = index < 6
-                ? $"component: ordnance_seeker\nspec:\n  receiver:\n    ref: components/d{index + 1}.yaml\n"
+                ? $"component: rf_receiver\nspec:\n  receiver:\n    ref: components/d{index + 1}.yaml\n"
                 : "component: rf_receiver\nspec: {}\n";
         }
 
-        Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(
+        var depthError = Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(
             "role: ordnance\nseeker:\n  ref: components/d1.yaml\n",
             Resolver(deep)));
+        Assert.Contains("maximum depth", depthError.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -360,26 +466,68 @@ public sealed class ConfigCompositionTests
         Assert.Equal(ConfigBaker.Bake(File.ReadAllText(Path.Combine(RepoConfigRoot(), "reference", "modern", "aesa-radar.yaml"))),
             ConfigBaker.Bake(modularYaml, authoring));
 
+        string linkedRoot = Path.Combine(temp.Path, "authoring-link");
+        CreateDirectoryLink(linkedRoot, authoring);
+        try
+        {
+            var rootError = Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(modularYaml, linkedRoot));
+            Assert.Contains("source root", rootError.Message, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            Directory.Delete(linkedRoot);
+        }
+
         string outside = Directory.CreateDirectory(Path.Combine(temp.Path, "outside")).FullName;
         string outsideReceiver = Path.Combine(outside, "receiver.yaml");
         File.WriteAllText(outsideReceiver, resolver["components/receiver.yaml"]);
         string linked = Path.Combine(authoring, "components", "receiver.yaml");
         File.Delete(linked);
+        bool fileLinkCreated = false;
         try
         {
             File.CreateSymbolicLink(linked, outsideReceiver);
+            fileLinkCreated = true;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
         {
-            return;
+            // Fall back to a directory junction below the root when file symlinks need a privilege.
         }
 
-        Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(modularYaml, authoring));
+        if (fileLinkCreated)
+        {
+            try
+            {
+                var fileLinkError = Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(modularYaml, authoring));
+                Assert.Contains("links", fileLinkError.Message, StringComparison.OrdinalIgnoreCase);
+            }
+            finally
+            {
+                File.Delete(linked);
+            }
+        }
+        else
+        {
+            string junction = Path.Combine(authoring, "linked-outside");
+            CreateDirectoryLink(junction, outside);
+            try
+            {
+                string junctionYaml = WithRefPath(modularYaml, "receiver", "linked-outside/receiver.yaml");
+                var junctionError = Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(junctionYaml, authoring));
+                Assert.Contains("links", junctionError.Message, StringComparison.OrdinalIgnoreCase);
+            }
+            finally
+            {
+                Directory.Delete(junction);
+            }
+        }
     }
 
     private static (string ModularYaml, Dictionary<string, string> Resolver) SplitSarhMissile()
+        => SplitSarhSource(File.ReadAllText(Path.Combine(RepoConfigRoot(), "reference", "cold-war", "sarh-missile.yaml")));
+
+    private static (string ModularYaml, Dictionary<string, string> Resolver) SplitSarhSource(string inlineYaml)
     {
-        string inlineYaml = File.ReadAllText(Path.Combine(RepoConfigRoot(), "reference", "cold-war", "sarh-missile.yaml"));
         YamlMappingNode root = ParseMapping(inlineYaml);
         var resolver = new Dictionary<string, string>(StringComparer.Ordinal);
         var replacements = new Dictionary<string, YamlNode>(StringComparer.Ordinal);
@@ -395,6 +543,12 @@ public sealed class ConfigCompositionTests
             replacements.Add(field, Ref(path));
         }
 
+        if (root.Children.TryGetValue(new YamlScalarNode("rcs"), out YamlNode? rcsNode))
+        {
+            resolver.Add("components/sarh-rcs.yaml", ComponentYaml("rcs_profile", rcsNode));
+            replacements.Add("rcs", Ref("components/sarh-rcs.yaml"));
+        }
+
         var seeker = (YamlMappingNode)RequiredChild(root, "seeker");
         var receiver = (YamlMappingNode)RequiredChild(seeker, "receiver");
         resolver.Add("components/sarh-receiver.yaml", ComponentYaml("rf_receiver", receiver));
@@ -406,8 +560,22 @@ public sealed class ConfigCompositionTests
                 throw new InvalidOperationException("Test fixture requires scalar mapping keys.");
             }
 
-            seekerBody.Add(new YamlScalarNode(key),
-                key == "receiver" ? Ref("components/sarh-receiver.yaml") : pair.Value);
+            if (key == "receiver")
+            {
+                seekerBody.Add(new YamlScalarNode(key), Ref("components/sarh-receiver.yaml"));
+            }
+            else if (key is "front_end" or "ccm")
+            {
+                string path = key == "front_end"
+                    ? "components/sarh-seeker-front-end.yaml"
+                    : "components/sarh-seeker-ccm.yaml";
+                resolver.Add(path, ComponentYaml(key == "front_end" ? "rf_front_end" : "rf_ccm", pair.Value));
+                seekerBody.Add(new YamlScalarNode(key), Ref(path));
+            }
+            else
+            {
+                seekerBody.Add(new YamlScalarNode(key), pair.Value);
+            }
         }
 
         resolver.Add("components/sarh-seeker.yaml", ComponentYaml("ordnance_seeker", seekerBody));
@@ -442,6 +610,43 @@ public sealed class ConfigCompositionTests
         path => components.TryGetValue(path, out string? source)
             ? source
             : throw new InvalidDataException($"Missing component file '{path}'.");
+
+    private static void CreateDirectoryLink(string linkPath, string targetPath)
+    {
+        try
+        {
+            Directory.CreateSymbolicLink(linkPath, targetPath);
+            return;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
+        {
+            if (!OperatingSystem.IsWindows())
+            {
+                throw new InvalidOperationException("Could not create a directory symlink for the link-rejection test.", error);
+            }
+        }
+
+        var start = new ProcessStartInfo("cmd.exe",
+            $"/d /c mklink /J \"{linkPath}\" \"{targetPath}\"")
+        {
+            CreateNoWindow = true,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        using Process? process = Process.Start(start);
+        if (process is null)
+        {
+            throw new InvalidOperationException("Could not start cmd.exe to create a junction for the link-rejection test.");
+        }
+
+        string output = process.StandardOutput.ReadToEnd() + process.StandardError.ReadToEnd();
+        process.WaitForExit();
+        if (process.ExitCode != 0)
+        {
+            throw new InvalidOperationException($"Could not create a directory junction for the link-rejection test: {output}");
+        }
+    }
 
     private static YamlMappingNode ParseMapping(string yaml)
     {
