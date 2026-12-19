@@ -567,18 +567,34 @@ internal static class OrdnanceDynamics
                 "Valid angle-rate ordnance track LOS direction must be a unit vector.");
         }
 
-        if (guidance is not null && guidance.GuidanceLaw != OrdnanceGuidanceLaw.PurePursuit)
+        if (!AngleRateTrackHasUsablePnClosure(in track, guidance))
         {
-            double effectiveClosing = track.ClosingSpeedMps > 0.0
-                ? track.ClosingSpeedMps
-                : guidance.NominalClosingSpeedMps;
-            if (effectiveClosing <= 0.0)
-            {
-                throw new ArgumentOutOfRangeException(
-                    nameof(track),
-                    "Angle-rate PN guidance requires a positive measured or nominal closing speed.");
-            }
+            throw new ArgumentOutOfRangeException(
+                nameof(track),
+                "Angle-rate PN guidance requires a positive measured or nominal closing speed.");
         }
+    }
+
+    /// <summary>
+    /// True when an angle-rate track can be consumed by its guidance law without
+    /// violating the PN closure contract: non-PN laws (for example PurePursuit)
+    /// need no closing speed, and PN-like laws need either positive measured
+    /// closure from the track or a positive configured nominal fallback.
+    /// </summary>
+    internal static bool AngleRateTrackHasUsablePnClosure(
+        in OrdnanceTrackEstimate track,
+        OrdnanceGuidanceDefinition? guidance)
+    {
+        if (track.Kind != OrdnanceTrackKind.AngleRateOnly || guidance is null ||
+            guidance.GuidanceLaw == OrdnanceGuidanceLaw.PurePursuit)
+        {
+            return true;
+        }
+
+        double effectiveClosing = track.ClosingSpeedMps > 0.0
+            ? track.ClosingSpeedMps
+            : guidance.NominalClosingSpeedMps;
+        return effectiveClosing > 0.0;
     }
 
     private static double Slew(double current, double target, double maxStep, double limit)

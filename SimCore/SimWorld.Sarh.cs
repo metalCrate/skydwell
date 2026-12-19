@@ -99,7 +99,8 @@ public sealed partial class SimWorld
         }
 
         FrontEndConfig seekerFrontEnd = spec.FrontEnd;
-        double nominalClosingSpeedMps = ordnanceSetups![w]!.Definition.Guidance?.NominalClosingSpeedMps ?? 0.0;
+        OrdnanceGuidanceDefinition? guidanceDefinition = ordnanceSetups![w]!.Definition.Guidance;
+        double nominalClosingSpeedMps = guidanceDefinition?.NominalClosingSpeedMps ?? 0.0;
         _ = SarhSeekerKernel.EvaluateSarhSeeker(
             rfBusEmissions.AsSpan(0, rfBusCount),
             rfBusModes.AsSpan(0, rfBusCount),
@@ -166,6 +167,19 @@ public sealed partial class SimWorld
             {
                 guidanceEstimate = datalinkEstimate;
             }
+        }
+
+        // An AngleRateOnly seeker track with zero measured closure is legitimate
+        // when PN has a positive nominal fallback, and PurePursuit needs no closure.
+        // Without either, feeding it to guidance would violate the angle-only PN
+        // contract (throw in StepGuided or fail to reach handoff). Withhold just
+        // the unusable guidance track so StepGuided coasts with zero steering; the
+        // seeker state and diagnostics remain intact and tracking resumes as soon
+        // as measured closure becomes positive again.
+        if (guidanceEstimate.Valid && guidanceEstimate.Kind == OrdnanceTrackKind.AngleRateOnly &&
+            !OrdnanceDynamics.AngleRateTrackHasUsablePnClosure(in guidanceEstimate, guidanceDefinition))
+        {
+            guidanceEstimate = default;
         }
 
         ordnanceTracks![w] = guidanceEstimate;

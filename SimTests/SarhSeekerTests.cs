@@ -172,7 +172,8 @@ public sealed class SarhSeekerTests
         double? rearMainlobeGain = null,
         double rearSidelobeGain = 0.5,
         double rearHalfBeamwidthRad = 1.2,
-        double nominalClosingSpeedMps = 0.0)
+        double nominalClosingSpeedMps = 0.0,
+        string? handoffMode = null)
     {
         var inv = System.Globalization.CultureInfo.InvariantCulture;
         string seekerBlock = string.Empty;
@@ -248,6 +249,10 @@ public sealed class SarhSeekerTests
         {
             guidanceBlock += $"\n  nominal_closing_speed_mps: {nominalClosingSpeedMps.ToString(inv)}";
         }
+        if (includeGuidance && handoffMode is not null)
+        {
+            guidanceBlock += $"\n  handoff_mode: {handoffMode}";
+        }
 
         return $"""
             role: ordnance
@@ -281,7 +286,9 @@ public sealed class SarhSeekerTests
         bool requireContinuousIllumination = true,
         double handoffRangeM = 1500.0,
         bool midcourseDatalink = false,
-        double nominalClosingSpeedMps = 0.0)
+        double nominalClosingSpeedMps = 0.0,
+        double minClosingSpeedMps = 50.0,
+        string? handoffMode = null)
     {
         string airYaml = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "FlightFixtures", "air.yaml"));
         string basePlane = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "FlightFixtures", "synthetic-airframe.yaml"));
@@ -322,7 +329,9 @@ public sealed class SarhSeekerTests
                 requireContinuousIllumination: requireContinuousIllumination,
                 midcourseDatalink: midcourseDatalink,
                 handoffRangeM: handoffRangeM,
-                nominalClosingSpeedMps: nominalClosingSpeedMps)),
+                nominalClosingSpeedMps: nominalClosingSpeedMps,
+                minClosingSpeedMps: minClosingSpeedMps,
+                handoffMode: handoffMode)),
             ["chaff.simdef"] = ConfigBaker.Bake(chaffYaml),
         });
         set.VerifySensorMounts();
@@ -1930,12 +1939,21 @@ public sealed class SarhSeekerTests
         bool bindFirmTrackId = false,
         bool midcourseDatalink = false,
         double nominalClosingSpeedMps = 950.0,
-        bool hasWarhead = true)
+        bool hasWarhead = true,
+        double minClosingSpeedMps = 50.0,
+        string? handoffMode = null,
+        double targetVelocityXMps = -160.0)
     {
-        SimDefSet assets = LoadSarhCombatAssets(requireContinuousIllumination, handoffRangeM, midcourseDatalink, nominalClosingSpeedMps);
+        SimDefSet assets = LoadSarhCombatAssets(
+            requireContinuousIllumination, handoffRangeM, midcourseDatalink, nominalClosingSpeedMps,
+            minClosingSpeedMps, handoffMode);
         SimWorld world = SimWorld.CreateMultiBody(Dt, seed, 512, 8192, assets.ConfigSetHash);
         var shooterInit = new FlightState(new Vec3d(0, 0, 5000), new Vec3d(220, 0, 0), new Quatd(0, 0, 0, 1), default);
-        var targetInit = new FlightState(new Vec3d(3000, 0, 5000), new Vec3d(-160, 0, 0), new Quatd(0, 0, 1, 0), default);
+        var targetInit = new FlightState(
+            new Vec3d(3000, 0, 5000),
+            new Vec3d(targetVelocityXMps, 0, 0),
+            QuatZ(targetVelocityXMps >= 0.0 ? 0.0 : Math.PI),
+            default);
         EntityHandle shooter = world.SpawnAirframe(assets, "shooter.simdef", "air.simdef", null, in shooterInit, faction: 1);
         EntityHandle target = world.SpawnAirframe(assets, "target.simdef", "air.simdef", null, in targetInit, faction: 2);
         world.SetAirframeInput(shooter, new PlayerInput { ThrottleLin = 0.7 });
@@ -2018,6 +2036,70 @@ public sealed class SarhSeekerTests
         Assert.True(flyby.MinSweptCpaM <= 22.0,
             $"Expected the clear-LOS intercept trajectory to pass within the 22 m proximity radius; exact swept CPA={flyby.MinSweptCpaM:R} m.");
         Console.WriteLine($"SARH_CLEAR_SWEPT_CPA_M={flyby.MinSweptCpaM:R}");
+    }
+
+    [Fact]
+    public void ZeroClosureSarhAngleTrackIsWithheldFromPnGuidanceWithoutAbort()
+    {
+        // A plain front-dish seeker with no nominal fallback can pass its
+        // min-closing gate at zero and acquire a receding target. Its measured
+        // closure is then a valid zero while the seeker stays Locked. PN guidance
+        // must neither throw (FOV handoff) nor run pre-handoff turn-in on that
+        // track (omniscient handoff); the world withholds only the unusable
+        // guidance track and commands zero steering until closure becomes positive.
+        foreach (string handoffMode in new[] { "omniscient_hobs", "lobl_fov_only" })
+        {
+            (SimWorld world, SimDefSet assets, EntityHandle shooter, EntityHandle target, EntityHandle missile, _) =
+                CreateSarhWorld(
+                    303UL,
+                    nominalClosingSpeedMps: 0.0,
+                    minClosingSpeedMps: 0.0,
+                    handoffMode: handoffMode,
+                    targetVelocityXMps: 400.0);
+            _ = assets;
+
+            bool sawLockedZeroClosure = false;
+            bool sawWithheldGuidanceTrack = false;
+            bool sawZeroGuidanceCommand = false;
+            SarhSeekerState zeroClosureState = default;
+            for (int step = 0; step < 1000 && world.Entities.IsAlive(missile); step++)
+            {
+                SimWorld.AdvanceSteps(ref world, default, 1, Dt);
+                if (!world.TryGetOrdnanceSeekerState(missile, out SarhSeekerState seekerState) ||
+                    seekerState.Phase is not (SarhSeekerPhase.Locked or SarhSeekerPhase.Coasting) ||
+                    seekerState.ClosingSpeedMps != 0.0)
+                {
+                    continue;
+                }
+
+                sawLockedZeroClosure = true;
+                zeroClosureState = seekerState;
+                OrdnanceTrackEstimate guidanceTrack = world.GetOrdnanceTrackForTest(missile);
+                if (!guidanceTrack.Valid)
+                {
+                    sawWithheldGuidanceTrack = true;
+                }
+
+                if (world.TryGetOrdnanceState(missile, out _, out OrdnanceGuidanceState guidanceState) &&
+                    guidanceState.CmdRatePitchRadps == 0.0 && guidanceState.CmdRateYawRadps == 0.0)
+                {
+                    sawZeroGuidanceCommand = true;
+                }
+
+                if (sawWithheldGuidanceTrack && sawZeroGuidanceCommand)
+                {
+                    break;
+                }
+            }
+
+            Assert.True(sawLockedZeroClosure,
+                $"{handoffMode}: fixture never produced a valid zero-closure seeker lock; final={zeroClosureState}.");
+            Assert.True(sawWithheldGuidanceTrack,
+                $"{handoffMode}: a zero-closure AngleRateOnly track reached PN guidance without nominal fallback.");
+            Assert.True(sawZeroGuidanceCommand,
+                $"{handoffMode}: withheld zero-closure track should command zero steering rates.");
+            Assert.NotEqual(0, zeroClosureState.LastDetectTimeS);
+        }
     }
 
     [Fact]

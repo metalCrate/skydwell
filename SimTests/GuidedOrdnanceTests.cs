@@ -1365,6 +1365,59 @@ public sealed class GuidedOrdnanceTests
             Assert.Throws<InvalidOperationException>(() => world.FlushLifecycleAndLogForTest());
         }
     }
+
+    [Fact]
+    public void InvariantSweepRejectsZeroClosureAngleRatePnTrackWithoutNominalFallback()
+    {
+        SimDefSet assets = LoadGuidedAssets(
+            hasMotor: false,
+            terminalHz: 0.0,
+            guidanceLaw: "angle_only_pn",
+            handoffMode: "lobl_fov_only");
+        var initial = new OrdnanceState(
+            new Vec3d(0, 0, 5000),
+            new Vec3d(500, 0, 0),
+            new Quatd(0, 0, 0, 1),
+            default,
+            0.0);
+        SimWorld world = SimWorld.CreateOrdnance(Dt, 36, 4, 8, assets, "ord.simdef", "air.simdef", in initial);
+        OrdnanceTrackEstimate zeroClosure = OrdnanceTrackEstimate.FromAngleRate(
+            new Vec3d(1, 0, 0),
+            new Vec3d(0, 0.02, 0),
+            0.0);
+        Assert.Throws<ArgumentOutOfRangeException>(() => world.SetOrdnanceTrack(zeroClosure));
+        world.SetOrdnanceTrackForTest(zeroClosure);
+        Assert.Throws<InvalidOperationException>(() => world.FlushLifecycleAndLogForTest());
+        world.SetOrdnanceTrackForTest(zeroClosure with { ClosingSpeedMps = -10.0 });
+        Assert.Throws<InvalidOperationException>(() => world.FlushLifecycleAndLogForTest());
+    }
+
+    [Fact]
+    public void MultiBodyInvariantSweepRejectsZeroClosureAngleRatePnTrackWithoutNominalFallback()
+    {
+        SimDefSet assets = LoadGuidedAssets(
+            hasMotor: false,
+            terminalHz: 0.0,
+            guidanceLaw: "angle_only_pn",
+            handoffMode: "lobl_fov_only");
+        SimWorld world = SimWorld.CreateMultiBody(Dt, 37UL, 8, 32, assets.ConfigSetHash);
+        var initial = new OrdnanceState(
+            new Vec3d(0, 0, 5000),
+            new Vec3d(500, 0, 0),
+            new Quatd(0, 0, 0, 1),
+            default,
+            0.0);
+        EntityHandle missile = world.SpawnOrdnance(assets, "ord.simdef", "air.simdef", in initial);
+        OrdnanceTrackEstimate zeroClosure = OrdnanceTrackEstimate.FromAngleRate(
+            new Vec3d(1, 0, 0),
+            new Vec3d(0, 0.02, 0),
+            0.0);
+        Assert.Throws<ArgumentOutOfRangeException>(() => world.SetOrdnanceTrack(missile, zeroClosure));
+        world.SetOrdnanceTrackForTest(missile, zeroClosure);
+        Assert.Throws<InvalidOperationException>(() => world.FlushLifecycleAndLogForTest());
+        world.SetOrdnanceTrackForTest(missile, zeroClosure with { ClosingSpeedMps = -10.0 });
+        Assert.Throws<InvalidOperationException>(() => world.FlushLifecycleAndLogForTest());
+    }
 #endif
 
     private static double MeasureAngleRateMissDistance(

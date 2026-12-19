@@ -854,7 +854,7 @@ public sealed partial class SimWorld
                             throw new InvalidOperationException("Nonfinite SoA ordnance guidance state.");
                         }
 
-                        RequireValidOrdnanceTrack(in ordnanceTracks![i]);
+                        RequireValidOrdnanceTrack(in ordnanceTracks![i], ordnanceSetups[i]!.Definition.Guidance);
                     }
 
                     if (ordnanceSetups[i]!.Definition.SarhSeeker is not null)

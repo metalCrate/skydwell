@@ -1,12 +1,13 @@
 # Range-free modular missile guidance contract
 
-Status: current implementation contract for Slice 1 (audits #1, #2, #3, #5), independently approved in Moldarium review #1010 on `d3179b161ba2ad1ce99bcae0e1a496326ebcd001`, findings none; Slice 2 (#23, passive SARH pure-observable migration) is implemented below and awaiting independent review.
+Status: current implementation contract for Slice 1 (audits #1, #2, #3, #5), independently approved in Moldarium review #1010 on `d3179b161ba2ad1ce99bcae0e1a496326ebcd001`, findings none; Slice 2 (#23, passive SARH pure-observable migration) was reviewed in Moldarium review #1014 on `586483d7e61f19fabf7b25612727f3c4709bbe84` (`changes_requested`: Medium zero-closure angle-track guidance abort/bypass, Low invariant omission, Low stale checklist wording), whose fixes are implemented below and await independent re-review.
 
 This design note fixes the additive contract used to simulate passive, range-free seekers alongside legacy
 INS/GNSS/datalink guided ordnance. It changes no existing default: YAML assets that omit the new keys bake
 byte-identical packs, and legacy guided worlds keep their existing guidance arithmetic and state-hash bytes.
 Audit #4 (three-loop missile autopilot, wind-probe removal) remains separate work; audit #23 (SARH
-pure-observable migration) is implemented on this contract in Slice 2 below.
+pure-observable migration) is implemented on this contract in Slice 2 below, with the #1014 review fixes
+awaiting independent re-review.
 
 ## Track contract (`OrdnanceTrackEstimate`)
 
@@ -57,9 +58,9 @@ upward 1 g compensation.
   `a_cmd = N * Vc * (omega_LOS x u_LOS)`, with `N = PnGain`. For `AngleRateOnly`, `Vc` is measured
   `track.ClosingSpeedMps` when positive, otherwise `NominalClosingSpeedMps`. For `Cartesian3D`, geometric
   positive closing speed is used when available, otherwise the nominal fallback. A valid `AngleRateOnly` PN
-  track with neither positive measured closure nor positive nominal fallback is rejected by `SetOrdnanceTrack`
-  and defensively by `StepGuided`, not guessed from own-ship velocity. A Cartesian post-CPA track with no
-  positive effective closing speed commands zero steering.
+  track with neither positive measured closure nor positive nominal fallback is rejected by `SetOrdnanceTrack`,
+  by both `SIM_INVARIANTS` track sweeps, and defensively by `StepGuided`, not guessed from own-ship velocity.
+  A Cartesian post-CPA track with no positive effective closing speed commands zero steering.
 - `PurePursuit` turns the nose toward `losDirWorld` using the existing body-axis turn law with angular error
   `thetaObs = acos(clamp(forwardBodyX . u_LOS))`, rate `min(MaxRateRadps, AoaKp * thetaObs)`, and pitch/yaw
   clamped to `+-MaxRateRadps`. It needs no range, `tGo`, or closing speed, ignores post-CPA closure cut-off,
@@ -151,13 +152,29 @@ and its layout stay unchanged; it no longer carries a nominal range. `SimWorld.U
 drives terminal guidance from the seeker's AngleRateOnly track, while the existing opt-in launcher Cartesian
 midcourse datalink path is unchanged.
 
+Zero measured closure is a legitimate seeker observation (for example a receding target, or a rear-reference
+beat whose clamped closure is zero), so the seeker may be `Locked`/`Coasting` with `ClosingSpeedMps == 0.0`.
+It is not by itself a guidance-valid angle-only PN track. Under a PN-like law (`PnApn` or `AngleOnlyPn`) with
+neither positive measured closure nor positive `NominalClosingSpeedMps`, `SimWorld.UpdateSarhOrdnance` withholds
+only the final guidance track: after the optional midcourse-datalink choice, `ordnanceTracks[w]` is set
+invalid. The seeker state, lock/coast history and diagnostics remain intact, and tracking resumes as soon as
+measured closure becomes positive again. `StepGuided` sees an invalid track and commands zero steering, so a
+zero-closure angle-only PN track cannot abort the tick from inside the handoff cone and cannot run pre-latch
+turn-in instead of handoff. A positive measured closure, a positive nominal fallback, or `PurePursuit` keeps
+the `AngleRateOnly` track valid. The same `OrdnanceDynamics.AngleRateTrackHasUsablePnClosure` rule is shared
+with `SetOrdnanceTrack` validation and both `SIM_INVARIANTS` single-body and multi-body sweeps; an injected
+zero- or negative-closure angle-only PN track without positive nominal fallback fails the invariant check
+instead of silently passing it. A regression test drives both `omniscient_hobs` and `lobl_fov_only` SARH flyouts
+with nominal zero and a receding target: the seeker locks with zero measured closure, the guidance track is
+withheld, steering rates stay zero, and no tick throws.
+
 The illustrative `configs/reference/cold-war/sarh-missile.yaml` now sets
 `guidance.nominal_closing_speed_mps: 950.0` (synthetic, not historical calibration) so the plain
 non-rear-reference seeker uses pure angle-only guidance with nominal closure; config-set hash changes from
 `0xf2e7be50c99d562e` to `0x06f3ab1fa295bd4f`, and `ReferenceConfigTests`/`SensorConfigTests` assert the new
 value. Absent or zero nominal closure keeps the front-dish-only approximation. Closed-loop synthetic
 fixtures use nominal `950.0`: the clear-LOS engagement destroys the target, and its no-warhead flyby control
-records exact swept CPA `21.45944950263143 m` (inside the 22 m proximity radius; the warhead run's own
+records exact swept CPA `21.459449502631433 m` (inside the 22 m proximity radius; the warhead run's own
 tracked minimum before despawn is `21.46 m`). Rear-reference kernel tests cover an airborne moving
 illuminator, beat cancellation, and common-velocity-boost invariance.
 

@@ -376,7 +376,7 @@ public sealed partial class SimWorld
 
             if (ordnance.Definition.Guidance is not null)
             {
-                RequireValidOrdnanceTrack(in ordnanceTrack);
+                RequireValidOrdnanceTrack(in ordnanceTrack, ordnance.Definition.Guidance);
             }
         }
 
@@ -400,7 +400,9 @@ public sealed partial class SimWorld
     internal void SetOrdnanceTrackForTest(in OrdnanceTrackEstimate next) => ordnanceTrack = next;
     internal void FlushLifecycleAndLogForTest() => FlushLifecycleAndLog();
 
-    private static void RequireValidOrdnanceTrack(in OrdnanceTrackEstimate track)
+    private static void RequireValidOrdnanceTrack(
+        in OrdnanceTrackEstimate track,
+        OrdnanceGuidanceDefinition? guidance)
     {
         if (track.Kind is not (OrdnanceTrackKind.Cartesian3D or OrdnanceTrackKind.AngleRateOnly))
         {
@@ -426,6 +428,12 @@ public sealed partial class SimWorld
         if (!double.IsFinite(normSq) || Math.Abs(normSq - 1.0) > 1e-6)
         {
             throw new InvalidOperationException("Invalid ordnance angle-rate track LOS direction.");
+        }
+
+        if (!OrdnanceDynamics.AngleRateTrackHasUsablePnClosure(in track, guidance))
+        {
+            throw new InvalidOperationException(
+                "Angle-rate PN guidance requires a positive measured or nominal closing speed.");
         }
     }
 
