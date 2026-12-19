@@ -580,22 +580,110 @@ public static class OpticalPathIntegrator
                 return false;
             }
 
-            var startPos = new Vec3d(toM.X + (u.X * startT), toM.Y + (u.Y * startT), toM.Z + (u.Z * startT));
-            var endPos = new Vec3d(toM.X + (u.X * endT), toM.Y + (u.Y * endT), toM.Z + (u.Z * endT));
-            TerrainRayHit hit = planar.RaycastLos(startPos, endPos, HorizonModel.OpticalGeometric);
-            if (!hit.Occluded)
+            // Straight ray over the curved optical Earth: its altitude above the curved datum
+            // grows as the square of horizontal distance travelled, h^2 * t^2 / (2 R), where
+            // h^2 = u.X^2 + u.Y^2. The planar terrain height is linear in x,y, hence linear in t
+            // over the clipped [startT, endT] interval, so clearance is one quadratic in t:
+            //     clearance(t) = a t^2 + b t + c = z_ray(t) - Height(x(t), y(t)).
+            // Solve that clearance directly rather than handing flat-projected endpoints to
+            // PlanarTerrainService.RaycastLos, whose chord sag would otherwise be applied twice.
+            double horizontalSpeedSquared = (u.X * u.X) + (u.Y * u.Y);
+            double xStart = Math.Clamp(toM.X + (u.X * startT), bounds.MinXM, bounds.MaxXM);
+            double yStart = Math.Clamp(toM.Y + (u.Y * startT), bounds.MinYM, bounds.MaxYM);
+            double xEnd = Math.Clamp(toM.X + (u.X * endT), bounds.MinXM, bounds.MaxXM);
+            double yEnd = Math.Clamp(toM.Y + (u.Y * endT), bounds.MinYM, bounds.MaxYM);
+            double hStart = planar.SampleSurface(xStart, yStart).HeightM;
+            double hEnd = planar.SampleSurface(xEnd, yEnd).HeightM;
+            double interval = endT - startT;
+            double heightSlope = (hEnd - hStart) / interval;
+            double a = horizontalSpeedSquared / (2.0 * OpticalMath.OpticalEarthRadiusM);
+            double b = u.Z - heightSlope;
+            double c = toM.Z - hStart + (heightSlope * startT);
+            double hitT;
+            if (a == 0.0)
             {
-                return false;
+                // Purely vertical ray over a horizontal plane footprint: clearance is linear.
+                double startClearance = (b * startT) + c;
+                if (startClearance <= 0.0)
+                {
+                    hitT = startT;
+                }
+                else
+                {
+                    if (!(b < 0.0))
+                    {
+                        return false;
+                    }
+
+                    double root = -c / b;
+                    if (root < startT || root > endT)
+                    {
+                        return false;
+                    }
+
+                    hitT = root;
+                }
+            }
+            else
+            {
+                double discriminant = (b * b) - (4.0 * a * c);
+                if (discriminant < 0.0)
+                {
+                    return false;
+                }
+
+                double sqrtDiscriminant = Math.Sqrt(discriminant);
+                // Stable quadratic roots: g(t) <= 0 exactly on [rootLow, rootHigh] (a > 0).
+                double q = -0.5 * (b + (b >= 0.0 ? sqrtDiscriminant : -sqrtDiscriminant));
+                double rootLow;
+                double rootHigh;
+                if (q == 0.0)
+                {
+                    rootLow = -b / (2.0 * a);
+                    rootHigh = rootLow;
+                }
+                else
+                {
+                    rootLow = q / a;
+                    rootHigh = c / q;
+                    if (rootLow > rootHigh)
+                    {
+                        (rootLow, rootHigh) = (rootHigh, rootLow);
+                    }
+                }
+
+                if (endT < rootLow || startT > rootHigh)
+                {
+                    return false;
+                }
+
+                hitT = Math.Max(startT, rootLow);
+                if (hitT > endT)
+                {
+                    return false;
+                }
             }
 
-            hitPos = hit.HitPosM;
-            hitNormal = hit.HitNormal;
-            hitDistanceM = startT + hit.HitDistanceM;
-            material = hit.MaterialId;
+            double hitX = Math.Clamp(toM.X + (u.X * hitT), bounds.MinXM, bounds.MaxXM);
+            double hitY = Math.Clamp(toM.Y + (u.Y * hitT), bounds.MinYM, bounds.MaxYM);
+            SurfaceSample surface = planar.SampleSurface(hitX, hitY);
+            hitPos = new Vec3d(hitX, hitY, surface.HeightM);
+            hitNormal = surface.Normal;
+            hitDistanceM = hitT;
+            material = surface.MaterialId;
             return true;
         }
 
-        var probeEnd = new Vec3d(toM.X + (u.X * maxDistanceM), toM.Y + (u.Y * maxDistanceM), toM.Z + (u.Z * maxDistanceM));
+        // Generic terrain probes use the same curved ray: raise the far endpoint from the
+        // tangent-frame height to its altitude above the curved datum so the service's chord
+        // sag cancels and clearance matches z_ray(t) - Height(x(t), y(t)).
+        double horizontalSpeed = Math.Sqrt((u.X * u.X) + (u.Y * u.Y));
+        double probeHorizontalM = maxDistanceM * horizontalSpeed;
+        double probeCurvatureM = (probeHorizontalM * probeHorizontalM) / (2.0 * OpticalMath.OpticalEarthRadiusM);
+        var probeEnd = new Vec3d(
+            toM.X + (u.X * maxDistanceM),
+            toM.Y + (u.Y * maxDistanceM),
+            toM.Z + (u.Z * maxDistanceM) + probeCurvatureM);
         TerrainRayHit genericHit = terrain.RaycastLos(toM, probeEnd, HorizonModel.OpticalGeometric);
         if (!genericHit.Occluded)
         {
@@ -604,7 +692,24 @@ public static class OpticalPathIntegrator
 
         hitPos = genericHit.HitPosM;
         hitNormal = genericHit.HitNormal;
-        hitDistanceM = genericHit.HitDistanceM;
+        double genericHorizontalSpeedSquared = horizontalSpeed * horizontalSpeed;
+        if (genericHorizontalSpeedSquared > 1e-18)
+        {
+            // The hit x,y lie on the ray; recover its path parameter t from horizontal motion.
+            // The curved endpoint makes the chord length slightly larger than t, so the
+            // service's raw HitDistanceM is not the straight-ray distance for non-horizontal probes.
+            double dx = genericHit.HitPosM.X - toM.X;
+            double dy = genericHit.HitPosM.Y - toM.Y;
+            double recoveredT = ((dx * u.X) + (dy * u.Y)) / genericHorizontalSpeedSquared;
+            hitDistanceM = double.IsFinite(recoveredT) && recoveredT >= 0.0 && recoveredT <= maxDistanceM + 1.0
+                ? recoveredT
+                : genericHit.HitDistanceM;
+        }
+        else
+        {
+            hitDistanceM = genericHit.HitDistanceM;
+        }
+
         material = genericHit.MaterialId;
         return true;
     }

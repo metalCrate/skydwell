@@ -325,6 +325,106 @@ public sealed class EoIrEnvironmentTests
     }
 
     [Fact]
+    public void HorizontalRayAtClutterHeightOverFlatTerrainTerminatesInSkyNotGround()
+    {
+        SimDefSet assets = LoadEnvironmentAssets(terrainMaterial: "Grassland", boundsNm: 220.0);
+        OpticalPathResult result = EvaluateBackground(
+            assets,
+            new Vec3d(0.0, 0.0, 1000.0),
+            new Vec3d(5000.0, 0.0, 1000.0));
+
+        // z_ray(t) = 1000 + t^2/(2R) rises above the datum; the old flat endpoint
+        // double-counted Earth sag (1000 - 300000^2/(8R) = -765.8 m) and reported terrain.
+        Assert.Equal(OpticalObstruction.None, result.Obstruction);
+        Assert.Equal(BackgroundKind.Sky, result.Background);
+    }
+
+    [Fact]
+    public void LookDownLimbClearingRayOverFlatTerrainTerminatesInSkyNotGround()
+    {
+        SimDefSet assets = LoadEnvironmentAssets(terrainMaterial: "Grassland", boundsNm: 220.0);
+        OpticalPathResult result = EvaluateBackground(
+            assets,
+            new Vec3d(0.0, 0.0, 12_000.0),
+            new Vec3d(45_000.0, 0.0, 10_000.0));
+
+        // From 10 km altitude the ray descends gently, bottoms out near 3.7 km altitude
+        // about 283 km downrange, and clears the curved optical Earth limb.
+        Assert.Equal(OpticalObstruction.None, result.Obstruction);
+        Assert.Equal(BackgroundKind.Sky, result.Background);
+    }
+
+    [Fact]
+    public void SteepLookDownRayHitsFlatTerrainAtTheCurvedEarthIntersectionDistance()
+    {
+        SimDefSet assets = LoadEnvironmentAssets(terrainMaterial: "Grassland", boundsNm: 220.0);
+        var fromM = new Vec3d(0.0, 0.0, 5000.0);
+        var toM = new Vec3d(10_000.0, 0.0, 4000.0);
+        OpticalPathResult result = EvaluateBackground(assets, fromM, toM);
+
+        // Continue the line of sight through the target: solve z_ray(t)=0 for the straight
+        // ray's altitude above the curved datum z_ray(t)=z0+uz*t+h^2*t^2/(2R).
+        double dx = toM.X - fromM.X;
+        double dz = toM.Z - fromM.Z;
+        double range = Math.Sqrt((dx * dx) + (dz * dz));
+        double ux = dx / range;
+        double uz = dz / range;
+        double a = (ux * ux) / (2.0 * OpticalMath.OpticalEarthRadiusM);
+        double expectedRangeM = (-uz - Math.Sqrt((uz * uz) - (4.0 * a * toM.Z))) / (2.0 * a);
+
+        Assert.Equal(OpticalObstruction.None, result.Obstruction);
+        Assert.Equal(BackgroundKind.Terrain, result.Background);
+        Assert.Equal(expectedRangeM, result.BackgroundRangeM, 6);
+        Assert.InRange(result.BackgroundRangeM, 41_000.0, 42_000.0);
+    }
+
+    [Fact]
+    public void GenericTerrainProbeAppliesCurvedEarthElevationAndRecoversRange()
+    {
+        SimDefSet assets = LoadEnvironmentAssets(terrainMaterial: "Grassland", boundsNm: 220.0);
+        var forwarder = new OpticalTerrainForwarder(assets.Terrains["terrain.simdef"]);
+        var environment = new OpticalEnvironment
+        {
+            Atmosphere = assets.Atmospheres["air.simdef"],
+            Terrain = forwarder,
+            SunDirectionWorld = new Vec3d(0.0, 0.0, 1.0),
+        };
+        OpticalPathResult horizontal = OpticalPathIntegrator.Evaluate(
+            environment,
+            new OpticalPathRequest
+            {
+                FromM = new Vec3d(0.0, 0.0, 1000.0),
+                ToM = new Vec3d(5000.0, 0.0, 1000.0),
+                Bands = SpectralBandMask.NearUv | SpectralBandMask.Lwir,
+                Target = new RadiantPrimitive { ProjectedAreaM2 = 0.5 },
+            });
+        Assert.Equal(OpticalObstruction.None, horizontal.Obstruction);
+        Assert.Equal(BackgroundKind.Sky, horizontal.Background);
+
+        var fromM = new Vec3d(0.0, 0.0, 5000.0);
+        var toM = new Vec3d(10_000.0, 0.0, 4000.0);
+        OpticalPathResult lookDown = OpticalPathIntegrator.Evaluate(
+            environment,
+            new OpticalPathRequest
+            {
+                FromM = fromM,
+                ToM = toM,
+                Bands = SpectralBandMask.NearUv | SpectralBandMask.Lwir,
+                Target = new RadiantPrimitive { ProjectedAreaM2 = 0.5 },
+            });
+        double dx = toM.X - fromM.X;
+        double dz = toM.Z - fromM.Z;
+        double range = Math.Sqrt((dx * dx) + (dz * dz));
+        double ux = dx / range;
+        double uz = dz / range;
+        double a = (ux * ux) / (2.0 * OpticalMath.OpticalEarthRadiusM);
+        double expectedRangeM = (-uz - Math.Sqrt((uz * uz) - (4.0 * a * toM.Z))) / (2.0 * a);
+        Assert.Equal(OpticalObstruction.None, lookDown.Obstruction);
+        Assert.Equal(BackgroundKind.Terrain, lookDown.Background);
+        Assert.Equal(expectedRangeM, lookDown.BackgroundRangeM, 6);
+    }
+
+    [Fact]
     public void BlinnPhongSunGlintOnCalmWaterPeaksAtSpecularGeometryAndDropsOffSpecular()
     {
         SimDefSet assets = LoadEnvironmentAssets(terrainMaterial: "SeawaterCalm", boundsNm: 220.0);
@@ -853,6 +953,40 @@ public sealed class EoIrEnvironmentTests
         Assert.Equal(expected.X, actual.X, 9);
         Assert.Equal(expected.Y, actual.Y, 9);
         Assert.Equal(expected.Z, actual.Z, 9);
+    }
+
+    private static OpticalPathResult EvaluateBackground(SimDefSet assets, Vec3d fromM, Vec3d toM)
+    {
+        var environment = new OpticalEnvironment
+        {
+            Atmosphere = assets.Atmospheres["air.simdef"],
+            Terrain = assets.Terrains["terrain.simdef"],
+            SunDirectionWorld = new Vec3d(0.0, 0.0, 1.0),
+        };
+        return OpticalPathIntegrator.Evaluate(
+            environment,
+            new OpticalPathRequest
+            {
+                FromM = fromM,
+                ToM = toM,
+                Bands = SpectralBandMask.NearUv | SpectralBandMask.Lwir,
+                Target = new RadiantPrimitive { ProjectedAreaM2 = 0.5 },
+            });
+    }
+
+    /// <summary>Exposes a planar terrain only through ITerrainService to exercise the generic probe path.</summary>
+    private sealed class OpticalTerrainForwarder : ITerrainService
+    {
+        private readonly PlanarTerrainService inner;
+
+        public OpticalTerrainForwarder(PlanarTerrainService inner) => this.inner = inner;
+
+        public TerrainRayHit RaycastLos(Vec3d originM, Vec3d targetM) => inner.RaycastLos(originM, targetM);
+
+        public TerrainRayHit RaycastLos(Vec3d originM, Vec3d targetM, HorizonModel horizon) =>
+            inner.RaycastLos(originM, targetM, horizon);
+
+        public SurfaceSample SampleSurface(double xM, double yM) => inner.SampleSurface(xM, yM);
     }
 
     private static SimDefSet LoadEnvironmentAssets(string terrainMaterial = "Grassland", double boundsNm = 220.0, double slopeXRad = 0.0)
