@@ -592,6 +592,8 @@ public readonly struct RadarCommand
     public double ElevationTiltRad { get; init; }
     public double AzimuthHalfWidthRad { get; init; }
     public bool OverrideAzimuthHalfWidth { get; init; }
+    public bool OverridePrfRegime { get; init; }
+    public RfPrfRegime PrfRegime { get; init; }
     public uint DesignatedTrackId { get; init; }
     public EntityHandle DesignatedTargetHint { get; init; }
 }

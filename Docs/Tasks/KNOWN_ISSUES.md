@@ -3,9 +3,10 @@
 Status: current
 
 These items are deliberately deferred and are not implemented by the realism cleanup
-(off-boresight antenna taper, missile fin hinge-moment derating, global tracker assignment,
-and Cold War reference/test tightening). Each entry names the current limitation and where it
-lives; implement it only under its own slice with its own verification.
+or the radar mode-profile slice (examples include off-boresight antenna taper, missile fin
+hinge-moment derating, global tracker assignment, Cold War reference/test tightening, and
+automatic PRF-regime switching/bar interleaving). Each entry names the current limitation and
+where it lives; implement it only under its own slice with its own verification.
 
 ## Delegated known issues
 
@@ -40,3 +41,12 @@ lives; implement it only under its own slice with its own verification.
    and 32 detections; a larger single component deliberately falls back to deterministic greedy
    association on that component. Optimizing dense `100×100`–`256×256` single-dwell association
    latency (and an exact large-component solver) is deferred.
+10. **Automatic PRF switching & HPRF/MPRF/LPRF interleaving** (`SimCore/SimWorld.Rf.cs`,
+    `SimCore/RfDefinitions.cs`). Real multi-mode fighter radars (e.g. APG-66/APG-68/APG-63)
+    can automatically interleave HPRF/MPRF bars or switch PRF regimes based on antenna
+    depression/look-down geometry and target aspect. Currently PRF profile selection is
+    explicit via `RadarCommand.OverridePrfRegime`/`PrfRegime` or the mode's authored default
+    profile (`RadarDefinition.ResolveProfile`); automatic geometry/aspect-driven switching and
+    bar interleaving are not implemented, and A2G/SAR/GMTI modes remain out of scope. Authored
+    per-mode radar profiles are documented in [CONTRACTS](../CONTRACTS.md#radar-mode-profiles)
+    and [SENSOR_SCHEMA](../SENSOR_SCHEMA.md#role-radar).

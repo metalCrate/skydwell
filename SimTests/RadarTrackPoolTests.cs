@@ -15,7 +15,7 @@ namespace SimTests;
 /// <c>TrackSlot</c> arena in <see cref="SimWorld"/>: YAML/binary round-trip and malformed-pack
 /// rejection, runtime capacity enforcement up to 128 tracks (and 24+ simultaneous firm tracks),
 /// zero-slot non-radar spawns, free-block coalescing, atomic spawn failure, snapshot/restore and
-/// scratch-clone parity with schema 17, short-buffer track export, and the warmed zero-allocation gate.
+/// scratch-clone parity with schema 18, short-buffer track export, and the warmed zero-allocation gate.
 /// </summary>
 public sealed class RadarTrackPoolTests
 {
@@ -341,7 +341,7 @@ public sealed class RadarTrackPoolTests
 
         // Snapshot/hash works with the track pool exactly consumed by the single radar.
         SimSnapshot snapshot = SimWorld.CaptureSnapshot(in world);
-        Assert.Equal(17u, snapshot.Header.SchemaVersion);
+        Assert.Equal(18u, snapshot.Header.SchemaVersion);
         Assert.Equal(36UL, snapshot.Header.Tick);
         SimWorld restored = SimWorld.CreateMultiBody(Dt, 0UL, 32, 512, assets.ConfigSetHash, trackPoolCapacity: 8);
         Assert.True(SimWorld.TryRestoreSnapshot(in snapshot, ref restored));
@@ -812,7 +812,7 @@ public sealed class RadarTrackPoolTests
         Assert.True(firm64 >= 16, $"Expected the 64-track radar to hold at least 16 firm tracks mid-engagement, got {firm64}.");
 
         SimSnapshot snapshot = SimWorld.CaptureSnapshot(in world);
-        Assert.Equal(17u, snapshot.Header.SchemaVersion);
+        Assert.Equal(18u, snapshot.Header.SchemaVersion);
         Assert.Equal(40UL, snapshot.Header.Tick);
         Assert.Equal(world.ConfigSetHash, snapshot.Header.ConfigSetHash);
 

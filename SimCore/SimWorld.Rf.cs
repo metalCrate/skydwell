@@ -80,6 +80,7 @@ public sealed partial class SimWorld
     private int[]? rfEmittingSlots;
     private ScheduledDwell[]? rfEmittingDwells;
     private int[]? rfEmittingBusIndices;
+    private int[]? rfEmittingProfileIndices;
     private int rfEmittingRadarCount;
 
     private RfEmission[]? rfFilteredEmissions;
@@ -163,6 +164,7 @@ public sealed partial class SimWorld
         rfEmittingSlots = new int[busCap];
         rfEmittingDwells = new ScheduledDwell[busCap];
         rfEmittingBusIndices = new int[busCap];
+        rfEmittingProfileIndices = new int[busCap];
 
         rfFilteredEmissions = new RfEmission[busCap];
         rfSurvivingEmissions = new RfEmission[busCap];
@@ -439,6 +441,13 @@ public sealed partial class SimWorld
             !double.IsFinite(command.AzimuthHalfWidthRad) || command.AzimuthHalfWidthRad < 0.0 || command.AzimuthHalfWidthRad > Math.PI)
         {
             throw new ArgumentOutOfRangeException(nameof(command));
+        }
+
+        if (command.OverridePrfRegime && !Enum.IsDefined(command.PrfRegime))
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(command),
+                "PrfRegime must be a defined RfPrfRegime value when OverridePrfRegime is true.");
         }
 
         slotRadarCommands![handle.Index] = command;
@@ -819,6 +828,14 @@ public sealed partial class SimWorld
     internal ReadOnlySpan<RfTargetDescriptor> GetRadarTargetPoolForTest() =>
         rfTargetPool.AsSpan(0, rfTargetPoolCount);
 
+    /// <summary>Most recently published RF bus emissions (tests only; not hashed state).</summary>
+    internal ReadOnlySpan<RfEmission> GetRfBusEmissionsForTest() =>
+        rfBusEmissions.AsSpan(0, rfBusCount);
+
+    /// <summary>Dwell mode corresponding to each most recently published RF bus emission (tests only; not hashed state).</summary>
+    internal ReadOnlySpan<RfRadarMode> GetRfBusModesForTest() =>
+        rfBusModes.AsSpan(0, rfBusCount);
+
     private bool IsRadarDisabled(int slot) =>
         slotKind![slot] == SimEntityKind.Airframe &&
         (airframeKills![slot] & (SubsystemKills.RadarOffline | SubsystemKills.AirframeDestroyed)) != 0;
@@ -857,7 +874,6 @@ public sealed partial class SimWorld
                 apertureCfg = apertureCfg with { AzimuthHalfWidthRad = cmd.AzimuthHalfWidthRad };
             }
 
-            WaveformConfig waveformCfg = radar.Waveform;
             TrackerConfig trackerCfg = radar.Tracker;
 
             EntityHandle selfHandle = EntityHandle.Create((uint)i, Entities.Generations[i]);
@@ -932,6 +948,9 @@ public sealed partial class SimWorld
                     rfDwellScratch![d] = rfDwellScratch[d] with { Mode = cmd.Mode };
                 }
 
+                ResolvedRadarProfile profile = radar.ResolveProfile(
+                    rfDwellScratch![d].Mode, cmd.OverridePrfRegime, cmd.PrfRegime);
+                WaveformConfig waveformCfg = profile.Waveform;
                 WaveformEmitter.Emit(
                     in apertureCfg,
                     in waveformCfg,
@@ -945,6 +964,7 @@ public sealed partial class SimWorld
                 rfEmittingSlots![rfEmittingRadarCount] = i;
                 rfEmittingDwells![rfEmittingRadarCount] = rfDwellScratch[d];
                 rfEmittingBusIndices![rfEmittingRadarCount] = rfBusCount;
+                rfEmittingProfileIndices![rfEmittingRadarCount] = profile.ProfileIndex;
                 rfEmittingRadarCount++;
                 rfBusCount++;
             }
@@ -1127,10 +1147,8 @@ public sealed partial class SimWorld
             OwnShipSensorError.Apply(in radarError, ref radarPosM, ref velMps, ref radarToWorld);
 
             Span<TrackSlot> tracks = GetRadarTrackSpan(i);
-            RfReceiverSpec radarRx = radar.Receiver;
+            RfReceiverSpec baseRadarRx = radar.Receiver;
             TrackerConfig trackerCfg = radar.Tracker;
-            FrontEndConfig radarFrontEnd = radar.FrontEnd;
-            CcmConfig radarCcm = radar.Ccm;
             bool emittedThisTick = false;
 
             if (!IsRadarDisabled(i))
@@ -1146,6 +1164,10 @@ public sealed partial class SimWorld
                     EntityHandle selfHandle = EntityHandle.Create((uint)i, Entities.Generations[i]);
                     ref readonly ScheduledDwell dwell = ref rfEmittingDwells![r];
                     ref readonly RfEmission radarTx = ref rfBusEmissions![rfEmittingBusIndices![r]];
+                    ResolvedRadarProfile profile = radar.ResolveProfileByIndex(rfEmittingProfileIndices![r]);
+                    RfReceiverSpec radarRx = profile.Receiver;
+                    FrontEndConfig radarFrontEnd = profile.FrontEnd;
+                    CcmConfig radarCcm = profile.Ccm;
                     RfReceiverSpec dwellRx = FrontEndReceiver.ComputeEffectiveReceiver(in radarRx, in radarTx);
 
                     int targetCount = BuildRadarTargetDescriptors(i, selfHandle, rfTargetPool!, radarPosM, in radarTx, in dwellRx, in dwell);
@@ -1249,7 +1271,7 @@ public sealed partial class SimWorld
                     simTimeS,
                     radarPosM,
                     velMps,
-                    radarRx.CenterFrequencyHz,
+                    baseRadarRx.CenterFrequencyHz,
                     in trackerCfg,
                     ref slotNextTrackId![i]);
             }
@@ -1705,6 +1727,7 @@ public sealed partial class SimWorld
 
         slotRadars!.CopyTo(destination.slotRadars!, 0);
         slotRadarMounts!.CopyTo(destination.slotRadarMounts!, 0);
+        // RadarCommand is a value struct, so the array copy preserves OverridePrfRegime and PrfRegime.
         slotRadarCommands!.CopyTo(destination.slotRadarCommands!, 0);
         slotApertureStates!.CopyTo(destination.slotApertureStates!, 0);
         trackArena.CopyTo(destination.trackArena, 0);
@@ -1753,6 +1776,8 @@ public sealed partial class SimWorld
             writer.Write(cmd.ElevationTiltRad);
             writer.Write(cmd.AzimuthHalfWidthRad);
             writer.Write(cmd.OverrideAzimuthHalfWidth);
+            writer.Write(cmd.OverridePrfRegime);
+            writer.Write((byte)cmd.PrfRegime);
             writer.Write(cmd.DesignatedTrackId);
             writer.Write(cmd.DesignatedTargetHint.Raw);
 
@@ -2014,6 +2039,7 @@ public sealed partial class SimWorld
         {
             RadarCommand cmd = slotRadarCommands![slot];
             if (!Enum.IsDefined(cmd.Mode) ||
+                (cmd.OverridePrfRegime && !Enum.IsDefined(cmd.PrfRegime)) ||
                 !double.IsFinite(cmd.AzimuthCenterRad) ||
                 !double.IsFinite(cmd.ElevationTiltRad) ||
                 !double.IsFinite(cmd.AzimuthHalfWidthRad) || cmd.AzimuthHalfWidthRad < 0.0 || cmd.AzimuthHalfWidthRad > Math.PI)

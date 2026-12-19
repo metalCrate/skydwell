@@ -254,7 +254,8 @@ public static class SimDef
                 out ReadOnlySpan<byte> ewPodLimitsSection, out ReadOnlySpan<byte> seekerCcmSection,
                 out ReadOnlySpan<byte> radarStageSection, out ReadOnlySpan<byte> frontEndSection,
                 out ReadOnlySpan<byte> guidanceCapabilitySection, out ReadOnlySpan<byte> radarMaxTracksSection,
-                out ReadOnlySpan<byte> finHingeSection, out ReadOnlySpan<byte> radarTrackerSection);
+                out ReadOnlySpan<byte> finHingeSection, out ReadOnlySpan<byte> radarTrackerSection,
+                out ReadOnlySpan<byte> radarModeProfilesSection);
             try
             {
                 switch (role)
@@ -456,64 +457,13 @@ public static class SimDef
                             }
 
                             ReadOnlySpan<byte> stage = radarStageSection;
-                            double pfa = ReadDouble(ref stage);
-                            double mlcHalf = ReadDouble(ref stage);
-                            double blindHalf = ReadDouble(ref stage);
-                            double slope = ReadDouble(ref stage);
-                            double glint = ReadDouble(ref stage);
-                            double lookDown = ReadDouble(ref stage);
-                            double chaffInCell = ReadDouble(ref stage);
-                            double originAlt = ReadDouble(ref stage);
-                            int cfarHalfN = BinaryPrimitives.ReadInt32LittleEndian(stage);
-                            int nonCohN = BinaryPrimitives.ReadInt32LittleEndian(stage[4..]);
-                            stage = stage[8..];
-                            byte bypassCoherent = stage[0];
-                            byte bypassCfar = stage[1];
-                            if (bypassCoherent > 1 || bypassCfar > 1)
+                            FrontEndConfig frontEnd = ReadFrontEndConfig(ref stage);
+                            CcmConfig ccm = ReadCcmConfig(ref stage);
+                            if (!stage.IsEmpty)
                             {
-                                throw new InvalidDataException("Radar front-end bypass flags must be 0 or 1.");
+                                throw new InvalidDataException("Unexpected trailing bytes in radar stage section.");
                             }
 
-                            stage = stage[2..];
-                            var frontEnd = new FrontEndConfig
-                            {
-                                FalseAlarmProbabilityPfa = pfa,
-                                CfarReferenceCellsHalfN = cfarHalfN,
-                                NonCoherentIntegrationsN = nonCohN,
-                                MlcNotchHalfWidthMps = mlcHalf,
-                                BlindSpeedHalfWidthMps = blindHalf,
-                                MonopulseSlopeKm = slope,
-                                GlintFactor = glint,
-                                LookDownClutterSigma0Lin = lookDown,
-                                ChaffInCellRcsM2 = chaffInCell,
-                                OriginAltitudeM = originAlt,
-                                BypassCoherentFilter = bypassCoherent == 1,
-                                BypassCfarThreshold = bypassCfar == 1,
-                            };
-                            double slb = ReadDouble(ref stage);
-                            double slc = ReadDouble(ref stage);
-                            double leadingEdgeGate = ReadDouble(ref stage);
-                            double rangeRateTol = ReadDouble(ref stage);
-                            double amSensitivity = ReadDouble(ref stage);
-                            double crossEyeScale = ReadDouble(ref stage);
-                            double phaseTol = ReadDouble(ref stage);
-                            byte bypassCcm = stage[0];
-                            if (bypassCcm > 1)
-                            {
-                                throw new InvalidDataException("Radar CCM bypass flag must be 0 or 1.");
-                            }
-
-                            var ccm = new CcmConfig
-                            {
-                                SlbGuardRatioLin = slb,
-                                SlcNullDepthLin = slc,
-                                LeadingEdgeRangeGateM = leadingEdgeGate,
-                                RangeRateConsistencyTolMps = rangeRateTol,
-                                ConicalScanAmSensitivityRad = amSensitivity,
-                                CrossEyeAngleScaleRad = crossEyeScale,
-                                CrossEyePhaseAnomalyTolRad = phaseTol,
-                                BypassCcmGates = bypassCcm == 1,
-                            };
                             Contracts.ApertureConfig aperture = radar.Aperture;
                             WaveformConfig waveform = radar.Waveform;
                             Contracts.RfReceiverSpec receiver = radar.Receiver;
@@ -577,6 +527,19 @@ public static class SimDef
 
                             radar = new RadarDefinition(
                                 in tierAperture, in tierWaveform, in tierReceiver, in tierTracker, radar.FrontEnd, radar.Ccm);
+                        }
+
+                        if (!radarModeProfilesSection.IsEmpty)
+                        {
+                            RadarModeProfile[] modeProfiles = ReadRadarModeProfiles(radarModeProfilesSection);
+                            try
+                            {
+                                radar = radar.WithModeProfiles(modeProfiles);
+                            }
+                            catch (ArgumentException error)
+                            {
+                                throw new InvalidDataException("Radar mode profiles section contains an invalid profile.", error);
+                            }
                         }
 
                         radars.Add(pack.Key, radar);
@@ -747,7 +710,8 @@ public static class SimDef
         out ReadOnlySpan<byte> ewPodLimitsSection, out ReadOnlySpan<byte> seekerCcmSection,
         out ReadOnlySpan<byte> radarStageSection, out ReadOnlySpan<byte> frontEndSection,
         out ReadOnlySpan<byte> guidanceCapabilitySection, out ReadOnlySpan<byte> radarMaxTracksSection,
-        out ReadOnlySpan<byte> finHingeSection, out ReadOnlySpan<byte> radarTrackerSection)
+        out ReadOnlySpan<byte> finHingeSection, out ReadOnlySpan<byte> radarTrackerSection,
+        out ReadOnlySpan<byte> radarModeProfilesSection)
     {
         gear = default;
         groundEffect = default;
@@ -768,6 +732,7 @@ public static class SimDef
         radarMaxTracksSection = default;
         finHingeSection = default;
         radarTrackerSection = default;
+        radarModeProfilesSection = default;
         if (pack.Length < HeaderSize || pack.Length > MaxPackBytes || !pack[..8].SequenceEqual(Magic) ||
             BinaryPrimitives.ReadUInt16LittleEndian(pack[8..]) != 1 ||
             BinaryPrimitives.ReadUInt32LittleEndian(pack[16..]) != pack.Length - HeaderSize)
@@ -1035,6 +1000,22 @@ public static class SimDef
                 }
 
                 radarTrackerSection = payload;
+            }
+            else if (id == 21)
+            {
+                // Optional role-local radar mode profiles section 21 (flags=0, version=1):
+                // variable-length per-mode waveform and processing profiles. On other roles it is corrupt.
+                if (role != SimDefRole.Radar)
+                {
+                    throw new InvalidDataException("Radar mode profiles section is only valid for radar packs.");
+                }
+
+                if (flags != 0 || version != 1 || payload.IsEmpty)
+                {
+                    throw new InvalidDataException("Incompatible radar mode profiles section.");
+                }
+
+                radarModeProfilesSection = payload;
             }
             else if (flags == 1)
             {
@@ -1821,6 +1802,8 @@ public static class SimDef
         return value;
     }
 
+    private static int ReadInt32(ref ReadOnlySpan<byte> bytes) => unchecked((int)ReadUInt32(ref bytes));
+
     private static double ReadDouble(ref ReadOnlySpan<byte> bytes)
     {
         if (bytes.Length < 8)
@@ -2055,9 +2038,84 @@ public static class SimDef
         return new RadarDefinition(in aperture, in waveform, in receiver, in tracker);
     }
 
+    private static RadarModeProfile[] ReadRadarModeProfiles(ReadOnlySpan<byte> section)
+    {
+        ReadOnlySpan<byte> body = section;
+        byte count = ReadByte(ref body);
+        if (count < 1 || count > RadarDefinition.MaxModeProfiles)
+        {
+            throw new InvalidDataException("Radar mode profiles count must be in [1, 32].");
+        }
+
+        var profiles = new RadarModeProfile[count];
+        for (int i = 0; i < profiles.Length; i++)
+        {
+            byte modeByte = ReadByte(ref body);
+            byte overrideFlags = ReadByte(ref body);
+            if (!Enum.IsDefined((Contracts.RfRadarMode)modeByte))
+            {
+                throw new InvalidDataException("Radar mode profiles section contains an undefined radar mode.");
+            }
+
+            if (overrideFlags > 0x07)
+            {
+                throw new InvalidDataException("Radar mode profiles section contains invalid override flags.");
+            }
+
+            WaveformConfig waveform = ReadWaveformConfig(ref body);
+            Contracts.RfReceiverSpec receiver = default;
+            FrontEndConfig frontEnd = default;
+            CcmConfig ccm = default;
+            if ((overrideFlags & 0x01) != 0)
+            {
+                receiver = ReadReceiverSpec(ref body);
+            }
+
+            if ((overrideFlags & 0x02) != 0)
+            {
+                frontEnd = ReadFrontEndConfig(ref body);
+            }
+
+            if ((overrideFlags & 0x04) != 0)
+            {
+                ccm = ReadCcmConfig(ref body);
+            }
+
+            profiles[i] = new RadarModeProfile
+            {
+                Mode = (Contracts.RfRadarMode)modeByte,
+                Waveform = waveform,
+                HasReceiverOverride = (overrideFlags & 0x01) != 0,
+                Receiver = receiver,
+                HasFrontEndOverride = (overrideFlags & 0x02) != 0,
+                FrontEnd = frontEnd,
+                HasCcmOverride = (overrideFlags & 0x04) != 0,
+                Ccm = ccm,
+            };
+        }
+
+        if (!body.IsEmpty)
+        {
+            throw new InvalidDataException("Unexpected trailing bytes in radar mode profiles section.");
+        }
+
+        return profiles;
+    }
+
     private static FrontEndConfig ReadFrontEndSection(ReadOnlySpan<byte> section)
     {
         ReadOnlySpan<byte> body = section;
+        FrontEndConfig config = ReadFrontEndConfig(ref body);
+        if (!body.IsEmpty)
+        {
+            throw new InvalidDataException("Unexpected trailing bytes in front-end section.");
+        }
+
+        return config;
+    }
+
+    private static FrontEndConfig ReadFrontEndConfig(ref ReadOnlySpan<byte> body)
+    {
         double pfa = ReadDouble(ref body);
         double mlcHalf = ReadDouble(ref body);
         double blindHalf = ReadDouble(ref body);
@@ -2066,11 +2124,10 @@ public static class SimDef
         double lookDown = ReadDouble(ref body);
         double chaffInCell = ReadDouble(ref body);
         double originAlt = ReadDouble(ref body);
-        int cfarHalfN = BinaryPrimitives.ReadInt32LittleEndian(body);
-        int nonCohN = BinaryPrimitives.ReadInt32LittleEndian(body[4..]);
-        body = body[8..];
-        byte bypassCoherent = body[0];
-        byte bypassCfar = body[1];
+        int cfarHalfN = ReadInt32(ref body);
+        int nonCohN = ReadInt32(ref body);
+        byte bypassCoherent = ReadByte(ref body);
+        byte bypassCfar = ReadByte(ref body);
         if (bypassCoherent > 1 || bypassCfar > 1)
         {
             throw new InvalidDataException("Front-end bypass flags must be 0 or 1.");
@@ -2090,6 +2147,34 @@ public static class SimDef
             OriginAltitudeM = originAlt,
             BypassCoherentFilter = bypassCoherent == 1,
             BypassCfarThreshold = bypassCfar == 1,
+        };
+    }
+
+    private static CcmConfig ReadCcmConfig(ref ReadOnlySpan<byte> body)
+    {
+        double slb = ReadDouble(ref body);
+        double slc = ReadDouble(ref body);
+        double leadingEdgeGate = ReadDouble(ref body);
+        double rangeRateTol = ReadDouble(ref body);
+        double amSensitivity = ReadDouble(ref body);
+        double crossEyeScale = ReadDouble(ref body);
+        double phaseTol = ReadDouble(ref body);
+        byte bypass = ReadByte(ref body);
+        if (bypass > 1)
+        {
+            throw new InvalidDataException("CCM bypass flag must be 0 or 1.");
+        }
+
+        return new CcmConfig
+        {
+            SlbGuardRatioLin = slb,
+            SlcNullDepthLin = slc,
+            LeadingEdgeRangeGateM = leadingEdgeGate,
+            RangeRateConsistencyTolMps = rangeRateTol,
+            ConicalScanAmSensitivityRad = amSensitivity,
+            CrossEyeAngleScaleRad = crossEyeScale,
+            CrossEyePhaseAnomalyTolRad = phaseTol,
+            BypassCcmGates = bypass == 1,
         };
     }
 

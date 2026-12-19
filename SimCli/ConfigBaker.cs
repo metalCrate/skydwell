@@ -448,6 +448,7 @@ public static class ConfigBaker
         RadarTrackerKind radarTrackerKind = RadarTrackerKind.ImmKalman;
         double radarAlphaGain = 0.0;
         double radarBetaGain = 0.0;
+        RadarModeProfile[]? radarModeProfiles = null;
         switch (role)
         {
             case "atmosphere":
@@ -485,6 +486,7 @@ public static class ConfigBaker
                 break;
             case "radar":
                 ReadOptionalRadarStageConfigs(fields, out radarFrontEnd, out radarCcm);
+                radarModeProfiles = ReadOptionalRadarModeProfiles(fields);
                 radarMaxTracks = WriteRadar(encoding, fields, out radarTrackerKind, out radarAlphaGain, out radarBetaGain);
                 break;
             case "rwr":
@@ -856,26 +858,8 @@ public static class ConfigBaker
             encoding.Write((ushort)1);
             encoding.Write((ushort)0);
             encoding.Write((uint)StageBytes);
-            encoding.Write(fe.FalseAlarmProbabilityPfa);
-            encoding.Write(fe.MlcNotchHalfWidthMps);
-            encoding.Write(fe.BlindSpeedHalfWidthMps);
-            encoding.Write(fe.MonopulseSlopeKm);
-            encoding.Write(fe.GlintFactor);
-            encoding.Write(fe.LookDownClutterSigma0Lin);
-            encoding.Write(fe.ChaffInCellRcsM2);
-            encoding.Write(fe.OriginAltitudeM);
-            encoding.Write(fe.CfarReferenceCellsHalfN);
-            encoding.Write(fe.NonCoherentIntegrationsN);
-            encoding.Write((byte)(fe.BypassCoherentFilter ? 1 : 0));
-            encoding.Write((byte)(fe.BypassCfarThreshold ? 1 : 0));
-            encoding.Write(cc.SlbGuardRatioLin);
-            encoding.Write(cc.SlcNullDepthLin);
-            encoding.Write(cc.LeadingEdgeRangeGateM);
-            encoding.Write(cc.RangeRateConsistencyTolMps);
-            encoding.Write(cc.ConicalScanAmSensitivityRad);
-            encoding.Write(cc.CrossEyeAngleScaleRad);
-            encoding.Write(cc.CrossEyePhaseAnomalyTolRad);
-            encoding.Write((byte)(cc.BypassCcmGates ? 1 : 0));
+            WriteFrontEndBody(encoding, in fe);
+            WriteCcmBody(encoding, in cc);
             sectionCount++;
             pack.Position = 14;
             encoding.Write(sectionCount);
@@ -913,6 +897,60 @@ public static class ConfigBaker
             encoding.Write((byte)radarTrackerKind);
             encoding.Write(radarAlphaGain);
             encoding.Write(radarBetaGain);
+            sectionCount++;
+            pack.Position = 14;
+            encoding.Write(sectionCount);
+            encoding.Write(checked((uint)pack.Length) - SimDef.HeaderSize);
+        }
+
+        if (radarModeProfiles is { Length: > 0 } profiles)
+        {
+            // Optional role-local radar section 21 (flags=0, version=1): per-mode waveform and
+            // optional receiver/front-end/CCM processing overrides. Omitted when mode_profiles is
+            // absent so legacy single-waveform radar packs remain byte-identical.
+            pack.Position = pack.Length;
+            long sectionStart = pack.Position;
+            encoding.Write((ushort)21);
+            encoding.Write((ushort)0);
+            encoding.Write((ushort)1);
+            encoding.Write((ushort)0);
+            encoding.Write(0u);
+            long payloadStart = pack.Position;
+            encoding.Write((byte)profiles.Length);
+            for (int i = 0; i < profiles.Length; i++)
+            {
+                RadarModeProfile profile = profiles[i];
+                encoding.Write((byte)profile.Mode);
+                byte overrideFlags = (byte)(
+                    (profile.HasReceiverOverride ? 1 : 0) |
+                    (profile.HasFrontEndOverride ? 2 : 0) |
+                    (profile.HasCcmOverride ? 4 : 0));
+                encoding.Write(overrideFlags);
+                WaveformConfig profileWaveform = profile.Waveform;
+                WriteWaveformConfig(encoding, in profileWaveform);
+                if (profile.HasReceiverOverride)
+                {
+                    RfReceiverSpec profileReceiver = profile.Receiver;
+                    WriteReceiverSpec(encoding, in profileReceiver);
+                }
+
+                if (profile.HasFrontEndOverride)
+                {
+                    FrontEndConfig profileFrontEnd = profile.FrontEnd;
+                    WriteFrontEndBody(encoding, in profileFrontEnd);
+                }
+
+                if (profile.HasCcmOverride)
+                {
+                    CcmConfig profileCcm = profile.Ccm;
+                    WriteCcmBody(encoding, in profileCcm);
+                }
+            }
+
+            encoding.Flush();
+            uint payloadLength = checked((uint)(pack.Position - payloadStart));
+            pack.Position = sectionStart + 8;
+            encoding.Write(payloadLength);
             sectionCount++;
             pack.Position = 14;
             encoding.Write(sectionCount);
@@ -2023,6 +2061,101 @@ public static class ConfigBaker
         fields.Finish();
     }
 
+    private static RadarModeProfile[]? ReadOptionalRadarModeProfiles(Fields fields)
+    {
+        YamlSequenceNode? sequence = fields.OptionalSequence("mode_profiles");
+        if (sequence is null)
+        {
+            return null;
+        }
+
+        if (sequence.Children.Count == 0)
+        {
+            throw new InvalidDataException("'mode_profiles' must not be empty; omit it for a single-waveform radar asset.");
+        }
+
+        if (sequence.Children.Count > RadarDefinition.MaxModeProfiles)
+        {
+            throw new InvalidDataException(
+                $"'mode_profiles' supports at most {RadarDefinition.MaxModeProfiles} entries.");
+        }
+
+        var profiles = new RadarModeProfile[sequence.Children.Count];
+        ulong seenPairs = 0;
+        for (int i = 0; i < profiles.Length; i++)
+        {
+            var entry = new Fields(sequence.Children[i]);
+            RfRadarMode mode = ParseRadarMode(entry.Text("radar_mode"));
+            WaveformConfig waveform = ReadWaveformConfigFields(entry.Mapping("waveform"));
+            RfReceiverSpec receiver = default;
+            bool hasReceiverOverride = false;
+            Fields? receiverFields = entry.OptionalMapping("receiver");
+            if (receiverFields is not null)
+            {
+                receiver = ReadReceiverSpecFields(receiverFields);
+                hasReceiverOverride = true;
+            }
+
+            FrontEndConfig? frontEnd = ReadOptionalFrontEnd(entry, "front_end");
+            CcmConfig? ccm = ReadOptionalRadarCcm(entry);
+            entry.Finish();
+            try
+            {
+                WaveformEmitter.ValidateWaveform(in waveform);
+                if (hasReceiverOverride)
+                {
+                    RfDefinitionValidation.ValidateReceiverSpec(in receiver);
+                    if (receiver.Role != RfReceiverRole.TwoWayRadar)
+                    {
+                        throw new InvalidDataException(
+                            "Radar mode profile receiver override requires TwoWayRadar receiver role.");
+                    }
+                }
+            }
+            catch (ArgumentException error)
+            {
+                throw new InvalidDataException($"Invalid radar mode profile at index {i}: {error.Message}", error);
+            }
+
+            // ParseRadarMode and ParsePrfRegime have already restricted both values to their defined
+            // enum members, so the (mode, prf) pair fits in bits 0..27 of the uniqueness mask.
+            int pairBit = ((int)mode * 4) + (int)waveform.PrfRegime;
+            ulong pairMask = 1UL << pairBit;
+            if ((seenPairs & pairMask) != 0)
+            {
+                throw new InvalidDataException(
+                    $"Duplicate radar mode profile for radar_mode '{mode}' and waveform.prf_regime '{waveform.PrfRegime}' at index {i}.");
+            }
+
+            seenPairs |= pairMask;
+            profiles[i] = new RadarModeProfile
+            {
+                Mode = mode,
+                Waveform = waveform,
+                HasReceiverOverride = hasReceiverOverride,
+                Receiver = receiver,
+                HasFrontEndOverride = frontEnd.HasValue,
+                FrontEnd = frontEnd ?? default,
+                HasCcmOverride = ccm.HasValue,
+                Ccm = ccm ?? default,
+            };
+        }
+
+        return profiles;
+    }
+
+    private static RfRadarMode ParseRadarMode(string text) => text switch
+    {
+        "rws" => RfRadarMode.Rws,
+        "vs" => RfRadarMode.Vs,
+        "tws" => RfRadarMode.Tws,
+        "sam" => RfRadarMode.Sam,
+        "stt" => RfRadarMode.Stt,
+        "acm" => RfRadarMode.Acm,
+        "ram" => RfRadarMode.Ram,
+        _ => throw new InvalidDataException($"Unknown radar mode '{text}'."),
+    };
+
     private static int WriteRadar(
         BinaryWriter writer,
         Fields fields,
@@ -2370,40 +2503,70 @@ public static class ConfigBaker
 
     private static void WriteWaveformConfig(BinaryWriter writer, Fields wf)
     {
-        writer.Write((uint)ParseRfBandField(wf, "band"));
-        writer.Write((byte)ParseWaveformKind(wf.Text("kind")));
-        writer.Write((byte)ParseCoherence(wf.Text("coherence")));
-        writer.Write((byte)ParsePrfRegime(wf.Text("prf_regime")));
-        writer.Write((byte)ParsePolarization(wf.Text("polarization")));
-        writer.Write((uint)ParseEccmFlags(wf.OptionalSequence("eccm_flags")));
-        writer.Write(wf.Number("center_frequency_hz"));
-        writer.Write(wf.Number("bandwidth_hz"));
-        writer.Write(wf.Number("prf_hz"));
-        writer.Write(wf.Number("pulse_width_s"));
-        writer.Write(wf.Unsigned("hop_set_size", 1) is var hops && hops <= ushort.MaxValue
-            ? (ushort)hops
-            : throw new InvalidDataException("'hop_set_size' exceeds ushort range."));
-        writer.Write(wf.Number("peak_power_w"));
-        writer.Write(wf.Number("system_loss_lin"));
+        WaveformConfig waveform = ReadWaveformConfigFields(wf);
+        WriteWaveformConfig(writer, in waveform);
+    }
+
+    private static WaveformConfig ReadWaveformConfigFields(Fields wf)
+    {
+        var waveform = new WaveformConfig
+        {
+            Band = ParseRfBandField(wf, "band"),
+            WaveformKind = ParseWaveformKind(wf.Text("kind")),
+            Coherence = ParseCoherence(wf.Text("coherence")),
+            PrfRegime = ParsePrfRegime(wf.Text("prf_regime")),
+            Polarization = ParsePolarization(wf.Text("polarization")),
+            EccmFlags = ParseEccmFlags(wf.OptionalSequence("eccm_flags")),
+            CenterFrequencyHz = wf.Number("center_frequency_hz"),
+            BandwidthHz = wf.Number("bandwidth_hz"),
+            PrfHz = wf.Number("prf_hz"),
+            PulseWidthS = wf.Number("pulse_width_s"),
+            HopSetSize = wf.Unsigned("hop_set_size", 1) is var hops && hops <= ushort.MaxValue
+                ? (ushort)hops
+                : throw new InvalidDataException("'hop_set_size' exceeds ushort range."),
+            PeakPowerW = wf.Number("peak_power_w"),
+            SystemLossLin = wf.Number("system_loss_lin"),
+        };
         if (wf.OptionalMapping("deception") is { } dec)
         {
-            writer.Write(dec.OptionalNumber("range_offset_m") ?? 0.0);
-            writer.Write(dec.OptionalNumber("doppler_offset_mps") ?? 0.0);
-            writer.Write(dec.OptionalNumber("am_mod_depth") ?? 0.0);
-            writer.Write(dec.OptionalNumber("cross_eye_gain_ratio") ?? 0.0);
-            writer.Write(dec.OptionalNumber("cross_eye_phase_rad") ?? 0.0);
+            waveform = waveform with
+            {
+                Deception = new RfDeceptionParams
+                {
+                    RangeOffsetM = dec.OptionalNumber("range_offset_m") ?? 0.0,
+                    DopplerOffsetMps = dec.OptionalNumber("doppler_offset_mps") ?? 0.0,
+                    AmModDepth = dec.OptionalNumber("am_mod_depth") ?? 0.0,
+                    CrossEyeGainRatio = dec.OptionalNumber("cross_eye_gain_ratio") ?? 0.0,
+                    CrossEyePhaseRad = dec.OptionalNumber("cross_eye_phase_rad") ?? 0.0,
+                },
+            };
             dec.Finish();
-        }
-        else
-        {
-            writer.Write(0.0);
-            writer.Write(0.0);
-            writer.Write(0.0);
-            writer.Write(0.0);
-            writer.Write(0.0);
         }
 
         wf.Finish();
+        return waveform;
+    }
+
+    private static void WriteWaveformConfig(BinaryWriter writer, in WaveformConfig waveform)
+    {
+        writer.Write((uint)waveform.Band);
+        writer.Write((byte)waveform.WaveformKind);
+        writer.Write((byte)waveform.Coherence);
+        writer.Write((byte)waveform.PrfRegime);
+        writer.Write((byte)waveform.Polarization);
+        writer.Write((uint)waveform.EccmFlags);
+        writer.Write(waveform.CenterFrequencyHz);
+        writer.Write(waveform.BandwidthHz);
+        writer.Write(waveform.PrfHz);
+        writer.Write(waveform.PulseWidthS);
+        writer.Write(waveform.HopSetSize);
+        writer.Write(waveform.PeakPowerW);
+        writer.Write(waveform.SystemLossLin);
+        writer.Write(waveform.Deception.RangeOffsetM);
+        writer.Write(waveform.Deception.DopplerOffsetMps);
+        writer.Write(waveform.Deception.AmModDepth);
+        writer.Write(waveform.Deception.CrossEyeGainRatio);
+        writer.Write(waveform.Deception.CrossEyePhaseRad);
     }
 
     private static int WriteTrackerConfig(
@@ -2676,6 +2839,18 @@ public static class ConfigBaker
         encoding.Write((byte)(fe.BypassCfarThreshold ? 1 : 0));
     }
 
+    private static void WriteCcmBody(BinaryWriter encoding, in CcmConfig ccm)
+    {
+        encoding.Write(ccm.SlbGuardRatioLin);
+        encoding.Write(ccm.SlcNullDepthLin);
+        encoding.Write(ccm.LeadingEdgeRangeGateM);
+        encoding.Write(ccm.RangeRateConsistencyTolMps);
+        encoding.Write(ccm.ConicalScanAmSensitivityRad);
+        encoding.Write(ccm.CrossEyeAngleScaleRad);
+        encoding.Write(ccm.CrossEyePhaseAnomalyTolRad);
+        encoding.Write((byte)(ccm.BypassCcmGates ? 1 : 0));
+    }
+
     private static FrontEndConfig? ReadOptionalFrontEnd(Fields fields, string mappingName)
     {
         Fields? feFields = fields.OptionalMapping(mappingName);
@@ -2715,37 +2890,41 @@ public static class ConfigBaker
 
     private static void ReadOptionalRadarStageConfigs(Fields fields, out FrontEndConfig? frontEnd, out CcmConfig? ccm)
     {
-        frontEnd = null;
-        ccm = null;
         frontEnd = ReadOptionalFrontEnd(fields, "front_end");
+        ccm = ReadOptionalRadarCcm(fields);
+    }
 
+    private static CcmConfig? ReadOptionalRadarCcm(Fields fields)
+    {
         CcmConfig ccDefaults = CcmConfig.LegacyRadarDefault;
         Fields? ccmFields = fields.OptionalMapping("ccm");
-        if (ccmFields is not null)
+        if (ccmFields is null)
         {
-            var cc = new CcmConfig
-            {
-                SlbGuardRatioLin = ccmFields.OptionalNumber("slb_guard_ratio_lin") ?? ccDefaults.SlbGuardRatioLin,
-                SlcNullDepthLin = ccmFields.OptionalNumber("slc_null_depth_lin") ?? ccDefaults.SlcNullDepthLin,
-                LeadingEdgeRangeGateM = ccmFields.OptionalNumber("leading_edge_range_gate_m") ?? ccDefaults.LeadingEdgeRangeGateM,
-                RangeRateConsistencyTolMps = ccmFields.OptionalNumber("range_rate_consistency_tol_mps") ?? ccDefaults.RangeRateConsistencyTolMps,
-                ConicalScanAmSensitivityRad = ccmFields.OptionalNumber("conical_scan_am_sensitivity_rad") ?? ccDefaults.ConicalScanAmSensitivityRad,
-                CrossEyeAngleScaleRad = ccmFields.OptionalNumber("cross_eye_angle_scale_rad") ?? ccDefaults.CrossEyeAngleScaleRad,
-                CrossEyePhaseAnomalyTolRad = ccmFields.OptionalNumber("cross_eye_phase_anomaly_tol_rad") ?? ccDefaults.CrossEyePhaseAnomalyTolRad,
-                BypassCcmGates = ccmFields.OptionalBoolean("bypass_ccm_gates") ?? ccDefaults.BypassCcmGates,
-            };
-            ccmFields.Finish();
-            try
-            {
-                CounterCountermeasureGate.ValidateConfig(in cc);
-            }
-            catch (ArgumentException error)
-            {
-                throw new InvalidDataException(error.Message, error);
-            }
-
-            ccm = cc;
+            return null;
         }
+
+        var cc = new CcmConfig
+        {
+            SlbGuardRatioLin = ccmFields.OptionalNumber("slb_guard_ratio_lin") ?? ccDefaults.SlbGuardRatioLin,
+            SlcNullDepthLin = ccmFields.OptionalNumber("slc_null_depth_lin") ?? ccDefaults.SlcNullDepthLin,
+            LeadingEdgeRangeGateM = ccmFields.OptionalNumber("leading_edge_range_gate_m") ?? ccDefaults.LeadingEdgeRangeGateM,
+            RangeRateConsistencyTolMps = ccmFields.OptionalNumber("range_rate_consistency_tol_mps") ?? ccDefaults.RangeRateConsistencyTolMps,
+            ConicalScanAmSensitivityRad = ccmFields.OptionalNumber("conical_scan_am_sensitivity_rad") ?? ccDefaults.ConicalScanAmSensitivityRad,
+            CrossEyeAngleScaleRad = ccmFields.OptionalNumber("cross_eye_angle_scale_rad") ?? ccDefaults.CrossEyeAngleScaleRad,
+            CrossEyePhaseAnomalyTolRad = ccmFields.OptionalNumber("cross_eye_phase_anomaly_tol_rad") ?? ccDefaults.CrossEyePhaseAnomalyTolRad,
+            BypassCcmGates = ccmFields.OptionalBoolean("bypass_ccm_gates") ?? ccDefaults.BypassCcmGates,
+        };
+        ccmFields.Finish();
+        try
+        {
+            CounterCountermeasureGate.ValidateConfig(in cc);
+        }
+        catch (ArgumentException error)
+        {
+            throw new InvalidDataException(error.Message, error);
+        }
+
+        return cc;
     }
 
     private static int OptionalInteger(Fields fields, string name, int fallback)
@@ -2815,36 +2994,74 @@ public static class ConfigBaker
                     throw new InvalidDataException("'ref' is only permitted inside an allowed component field.");
                 }
 
-                string? expectedType = ExpectedComponentType(ownerKind, key);
-                YamlNode resolved;
-                if (expectedType is not null)
-                {
-                    if (value is YamlMappingNode fieldMapping && HasMappingKey(fieldMapping, "ref"))
-                    {
-                        resolved = ResolveReference(ownerKind, key, fieldMapping);
-                    }
-                    else if (expectedType == "ordnance_seeker" && value is YamlMappingNode inlineSeeker)
-                    {
-                        resolved = TransformOwnerMapping(inlineSeeker, "ordnance_seeker");
-                    }
-                    else
-                    {
-                        ThrowOnActiveReferenceCycle(value);
-                        RejectNestedReferences(value);
-                        resolved = CloneNode(value);
-                    }
-                }
-                else
-                {
-                    ThrowOnActiveReferenceCycle(value);
-                    RejectNestedReferences(value);
-                    resolved = CloneNode(value);
-                }
-
+                YamlNode resolved = ownerKind == "radar" && key == "mode_profiles" && value is YamlSequenceNode profileSequence
+                    ? TransformRadarModeProfiles(profileSequence)
+                    : TransformOwnerField(ownerKind, key, value);
                 result.Add(new YamlScalarNode(key), resolved);
             }
 
             return result;
+        }
+
+        private YamlNode TransformOwnerField(string ownerKind, string key, YamlNode value)
+        {
+            string? expectedType = ExpectedComponentType(ownerKind, key);
+            if (expectedType is not null)
+            {
+                if (value is YamlMappingNode fieldMapping && HasMappingKey(fieldMapping, "ref"))
+                {
+                    return ResolveReference(ownerKind, key, fieldMapping);
+                }
+
+                if (expectedType == "ordnance_seeker" && value is YamlMappingNode inlineSeeker)
+                {
+                    return TransformOwnerMapping(inlineSeeker, "ordnance_seeker");
+                }
+            }
+
+            return ClonePlainField(value);
+        }
+
+        private YamlSequenceNode TransformRadarModeProfiles(YamlSequenceNode profiles)
+        {
+            var result = new YamlSequenceNode();
+            foreach (YamlNode profileNode in profiles.Children)
+            {
+                if (profileNode is not YamlMappingNode profileMapping)
+                {
+                    result.Add(ClonePlainField(profileNode));
+                    continue;
+                }
+
+                var transformedProfile = new YamlMappingNode();
+                foreach (var entry in GetMappingEntries(profileMapping))
+                {
+                    string key = entry.Key;
+                    if (key == "ref")
+                    {
+                        throw new InvalidDataException("'ref' is only permitted inside an allowed component field.");
+                    }
+
+                    // Only waveform/receiver/front_end/ccm accept modular components inside a profile;
+                    // every other key (radar_mode and any unknown key) is copied verbatim so the
+                    // strict field consumer in ConfigBaker can reject it.
+                    YamlNode resolved = key is "waveform" or "receiver" or "front_end" or "ccm"
+                        ? TransformOwnerField("radar", key, entry.Value)
+                        : ClonePlainField(entry.Value);
+                    transformedProfile.Add(new YamlScalarNode(key), resolved);
+                }
+
+                result.Add(transformedProfile);
+            }
+
+            return result;
+        }
+
+        private YamlNode ClonePlainField(YamlNode value)
+        {
+            ThrowOnActiveReferenceCycle(value);
+            RejectNestedReferences(value);
+            return CloneNode(value);
         }
 
         private void ThrowOnActiveReferenceCycle(YamlNode node)
