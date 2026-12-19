@@ -50,3 +50,13 @@ where it lives; implement it only under its own slice with its own verification.
     bar interleaving are not implemented, and A2G/SAR/GMTI modes remain out of scope. Authored
     per-mode radar profiles are documented in [CONTRACTS](../CONTRACTS.md#radar-mode-profiles)
     and [SENSOR_SCHEMA](../SENSOR_SCHEMA.md#role-radar).
+11. **SARH illumination (CWI / ICWI / PDI) vs. generic STT tracking** (`SimCore/SimWorld.Sarh.cs`,
+    `SimCore/SarhSeekerKernel.cs`, `SimCore/RfDefinitions.cs`). Single-Target Track (`Stt`) is
+    currently treated as sufficient to illuminate any in-band SARH seeker. Real radars separate
+    tracking (`Stt`) from SARH illumination hardware and waveforms—Continuous Wave Illumination
+    (CWI), Interrupted CWI (ICWI), or compatible Pulse-Doppler Illumination (PDI) (e.g., early
+    F-16A Block 10/15 AN/APG-66 supports STT without CWI, whereas F-16A ADF added a dedicated
+    CW illuminator for AIM-7). Future work should gate SARH illumination on explicit radar
+    illumination capability/waveform compatibility (including optional simultaneous track + CWI
+    emission) so non-illuminator STT radars cannot guide SARH missiles and RWRs can distinguish
+    STT lock from active CW/PDI missile-launch illumination.
