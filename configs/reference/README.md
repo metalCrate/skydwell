@@ -18,7 +18,7 @@ dotnet run --project SimCli -c Release -- verify-configs configs/
 ```
 
 At the time of writing that prints
-`atmospheres=1 terrains=1 config-set-hash=0x28b84904b0e65c85 airframes=3`
+`atmospheres=1 terrains=1 config-set-hash=0x0e611e8b752f5590 airframes=3`
 (the current CLI summary only prints those fields; `SimTests/ReferenceConfigTests.cs`
 asserts the complete inventory: 6 radars, 1 RWR/ESM, 1 EW pod and 2 ordnance packs).
 Five radars are the reference packages under `configs/reference/`; the sixth is the
@@ -27,11 +27,11 @@ separately authored, modular early-F-16A AN/APG-66 reference at
 
 The hash moved from `0x78bf4a1c32afbbb1` to `0x14ca2c1a38d0f7b8` when
 `BakeDirectory` began emitting the single new pack `radars/an-apg-66.simdef`, and
-then to `0x28b84904b0e65c85` when RadarFitter calibrated the APG-66 `[MODEL]` RF
-losses (`calibration/f16a/apg66.fit.yaml`, seed `20261219`, loss `0.1465637133`;
+then to `0x0e611e8b752f5590` when RadarFitter calibrated the APG-66 `[MODEL]` RF
+losses (`calibration/f16a/apg66.fit.yaml`, seed `20261219`, loss `1.0735897361`;
 report `calibration/f16a/apg66-calibration-report.md`). The current
 `radars/an-apg-66.simdef` SHA-256 is
-`D81A95003CBD560D042EFA24270FD05E5727B97128ED527E315F1CC598F640FF`
+`79FA11F0FAF0771E1D3FAAB9AC1638C6A01D5FFD9499BD769FFB1F960DDE1B5F`
 (pre-calibration `7CFA4918A96C2AFFDE0E34EC74698BAC8D20EC504409BD38BE7B1295DB795EE2`).
 All 14 pre-existing packs are byte-identical, including every `reference/**` pack and
 the three root packs; only the generated
@@ -86,13 +86,16 @@ illustrative" warning at the top of this file: every numeric YAML block carries 
 `[SOURCE]`, `[DERIVE]` or `[MODEL]` tag and cites the public reference or formula;
 `[CALIBRATED]` marks the two `[MODEL]` waveform RF-loss leaves fitted by
 RadarFitter against the sourced anchors in `calibration/f16a/apg66.fit.yaml`
-(seed `20261219`, loss `0.1465637133`; report
+(seed `20261219`, loss `1.0735897361`; report
 `calibration/f16a/apg66-calibration-report.md`, handoff
 `Docs/Handoffs/APG66_RADAR_CALIBRATION.md`): `waveform-mprf.yaml`
-`system_loss_lin: 3.238933885632245` and `waveform-lprf.yaml`
-`system_loss_lin: 1.5966462219098325`. Those tags do not make it a calibrated
-reproduction; `[MODEL]`, `[DERIVE]` and `[CALIBRATED]` quantities remain
-Skydwell engineering choices.
+`system_loss_lin: 4.0` and `waveform-lprf.yaml` `system_loss_lin:
+1.5966462219098325`. The MPRF value sits on its declared max bound `[1, 4]`
+(6.02 dB); RadarFitter emitted `parameter_hit_bound` because the recentered
+look-down anchor pulls outside the physical box, so that bound value is a
+censored optimum, not a calibrated estimate beyond the box. Those tags do not
+make it a calibrated reproduction; `[MODEL]`, `[DERIVE]` and `[CALIBRATED]`
+quantities remain Skydwell engineering choices.
 
 It authors seven `mode_profiles` entries over the existing schema: RWS+MPRF
 (default look-down), RWS+LPRF (pilot override), SAM+MPRF, SAM+LPRF, STT+MPRF

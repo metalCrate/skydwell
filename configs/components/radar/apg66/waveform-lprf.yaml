@@ -58,7 +58,7 @@ spec:
   pulse_width_s: 0.000004
   # [MODEL] 20 kW = 20000 W peak, same modeled transmitter as MPRF.
   peak_power_w: 20000.0
-  # [CALIBRATED] seed=20261219 loss=0.1465637133, fitted by RadarFitter
+  # [CALIBRATED] seed=20261219 loss=1.0735897361, fitted by RadarFitter
   # (calibration/f16a/apg66.fit.yaml; report calibration/f16a/apg66-calibration-report.md)
   # against anchor look-up-lprf-pd50. Fitted value 1.5966462219098325 linear =
   # 10*log10(1.5966462219098325) = 2.03 dB, essentially confirming the authored

@@ -59,14 +59,20 @@ spec:
   # [MODEL] 20 kW = 20000 W peak power, an order-of-magnitude 1970s X-band TWT
   # fighter value; the early-block transmitter power is not published here.
   peak_power_w: 20000.0
-  # [CALIBRATED] seed=20261219 loss=0.1465637133, fitted by RadarFitter
+  # [CALIBRATED] seed=20261219 loss=1.0735897361, fitted by RadarFitter
   # (calibration/f16a/apg66.fit.yaml; report calibration/f16a/apg66-calibration-report.md)
   # against anchors look-down-mprf-pd50, look-down-firm-track and
-  # look-down-beaming-notch. Fitted value 3.238933885632245 linear =
-  # 10*log10(3.238933885632245) = 5.10 dB, replacing the authored [MODEL] 1.6
-  # linear (2.04 dB); the fit sits inside its [1, 4] bound, not at it.
-  # [MODEL] Transmit/antenna/processing RF loss for the RWS MPRF link. The
-  # 5.10 dB value is a calibrated modeling parameter that carries look-down
-  # processing/clutter degradation not otherwise added to a head-on return by
-  # the front-end kernel; it is not an APG-66 specification or measurement.
-  system_loss_lin: 3.238933885632245
+  # look-down-beaming-notch. Fitted value 4.0 linear =
+  # 10*log10(4.0) = 6.02 dB, replacing the authored [MODEL] 1.6 linear
+  # (2.04 dB) and the superseded round-1 value 3.238933885632245. This value
+  # sits exactly on its declared max bound [1, 4]. RadarFitter emitted
+  # parameter_hit_bound: after the look-down anchor was recentered on [FI]'s
+  # 46 km band midpoint, the anchors pull outside the declared box. The bound
+  # value is not a calibrated estimate beyond the box. The bound was not
+  # widened: 6.02 dB is the top of the physical RF-loss box, and the fit is a
+  # censored optimum whose conflict is documented in the report and handoff.
+  # [MODEL] Transmit/antenna/processing RF loss for the RWS MPRF link. It is a
+  # modeling parameter carrying look-down processing/clutter degradation not
+  # otherwise added to a head-on return by the front-end kernel; it is not an
+  # APG-66 specification or measurement.
+  system_loss_lin: 4.0

@@ -15,33 +15,38 @@
     "restarts": 2,
     "restarts_run": 2,
     "tolerance": 0.0001,
-    "evaluations_used": 160,
+    "evaluations_used": 119,
     "invalid_candidates": 0,
-    "initial_loss": 2.0402230812857547,
-    "fitted_loss": 0.14656371331233303,
-    "elapsed_ms": 59474.7693,
+    "initial_loss": 1.5591274611421944,
+    "fitted_loss": 1.0735897361358375,
+    "elapsed_ms": 43039.2691,
     "is_fit": true
   },
   "is_underdetermined": false,
   "hardware_override_used": false,
-  "warnings": [],
+  "warnings": [
+    {
+      "code": "parameter_hit_bound",
+      "message": "parameter hit bound: \u0027mode_profiles[0].waveform.system_loss_lin\u0027 fitted value 4 sits on its max bound [1, 4]. The anchors pull outside the declared box; review the physical bound or add anchors. The bound value is not a calibrated estimate beyond the box."
+    }
+  ],
   "parameters": [
     {
       "path": "mode_profiles[0].waveform.system_loss_lin",
       "scale": "linear",
       "min": 1,
       "max": 4,
-      "initial": 1.6,
-      "fitted": 3.238933885632245,
-      "at_bound": false,
-      "bound_side": null
+      "initial": 3.238933885632245,
+      "fitted": 4,
+      "at_bound": true,
+      "bound_side": "max"
     },
     {
       "path": "mode_profiles[1].waveform.system_loss_lin",
       "scale": "linear",
       "min": 1,
       "max": 4,
-      "initial": 1.6,
+      "initial": 1.5966462219098325,
       "fitted": 1.5966462219098325,
       "at_bound": false,
       "bound_side": null
@@ -60,8 +65,8 @@
       "rl_target": 60000,
       "rl_target_display": "60000 m",
       "tolerance": 15000,
-      "initial_sim": 59963.531494140625,
-      "initial_residual": -0.0024312337239583335,
+      "initial_sim": 59998.931884765625,
+      "initial_residual": -7.120768229166667E-05,
       "initial_additional_loss": 0,
       "initial_note": "",
       "fitted_sim": 59998.931884765625,
@@ -78,15 +83,15 @@
       "weight": 1,
       "metric": "range_m",
       "bound": "equality",
-      "rl_target": 55000,
-      "rl_target_display": "55000 m",
+      "rl_target": 46000,
+      "rl_target_display": "46000 m",
       "tolerance": 9000,
-      "initial_sim": 67377.77709960938,
-      "initial_residual": 1.3753085666232638,
+      "initial_sim": 56856.536865234375,
+      "initial_residual": 1.2062818739149306,
       "initial_additional_loss": 0,
       "initial_note": "",
-      "fitted_sim": 56856.536865234375,
-      "fitted_residual": 0.20628187391493055,
+      "fitted_sim": 54029.083251953125,
+      "fitted_residual": 0.892120361328125,
       "fitted_additional_loss": 0,
       "fitted_note": ""
     },
@@ -123,15 +128,15 @@
       "rl_target": 46000,
       "rl_target_display": "46000 m",
       "tolerance": 9000,
-      "initial_sim": 50908.8134765625,
-      "initial_residual": 0.5454237196180556,
+      "initial_sim": 41895.1416015625,
+      "initial_residual": -0.4560953776041667,
       "initial_additional_loss": 0,
       "initial_note": "",
-      "fitted_sim": 41895.1416015625,
-      "fitted_residual": -0.4560953776041667,
+      "fitted_sim": 39292.6025390625,
+      "fitted_residual": -0.7452663845486112,
       "fitted_additional_loss": 0,
       "fitted_note": ""
     }
   ],
-  "yaml_patch": "# [CALIBRATED] seed=20261219 loss=0.1465637133\n# target radar asset: configs/radars/an-apg-66.yaml\n# Proposal only: RadarFitter never edits configs/. Review provenance and paste manually.\nmode_profiles:\n  # merge into existing mode_profiles[0]\n  - waveform:\n      system_loss_lin: 3.238933885632245\n  # merge into existing mode_profiles[1]\n  - waveform:\n      system_loss_lin: 1.5966462219098325\n"
+  "yaml_patch": "# [CALIBRATED] seed=20261219 loss=1.073589736\n# target radar asset: configs/radars/an-apg-66.yaml\n# Proposal only: RadarFitter never edits configs/. Review provenance and paste manually.\nmode_profiles:\n  # merge into existing mode_profiles[0]\n  - waveform:\n      system_loss_lin: 4\n  # merge into existing mode_profiles[1]\n  - waveform:\n      system_loss_lin: 1.5966462219098325\n"
 }

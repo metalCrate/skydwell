@@ -25,10 +25,12 @@ public sealed class Apg66ConfigTests
     private const string AirKey = "standard-atmosphere.simdef";
     private const string TerrainKey = "flat-grass.simdef";
     private const ulong Seed = 12345UL;
-    // Recalibrated RadarFitter values: seed 20261219, loss 0.1465637133.
-    private const double ExpectedMprfSystemLossLin = 3.238933885632245;
+    // Recalibrated RadarFitter values after review-1142 recentered the look-down
+    // anchor on the 46 km band midpoint: seed 20261219, loss 1.0735897361.
+    // The MPRF value is the declared 4.0 upper bound (parameter_hit_bound warning).
+    private const double ExpectedMprfSystemLossLin = 4.0;
     private const double ExpectedLprfSystemLossLin = 1.5966462219098325;
-    private const string ExpectedApg66PackSha256 = "D81A95003CBD560D042EFA24270FD05E5727B97128ED527E315F1CC598F640FF";
+    private const string ExpectedApg66PackSha256 = "79FA11F0FAF0771E1D3FAAB9AC1638C6A01D5FFD9499BD769FFB1F960DDE1B5F";
 
     [Fact]
     public void Apg66ModularAssetBakesAndResolvesEveryAuthoredModeProfile()

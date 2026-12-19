@@ -40,10 +40,13 @@
 # [SOURCE] (public reference + unit conversion), [DERIVE] (formula shown), or
 # [MODEL] (Skydwell tuning/modeling assumption). [CALIBRATED] marks [MODEL]
 # leaves fitted by RadarFitter against sourced RL anchors and applied from
-# calibration/f16a/apg66.fit.yaml (seed 20261219, loss 0.1465637133, report
-# calibration/f16a/apg66-calibration-report.md). All labels are part of the
-# authoring record; [MODEL], [DERIVE] and [CALIBRATED] values are not
-# APG-66 specifications.
+# calibration/f16a/apg66.fit.yaml (seed 20261219, loss 1.0735897361, report
+# calibration/f16a/apg66-calibration-report.md). The fitted MPRF loss sits on
+# its declared max bound [1, 4]; RadarFitter emitted parameter_hit_bound, so
+# that bound value is a censored optimum, not a calibrated estimate beyond the
+# box (see the report and Docs/Handoffs/APG66_RADAR_CALIBRATION.md). All labels
+# are part of the authoring record; [MODEL], [DERIVE] and [CALIBRATED] values
+# are not APG-66 specifications.
 #
 # Public references (accessed 2026-12-19):
 #   [W]  Wikipedia, "AN/APG-66", https://en.wikipedia.org/wiki/AN/APG-66
