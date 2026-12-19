@@ -253,6 +253,14 @@ public static class ConfigBaker
 
     private static bool IsKnownComponentType(string type) => Array.IndexOf(KnownComponentTypes, type) >= 0;
 
+    internal static void ValidateComponentReferenceDepth(int activeComponentCount)
+    {
+        if (activeComponentCount >= MaxComponentDepth)
+        {
+            throw new InvalidDataException($"Component nesting exceeds the maximum depth of {MaxComponentDepth}.");
+        }
+    }
+
     private static string? ExpectedComponentType(string ownerKind, string fieldKey) => (ownerKind, fieldKey) switch
     {
         ("airframe", "aerodynamics") => "airframe_aero",
@@ -2718,14 +2726,14 @@ public static class ConfigBaker
                     }
                     else
                     {
-                        ValidateNestedReferenceGraph(value);
+                        ThrowOnActiveReferenceCycle(value);
                         RejectNestedReferences(value);
                         resolved = CloneNode(value);
                     }
                 }
                 else
                 {
-                    ValidateNestedReferenceGraph(value);
+                    ThrowOnActiveReferenceCycle(value);
                     RejectNestedReferences(value);
                     resolved = CloneNode(value);
                 }
@@ -2736,7 +2744,7 @@ public static class ConfigBaker
             return result;
         }
 
-        private void ValidateNestedReferenceGraph(YamlNode node)
+        private void ThrowOnActiveReferenceCycle(YamlNode node)
         {
             switch (node)
             {
@@ -2746,12 +2754,13 @@ public static class ConfigBaker
                         if (pair.Key is YamlScalarNode { Value: string key })
                         {
                             if (key == "ref" && pair.Value is YamlScalarNode { Value: string raw } &&
-                                IsValidatedComponentPath(raw, out string normalized))
+                                IsValidatedComponentPath(raw, out string normalized) &&
+                                active.Any(path => ComponentPathComparer.Equals(path, normalized)))
                             {
-                                ValidateReferencedComponentGraph(normalized);
+                                throw new InvalidDataException($"Circular component reference '{normalized}'.");
                             }
 
-                            ValidateNestedReferenceGraph(pair.Value);
+                            ThrowOnActiveReferenceCycle(pair.Value);
                         }
                     }
 
@@ -2759,34 +2768,10 @@ public static class ConfigBaker
                 case YamlSequenceNode sequence:
                     foreach (YamlNode child in sequence.Children)
                     {
-                        ValidateNestedReferenceGraph(child);
+                        ThrowOnActiveReferenceCycle(child);
                     }
 
                     break;
-            }
-        }
-
-        private void ValidateReferencedComponentGraph(string normalized)
-        {
-            if (active.Any(path => ComponentPathComparer.Equals(path, normalized)))
-            {
-                throw new InvalidDataException($"Circular component reference '{normalized}'.");
-            }
-
-            if (active.Count >= MaxComponentDepth)
-            {
-                throw new InvalidDataException($"Component nesting exceeds the maximum depth of {MaxComponentDepth}.");
-            }
-
-            ComponentDocument document = LoadComponent(normalized);
-            active.Add(normalized);
-            try
-            {
-                ValidateNestedReferenceGraph(document.Spec);
-            }
-            finally
-            {
-                active.RemoveAt(active.Count - 1);
             }
         }
 
@@ -2826,10 +2811,7 @@ public static class ConfigBaker
                 throw new InvalidDataException($"Circular component reference '{normalized}'.");
             }
 
-            if (active.Count >= MaxComponentDepth)
-            {
-                throw new InvalidDataException($"Component nesting exceeds the maximum depth of {MaxComponentDepth}.");
-            }
+            ValidateComponentReferenceDepth(active.Count);
 
             ComponentDocument document = LoadComponent(normalized);
             if (!string.Equals(document.ComponentType, expectedType, StringComparison.Ordinal))

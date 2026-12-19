@@ -414,24 +414,20 @@ public sealed class ConfigCompositionTests
             Resolver(cycle)));
         Assert.Contains("Circular", cycleError.Message, StringComparison.Ordinal);
 
-        var deep = new Dictionary<string, string>(StringComparer.Ordinal);
-        deep["components/d1.yaml"] = """
-            component: ordnance_seeker
-            spec:
-              receiver:
-                ref: components/d2.yaml
-            """;
-        for (int index = 2; index <= 6; index++)
+        // The frozen allowlist's only legal nested refs target leaf rf_* components,
+        // so typed composition cannot exceed depth two today. ResolveReference uses
+        // this exact depth boundary guard; exercise it directly for future nested types.
+        for (int active = 0; active < 4; active++)
         {
-            deep[$"components/d{index}.yaml"] = index < 6
-                ? $"component: rf_receiver\nspec:\n  receiver:\n    ref: components/d{index + 1}.yaml\n"
-                : "component: rf_receiver\nspec: {}\n";
+            ConfigBaker.ValidateComponentReferenceDepth(active);
         }
 
-        var depthError = Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(
-            "role: ordnance\nseeker:\n  ref: components/d1.yaml\n",
-            Resolver(deep)));
-        Assert.Contains("maximum depth", depthError.Message, StringComparison.Ordinal);
+        for (int active = 4; active <= 6; active++)
+        {
+            var depthError = Assert.Throws<InvalidDataException>(() =>
+                ConfigBaker.ValidateComponentReferenceDepth(active));
+            Assert.Contains("maximum depth", depthError.Message, StringComparison.Ordinal);
+        }
     }
 
     [Fact]
@@ -441,6 +437,26 @@ public sealed class ConfigCompositionTests
         string mismatch = WithOverride(modularYaml, "seeker", "receiver: 7");
         var error = Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(mismatch, Resolver(resolver)));
         Assert.Contains("Cannot override YAML mapping with scalar", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void OverrideReplacesNestedReferenceBeforeItIsResolved()
+    {
+        (string modularYaml, Dictionary<string, string> resolver) = SplitSarhMissile();
+        const string ValidReceiverRef = "ref: components/sarh-receiver.yaml";
+        const string MissingReceiverRef = "ref: components/missing.yaml";
+        Assert.Contains(ValidReceiverRef, resolver["components/sarh-seeker.yaml"], StringComparison.Ordinal);
+        var baseWithMissingNestedRef = new Dictionary<string, string>(resolver, StringComparer.Ordinal)
+        {
+            ["components/sarh-seeker.yaml"] = resolver["components/sarh-seeker.yaml"].Replace(
+                ValidReceiverRef, MissingReceiverRef, StringComparison.Ordinal),
+        };
+        string variantYaml = WithOverride(modularYaml, "seeker",
+            "receiver:\n  ref: components/sarh-receiver.yaml");
+        byte[] expected = ConfigBaker.Bake(File.ReadAllText(
+            Path.Combine(RepoConfigRoot(), "reference", "cold-war", "sarh-missile.yaml")));
+        byte[] composed = ConfigBaker.Bake(variantYaml, Resolver(baseWithMissingNestedRef));
+        Assert.Equal(expected, composed);
     }
 
     [Fact]
