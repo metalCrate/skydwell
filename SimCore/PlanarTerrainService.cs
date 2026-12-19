@@ -7,7 +7,6 @@ public readonly record struct TerrainBounds(double MinXM, double MinYM, double M
 
 public sealed class PlanarTerrainService : ITerrainService
 {
-    private const double EffectiveRadiusM = 8_495_000;
     private const double TangencyToleranceM = 1e-9;
     private readonly TerrainBounds bounds;
     private readonly double originHeightM;
@@ -72,14 +71,27 @@ public sealed class PlanarTerrainService : ITerrainService
         };
     }
 
-    public TerrainRayHit RaycastLos(Vec3d originM, Vec3d targetM)
+    /// <summary>The validated planar terrain bounds in world ENU metres.</summary>
+    public TerrainBounds Bounds => bounds;
+
+    public TerrainRayHit RaycastLos(Vec3d originM, Vec3d targetM) =>
+        RaycastLos(originM, targetM, HorizonModel.RfFourThirds);
+
+    public TerrainRayHit RaycastLos(Vec3d originM, Vec3d targetM, HorizonModel horizon)
     {
+        double effectiveRadiusM = horizon switch
+        {
+            HorizonModel.RfFourThirds => OpticalMath.RfFourThirdsRadiusM,
+            HorizonModel.OpticalGeometric => OpticalMath.OpticalEarthRadiusM,
+            _ => throw new ArgumentOutOfRangeException(nameof(horizon)),
+        };
+
         double start = originM.Z - SampleSurface(originM.X, originM.Y).HeightM;
         double end = targetM.Z - SampleSurface(targetM.X, targetM.Y).HeightM;
         double dx = targetM.X - originM.X;
         double dy = targetM.Y - originM.Y;
         double length = double.Hypot(double.Hypot(dx, dy), targetM.Z - originM.Z);
-        double curvature = (dx / (2 * EffectiveRadiusM)) * dx + (dy / (2 * EffectiveRadiusM)) * dy;
+        double curvature = (dx / (2 * effectiveRadiusM)) * dx + (dy / (2 * effectiveRadiusM)) * dy;
         double slope = end - start - curvature;
         if (!double.IsFinite(start) || !double.IsFinite(end) || !double.IsFinite(length) ||
             !double.IsFinite(curvature) || !double.IsFinite(slope))

@@ -255,7 +255,7 @@ public static class SimDef
                 out ReadOnlySpan<byte> radarStageSection, out ReadOnlySpan<byte> frontEndSection,
                 out ReadOnlySpan<byte> guidanceCapabilitySection, out ReadOnlySpan<byte> radarMaxTracksSection,
                 out ReadOnlySpan<byte> finHingeSection, out ReadOnlySpan<byte> radarTrackerSection,
-                out ReadOnlySpan<byte> radarModeProfilesSection);
+                out ReadOnlySpan<byte> radarModeProfilesSection, out ReadOnlySpan<byte> ballisticThermalSection);
             try
             {
                 switch (role)
@@ -422,6 +422,18 @@ public static class SimDef
                         if (!chaffObscurationSection.IsEmpty)
                         {
                             ballistic = ballistic.WithChaffObscuration(ReadChaffObscuration(ref chaffObscurationSection));
+                        }
+
+                        if (!ballisticThermalSection.IsEmpty)
+                        {
+                            try
+                            {
+                                ballistic = ballistic.WithFlareThermal(ReadFlareThermal(ref ballisticThermalSection));
+                            }
+                            catch (ArgumentException error)
+                            {
+                                throw new InvalidDataException("Invalid ballistic flare thermal section.", error);
+                            }
                         }
 
                         ballistics.Add(pack.Key, ballistic);
@@ -711,7 +723,7 @@ public static class SimDef
         out ReadOnlySpan<byte> radarStageSection, out ReadOnlySpan<byte> frontEndSection,
         out ReadOnlySpan<byte> guidanceCapabilitySection, out ReadOnlySpan<byte> radarMaxTracksSection,
         out ReadOnlySpan<byte> finHingeSection, out ReadOnlySpan<byte> radarTrackerSection,
-        out ReadOnlySpan<byte> radarModeProfilesSection)
+        out ReadOnlySpan<byte> radarModeProfilesSection, out ReadOnlySpan<byte> ballisticThermalSection)
     {
         gear = default;
         groundEffect = default;
@@ -733,6 +745,7 @@ public static class SimDef
         finHingeSection = default;
         radarTrackerSection = default;
         radarModeProfilesSection = default;
+        ballisticThermalSection = default;
         if (pack.Length < HeaderSize || pack.Length > MaxPackBytes || !pack[..8].SequenceEqual(Magic) ||
             BinaryPrimitives.ReadUInt16LittleEndian(pack[8..]) != 1 ||
             BinaryPrimitives.ReadUInt32LittleEndian(pack[16..]) != pack.Length - HeaderSize)
@@ -1016,6 +1029,23 @@ public static class SimDef
                 }
 
                 radarModeProfilesSection = payload;
+            }
+            else if (id == 22)
+            {
+                // Optional role-local ballistic section 22 (flags=0, version=1, 11 LE f64):
+                // physical flare rise/burn envelope, mass burn, thruster and peak band intensities.
+                // On other roles it is corrupt, like sections 18-21.
+                if (role != SimDefRole.Ballistic)
+                {
+                    throw new InvalidDataException("Ballistic flare thermal section is only valid for ballistic packs.");
+                }
+
+                if (flags != 0 || version != 1 || payload.Length != FlareThermalParameters.PayloadBytes)
+                {
+                    throw new InvalidDataException("Incompatible ballistic flare thermal section.");
+                }
+
+                ballisticThermalSection = payload;
             }
             else if (flags == 1)
             {
@@ -1319,6 +1349,37 @@ public static class SimDef
             ReadDouble(ref payload));
         obscuration.Validate();
         return obscuration;
+    }
+
+    private static FlareThermalParameters ReadFlareThermal(ref ReadOnlySpan<byte> payload)
+    {
+        if (payload.Length != FlareThermalParameters.PayloadBytes)
+        {
+            throw new InvalidDataException("Incompatible ballistic flare thermal payload length.");
+        }
+
+        var thermal = new FlareThermalParameters(
+            ReadDouble(ref payload),
+            ReadDouble(ref payload),
+            ReadDouble(ref payload),
+            ReadDouble(ref payload),
+            ReadDouble(ref payload),
+            ReadDouble(ref payload),
+            ReadDouble(ref payload),
+            ReadDouble(ref payload),
+            ReadDouble(ref payload),
+            ReadDouble(ref payload),
+            ReadDouble(ref payload));
+        try
+        {
+            thermal.Validate();
+        }
+        catch (ArgumentException error)
+        {
+            throw new InvalidDataException("Invalid ballistic flare thermal parameters.", error);
+        }
+
+        return thermal;
     }
 
     private static DlzTable ReadDlz(ReadOnlySpan<byte> payload)

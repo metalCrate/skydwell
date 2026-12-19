@@ -333,6 +333,74 @@ public sealed partial class SimWorld
         in Vec3d ejectionVelocityBodyMps = default,
         bool applyDispersion = false)
     {
+        return DispenseDecoy(
+            assets,
+            ballisticKey,
+            atmosphereKey,
+            BallisticKind.Chaff,
+            EventCode.ChaffDeployed,
+            "DispenseChaff",
+            "chaff",
+            parent,
+            out firstCloud,
+            cloudCount,
+            releaseSpanS,
+            in ejectionVelocityBodyMps,
+            applyDispersion);
+    }
+
+    /// <summary>
+    /// Deterministic physical-flare dispenser release from a live parent platform. Mirrors
+    /// <see cref="DispenseChaff"/>: spawns <paramref name="flareCount"/> flares in ascending
+    /// index order with inherited parent position/velocity plus a body-frame ejection impulse,
+    /// each laid back along the parent track by <c>i / (flareCount - 1) * releaseSpanS</c>
+    /// seconds of parent motion at FlightTimeS = 0. Every flare emits
+    /// <see cref="EventCode.FlareDeployed"/> with <c>Subject = parent</c>, <c>Target = flare</c>.
+    /// All arguments, derived states, capacities and the parent state are validated before
+    /// the first mutation, so a failed call leaves entity pool, RNG, event ring and hash untouched.
+    /// </summary>
+    public int DispenseFlare(
+        SimDefSet assets,
+        string ballisticKey,
+        string atmosphereKey,
+        EntityHandle parent,
+        out EntityHandle firstFlare,
+        int flareCount = 1,
+        double releaseSpanS = 0.0,
+        in Vec3d ejectionVelocityBodyMps = default,
+        bool applyDispersion = false)
+    {
+        return DispenseDecoy(
+            assets,
+            ballisticKey,
+            atmosphereKey,
+            BallisticKind.Flare,
+            EventCode.FlareDeployed,
+            "DispenseFlare",
+            "flare",
+            parent,
+            out firstFlare,
+            flareCount,
+            releaseSpanS,
+            in ejectionVelocityBodyMps,
+            applyDispersion);
+    }
+
+    private int DispenseDecoy(
+        SimDefSet assets,
+        string ballisticKey,
+        string atmosphereKey,
+        BallisticKind requiredKind,
+        EventCode deployedEvent,
+        string methodName,
+        string noun,
+        EntityHandle parent,
+        out EntityHandle firstDecoy,
+        int cloudCount = 1,
+        double releaseSpanS = 0.0,
+        in Vec3d ejectionVelocityBodyMps = default,
+        bool applyDispersion = false)
+    {
         EnsureMultiBody();
         ArgumentNullException.ThrowIfNull(assets);
         string balKey = SimDef.NormalizePackPath(ballisticKey);
@@ -342,9 +410,9 @@ public sealed partial class SimWorld
             throw new ArgumentException("Unknown ballistic config key.", nameof(ballisticKey));
         }
 
-        if (balDef.Kind != BallisticKind.Chaff)
+        if (balDef.Kind != requiredKind)
         {
-            throw new ArgumentException("DispenseChaff requires a chaff ballistic definition.", nameof(ballisticKey));
+            throw new ArgumentException("Dispenser method requires a matching ballistic definition kind.", nameof(ballisticKey));
         }
 
         if (!assets.Atmospheres.TryGetValue(airKey, out _))
@@ -364,18 +432,18 @@ public sealed partial class SimWorld
 
         if (cloudCount < 1 || cloudCount > MaxDispenseClouds)
         {
-            throw new ArgumentOutOfRangeException(nameof(cloudCount), "Chaff burst size must be between 1 and MaxDispenseClouds.");
+            throw new ArgumentOutOfRangeException(nameof(cloudCount), "Burst size must be between 1 and MaxDispenseClouds.");
         }
 
         if (!double.IsFinite(releaseSpanS) || releaseSpanS < 0.0)
         {
-            throw new ArgumentOutOfRangeException(nameof(releaseSpanS), "Chaff release span must be finite and nonnegative.");
+            throw new ArgumentOutOfRangeException(nameof(releaseSpanS), "Decoy release span must be finite and nonnegative.");
         }
 
         if (!double.IsFinite(ejectionVelocityBodyMps.X) || !double.IsFinite(ejectionVelocityBodyMps.Y) ||
             !double.IsFinite(ejectionVelocityBodyMps.Z))
         {
-            throw new ArgumentOutOfRangeException(nameof(ejectionVelocityBodyMps), "Chaff ejection velocity must be finite.");
+            throw new ArgumentOutOfRangeException(nameof(ejectionVelocityBodyMps), "Decoy ejection velocity must be finite.");
         }
 
         int capacity = Entities.Generations.Length;
@@ -426,14 +494,14 @@ public sealed partial class SimWorld
 
             if (!arenaFits)
             {
-                throw new InvalidOperationException("Radar track pool exhausted for chaff burst.");
+                throw new InvalidOperationException("Radar track pool exhausted for decoy burst.");
             }
         }
 
         Vec3d ejectionWorldMps = FrameRotation.Rotate(parentBodyToWorld, ejectionVelocityBodyMps);
         if (!double.IsFinite(ejectionWorldMps.X) || !double.IsFinite(ejectionWorldMps.Y) || !double.IsFinite(ejectionWorldMps.Z))
         {
-            throw new ArgumentOutOfRangeException(nameof(ejectionVelocityBodyMps), "Rotated chaff ejection velocity must be finite.");
+            throw new ArgumentOutOfRangeException(nameof(ejectionVelocityBodyMps), "Rotated decoy ejection velocity must be finite.");
         }
 
         // Precompute and validate every derived release state before the first
@@ -458,7 +526,7 @@ public sealed partial class SimWorld
                 !double.IsFinite(speedSq))
             {
                 throw new ArgumentOutOfRangeException(nameof(releaseSpanS),
-                    "Chaff release span and ejection velocity must produce finite per-cloud positions and speeds.");
+                    "Decoy release span and ejection velocity must produce finite per-decoy positions and speeds.");
             }
 
             releasePositions[i] = pos;
@@ -486,7 +554,7 @@ public sealed partial class SimWorld
             var evt = new CausalEvent
             {
                 Tick = Tick,
-                Code = EventCode.ChaffDeployed,
+                Code = deployedEvent,
                 Reason = ReasonCode.None,
                 Subject = parent,
                 Target = cloud,
@@ -494,7 +562,7 @@ public sealed partial class SimWorld
             Events.TryAppend(in evt);
         }
 
-        firstCloud = first;
+        firstDecoy = first;
         return cloudCount;
     }
 
@@ -935,6 +1003,29 @@ public sealed partial class SimWorld
                         ballisticSetups![i]!.Definition.MassKg <= 0.0)
                     {
                         throw new InvalidOperationException("Invalid SoA ballistic state.");
+                    }
+
+                    if (ballisticSetups![i]!.Definition.FlareThermal is { } thermal)
+                    {
+                        RadiantPrimitive primitive = ballisticSetups[i]!.Definition.EvaluateRadiantPrimitive(in bs);
+                        for (int bandIndex = 0; bandIndex < SpectralBands.Count; bandIndex++)
+                        {
+                            double value = primitive.GetIntensityWsr((SpectralBand)bandIndex);
+                            if (!double.IsFinite(value) || value < 0.0)
+                            {
+                                throw new InvalidOperationException("Nonfinite or negative thermal flare primitive intensity.");
+                            }
+                        }
+
+                        if (bs.FlightTimeS >= thermal.BurnTimeS && primitive.TotalRadiometricIntensityWsr != 0.0)
+                        {
+                            throw new InvalidOperationException("Thermal flare primitive must be zero at or after burnout.");
+                        }
+
+                        if (bs.Active != (bs.FlightTimeS < thermal.BurnTimeS))
+                        {
+                            throw new InvalidOperationException("Thermal flare active flag disagrees with the burn envelope.");
+                        }
                     }
 
                     break;

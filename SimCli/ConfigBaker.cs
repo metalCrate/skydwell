@@ -433,6 +433,7 @@ public static class ConfigBaker
         SarhSeekerSpec? seekerSpec = null;
         double? unguidedCnAlpha = null;
         ChaffObscurationParameters? chaffObscuration = null;
+        FlareThermalParameters? flareThermal = null;
         RwrCoverage? rwrCoverage = null;
         RwrMeasurementQuality? rwrQuality = null;
         RfTargetPropulsionKind? propulsionKind = null;
@@ -482,7 +483,7 @@ public static class ConfigBaker
                 rcsFields = fields.OptionalMapping("rcs");
                 mountSeq = fields.OptionalSequence("sensor_mounts");
                 peakRcsM2 = fields.OptionalNumber("peak_rcs_m2");
-                WriteBallistic(encoding, fields, out chaffObscuration);
+                WriteBallistic(encoding, fields, out chaffObscuration, out flareThermal);
                 break;
             case "radar":
                 ReadOptionalRadarStageConfigs(fields, out radarFrontEnd, out radarCcm);
@@ -951,6 +952,34 @@ public static class ConfigBaker
             uint payloadLength = checked((uint)(pack.Position - payloadStart));
             pack.Position = sectionStart + 8;
             encoding.Write(payloadLength);
+            sectionCount++;
+            pack.Position = 14;
+            encoding.Write(sectionCount);
+            encoding.Write(checked((uint)pack.Length) - SimDef.HeaderSize);
+        }
+
+        if (flareThermal is { } thermal)
+        {
+            // Optional role-local ballistic section 22 (flags=0, version=1, 11 LE f64):
+            // physical flare rise/burn envelope, mass burn, thruster and peak band intensities.
+            // Omitted when flare_thermal is absent so legacy packs remain byte-identical.
+            pack.Position = pack.Length;
+            encoding.Write((ushort)22);
+            encoding.Write((ushort)0);
+            encoding.Write((ushort)1);
+            encoding.Write((ushort)0);
+            encoding.Write((uint)FlareThermalParameters.PayloadBytes);
+            encoding.Write(thermal.RiseTimeS);
+            encoding.Write(thermal.BurnTimeS);
+            encoding.Write(thermal.MinMassFraction);
+            encoding.Write(thermal.ThrusterForceN);
+            encoding.Write(thermal.ThrusterBurnS);
+            encoding.Write(thermal.UvcPeakWsr);
+            encoding.Write(thermal.NearUvPeakWsr);
+            encoding.Write(thermal.SwirPeakWsr);
+            encoding.Write(thermal.MwirContPeakWsr);
+            encoding.Write(thermal.MwirPlumePeakWsr);
+            encoding.Write(thermal.LwirPeakWsr);
             sectionCount++;
             pack.Position = 14;
             encoding.Write(sectionCount);
@@ -1431,9 +1460,14 @@ public static class ConfigBaker
         return 2;
     }
 
-    private static void WriteBallistic(BinaryWriter writer, Fields fields, out ChaffObscurationParameters? obscuration)
+    private static void WriteBallistic(
+        BinaryWriter writer,
+        Fields fields,
+        out ChaffObscurationParameters? obscuration,
+        out FlareThermalParameters? flareThermal)
     {
         obscuration = null;
+        flareThermal = null;
         string kindText = fields.Text("kind");
         BallisticKind kind = kindText switch
         {
@@ -1496,6 +1530,30 @@ public static class ConfigBaker
             obscurationFields.Finish();
         }
 
+        FlareThermalParameters? thermal = null;
+        Fields? flareThermalFields = fields.OptionalMapping("flare_thermal");
+        if (flareThermalFields is not null)
+        {
+            if (kind != BallisticKind.Flare)
+            {
+                throw new InvalidDataException("'flare_thermal' is only valid for kind 'flare'.");
+            }
+
+            thermal = new FlareThermalParameters(
+                flareThermalFields.Number("rise_time_s"),
+                flareThermalFields.Number("burn_time_s"),
+                flareThermalFields.Number("min_mass_fraction"),
+                flareThermalFields.Number("thruster_force_n"),
+                flareThermalFields.Number("thruster_burn_s"),
+                flareThermalFields.Number("uvc_peak_wsr"),
+                flareThermalFields.Number("near_uv_peak_wsr"),
+                flareThermalFields.Number("swir_peak_wsr"),
+                flareThermalFields.Number("mwir_cont_peak_wsr"),
+                flareThermalFields.Number("mwir_plume_peak_wsr"),
+                flareThermalFields.Number("lwir_peak_wsr"));
+            flareThermalFields.Finish();
+        }
+
         try
         {
             BallisticDefinition definition = new BallisticDefinition(kind, massKg, caliberM, dispersionRad, cdCurve, decoy);
@@ -1503,12 +1561,18 @@ public static class ConfigBaker
             {
                 _ = definition.WithChaffObscuration(in p);
             }
+
+            if (thermal is { } t)
+            {
+                _ = definition.WithFlareThermal(in t);
+            }
         }
         catch (ArgumentException error)
         {
             throw new InvalidDataException(error.Message, error);
         }
 
+        flareThermal = thermal;
         writer.Write((byte)kind);
         writer.Write(massKg);
         writer.Write(caliberM);

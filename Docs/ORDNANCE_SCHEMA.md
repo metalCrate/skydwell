@@ -307,6 +307,48 @@ chaff_obscuration:
 - `doppler_spread_mps`: finite `>= 0` internal dipole radial-velocity spread (m/s); widens the same-cell Doppler gate by `2 * doppler_spread_mps / lambda`.
 - Unknown keys, non-chaff kinds, missing keys and out-of-range/nonfinite values are rejected at bake time and again by `SimDef.Load`. The block bakes to optional binary section `id == 7` (`flags = 0`, `version = 1`, exactly 8 little-endian `f64` = 64 bytes in the key order above, `band_extinction_scale` always materialised). Older readers skip the optional section; existing packs without it load unchanged.
 
+## Optional Physical Flare Model (`flare_thermal:`)
+
+`role: ballistic` with `kind: flare` only may add an optional `flare_thermal:` block. Without it a flare keeps the legacy kinematics (constant-mass quadratic drag) and legacy `EvaluatedIntensity = peak_intensity * (0.2 + 0.8 * clamp(t / decoy.bloom_time_s, 0, 1))` curve, and the baked pack is byte-identical (no section 22). With it the flare uses the physical smooth rise/burnout envelope, mass-burn drag, optional thruster and per-band radiant intensities; `decoy.peak_intensity` is the scalar peak used by the legacy/ECS `BallisticState.Intensity`, while the `*_peak_wsr` values feed `EvaluateRadiantPrimitive`.
+
+```yaml
+role: ballistic
+kind: flare
+mass_kg: 0.25
+caliber_m: 0.050
+dispersion_rad: 0.01
+cd_curve:
+  - [0.0, 0.6]
+  - [1.0, 0.7]
+  - [3.0, 0.9]
+decoy:
+  bloom_time_s: 0.2
+  bloom_area_multiplier: 4.0
+  burn_time_s: 4.5
+  peak_intensity: 1.0
+flare_thermal:
+  rise_time_s: 0.08
+  burn_time_s: 4.5
+  min_mass_fraction: 0.35
+  thruster_force_n: 80.0
+  thruster_burn_s: 0.8
+  uvc_peak_wsr: 0.0
+  near_uv_peak_wsr: 0.0
+  swir_peak_wsr: 300.0
+  mwir_cont_peak_wsr: 60.0
+  mwir_plume_peak_wsr: 240.0
+  lwir_peak_wsr: 100.0
+```
+
+- All 11 keys are required when the block is present; unknown or missing keys are rejected (`InvalidDataException`) at bake time, twice by `bake-directory`, and again by `SimDef.Load`. Values are linear SI doubles in the key order above.
+- `rise_time_s`: finite `> 0` (s); ignition envelope `1 - exp(-t / rise_time_s)`.
+- `burn_time_s`: finite `> 0` (s); thermal flame lifetime. Envelope is exactly zero at `t <= 0` and `t >= burn_time_s`; it is flat through `0.85 * burn_time_s` and then descends with the smoothstep `x^2(3 - 2x)`, `x = (t - burn) / (0.85*burn - burn)`, to zero at burnout. `Active` is `t < burn_time_s`. The ECS `Intensity` is `decoy.peak_intensity * envelope(t)`; `decoy.burn_time_s` is superseded by the thermal burn time when the block is present.
+- `min_mass_fraction`: finite in `(0, 1]`; remaining mass `mu(t) = max(min_mass_fraction, 1 - (1 - min_mass_fraction) * t / burn_time_s)` fuel burn. Effective mass `mass_kg * mu(t)` drives drag acceleration `k = 0.5 * rho * area(t) * Cd(M) / (mass_kg * mu)` and thruster acceleration.
+- `thruster_force_n`: finite `>= 0` newtons, active while `t < thruster_burn_s`; applied along the current wind-relative velocity direction. `thruster_burn_s`: finite `>= 0` seconds; must be `> 0` when force is positive (a zero-force flare may use `thruster_burn_s: 0`). Each tick integrates `ds/dt = a_T - k s^2` exactly in closed form (terminal speed `sqrt(a_T/k)`), then adds wind and gravity and advances position. Legacy flares (`FlareThermal == null`) keep the original constant-mass drag arithmetic bit-for-bit.
+- `uvc_peak_wsr`, `near_uv_peak_wsr`, `swir_peak_wsr`, `mwir_cont_peak_wsr`, `mwir_plume_peak_wsr`, `lwir_peak_wsr`: finite nonnegative peak band intensities in W/sr in the flare frame; at least one must be positive. Laser bands are not emitted. Intensities at flight time `t` are `peak * envelope(t)` and are exposed blind through `BallisticDefinition.EvaluateRadiantPrimitive(in state)` (non-opaque; position/velocity from state; radius from `EvaluateAreaM2(t)`; default at envelope zero). Source peaks are before atmospheric propagation; use `OpticalPathIntegrator` to obtain sensor-reaching contrast and the two-colour ratio.
+- The block bakes to optional binary section `id == 22` (`flags = 0`, `version = 1`, reserved `0`, length `88`, eleven little-endian `f64` in the order: rise, burn, min mass fraction, thruster force, thruster burn, UVC, NearUV, SWIR, MWIR_Cont, MWIR_Plume, LWIR). It is appended only for authored flares after existing optional ballistic sections; absent blocks leave legacy flare bytes and the baseline config-set hash unchanged. `SimDef.Load` rejects section 22 on any non-Ballistic role, wrong flags/version/length, trailing bytes, truncated packs and any payload that fails `FlareThermalParameters.Validate()` as `InvalidDataException`.
+- The physical flare does not change snapshot schema 18: no new persistent fields are stored; flight time, position, velocity, active flag and scalar intensity already round-trip through `BallisticState`. Band intensities are derived deterministically from `FlightTimeS` and the baked parameters, so replay, state hash, snapshot restore and `CloneForScratch` remain identical for legacy and thermal flares.
+
 # DLZ Grid YAML Schema (`SimCli bake-dlz`)
 
 A DLZ grid YAML configures offline Dynamic Launch Zone baking from an ordnance `.simdef` and atmosphere `.simdef` into a `role: dlz` pack (production role ID `6`, section `1`, payload schema `1`):
@@ -343,4 +385,4 @@ warhead:
 
 ## Optional RF & Sensor Mount Sections
 
-Both `role: ordnance` and `role: ballistic` accept optional `rcs` (`nose_m2`, `beam_m2`, `tail_m2`) and `sensor_mounts` (`kind`, `asset`, `offset_body_m`, optional `mount_to_body`). Additionally, `role: ballistic` with `kind: chaff` accepts an optional positive `peak_rcs_m2` bloom parameter and an optional `chaff_obscuration:` block (above).
+Both `role: ordnance` and `role: ballistic` accept optional `rcs` (`nose_m2`, `beam_m2`, `tail_m2`) and `sensor_mounts` (`kind`, `asset`, `offset_body_m`, optional `mount_to_body`). Additionally, `role: ballistic` with `kind: chaff` accepts an optional positive `peak_rcs_m2` bloom parameter and an optional `chaff_obscuration:` block (above); `kind: flare` accepts the optional `flare_thermal:` block (above).

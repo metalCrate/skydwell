@@ -52,17 +52,63 @@ internal static class BallisticDynamics
         Vec3d velRel = Subtract(state.VelocityMps, air.WindMps);
         double speed = Length(velRel);
         Vec3d velRelAfterDrag = velRel;
-        if (speed > 0)
+        Vec3d nextVel;
+        if (definition.FlareThermal is { } thermal)
         {
-            double mach = speed / air.SpeedOfSoundMps;
-            double cd = definition.EvaluateCd(mach);
-            double area = definition.EvaluateAreaM2(state.FlightTimeS);
-            double k = 0.5 * air.DensityKgM3 * area * cd / definition.MassKg;
-            // Analytical quadratic-drag step prevents overshoot or sign-flip under stiff supersonic chaff bloom.
-            velRelAfterDrag = Scale(velRel, 1.0 / (1.0 + k * speed * dt));
+            // Physical flare: wind-relative mass-burn ODE with optional constant thrust along
+            // the current air-relative velocity direction. Legacy flares skip this branch and
+            // execute the original arithmetic unchanged.
+            double mu = definition.EvaluateMassFraction(state.FlightTimeS);
+            double effectiveMassKg = definition.MassKg * mu;
+            double dragK = 0.0;
+            if (speed > 0.0)
+            {
+                double mach = speed / air.SpeedOfSoundMps;
+                double cd = definition.EvaluateCd(mach);
+                double area = definition.EvaluateAreaM2(state.FlightTimeS);
+                dragK = 0.5 * air.DensityKgM3 * area * cd / effectiveMassKg;
+            }
+
+            double thrustAccelMps2 = definition.EvaluateThrusterForceN(state.FlightTimeS) / effectiveMassKg;
+            if (thrustAccelMps2 > 0.0)
+            {
+                Vec3d direction;
+                if (speed > 0.0)
+                {
+                    direction = Scale(velRel, 1.0 / speed);
+                }
+                else
+                {
+                    Vec3d fallbackVelocity = state.VelocityMps;
+                    double fallbackSpeed = Length(fallbackVelocity);
+                    direction = fallbackSpeed > 0.0 ? Scale(fallbackVelocity, 1.0 / fallbackSpeed) : new Vec3d(1.0, 0.0, 0.0);
+                }
+
+                double nextSpeed = PropagateSpeedWithThrust(speed, dragK, thrustAccelMps2, dt);
+                velRelAfterDrag = Scale(direction, nextSpeed);
+            }
+            else if (speed > 0.0 && dragK > 0.0)
+            {
+                velRelAfterDrag = Scale(velRel, 1.0 / (1.0 + dragK * speed * dt));
+            }
+
+            nextVel = Add(Add(air.WindMps, velRelAfterDrag), new Vec3d(0, 0, -GravityMps2 * dt));
+        }
+        else
+        {
+            if (speed > 0)
+            {
+                double mach = speed / air.SpeedOfSoundMps;
+                double cd = definition.EvaluateCd(mach);
+                double area = definition.EvaluateAreaM2(state.FlightTimeS);
+                double k = 0.5 * air.DensityKgM3 * area * cd / definition.MassKg;
+                // Analytical quadratic-drag step prevents overshoot or sign-flip under stiff supersonic chaff bloom.
+                velRelAfterDrag = Scale(velRel, 1.0 / (1.0 + k * speed * dt));
+            }
+
+            nextVel = Add(Add(air.WindMps, velRelAfterDrag), new Vec3d(0, 0, -GravityMps2 * dt));
         }
 
-        Vec3d nextVel = Add(Add(air.WindMps, velRelAfterDrag), new Vec3d(0, 0, -GravityMps2 * dt));
         Vec3d nextPos = Add(state.PositionM, Scale(nextVel, dt));
         double nextTime = state.FlightTimeS + dt;
         bool nextActive = definition.EvaluateActive(nextTime);
@@ -76,6 +122,32 @@ internal static class BallisticDynamics
         }
 
         return next;
+    }
+
+    /// <summary>
+    /// Exact constant-thrust/quadratic-drag speed step ds/dt = a_T - k s^2 over one tick.
+    /// Thrust is positive in the direction of motion; terminal speed is sqrt(a_T/k).
+    /// </summary>
+    private static double PropagateSpeedWithThrust(double speedMps, double dragKPerM, double thrustAccelMps2, double dt)
+    {
+        if (!(dragKPerM > 0.0))
+        {
+            return speedMps + (thrustAccelMps2 * dt);
+        }
+
+        double terminalSpeed = Math.Sqrt(thrustAccelMps2 / dragKPerM);
+        double decay = terminalSpeed * dragKPerM * dt;
+        if (speedMps < terminalSpeed)
+        {
+            return terminalSpeed * Math.Tanh(Math.Atanh(speedMps / terminalSpeed) + decay);
+        }
+
+        if (speedMps > terminalSpeed)
+        {
+            return terminalSpeed / Math.Tanh(Math.Atanh(terminalSpeed / speedMps) + decay);
+        }
+
+        return terminalSpeed;
     }
 
     private static Vec3d ApplyGaussianDispersion(Vec3d velocity, double speed, double sigmaRad, ref Xoroshiro128Plus rng)
