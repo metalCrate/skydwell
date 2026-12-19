@@ -1,13 +1,12 @@
 # Range-free modular missile guidance contract
 
-Status: current implementation contract for Slice 1 (audits #1, #2, #3, #5), independently approved in Moldarium review #1010 on `d3179b161ba2ad1ce99bcae0e1a496326ebcd001`, findings none; Slice 2 (#23, passive SARH pure-observable migration) was reviewed in Moldarium review #1014 on `586483d7e61f19fabf7b25612727f3c4709bbe84` (`changes_requested`: Medium zero-closure angle-track guidance abort/bypass, Low invariant omission, Low stale checklist wording), whose fixes are implemented below and await independent re-review.
+Status: current implementation contract for Slice 1 (audits #1, #2, #3, #5), independently approved in Moldarium review #1010 on `d3179b161ba2ad1ce99bcae0e1a496326ebcd001`, findings none; and Slice 2 (#23, passive SARH pure-observable migration), independently approved in re-review #1016 on `a151d31de64a89689421bcf2b4305c13a806cfbc`, findings none. Slice 2's original review #1014 on candidate `586483d7e61f19fabf7b25612727f3c4709bbe84` returned `changes_requested` (Medium zero-closure angle-track guidance abort/bypass, Low invariant omission, Low stale checklist wording); all three were fixed in `a151d31` and confirmed resolved by #1016 (outcome #1017, resolution #1019).
 
 This design note fixes the additive contract used to simulate passive, range-free seekers alongside legacy
 INS/GNSS/datalink guided ordnance. It changes no existing default: YAML assets that omit the new keys bake
 byte-identical packs, and legacy guided worlds keep their existing guidance arithmetic and state-hash bytes.
 Audit #4 (three-loop missile autopilot, wind-probe removal) remains separate work; audit #23 (SARH
-pure-observable migration) is implemented on this contract in Slice 2 below, with the #1014 review fixes
-awaiting independent re-review.
+pure-observable migration) is implemented on this contract in Slice 2 below and verified on `a151d31`.
 
 ## Track contract (`OrdnanceTrackEstimate`)
 
@@ -167,6 +166,21 @@ zero- or negative-closure angle-only PN track without positive nominal fallback 
 instead of silently passing it. A regression test drives both `omniscient_hobs` and `lobl_fov_only` SARH flyouts
 with nominal zero and a receding target: the seeker locks with zero measured closure, the guidance track is
 withheld, steering rates stay zero, and no tick throws.
+
+Review closure: the original Slice 2 candidate `586483d7e61f19fabf7b25612727f3c4709bbe84` was reviewed in
+Moldarium request #1014 (run `9907c274c26440ff8640651b48ee9a71`, outcome #1015, verdict `changes_requested`,
+report [review-1014](../Handoffs/review-1014-9907c274c26440ff8640651b48ee9a71.md)); the three findings were the
+zero-closure guidance boundary, the missing invariant closure enforcement, and stale checklist wording described
+above. Fix commit `a151d31de64a89689421bcf2b4305c13a806cfbc` was independently approved in re-review #1016
+(run `25f7f3707ec94ed6abe63f5444e3b61b`, duration 176.2 s, verdict `approved`, findings none, outcome #1017
+recorded automatically with no error, resolution #1019; report
+[review-1016](../Handoffs/review-1016-25f7f3707ec94ed6abe63f5444e3b61b.md), SHA-256
+`a71d10c1fcc8faecf5a3e9b585045b5cb4d960a99eea533bd8179d4fd8dadcda`). The reviewer independently reproduced
+the normal and invariant suites, format, config hash, Pk digest/allocation/timing and the #1014 report digest in
+the exported fix commit and confirmed all three prior findings resolved with no new findings. Lead gates on
+`a151d31`: standard 543/539/0/4, invariants 549/545/0/4, focused `SarhSeekerTests` 27/27, config-set hash
+`0x06f3ab1fa295bd4f`, Pk digest `0xae489b757e6733c4` unchanged with allocation/timing PASS. No source, test,
+config, schema or hashed state changed between reviewed `a151d31` and the report/docs closure commit.
 
 The illustrative `configs/reference/cold-war/sarh-missile.yaml` now sets
 `guidance.nominal_closing_speed_mps: 950.0` (synthetic, not historical calibration) so the plain
