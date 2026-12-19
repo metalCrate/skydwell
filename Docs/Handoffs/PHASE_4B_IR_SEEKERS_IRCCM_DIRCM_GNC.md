@@ -1,6 +1,6 @@
 # Phase 4B handoff — Gen 1–3 IR seekers, IRCCM, DIRCM and composable missile GNC
 
-Status: implementation, documentation and local verification complete on the candidate commit; awaiting independent review. Gate results below were recorded on the candidate tree (identical source/tests to the reviewed commit; only this handoff and review-report fields changed afterwards). Reviewer identity, reviewed SHA, verdict and outcome are recorded in the report follow-up commit that cites the reviewed SHA.
+Status: implementation, documentation and local verification complete; independent review tracked below and in the report follow-up commit. Because the monolithic diff exceeded the review tool's 512 KB limit, the candidate was split without content change into **code + contract/schema docs commit `690cb39a7a85ed52a2f15c44133878220a481334`** (review A) and **tests + this handoff commit `ad1eaba7ed6125dea296c159b1db4d880c36aad9`** (review B, parent `690cb39`). Gate results below were recorded on the combined tree at `ad1eaba`. Only this handoff and review-report fields changed afterwards in the report follow-up commit, which records reviewer identity, run/outcome IDs and verdict.
 
 ## Baseline
 
@@ -8,7 +8,7 @@ Status: implementation, documentation and local verification complete on the can
 - Task: [PHASE_4B_IR_SEEKERS_AND_GNC.md](../Tasks/PHASE_4B_IR_SEEKERS_AND_GNC.md) on `6e511da` (task spec commit).
 - Pre-4B baseline commit: `cc53c9d` (curved-Earth background ray fix approved); parent feature baseline `85830d4`.
 - Baseline gates (from Phase 4A closure): `846` Release passing / `852` `SIM_INVARIANTS` passing, `4` skipped (CSV reference tests requiring `SKYDWELL_REFERENCE_ROOT`); `config-set-hash=0x0e611e8b752f5590`; `atmospheres=1 terrains=1 airframes=3`.
-- Working branch: `main` (no push). Candidate commit: the commit that introduces this handoff; the report follow-up commit records its full SHA, the independent reviewer/run/outcome and the verdict.
+- Working branch: `main` (no push). Candidate commits: `690cb39a7a85ed52a2f15c44133878220a481334` (production code + CONTRACTS/ORDNANCE_SCHEMA/SENSOR_SCHEMA docs, review A) then `ad1eaba7ed6125dea296c159b1db4d880c36aad9` (SimTests + this handoff, review B). The report follow-up commit records both reviews' IDs, reviewer/outcome and verdict.
 
 ## Scope delivered (task §1–§5)
 
@@ -38,7 +38,7 @@ Status: implementation, documentation and local verification complete on the can
 
 ## Verification gates
 
-Commands were run from the repository root on the candidate tree; raw logs are under the git-ignored `artifacts/logs/`. No source or test file changed after these runs; only documentation/report fields changed for the review-report follow-up commit.
+Commands were run from the repository root on the combined candidate tree at `ad1eaba` (code/docs `690cb39` plus tests/handoff `ad1eaba`); raw logs are under the git-ignored `artifacts/logs/`. No source or test file changed after these runs; only this handoff's commit-split/review-report fields changed in the report follow-up commit.
 
 | Gate | Result |
 | --- | --- |
@@ -67,7 +67,7 @@ Commands were run from the repository root on the candidate tree; raw logs are u
 | 5 | Gen 3 exit gates | **PASS with documented physical limitation** — `IrSeekerTests`: two-colour ratio tracks MIL aircraft (ratio > 1.5) and rejects MTV/default flares; admits spectrally matched flares (ratio > 1.5, SNR > 10) at 1–5 km; Near-UV day rejects UV-bright MTV flares while night falls back to MWIR rosette and tracks; Near-UV day keeps the aircraft when a UV-bright flare is present; sun exclusion, laser dazzle, and sub-threshold SWIR laser collapse the ratio path. Limitation: a tail-on afterburner is SWIR-rich (ratio < 1.5); at 4/6/12 km no tone is declared, while at ≤ 3 km only weak residual admitted plume dwells are tracked at SNR < 10 and tracked energy < 1e-5 W/m² — it is not a clean long-range afterburner-tail tracker. `Phase4BIrKernelTests.Gen3TwoColorAdmitsHighMwirToSwirRatioAndRejectsPlumeLikeRatio` adds an independent kernel check. |
 | 6 | DIRCM exit gates | **PASS** — `DircmTests` 23/23: 18 kernel-level (spec validation, malformed cue, zero allocation, value-type/hash coverage/validation, repeat/resume determinism, golden AR(1), lamp/laser flags and band masks, wrong-band zero, analytic clear-air link budget, range/transmittance/divergence scaling, dome cosine/rim, jitter attenuation statistics, slew lag attenuation, out-of-FOR block/clamp, body-frame rotation/elevation sign, token policy, dense cumulus block, horizon/terrain/overflow) plus 5 end-to-end seeker-in-the-loop facts (matched-reticle-spin lamp breaks Gen 1/Gen 2 lock while lamp-off stays locked; modulation must match reticle spin; wrong-band laser ignored while in-band laser dazzles; out-of-FOR turret beam ignored while covered turret breaks lock; dense cumulus between turret and victim blocks lamp so the seeker matches the no-beam run). |
 | 7 | Closed-loop `SimWorld` + performance | **PARTIAL / PASS for landed scope** — `Phase4BEoIrAssetTests` covers world DIRCM cue/passband/cloud, world IR acquisition for `gen1_reticle`/`gen2_rosette`/`gen3_two_color` emitting valid angle-rate `NominalConstant` tracks, and 1,000 warmed world ticks with a Gen 2 seeker and DIRCM both active asserting 0 managed allocation on the measuring thread, unchanged Gen-0 count, deterministic twin hash parity and no dropped events. The 100-run IRCCM capture comparison is at the kernel/scene level (`IrSeekerTests`), not a full guided-missile intercept-vs-flares world campaign; no such closed-loop intercept sweep is claimed. |
-| 8 | Standard gates + docs + review | **PASS for local gates; review tracked in the report follow-up** — `CONTRACTS.md`, `ORDNANCE_SCHEMA.md`, `SENSOR_SCHEMA.md` and this handoff updated in the same candidate commit; format/build/Release suite/SIM_INVARIANTS/verify-configs all pass as tabulated above. Independent review request/run/verdict/outcome are recorded under "Independent review" in the report commit that follows the reviewed SHA. |
+| 8 | Standard gates + docs + review | **PASS for local gates; review tracked in the report follow-up** — `CONTRACTS.md`, `ORDNANCE_SCHEMA.md`, `SENSOR_SCHEMA.md` are updated in the same commit as the production code (`690cb39`); the tests and this handoff are in the immediate verification commit (`ad1eaba`). Format/build/Release suite/SIM_INVARIANTS/verify-configs all pass as tabulated above. Independent review request/run/verdict/outcome are recorded under "Independent review" in the report commit that follows the reviewed SHAs. |
 
 ## Independent review
 

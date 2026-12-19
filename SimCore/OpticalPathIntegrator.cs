@@ -287,6 +287,83 @@ public static class OpticalPathIntegrator
     }
 
     /// <summary>
+    /// Fraction of the solar disk irradiance transmitted along the ray from
+    /// <paramref name="observerPositionM"/> toward the environment sun, including clear-air
+    /// slant extinction, cloud optical depth along that same ray and terrain occlusion.
+    /// Returns zero when the sun is at or below the horizon, or when terrain blocks the
+    /// solar ray; a cloud deck between the observer and the sun therefore extinguishes
+    /// the solar contribution instead of leaving the raw top-of-atmosphere irradiance.
+    /// Intended for sensors (IR seeker sun exclusion) that must attenuate the environment
+    /// solar irradiance by the same physical path used for other optical links.
+    /// </summary>
+    public static double ComputeSunTransmittance(
+        SpectralBand band,
+        Vec3d observerPositionM,
+        in OpticalEnvironment environment)
+    {
+        ArgumentNullException.ThrowIfNull(environment);
+        ValidateEnvironment(environment);
+        SpectralBands.Validate(band);
+        if (!IsFinite(observerPositionM))
+        {
+            throw new ArgumentOutOfRangeException(nameof(observerPositionM), "Observer position must be finite.");
+        }
+
+        Vec3d sunDir = NormalizeOrDefault(environment.SunDirectionWorld, new Vec3d(0.0, 0.0, 1.0));
+        if (!(sunDir.Z > 0.0))
+        {
+            return 0.0;
+        }
+
+        double hObserverM = Math.Max(0.0, environment.Atmosphere!.GeometricAltitudeM(observerPositionM));
+        if (hObserverM >= SunPathTopAltitudeM)
+        {
+            return 1.0;
+        }
+
+        double pathM = (SunPathTopAltitudeM - hObserverM) / sunDir.Z;
+        pathM = Math.Clamp(pathM, 1_000.0, 600_000.0);
+        double hTopM = Math.Min(SunPathTopAltitudeM, hObserverM + (pathM * sunDir.Z));
+        var solarRayEndM = new Vec3d(
+            observerPositionM.X + (sunDir.X * pathM),
+            observerPositionM.Y + (sunDir.Y * pathM),
+            observerPositionM.Z + (sunDir.Z * pathM));
+
+        if (environment.Terrain is not null)
+        {
+            TerrainRayHit terrainLos = environment.Terrain.RaycastLos(observerPositionM, solarRayEndM, HorizonModel.OpticalGeometric);
+            if (terrainLos.Occluded)
+            {
+                return 0.0;
+            }
+        }
+
+        double tauClear = ComputeClearAirTransmittanceCore(band, hObserverM, hTopM, pathM, environment);
+        double cloudDepth = environment.Clouds is null ? 0.0 : environment.Clouds.ComputeOpticalDepth(observerPositionM, solarRayEndM, band);
+        if (!double.IsFinite(cloudDepth) || cloudDepth < 0.0)
+        {
+            cloudDepth = 0.0;
+        }
+
+        // A dense cumulus deck reaches the raymarcher's opacity early-exit depth (one full
+        // 100 m step at tau >= 7 in the radiometric bands); like the DIRCM link budget, such
+        // a deck is treated as opaque to direct solar irradiance rather than passing the
+        // ~1e-3 residual of the top-of-atmosphere flux.
+        if (cloudDepth >= CloudVolumeField.EarlyExitOpticalDepth)
+        {
+            return 0.0;
+        }
+
+        double tau = tauClear * Math.Exp(-cloudDepth);
+        if (!double.IsFinite(tau) || tau < 0.0)
+        {
+            return 0.0;
+        }
+
+        return tau > 1.0 ? 1.0 : tau;
+    }
+
+    /// <summary>
     /// Clear-air slant transmittance for one band between two geometric altitudes (metres
     /// above mean sea level) over a path length in metres. MWIR_Plume uses the two-term
     /// CO2 core/wing law; all other bands are Beer-Lambert with H2O, well-mixed gas and

@@ -181,26 +181,38 @@ public static class IrSeekerKernel
         double envSunInBand = 0.0;
         if (sunDirValid && sunDir.Z > 0.0)
         {
+            // Environment sun irradiance is authored above the atmosphere. Attenuate each
+            // channel along the physical sensor-to-sun path (clear air, clouds, terrain) so
+            // dense cloud or terrain between the seeker and the sun removes the dazzle,
+            // matching the path-integrated solar primitive and the optical contract.
+            double sunSwirAtSensor = CleanNonNegative(environment.SunSwirIrradianceWm2) *
+                OpticalPathIntegrator.ComputeSunTransmittance(SpectralBand.Swir, sensorPositionM, in environment);
+            double sunMwirContAtSensor = CleanNonNegative(environment.SunMwirContIrradianceWm2) *
+                OpticalPathIntegrator.ComputeSunTransmittance(SpectralBand.MwirCont, sensorPositionM, in environment);
+            double sunMwirPlumeAtSensor = CleanNonNegative(environment.SunMwirPlumeIrradianceWm2) *
+                OpticalPathIntegrator.ComputeSunTransmittance(SpectralBand.MwirPlume, sensorPositionM, in environment);
+            double sunNearUvAtSensor = CleanNonNegative(environment.SunNearUvIrradianceWm2) *
+                OpticalPathIntegrator.ComputeSunTransmittance(SpectralBand.NearUv, sensorPositionM, in environment);
             if (kind == IrSeekerKind.Gen1Reticle)
             {
-                envSunInBand = environment.SunSwirIrradianceWm2;
+                envSunInBand = sunSwirAtSensor;
             }
             else if (kind == IrSeekerKind.Gen2Rosette)
             {
-                envSunInBand = environment.SunMwirContIrradianceWm2 + environment.SunMwirPlumeIrradianceWm2;
+                envSunInBand = sunMwirContAtSensor + sunMwirPlumeAtSensor;
             }
             else
             {
                 switch (mode)
                 {
                     case IrSeekerMode.TwoColorNearUv:
-                        envSunInBand = environment.SunNearUvIrradianceWm2 + environment.SunMwirContIrradianceWm2 + environment.SunMwirPlumeIrradianceWm2;
+                        envSunInBand = sunNearUvAtSensor + sunMwirContAtSensor + sunMwirPlumeAtSensor;
                         break;
                     case IrSeekerMode.RosetteFallback:
-                        envSunInBand = environment.SunMwirContIrradianceWm2 + environment.SunMwirPlumeIrradianceWm2;
+                        envSunInBand = sunMwirContAtSensor + sunMwirPlumeAtSensor;
                         break;
                     default:
-                        envSunInBand = environment.SunSwirIrradianceWm2 + environment.SunMwirContIrradianceWm2 + environment.SunMwirPlumeIrradianceWm2;
+                        envSunInBand = sunSwirAtSensor + sunMwirContAtSensor + sunMwirPlumeAtSensor;
                         break;
                 }
             }
@@ -392,6 +404,42 @@ public static class IrSeekerKernel
             double fcomp = Dot(dBody, gateBody);
             double sinTheta = Math.Sqrt((rcomp * rcomp) + (dcomp * dcomp));
             double theta = Math.Atan2(sinTheta, fcomp);
+
+            // Solar exclusion is decided for any unoccluded emitter inside the solar cone,
+            // even when it lies outside the tracking gate (a solar disk at the edge of the
+            // 15-degree exclusion cone is normally far outside the 2-degree IFOV). Evaluate
+            // that primitive's physical path once here and reuse the result for tracking.
+            OpticalPathResult result = default;
+            bool pathEvaluated = false;
+            if (sunDirValid && AngleBetween(dWorld, sunDir) <= spec.SunExclusionHalfAngleRad)
+            {
+                var sunRequest = new OpticalPathRequest
+                {
+                    FromM = sensorPositionM,
+                    ToM = pr.PositionM,
+                    Bands = bands,
+                    Target = pr,
+                    IfovRad = spec.FieldOfViewRad,
+                };
+                result = OpticalPathIntegrator.Evaluate(in environment, in sunRequest);
+                pathEvaluated = true;
+                if (!result.Occluded && result.CloudOpticalDepth < CloudVolumeField.EarlyExitOpticalDepth)
+                {
+                    double sunSwir = FiniteOrZero(result.GetSignedContrastIrradianceWm2(SpectralBand.Swir));
+                    double sunMwirCont = FiniteOrZero(result.GetSignedContrastIrradianceWm2(SpectralBand.MwirCont));
+                    double sunMwirPlume = FiniteOrZero(result.GetSignedContrastIrradianceWm2(SpectralBand.MwirPlume));
+                    double sunNearUv = FiniteOrZero(result.GetSignedContrastIrradianceWm2(SpectralBand.NearUv));
+                    double sunInBand = (sunSwir > 0.0 ? sunSwir : 0.0) +
+                        (sunMwirCont > 0.0 ? sunMwirCont : 0.0) +
+                        (sunMwirPlume > 0.0 ? sunMwirPlume : 0.0) +
+                        (sunNearUv > 0.0 ? sunNearUv : 0.0);
+                    if (sunInBand >= spec.SunDazzleThresholdWm2)
+                    {
+                        sunPrimDazzle = true;
+                    }
+                }
+            }
+
             if (theta > gateRad + 1e-12)
             {
                 continue;
@@ -410,15 +458,19 @@ public static class IrSeekerKernel
                 rNorm = 0.0;
             }
 
-            var request = new OpticalPathRequest
+            if (!pathEvaluated)
             {
-                FromM = sensorPositionM,
-                ToM = pr.PositionM,
-                Bands = bands,
-                Target = pr,
-                IfovRad = spec.FieldOfViewRad,
-            };
-            OpticalPathResult result = OpticalPathIntegrator.Evaluate(in environment, in request);
+                var request = new OpticalPathRequest
+                {
+                    FromM = sensorPositionM,
+                    ToM = pr.PositionM,
+                    Bands = bands,
+                    Target = pr,
+                    IfovRad = spec.FieldOfViewRad,
+                };
+                result = OpticalPathIntegrator.Evaluate(in environment, in request);
+            }
+
             if (result.Occluded)
             {
                 continue;
@@ -456,12 +508,6 @@ public static class IrSeekerKernel
             if (!double.IsFinite(nUv) || !(nUv > 0.0))
             {
                 nUv = nearUvNei;
-            }
-
-            if (sunDirValid && (swPos + mwir + (dUv > 0.0 ? dUv : 0.0)) >= spec.SunDazzleThresholdWm2 &&
-                AngleBetween(dWorld, sunDir) <= spec.SunExclusionHalfAngleRad)
-            {
-                sunPrimDazzle = true;
             }
 
             if (kind == IrSeekerKind.Gen1Reticle)

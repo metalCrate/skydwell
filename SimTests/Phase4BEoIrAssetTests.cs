@@ -510,6 +510,127 @@ public sealed class Phase4BEoIrAssetTests
         }
     }
 
+    [Fact]
+    public void SingleBodyGuidedIrOrdnanceRejectsInjectedTrack()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"skydwell-ir-single-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            File.WriteAllBytes(Path.Combine(tempDir, "air.simdef"), ConfigBaker.Bake(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "FlightFixtures", "air.yaml"))));
+            File.WriteAllBytes(Path.Combine(tempDir, "missile.simdef"), ConfigBaker.Bake(BuildIrMissileYaml("gen2_rosette")));
+            SimDefSet assets = SimDef.LoadDirectory(tempDir, ["air.simdef", "missile.simdef"]);
+            var initial = new OrdnanceState(new Vec3d(0, 0, 5000), new Vec3d(300, 0, 0), new Quatd(0, 0, 0, 1), default, 0.0);
+            SimWorld world = SimWorld.CreateOrdnance(Dt, 77UL, 8, 32, assets, "missile.simdef", "air.simdef", in initial);
+
+            // Like the multi-body path, the single-body passive IR seeker owns its track:
+            // an externally injected estimate is rejected before validation/mutation.
+            InvalidOperationException ex = Assert.Throws<InvalidOperationException>(() => world.SetOrdnanceTrack(default));
+            Assert.Contains("passive IR ordnance", ex.Message, StringComparison.Ordinal);
+            Assert.Equal(default, world.OrdnanceTrack);
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void CloneScratchAndSnapshotCarryWorldEoirCloudAndSunSettings()
+    {
+        const string podYaml = """
+            role: ordnance
+            launch_mass_kg: 10.0
+            inertia_kgm2: [0.05, 1.0]
+            reference:
+              area_m2: 0.01
+              length_m: 0.5
+            aero:
+              cx_k_lin: 1.0
+              dist_from_cm_to_stab_m: 0.1
+              wdk_lin: [0.05, 0.1, 0.1]
+              drag_curve:
+                - [0.0, 0.3]
+                - [1.0, 0.4]
+                - [3.0, 0.5]
+            sensor_mounts:
+              - kind: dircm
+                asset: dircm.simdef
+                offset_body_m: [0.0, 0.0, 0.0]
+                mount_to_body: [0.0, 0.0, 0.0, 1.0]
+            """;
+        string tempDir = Path.Combine(Path.GetTempPath(), $"skydwell-eoir-clone-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            File.WriteAllBytes(Path.Combine(tempDir, "air.simdef"), ConfigBaker.Bake(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "FlightFixtures", "air.yaml"))));
+            File.WriteAllBytes(Path.Combine(tempDir, "pod.simdef"), ConfigBaker.Bake(podYaml));
+            File.WriteAllBytes(Path.Combine(tempDir, "dircm.simdef"), ConfigBaker.Bake(
+                "role: dircm\nkind: laser\nemission_bands: [mwir_cont]\npower_w: 0.000001\njitter_sigma_rad: 0.0\nmax_slew_rate_radps: 10.0"));
+            SimDefSet assets = SimDef.LoadDirectory(tempDir, ["air.simdef", "pod.simdef", "dircm.simdef"]);
+
+            SimWorld Create(out EntityHandle podOut)
+            {
+                SimWorld w = SimWorld.CreateMultiBody(Dt, 91UL, 4, 32, assets.ConfigSetHash);
+                var podState = new OrdnanceState(new Vec3d(0, -6000, 5000), new Vec3d(200, 0, 0), new Quatd(0, 0, 0, 1), default, 0.0);
+                podOut = w.SpawnOrdnance(assets, "pod.simdef", "air.simdef", in podState);
+                var cue = new DircmCue
+                {
+                    Valid = true,
+                    DirectionWorld = new Vec3d(1, 0, 0),
+                    RangeM = 1000.0,
+                    VictimPassband = SpectralBandMask.MwirCont,
+                    DomeCosineAlpha = 1.0,
+                    CueToken = 3,
+                };
+                w.SetDircmCue(podOut, in cue);
+                return w;
+            }
+
+            var clouds = new CloudVolumeField(4);
+            _ = clouds.Add(new Vec3d(200.0, -6300.0, 4700.0), new Vec3d(600.0, -5700.0, 5300.0), 5.0e-4);
+            var sunDir = new Vec3d(0.2, 0.1, 0.97);
+            SimWorld source = Create(out EntityHandle sourcePod);
+            source.SetEoIrCloudField(clouds);
+            source.SetEoIrSunDirectionWorld(sunDir);
+
+            SimWorld clone = Create(out EntityHandle clonePod);
+            SimWorld.CloneForScratch(in source, ref clone);
+            SimSnapshot snapshot = SimWorld.CaptureSnapshot(in source);
+            SimWorld restored = Create(out EntityHandle restoredPod);
+            Assert.True(SimWorld.TryRestoreSnapshot(in snapshot, ref restored));
+
+            SimWorld.AdvanceSteps(ref source, default, 2, Dt);
+            SimWorld.AdvanceSteps(ref clone, default, 2, Dt);
+            SimWorld.AdvanceSteps(ref restored, default, 2, Dt);
+
+            Assert.True(source.TryGetDircmBeam(sourcePod, out DircmBeam sourceBeam));
+            Assert.True(clone.TryGetDircmBeam(clonePod, out DircmBeam cloneBeam));
+            Assert.True(restored.TryGetDircmBeam(restoredPod, out DircmBeam restoredBeam));
+            Assert.False(sourceBeam.Valid);
+            Assert.Equal(sourceBeam, cloneBeam);
+            Assert.Equal(sourceBeam, restoredBeam);
+
+            static void AssertCloudBlocked(SimWorld w, EntityHandle pod)
+            {
+                Assert.True(w.TryGetDircmState(pod, out DircmState st));
+                Assert.True(st.Engaged);
+                Assert.True(w.TryGetDircmDiagnostics(pod, out DircmDiagnostics diag));
+                Assert.True(diag.CueAccepted, "The authored laser cue should be accepted.");
+                Assert.True(diag.BlockedByClouds, $"The clone/restore must retain the dense cloud field on the beam path; rejected={diag.CueRejectedInvalidFields}, blocked={diag.BlockedByObstruction}, overlap={diag.SpectralOverlap}, evaluated={diag.PathEvaluated}.");
+                Assert.True(diag.CloudOpticalDepth > 1.0);
+            }
+
+            AssertCloudBlocked(source, sourcePod);
+            AssertCloudBlocked(clone, clonePod);
+            AssertCloudBlocked(restored, restoredPod);
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
     private static string BuildIrMissileYaml(string kind) => $"""
         role: ordnance
         launch_mass_kg: 85.0

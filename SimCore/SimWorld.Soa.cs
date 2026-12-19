@@ -1121,6 +1121,13 @@ public sealed partial class SimWorld
 
     private void CopyMultiBodyTo(SimWorld destination)
     {
+        // EO/IR world configuration is part of the world state seen by clones, scratch
+        // storage and in-memory snapshots; carry it with the SoA slots and drop any cached
+        // optical environments that were built for the destination's previous settings.
+        destination.eoIrCloudField = eoIrCloudField;
+        destination.eoIrSunDirectionWorld = eoIrSunDirectionWorld;
+        destination.RefreshEoIrEnvironments();
+
         slotKind!.CopyTo(destination.slotKind!, 0);
         slotFaction!.CopyTo(destination.slotFaction!, 0);
         slotPrevPosM!.CopyTo(destination.slotPrevPosM!, 0);

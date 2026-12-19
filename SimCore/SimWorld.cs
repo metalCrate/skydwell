@@ -144,6 +144,16 @@ public sealed partial class SimWorld
             throw new InvalidOperationException("The world has no configured guided ordnance.");
         }
 
+        if (ordnance.Value.Definition.SarhSeeker is not null)
+        {
+            throw new InvalidOperationException("A passive SARH ordnance derives its track from its seeker and does not accept injected tracks.");
+        }
+
+        if (ordnance.Value.Definition.IrSeeker is not null)
+        {
+            throw new InvalidOperationException("A passive IR ordnance derives its track from its seeker and does not accept injected tracks.");
+        }
+
         OrdnanceDynamics.ValidateTrackInput(in track, ordnance.Value.Definition.Guidance);
         ordnanceTrack = track;
     }

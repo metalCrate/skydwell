@@ -197,6 +197,124 @@ public sealed class Phase4BIrKernelTests
         Assert.True(on.TrackSnrs.Count > 0 && off.TrackSnrs.Count > 0);
     }
 
+    [Fact]
+    public void IrSunExclusionEnvironmentBranchIsAttenuatedByDenseCloudOnSolarRay()
+    {
+        IrSeekerSpec spec = IrSeekerSpec.Default(IrSeekerKind.Gen2Rosette);
+        OpticalEnvironment night = LoadNightEnvironment();
+        var sensorPos = new Vec3d(0.0, 0.0, 5000.0);
+        Vec3d sunDir = NormalizeVec(new Vec3d(1.0, 0.17, 0.08));
+        RadiantPrimitive target = TargetMwirSwir(mwirContWsr: 400.0, swirWsr: 100.0);
+
+        var clear = new OpticalEnvironment
+        {
+            Atmosphere = night.Atmosphere,
+            SunDirectionWorld = sunDir,
+        };
+        var clouds = new CloudVolumeField(4);
+        _ = clouds.Add(new Vec3d(2900.0, 400.0, 5150.0), new Vec3d(3100.0, 650.0, 5350.0), 5.0e-4);
+        var cloudy = new OpticalEnvironment
+        {
+            Atmosphere = night.Atmosphere,
+            SunDirectionWorld = sunDir,
+            Clouds = clouds,
+        };
+
+        double clearTau = OpticalPathIntegrator.ComputeSunTransmittance(SpectralBand.MwirCont, sensorPos, in clear);
+        double cloudyTau = OpticalPathIntegrator.ComputeSunTransmittance(SpectralBand.MwirCont, sensorPos, in cloudy);
+        Assert.True(clearTau > 0.0);
+        Assert.True(cloudyTau < clearTau * 1.0e-3, $"Dense cloud on the solar ray must extinguish solar transmittance; clear={clearTau}, cloudy={cloudyTau}.");
+        Assert.True((60.0 + 5.0) * cloudyTau < spec.SunDazzleThresholdWm2);
+
+        // Clear day, sun 9.6 degrees off boresight (inside the 15-degree cone): the
+        // environment solar irradiance breaks/refuses acquisition.
+        IrRun clearRun = Run(spec, clear, sensorPos, [target], ticks: 12);
+        Assert.False(clearRun.Tone);
+        Assert.True(clearRun.Diagnostics.SunExcluded);
+        Assert.Equal(IrSeekerPhase.Searching, clearRun.State.Phase);
+
+        // The same sun behind dense cloud on the sensor-to-sun ray no longer excludes, and
+        // the target at +X (whose own path avoids the cloud slab) is tracked normally.
+        IrRun cloudyRun = Run(spec, cloudy, sensorPos, [target], ticks: 12);
+        Assert.False(cloudyRun.Diagnostics.SunExcluded);
+        Assert.True(cloudyRun.Tone, $"Target should be tracked once the sun is cloud-blocked; phase={cloudyRun.State.Phase}, snr={cloudyRun.Diagnostics.Snr}.");
+        Assert.Equal(IrSeekerPhase.Locked, cloudyRun.State.Phase);
+    }
+
+    [Fact]
+    public void IrSunExclusionSeesUnoccludedSolarPrimitiveOutsideTrackingGateButNotThroughCloud()
+    {
+        IrSeekerSpec spec = IrSeekerSpec.Default(IrSeekerKind.Gen2Rosette);
+        OpticalEnvironment night = LoadNightEnvironment();
+        var sensorPos = new Vec3d(0.0, 0.0, 5000.0);
+        Vec3d sunDir = NormalizeVec(new Vec3d(1.0, 0.17, 0.08));
+        RadiantPrimitive target = TargetMwirSwir(mwirContWsr: 400.0, swirWsr: 100.0);
+
+        // Environment sun irradiances are zeroed so only the physical solar primitive can
+        // trigger exclusion. It sits 9.6 degrees off boresight: outside the ~2-degree
+        // tracking gate, but inside the 15-degree solar exclusion cone.
+        const double distanceM = 5000.0;
+        double scale = distanceM * distanceM;
+        var sunValues = default(SpectralBandValues);
+        sunValues[(int)SpectralBand.NearUv] = 120.0 * scale;
+        sunValues[(int)SpectralBand.Swir] = 250.0 * scale;
+        sunValues[(int)SpectralBand.MwirCont] = 60.0 * scale;
+        sunValues[(int)SpectralBand.MwirPlume] = 5.0 * scale;
+        var solarPrimitive = new RadiantPrimitive
+        {
+            PositionM = new Vec3d(
+                sensorPos.X + (sunDir.X * distanceM),
+                sensorPos.Y + (sunDir.Y * distanceM),
+                sensorPos.Z + (sunDir.Z * distanceM)),
+            ProjectedAreaM2 = Math.PI * Math.Pow(distanceM * 0.00465, 2.0),
+            RadiusM = distanceM * 0.00465,
+            IsOpaqueSolid = true,
+            IntensitiesWsr = sunValues,
+        };
+
+        var zeroSunClear = new OpticalEnvironment
+        {
+            Atmosphere = night.Atmosphere,
+            SunDirectionWorld = sunDir,
+            SunUvcIrradianceWm2 = 0.0,
+            SunNearUvIrradianceWm2 = 0.0,
+            SunSwirIrradianceWm2 = 0.0,
+            SunMwirContIrradianceWm2 = 0.0,
+            SunMwirPlumeIrradianceWm2 = 0.0,
+            SunLwirIrradianceWm2 = 0.0,
+        };
+        var clouds = new CloudVolumeField(4);
+        _ = clouds.Add(new Vec3d(2900.0, 400.0, 5150.0), new Vec3d(3100.0, 650.0, 5350.0), 5.0e-4);
+        var zeroSunCloudy = new OpticalEnvironment
+        {
+            Atmosphere = night.Atmosphere,
+            SunDirectionWorld = sunDir,
+            Clouds = clouds,
+            SunUvcIrradianceWm2 = 0.0,
+            SunNearUvIrradianceWm2 = 0.0,
+            SunSwirIrradianceWm2 = 0.0,
+            SunMwirContIrradianceWm2 = 0.0,
+            SunMwirPlumeIrradianceWm2 = 0.0,
+            SunLwirIrradianceWm2 = 0.0,
+        };
+
+        IrRun clearRun = Run(spec, zeroSunClear, sensorPos, [target, solarPrimitive], ticks: 12);
+        Assert.False(clearRun.Tone);
+        Assert.True(clearRun.Diagnostics.SunExcluded);
+        Assert.Equal(IrSeekerPhase.Searching, clearRun.State.Phase);
+
+        IrRun cloudyRun = Run(spec, zeroSunCloudy, sensorPos, [target, solarPrimitive], ticks: 12);
+        Assert.False(cloudyRun.Diagnostics.SunExcluded);
+        Assert.True(cloudyRun.Tone, $"Target should be tracked once the solar primitive is cloud-blocked; phase={cloudyRun.State.Phase}, snr={cloudyRun.Diagnostics.Snr}.");
+        Assert.Equal(IrSeekerPhase.Locked, cloudyRun.State.Phase);
+    }
+
+    private static Vec3d NormalizeVec(Vec3d v)
+    {
+        double n = Math.Sqrt((v.X * v.X) + (v.Y * v.Y) + (v.Z * v.Z));
+        return new Vec3d(v.X / n, v.Y / n, v.Z / n);
+    }
+
     private static RadiantPrimitive TargetMwirSwir(double mwirContWsr, double swirWsr)
     {
         var values = default(SpectralBandValues);

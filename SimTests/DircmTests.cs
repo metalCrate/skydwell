@@ -743,10 +743,9 @@ public sealed class DircmTests
         AssertFiniteProperties(beam);
         AssertFiniteProperties(diag);
 
-        // Mismatched passbands in both directions, including laser-line-only passbands, deliver nothing.
+        // Mismatched radiometric passbands in both directions deliver nothing.
         DircmCue swirVictim = Cue(ForwardWorld, rangeM: 2000.0, passband: SpectralBandMask.Swir, token: 1u);
         DircmCue lwirVictim = Cue(ForwardWorld, rangeM: 2000.0, passband: SpectralBandMask.Lwir, token: 1u);
-        DircmCue laserLineVictim = Cue(ForwardWorld, rangeM: 2000.0, passband: SpectralBandMask.Laser1064, token: 1u);
         DircmCue mwirPlumeVictim = Cue(ForwardWorld, rangeM: 2000.0, passband: SpectralBandMask.MwirPlume, token: 1u);
         DircmSpec mwirLaser = CreateLaser(SpectralBandMask.MwirCont, powerW: 20.0);
 
@@ -754,7 +753,6 @@ public sealed class DircmTests
         {
             ("MWIR laser vs SWIR victim", swirVictim),
             ("MWIR laser vs LWIR victim", lwirVictim),
-            ("MWIR laser vs laser-line passband", laserLineVictim),
             ("MWIR laser vs MWIR_Plume-only victim", mwirPlumeVictim),
         })
         {
@@ -768,6 +766,20 @@ public sealed class DircmTests
             AssertAllBandsZero(blockedBeam.OnDomeIrradianceWm2);
             Assert.Equal(0.0, blockedDiag.OnDomeIrradianceTotalWm2);
         }
+
+        // A laser-line-only victim passband is not a radiometric victim passband: the cue
+        // is rejected as invalid at the kernel boundary rather than treated as a wrong-band
+        // but well-formed engagement.
+        DircmCue laserLineVictim = Cue(ForwardWorld, rangeM: 2000.0, passband: SpectralBandMask.Laser1064, token: 1u);
+        DircmState laserLineIdle = DircmKernel.InitializeState(mwirLaser, 1UL);
+        bool laserLineAccepted = DircmKernel.Evaluate(mwirLaser, in laserLineIdle, in laserLineVictim, TurretOrigin, IdentityMount, in environment, 0.0, Dt, out DircmState laserLineNext, out DircmBeam laserLineBeam, out DircmDiagnostics laserLineDiag);
+        Assert.False(laserLineAccepted);
+        Assert.False(laserLineBeam.Valid);
+        Assert.False(laserLineDiag.CueAccepted);
+        Assert.True(laserLineDiag.CueRejectedInvalidFields);
+        Assert.False(laserLineNext.Engaged);
+        Assert.Equal(SpectralBandMask.None, laserLineNext.CuePassband);
+        AssertAllBandsZero(laserLineBeam.OnDomeIrradianceWm2);
 
         // An arc lamp restricted to MWIR_Cont is equally powerless against a SWIR-only victim.
         var mwirLamp = new DircmSpec
@@ -787,14 +799,21 @@ public sealed class DircmTests
         Assert.Equal(0.0, wrongLampDiag.OnDomeIrradianceTotalWm2);
         Assert.True(wrongLampBeam.ModulatedAtReticle); // still a modulated lamp, but it delivers zero energy to this victim
 
-        // Overlapping passbands deliver only the in-band energy; laser rays are never delivered even if the passband names them.
-        DircmCue overlapping = Cue(ForwardWorld, rangeM: 2000.0, passband: SpectralBandMask.MwirCont | SpectralBandMask.MwirPlume | SpectralBandMask.Laser10600, token: 1u);
+        // Overlapping radiometric passbands deliver only the in-band energy.
+        DircmCue overlapping = Cue(ForwardWorld, rangeM: 2000.0, passband: SpectralBandMask.MwirCont | SpectralBandMask.MwirPlume, token: 1u);
         Assert.True(DircmKernel.Evaluate(mwirLaser, in lwirState, in overlapping, TurretOrigin, IdentityMount, in environment, 0.0, Dt, out _, out DircmBeam overlapBeam, out DircmDiagnostics overlapDiag));
         Assert.True(overlapBeam.Valid);
         Assert.True(overlapDiag.SpectralOverlap);
         Assert.Equal(SpectralBandMask.MwirCont, overlapDiag.EffectiveEmissionBands);
         SpectralBandValues overlapBands = overlapBeam.OnDomeIrradianceWm2;
         Assert.True(overlapBands[(int)SpectralBand.MwirCont] > 0.0);
+        DircmState laserCueIdle = DircmKernel.InitializeState(mwirLaser, 11UL);
+        DircmCue laserInPassband = Cue(ForwardWorld, rangeM: 2000.0, passband: SpectralBandMask.MwirCont | SpectralBandMask.Laser10600, token: 1u);
+        Assert.False(DircmKernel.Evaluate(mwirLaser, in laserCueIdle, in laserInPassband, TurretOrigin, IdentityMount, in environment, 0.0, Dt, out _, out DircmBeam laserCueBeam, out DircmDiagnostics laserCueDiag));
+        Assert.False(laserCueDiag.CueAccepted);
+        Assert.True(laserCueDiag.CueRejectedInvalidFields);
+        Assert.False(laserCueBeam.Valid);
+        AssertAllBandsZero(laserCueBeam.OnDomeIrradianceWm2);
         for (int bandIndex = 0; bandIndex < SpectralBands.Count; bandIndex++)
         {
             if (bandIndex != (int)SpectralBand.MwirCont)

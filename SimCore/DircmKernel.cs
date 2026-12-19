@@ -486,6 +486,11 @@ public static class DircmKernel
         ArgumentNullException.ThrowIfNull(spec);
         ArgumentNullException.ThrowIfNull(environment);
         spec.Validate();
+        // Validate every semantic field of the prior state. Turret angles are deliberately
+        // the one exception: a prior parked outside the authored FOR (or a default-zero
+        // prior for a ventral-only turret) is accepted and parked into the FOR below; the
+        // produced next state is then a strict ValidateState postcondition.
+        ValidatePriorStateForEvaluate(in prior, spec);
 
         if (!IsFinite(originM))
         {
@@ -514,7 +519,8 @@ public static class DircmKernel
             throw new ArgumentOutOfRangeException(nameof(dt), "Tick duration must be finite and nonnegative.");
         }
 
-        // ---- Prior state: finite checks, stored-cue extraction, and gentle parking into the FOR.
+        // ---- Prior state: stored-cue extraction (ValidatePriorStateForEvaluate above already
+        // rejected non-finite, inconsistent RNG, stale disengaged and invalid stored-cue fields).
         if (!double.IsFinite(prior.TurretAzimuthRad) || !double.IsFinite(prior.TurretElevationRad) ||
             !double.IsFinite(prior.JitterXRad) || !double.IsFinite(prior.JitterYRad))
         {
@@ -550,9 +556,9 @@ public static class DircmKernel
                 throw new InvalidOperationException("DIRCM prior state is engaged with a stored dome cosine outside [0, 1].");
             }
 
-            if ((prior.CuePassband & ~SpectralBandMask.All) != 0)
+            if ((prior.CuePassband & ~SpectralBandMask.AllRadiometric) != 0)
             {
-                throw new InvalidOperationException("DIRCM prior state is engaged with undefined passband flags.");
+                throw new InvalidOperationException("DIRCM prior state is engaged with a non-radiometric or undefined victim passband.");
             }
 
             priorRangeM = prior.CueRangeM;
@@ -1046,6 +1052,73 @@ public static class DircmKernel
     }
 
     /// <summary>
+    /// Validates the semantic content of a prior state accepted by <see cref="Evaluate"/>.
+    /// Unlike <see cref="ValidateState"/> this permits finite turret angles outside the
+    /// authored FOR so the caller can park them into range, and accepts the all-zero
+    /// default state as an idle turret at the origin. RNG words, engagement flag, stored
+    /// cue geometry, dome cosine and victim passband must all be internally consistent;
+    /// stored victim passbands are radiometric-only (laser-line bits are rejected).
+    /// </summary>
+    private static void ValidatePriorStateForEvaluate(in DircmState prior, DircmSpec spec)
+    {
+        if (!double.IsFinite(prior.TurretAzimuthRad) || !double.IsFinite(prior.TurretElevationRad))
+        {
+            throw new InvalidOperationException("DIRCM prior state contains non-finite turret angles.");
+        }
+
+        if (!double.IsFinite(prior.JitterXRad) || !double.IsFinite(prior.JitterYRad))
+        {
+            throw new InvalidOperationException("DIRCM prior state contains non-finite jitter values.");
+        }
+
+        if (prior.JitterRngInitialized)
+        {
+            if (prior.JitterRngState0 == 0UL && prior.JitterRngState1 == 0UL)
+            {
+                throw new InvalidOperationException("DIRCM prior state marks the jitter RNG initialized but both state words are zero.");
+            }
+        }
+        else if (prior.JitterRngState0 != 0UL || prior.JitterRngState1 != 0UL)
+        {
+            throw new InvalidOperationException("DIRCM prior state has non-zero jitter RNG words while marked uninitialized.");
+        }
+
+        if (prior.Engaged)
+        {
+            if (!IsFinite(prior.CueDirectionWorld))
+            {
+                throw new InvalidOperationException("DIRCM prior state is engaged with a non-finite stored cue direction.");
+            }
+
+            double norm = Length(prior.CueDirectionWorld);
+            if (!double.IsFinite(norm) || Math.Abs(norm - 1.0) > UnitDirectionTolerance)
+            {
+                throw new InvalidOperationException("DIRCM prior state is engaged with a non-unit stored cue direction.");
+            }
+
+            if (!double.IsFinite(prior.CueRangeM) || prior.CueRangeM <= 0.0)
+            {
+                throw new InvalidOperationException("DIRCM prior state is engaged with a non-positive or non-finite stored cue range.");
+            }
+
+            if (!double.IsFinite(prior.CueDomeCosineAlpha) || prior.CueDomeCosineAlpha < 0.0 || prior.CueDomeCosineAlpha > 1.0)
+            {
+                throw new InvalidOperationException("DIRCM prior state is engaged with a stored dome cosine outside [0, 1].");
+            }
+
+            if ((prior.CuePassband & ~SpectralBandMask.AllRadiometric) != 0)
+            {
+                throw new InvalidOperationException("DIRCM prior state is engaged with a non-radiometric or undefined victim passband.");
+            }
+        }
+        else if (prior.ActiveCueToken != 0u || prior.CueRangeM != 0.0 || prior.CuePassband != SpectralBandMask.None ||
+            prior.CueDomeCosineAlpha != 0.0 || prior.CueDirectionWorld.X != 0.0 || prior.CueDirectionWorld.Y != 0.0 || prior.CueDirectionWorld.Z != 0.0)
+        {
+            throw new InvalidOperationException("DIRCM prior state is disengaged but still carries a token or stored cue fields.");
+        }
+    }
+
+    /// <summary>
     /// Strict invariant check for a state produced by <see cref="InitializeState"/> or
     /// <see cref="Evaluate"/>. Throws <see cref="InvalidOperationException"/> when any numeric
     /// field is non-finite, the turret lies outside the authored FOR bounds, the jitter RNG
@@ -1113,9 +1186,9 @@ public static class DircmKernel
                 throw new InvalidOperationException("DIRCM engaged state stored dome cosine must be finite and within [0, 1].");
             }
 
-            if ((state.CuePassband & ~SpectralBandMask.All) != 0)
+            if ((state.CuePassband & ~SpectralBandMask.AllRadiometric) != 0)
             {
-                throw new InvalidOperationException("DIRCM engaged state stored passband contains undefined flags.");
+                throw new InvalidOperationException("DIRCM engaged state stored passband contains non-radiometric or undefined flags.");
             }
         }
         else
@@ -1163,7 +1236,7 @@ public static class DircmKernel
             return false;
         }
 
-        if ((cue.VictimPassband & ~SpectralBandMask.All) != 0)
+        if ((cue.VictimPassband & ~SpectralBandMask.AllRadiometric) != 0)
         {
             return false;
         }
