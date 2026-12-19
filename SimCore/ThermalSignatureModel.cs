@@ -723,7 +723,8 @@ public static class ThermalSignatureModel
         return Math.Sqrt(Dot(delta, delta));
     }
 
-    private static void ValidateProfile(in ThermalSourceProfile p)
+    /// <summary>Validates every finite/nonnegative/unit-interval invariant of a thermal source profile.</summary>
+    public static void ValidateProfile(in ThermalSourceProfile p)
     {
         if (!Enum.IsDefined(p.Kind))
         {

@@ -13,6 +13,7 @@ internal static class OrdnanceDynamics
 {
     private const double GravityMps2 = 9.80665;
     private const double GasConstantAirJPerKgK = 287.05287;
+    private const double AnalogLosRateLagTauS = 0.08;
 
     internal static OrdnanceState Prepare(in OrdnanceState initial)
     {
@@ -125,6 +126,9 @@ internal static class OrdnanceDynamics
         OrdnanceDefinition definition = setup.Definition;
         OrdnanceGuidanceDefinition guidance = definition.Guidance
             ?? throw new InvalidOperationException("Guided ordnance step requires a guidance definition.");
+        bool analogRateLoop = guidance.GuidanceComputerKind == GuidanceComputerKind.AnalogRateLoop;
+        NavSensorMask activeNavSensors = guidance.InstalledNavSensors & ~(NavSensorMask)guidanceState.JammedMask;
+        bool hasVerticalReference = (activeNavSensors & NavSensorMask.VerticalReference) != 0;
 
         AtmosphereSample air = setup.Atmosphere.Sample(state.PositionM, simTimeS);
         double pressurePa = air.DensityKgM3 * GasConstantAirJPerKgK * air.TemperatureK;
@@ -151,6 +155,8 @@ internal static class OrdnanceDynamics
         }
 
         bool angleRateOnly = track.Kind == OrdnanceTrackKind.AngleRateOnly;
+        Vec3d filteredLosRate = guidanceState.AnalogFilteredLosRateWorld;
+        bool filterInitialized = guidanceState.AnalogLosRateFilterInitialized;
         double tGo = double.PositiveInfinity;
         Vec3d los = default;
         double range = 0;
@@ -165,6 +171,22 @@ internal static class OrdnanceDynamics
                 // It must not reconstruct range, relative velocity, or t_go from own state.
                 losDir = track.LosDirWorld;
                 closingSpeed = track.ClosingSpeedMps;
+                if (analogRateLoop && track.Valid && guidance.GuidanceLaw != OrdnanceGuidanceLaw.PurePursuit)
+                {
+                    // Single-channel analog rate loop: first-order lag on the demodulated LOS rate.
+                    double alpha = dt / (AnalogLosRateLagTauS + dt);
+                    if (!filterInitialized)
+                    {
+                        filteredLosRate = track.LosRateRadpsWorld;
+                        filterInitialized = true;
+                    }
+                    else
+                    {
+                        filteredLosRate = Add(
+                            Scale(filteredLosRate, 1.0 - alpha),
+                            Scale(track.LosRateRadpsWorld, alpha));
+                    }
+                }
             }
             else
             {
@@ -238,9 +260,7 @@ internal static class OrdnanceDynamics
                     double closingForHandoff = closingSpeed;
                     if (angleRateOnly)
                     {
-                        closingForHandoff = track.ClosingSpeedMps > 0.0
-                            ? track.ClosingSpeedMps
-                            : guidance.NominalClosingSpeedMps;
+                        closingForHandoff = EffectiveAngleRateClosingSpeed(in track, guidance);
                     }
                     else if (guidance.GuidanceLaw == OrdnanceGuidanceLaw.AngleOnlyPn && closingSpeed <= 0.0)
                     {
@@ -304,7 +324,7 @@ internal static class OrdnanceDynamics
                                 track.AccelerationMps2,
                                 Scale(losDir, Dot(track.AccelerationMps2, losDir)));
                             accelCmdWorld = Add(accelPn, Scale(targetAccelPerp, guidance.ApnGain));
-                            if (guidance.NavigationSuite != OrdnanceNavigationSuite.None)
+                            if (hasVerticalReference)
                             {
                                 accelCmdWorld = Add(accelCmdWorld, new Vec3d(0, 0, GravityMps2));
                             }
@@ -313,7 +333,7 @@ internal static class OrdnanceDynamics
                     else
                     {
                         double pnClosingSpeed = angleRateOnly
-                            ? (track.ClosingSpeedMps > 0.0 ? track.ClosingSpeedMps : guidance.NominalClosingSpeedMps)
+                            ? EffectiveAngleRateClosingSpeed(in track, guidance)
                             : (closingSpeed > 0.0 ? closingSpeed : guidance.NominalClosingSpeedMps);
                         if (pnClosingSpeed <= 0.0)
                         {
@@ -331,10 +351,10 @@ internal static class OrdnanceDynamics
                         else
                         {
                             Vec3d omegaLos = angleRateOnly
-                                ? track.LosRateRadpsWorld
+                                ? (analogRateLoop && filterInitialized ? filteredLosRate : track.LosRateRadpsWorld)
                                 : Scale(Cross(los, relVel), 1.0 / (range * range));
                             Vec3d accelPn = Scale(Cross(omegaLos, losDir), guidance.PnGain * pnClosingSpeed);
-                            accelCmdWorld = guidance.NavigationSuite == OrdnanceNavigationSuite.None
+                            accelCmdWorld = !hasVerticalReference
                                 ? accelPn
                                 : Add(accelPn, new Vec3d(0, 0, GravityMps2));
                         }
@@ -539,12 +559,17 @@ internal static class OrdnanceDynamics
             finPitch, finYaw, tvcPitch, tvcYaw,
             elapsed, cmdRatePitch, cmdRateYaw,
             GuidanceInitialized: true,
-            HobsLatched: hobsLatched);
+            HobsLatched: hobsLatched,
+            AnalogLosRateFilterInitialized: filterInitialized,
+            AnalogFilteredLosRateWorld: filteredLosRate,
+            ActiveNavSensors: activeNavSensors,
+            JammedMask: guidanceState.JammedMask);
 
         if (!IsFinite(next) || !double.IsFinite(halfAngle) ||
             !double.IsFinite(finPitch) || !double.IsFinite(finYaw) ||
             !double.IsFinite(tvcPitch) || !double.IsFinite(tvcYaw) ||
-            !double.IsFinite(elapsed) || !double.IsFinite(cmdRatePitch) || !double.IsFinite(cmdRateYaw))
+            !double.IsFinite(elapsed) || !double.IsFinite(cmdRatePitch) || !double.IsFinite(cmdRateYaw) ||
+            !IsFinite(filteredLosRate))
         {
             throw new InvalidOperationException("The guided ordnance tick produced a nonfinite state.");
         }
@@ -559,6 +584,12 @@ internal static class OrdnanceDynamics
         if (track.Kind is not (OrdnanceTrackKind.Cartesian3D or OrdnanceTrackKind.AngleRateOnly))
         {
             throw new ArgumentOutOfRangeException(nameof(track), "Unknown ordnance track kind.");
+        }
+
+        if (track.ClosingSpeedSource is not (ClosingSpeedSource.None or ClosingSpeedSource.MeasuredDoppler or
+            ClosingSpeedSource.NominalConstant or ClosingSpeedSource.InsOrOpticalExpansion))
+        {
+            throw new ArgumentOutOfRangeException(nameof(track), "Unknown closing speed source.");
         }
 
         if (!track.Valid)
@@ -618,10 +649,25 @@ internal static class OrdnanceDynamics
             return true;
         }
 
-        double effectiveClosing = track.ClosingSpeedMps > 0.0
-            ? track.ClosingSpeedMps
-            : guidance.NominalClosingSpeedMps;
-        return effectiveClosing > 0.0;
+        return EffectiveAngleRateClosingSpeed(in track, guidance) > 0.0;
+    }
+
+    /// <summary>
+    /// Resolves the closing speed consumed by an angle-rate PN law from the track's declared
+    /// provenance. <see cref="ClosingSpeedSource.NominalConstant"/> always uses the configured
+    /// nominal speed (passive IR has no Doppler); measured/legacy sources use positive measured
+    /// closure with the nominal value as fallback.
+    /// </summary>
+    internal static double EffectiveAngleRateClosingSpeed(
+        in OrdnanceTrackEstimate track,
+        OrdnanceGuidanceDefinition guidance)
+    {
+        if (track.ClosingSpeedSource == ClosingSpeedSource.NominalConstant)
+        {
+            return guidance.NominalClosingSpeedMps;
+        }
+
+        return track.ClosingSpeedMps > 0.0 ? track.ClosingSpeedMps : guidance.NominalClosingSpeedMps;
     }
 
     private static double Slew(double current, double target, double maxStep, double limit)

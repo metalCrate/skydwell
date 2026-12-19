@@ -26,6 +26,8 @@ public sealed partial class SimWorld
     private readonly OrdnanceGuidanceState[]? ordnanceGuidanceStates;
     private readonly OrdnanceTrackEstimate[]? ordnanceTracks;
     private readonly SarhSeekerState[]? ordnanceSarhStates;
+    private readonly IrSeekerState[]? ordnanceIrStates;
+    private readonly IrSeekerDiagnostics[]? ordnanceIrDiagnostics;
     private readonly WarheadParameters[]? ordnanceWarheads;
     private readonly bool[]? ordnanceHasWarhead;
     private readonly EntityHandle[]? ordnanceOwners;
@@ -33,6 +35,13 @@ public sealed partial class SimWorld
     private readonly BallisticSetup[]? ballisticSetups;
     private readonly BallisticState[]? ballisticStates;
     private readonly EntityHandle[]? ballisticOwners;
+
+    private readonly DircmSpec?[]? dircmSpecs;
+    private readonly SensorMountSpec[]? dircmMounts;
+    private readonly DircmState[]? dircmStates;
+    private readonly DircmBeam[]? dircmBeams;
+    private readonly DircmDiagnostics[]? dircmDiagnostics;
+    private readonly DircmCue[]? dircmCues;
 
     private readonly bool[]? pendingDespawn;
     private readonly CausalEvent[]? pendingEvents;
@@ -79,6 +88,8 @@ public sealed partial class SimWorld
             ordnanceGuidanceStates = new OrdnanceGuidanceState[entityCapacity];
             ordnanceTracks = new OrdnanceTrackEstimate[entityCapacity];
             ordnanceSarhStates = new SarhSeekerState[entityCapacity];
+            ordnanceIrStates = new IrSeekerState[entityCapacity];
+            ordnanceIrDiagnostics = new IrSeekerDiagnostics[entityCapacity];
             ordnanceWarheads = new WarheadParameters[entityCapacity];
             ordnanceHasWarhead = new bool[entityCapacity];
             ordnanceOwners = new EntityHandle[entityCapacity];
@@ -87,11 +98,19 @@ public sealed partial class SimWorld
             ballisticStates = new BallisticState[entityCapacity];
             ballisticOwners = new EntityHandle[entityCapacity];
 
+            dircmSpecs = new DircmSpec?[entityCapacity];
+            dircmMounts = new SensorMountSpec[entityCapacity];
+            dircmStates = new DircmState[entityCapacity];
+            dircmBeams = new DircmBeam[entityCapacity];
+            dircmDiagnostics = new DircmDiagnostics[entityCapacity];
+            dircmCues = new DircmCue[entityCapacity];
+
             pendingDespawn = new bool[entityCapacity];
             pendingEvents = new CausalEvent[Math.Max(entityCapacity * 6, Math.Min(eventCapacity, 16384))];
             pendingReplays = new PendingFailureReplay[entityCapacity];
 
             AllocateRfPools(entityCapacity, resolvedTrackPoolCapacity);
+            AllocateEoIrPools(entityCapacity);
         }
     }
 
@@ -152,7 +171,7 @@ public sealed partial class SimWorld
         }
 
         FlightState prepared = FlightDynamics.Prepare(initial);
-        ResolveMounts(assets, airframe.SensorMounts, out RadarDefinition? radar, out SensorMountSpec radarMount, out RwrDefinition? rwr, out SensorMountSpec rwrMount, out EwPodDefinition? ewPod, out SensorMountSpec ewMount);
+        ResolveMounts(assets, airframe.SensorMounts, out RadarDefinition? radar, out SensorMountSpec radarMount, out RwrDefinition? rwr, out SensorMountSpec rwrMount, out EwPodDefinition? ewPod, out SensorMountSpec ewMount, out DircmSpec? dircm, out SensorMountSpec dircmMount);
         int trackOffset = ReserveRadarTrackBlock(radar);
         if (!Entities.TryAllocate(out EntityHandle handle))
         {
@@ -181,6 +200,7 @@ public sealed partial class SimWorld
         slotRwrMounts![idx] = rwrMount;
         slotEwPods![idx] = ewPod;
         slotEwPodMounts![idx] = ewMount;
+        InitializeDircmSlot(idx, dircm, dircmMount);
         return handle;
     }
 
@@ -222,7 +242,7 @@ public sealed partial class SimWorld
         }
 
         OrdnanceState prepared = OrdnanceDynamics.Prepare(in initial);
-        ResolveMounts(assets, ordnanceDef.SensorMounts, out RadarDefinition? radar, out SensorMountSpec radarMount, out RwrDefinition? rwr, out SensorMountSpec rwrMount, out EwPodDefinition? ewPod, out SensorMountSpec ewMount);
+        ResolveMounts(assets, ordnanceDef.SensorMounts, out RadarDefinition? radar, out SensorMountSpec radarMount, out RwrDefinition? rwr, out SensorMountSpec rwrMount, out EwPodDefinition? ewPod, out SensorMountSpec ewMount, out DircmSpec? dircm, out SensorMountSpec dircmMount);
         int trackOffset = ReserveRadarTrackBlock(radar);
         if (!Entities.TryAllocate(out EntityHandle handle))
         {
@@ -251,6 +271,15 @@ public sealed partial class SimWorld
         slotRwrMounts![idx] = rwrMount;
         slotEwPods![idx] = ewPod;
         slotEwPodMounts![idx] = ewMount;
+        if (ordnanceDef.Guidance is { } spawnGuidance)
+        {
+            ordnanceGuidanceStates![idx] = ordnanceGuidanceStates[idx] with
+            {
+                ActiveNavSensors = spawnGuidance.InstalledNavSensors,
+            };
+        }
+
+        InitializeDircmSlot(idx, dircm, dircmMount);
         return handle;
     }
 
@@ -279,7 +308,7 @@ public sealed partial class SimWorld
 
         Xoroshiro128Plus rngCopy = random[0];
         BallisticState prepared = BallisticDynamics.Prepare(balDef, in initial, applyDispersion, ref rngCopy);
-        ResolveMounts(assets, balDef.SensorMounts, out RadarDefinition? radar, out SensorMountSpec radarMount, out RwrDefinition? rwr, out SensorMountSpec rwrMount, out EwPodDefinition? ewPod, out SensorMountSpec ewMount);
+        ResolveMounts(assets, balDef.SensorMounts, out RadarDefinition? radar, out SensorMountSpec radarMount, out RwrDefinition? rwr, out SensorMountSpec rwrMount, out EwPodDefinition? ewPod, out SensorMountSpec ewMount, out DircmSpec? dircm, out SensorMountSpec dircmMount);
         int trackOffset = ReserveRadarTrackBlock(radar);
         if (!Entities.TryAllocate(out EntityHandle handle))
         {
@@ -306,6 +335,7 @@ public sealed partial class SimWorld
         slotRwrMounts![idx] = rwrMount;
         slotEwPods![idx] = ewPod;
         slotEwPodMounts![idx] = ewMount;
+        InitializeDircmSlot(idx, dircm, dircmMount);
         return handle;
     }
 
@@ -469,7 +499,7 @@ public sealed partial class SimWorld
         // A chaff ballistic asset may mount a radar. Preflight the whole burst's
         // contiguous radar track blocks, then release them so the per-cloud spawns
         // below see the same arena state and cannot fail halfway through the burst.
-        ResolveMounts(assets, balDef.SensorMounts, out RadarDefinition? cloudRadar, out _, out _, out _, out _, out _);
+        ResolveMounts(assets, balDef.SensorMounts, out RadarDefinition? cloudRadar, out _, out _, out _, out _, out _, out _, out _);
         if (cloudRadar is not null)
         {
             int perCloudTracks = cloudRadar.Tracker.ResolveMaxTracks();
@@ -603,8 +633,44 @@ public sealed partial class SimWorld
             throw new InvalidOperationException("A passive SARH ordnance derives its track from its seeker and does not accept injected tracks.");
         }
 
+        if (ordnanceSetups[handle.Index]!.Definition.IrSeeker is not null)
+        {
+            throw new InvalidOperationException("A passive IR ordnance derives its track from its seeker and does not accept injected tracks.");
+        }
+
         OrdnanceDynamics.ValidateTrackInput(in track, ordnanceSetups[handle.Index]!.Definition.Guidance);
         ordnanceTracks![handle.Index] = track;
+    }
+
+    /// <summary>
+    /// Sets the runtime navigation-sensor jamming mask for a live guided ordnance. The stored
+    /// <see cref="OrdnanceGuidanceState.ActiveNavSensors"/> is immediately refreshed to
+    /// <c>InstalledNavSensors &amp; ~JammedMask</c>; guidance applies it on the next tick.
+    /// </summary>
+    public void SetOrdnanceNavJammedMask(EntityHandle handle, NavSensorMask jammedMask)
+    {
+        EnsureMultiBody();
+        if (!Entities.IsAlive(handle) || slotKind![handle.Index] != SimEntityKind.Ordnance)
+        {
+            throw new ArgumentException("Handle does not reference a live ordnance.", nameof(handle));
+        }
+
+        OrdnanceGuidanceDefinition? guidance = ordnanceSetups![handle.Index].Definition.Guidance;
+        if (guidance is null)
+        {
+            throw new ArgumentException("Handle does not reference a live guided ordnance.", nameof(handle));
+        }
+
+        if ((jammedMask & ~NavSensorMapping.DefinedMask) != 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(jammedMask), "Undefined navigation sensor flag bits.");
+        }
+
+        ordnanceGuidanceStates![handle.Index] = ordnanceGuidanceStates[handle.Index] with
+        {
+            JammedMask = (ushort)jammedMask,
+            ActiveNavSensors = guidance.InstalledNavSensors & ~jammedMask,
+        };
     }
 
     public bool TryGetAirframeState(EntityHandle handle, out FlightState flightState, out SubsystemKills kills)
@@ -958,18 +1024,22 @@ public sealed partial class SimWorld
                         throw new InvalidOperationException("Invalid SoA ordnance mass or flight time.");
                     }
 
-                    if (ordnanceSetups[i]!.Definition.Guidance is not null)
+                    if (ordnanceSetups[i]!.Definition.Guidance is { } invariantGuidance)
                     {
                         OrdnanceGuidanceState gs = ordnanceGuidanceStates![i];
                         if (!double.IsFinite(gs.FinPitchRad) || !double.IsFinite(gs.FinYawRad) ||
                             !double.IsFinite(gs.TvcPitchRad) || !double.IsFinite(gs.TvcYawRad) ||
                             !double.IsFinite(gs.GuidanceElapsedS) ||
-                            !double.IsFinite(gs.CmdRatePitchRadps) || !double.IsFinite(gs.CmdRateYawRadps))
+                            !double.IsFinite(gs.CmdRatePitchRadps) || !double.IsFinite(gs.CmdRateYawRadps) ||
+                            !double.IsFinite(gs.AnalogFilteredLosRateWorld.X) ||
+                            !double.IsFinite(gs.AnalogFilteredLosRateWorld.Y) ||
+                            !double.IsFinite(gs.AnalogFilteredLosRateWorld.Z))
                         {
                             throw new InvalidOperationException("Nonfinite SoA ordnance guidance state.");
                         }
 
-                        RequireValidOrdnanceTrack(in ordnanceTracks![i], ordnanceSetups[i]!.Definition.Guidance);
+                        RequireValidGuidanceExtension(gs, invariantGuidance);
+                        RequireValidOrdnanceTrack(in ordnanceTracks![i], invariantGuidance);
                     }
 
                     if (ordnanceSetups[i]!.Definition.SarhSeeker is not null)
@@ -988,6 +1058,12 @@ public sealed partial class SimWorld
                         {
                             throw new InvalidOperationException("Invalid SoA ordnance SARH seeker state.");
                         }
+                    }
+
+                    if (ordnanceSetups[i]!.Definition.IrSeeker is not null)
+                    {
+                        IrSeekerState ir = ordnanceIrStates![i];
+                        IrSeekerKernel.ValidateState(in ir, ordnanceSetups[i]!.Definition.IrSeeker!);
                     }
 
                     break;
@@ -1036,6 +1112,7 @@ public sealed partial class SimWorld
             }
 
             CheckRfInvariants(i);
+            CheckDircmInvariants(i);
         }
 
         CheckTrackArenaInvariants();
@@ -1060,6 +1137,8 @@ public sealed partial class SimWorld
         ordnanceGuidanceStates!.CopyTo(destination.ordnanceGuidanceStates!, 0);
         ordnanceTracks!.CopyTo(destination.ordnanceTracks!, 0);
         ordnanceSarhStates!.CopyTo(destination.ordnanceSarhStates!, 0);
+        ordnanceIrStates!.CopyTo(destination.ordnanceIrStates!, 0);
+        ordnanceIrDiagnostics!.CopyTo(destination.ordnanceIrDiagnostics!, 0);
         ordnanceWarheads!.CopyTo(destination.ordnanceWarheads!, 0);
         ordnanceHasWarhead!.CopyTo(destination.ordnanceHasWarhead!, 0);
         ordnanceOwners!.CopyTo(destination.ordnanceOwners!, 0);
@@ -1067,6 +1146,13 @@ public sealed partial class SimWorld
         ballisticSetups!.CopyTo(destination.ballisticSetups!, 0);
         ballisticStates!.CopyTo(destination.ballisticStates!, 0);
         ballisticOwners!.CopyTo(destination.ballisticOwners!, 0);
+
+        dircmSpecs!.CopyTo(destination.dircmSpecs!, 0);
+        dircmMounts!.CopyTo(destination.dircmMounts!, 0);
+        dircmStates!.CopyTo(destination.dircmStates!, 0);
+        dircmBeams!.CopyTo(destination.dircmBeams!, 0);
+        dircmDiagnostics!.CopyTo(destination.dircmDiagnostics!, 0);
+        dircmCues!.CopyTo(destination.dircmCues!, 0);
 
         pendingDespawn!.CopyTo(destination.pendingDespawn!, 0);
         pendingEvents!.CopyTo(destination.pendingEvents!, 0);
@@ -1197,6 +1283,7 @@ public sealed partial class SimWorld
                             writer.Write(gs.CmdRateYawRadps);
                             writer.Write(gs.GuidanceInitialized);
                             writer.Write(gs.HobsLatched);
+                            WriteGuidanceExtensionHash(writer, in gs, setup.Definition.Guidance);
                             OrdnanceTrackEstimate trk = world.ordnanceTracks![i];
                             WriteOrdnanceTrackHash(writer, in trk);
                         }
@@ -1220,6 +1307,11 @@ public sealed partial class SimWorld
                             writer.Write(ss.RearReferenceValid);
                         }
 
+                        if (setup.Definition.IrSeeker is not null)
+                        {
+                            WriteIrSeekerStateHash(writer, in world.ordnanceIrStates![i]);
+                        }
+
                         break;
                     }
 
@@ -1240,6 +1332,7 @@ public sealed partial class SimWorld
             }
 
             WriteRfHash(in world, i, writer);
+            WriteDircmStateHash(in world, i, writer);
         }
 
         // Track arena free-block layout is part of the allocation state: first-fit placement
@@ -1271,6 +1364,8 @@ public sealed partial class SimWorld
         ordnanceGuidanceStates![idx] = default;
         ordnanceTracks![idx] = default;
         ordnanceSarhStates![idx] = default;
+        ordnanceIrStates![idx] = default;
+        ordnanceIrDiagnostics![idx] = default;
         ordnanceWarheads![idx] = default;
         ordnanceHasWarhead![idx] = false;
         ordnanceOwners![idx] = default;
@@ -1279,6 +1374,15 @@ public sealed partial class SimWorld
         ballisticStates![idx] = default;
         ballisticOwners![idx] = default;
         pendingDespawn![idx] = false;
+
+        dircmSpecs![idx] = null;
+        dircmMounts![idx] = default;
+        dircmStates![idx] = default;
+        dircmBeams![idx] = default;
+        dircmDiagnostics![idx] = default;
+        dircmCues![idx] = default;
+        dircmEnvironments![idx] = null;
+        irEnvironments![idx] = null;
 
         ClearRfSlot(idx);
     }

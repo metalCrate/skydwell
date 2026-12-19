@@ -690,7 +690,9 @@ public sealed partial class SimWorld
         out RwrDefinition? rwr,
         out SensorMountSpec rwrMount,
         out EwPodDefinition? ewPod,
-        out SensorMountSpec ewMount)
+        out SensorMountSpec ewMount,
+        out DircmSpec? dircm,
+        out SensorMountSpec dircmMount)
     {
         radar = null;
         radarMount = default;
@@ -698,6 +700,8 @@ public sealed partial class SimWorld
         rwrMount = default;
         ewPod = null;
         ewMount = default;
+        dircm = null;
+        dircmMount = default;
         for (int i = 0; i < mounts.Count; i++)
         {
             SensorMountSpec m = mounts[i];
@@ -745,6 +749,25 @@ public sealed partial class SimWorld
 
                     ewPod = ewDef;
                     ewMount = m;
+                    break;
+                case SensorMountKind.Dircm:
+                    if (dircm is not null)
+                    {
+                        throw new ArgumentException("Duplicate DIRCM mount on single entity.", nameof(mounts));
+                    }
+
+                    if (!assets.Dircms.TryGetValue(path, out DircmSpec? dircmDef))
+                    {
+                        throw new ArgumentException("Mounted DIRCM asset not found in SimDefSet.", nameof(assets));
+                    }
+
+                    dircm = dircmDef;
+                    dircmMount = m;
+                    break;
+                case SensorMountKind.Irst:
+                case SensorMountKind.Maws:
+                case SensorMountKind.Lwr:
+                    // Reserved in 4B: passive IRST/MAWS/LWR behavior is deferred to Phase 4D.
                     break;
             }
         }
@@ -1283,6 +1306,11 @@ public sealed partial class SimWorld
             }
         }
 
+        // Phase 4B EO/IR layer: advance physical DIRCM turrets and evaluate blind IR seekers
+        // before RF Barrier 5. IR ordnances get their angle-rate track from IrSeekerKernel and
+        // are skipped by the RF tracker loop below.
+        UpdateDircmAndIrSeekers(simTimeS);
+
         // Barrier 5: Update guided ordnance tracks strictly via TrackerAndFusion.QueryOrdnanceTrackEstimate.
         for (int w = 0; w < capacity; w++)
         {
@@ -1295,6 +1323,11 @@ public sealed partial class SimWorld
             if (ordnanceSetups[w]!.Definition.SarhSeeker is { } sarhSpec)
             {
                 UpdateSarhOrdnance(w, sarhSpec, simTimeS, chaffClouds);
+                continue;
+            }
+
+            if (ordnanceSetups[w]!.Definition.IrSeeker is not null)
+            {
                 continue;
             }
 

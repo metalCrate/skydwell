@@ -8,6 +8,10 @@ public enum SensorMountKind : byte
     Radar = 1,
     Rwr = 2,
     EwPod = 3,
+    Irst = 4,
+    Maws = 5,
+    Lwr = 6,
+    Dircm = 7,
 }
 
 public readonly struct SensorMountSpec

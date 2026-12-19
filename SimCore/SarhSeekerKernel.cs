@@ -406,7 +406,11 @@ public static class SarhSeekerKernel
             return default;
         }
 
-        return OrdnanceTrackEstimate.FromAngleRate(losDir, losRate, state.ClosingSpeedMps);
+        return OrdnanceTrackEstimate.FromAngleRate(
+            losDir,
+            losRate,
+            state.ClosingSpeedMps,
+            ClosingSpeedSource.MeasuredDoppler);
     }
 
     /// <summary>

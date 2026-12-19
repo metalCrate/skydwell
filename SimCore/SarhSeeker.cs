@@ -15,6 +15,10 @@ public enum OrdnanceSeekerKind : byte
     LauncherTrackDatalink = 1,
     ActiveRadar = 2,
     SemiActiveRadar = 3,
+    IrGen1Reticle = 4,
+    IrGen2Rosette = 5,
+    IrGen3TwoColor = 6,
+    IrGen4Iir = 7,
 }
 
 public enum SarhSeekerPhase : byte

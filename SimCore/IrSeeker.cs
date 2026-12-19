@@ -1,0 +1,664 @@
+using System;
+using SimCore.Contracts;
+
+namespace SimCore;
+
+/// <summary>Passive infrared seeker generation modelled by <see cref="IrSeekerKernel"/>.</summary>
+public enum IrSeekerKind : byte
+{
+    /// <summary>Uncooled PbS SWIR spin-scan AM reticle (AIM-9B / R-3S class). Tail-aspect only; no IRCCM.</summary>
+    Gen1Reticle = 1,
+
+    /// <summary>Cooled 77 K InSb MWIR con-scan FM / rosette seeker (AIM-9L/M, R-60M class). All-aspect; kinematic IRCCM.</summary>
+    Gen2Rosette = 2,
+
+    /// <summary>Cooled dual-band seeker (MWIR/SWIR two-colour ratio, or MWIR/Near-UV silhouette with night rosette fallback).</summary>
+    Gen3TwoColor = 3,
+}
+
+/// <summary>Tracking phase of the IR seeker state machine.</summary>
+public enum IrSeekerPhase : byte
+{
+    /// <summary>No tone yet; no autonomous scan is performed (the gimbal holds its caged/slaved boresight).</summary>
+    Searching = 0,
+
+    /// <summary>Tone established; the gimbal is slewing toward the tracked centroid and an angle-rate estimate is emitted.</summary>
+    Locked = 1,
+
+    /// <summary>Gen 2 / Gen 3 rosette-fallback kinematic IRCCM coast: gimbal rate memory is held and the dwell gate is narrowed.</summary>
+    Coasting = 2,
+
+    /// <summary>A previously established lock was broken (sun, dazzle, gimbal stop, slew saturation, SNR loss or coast expiry). Reacquisition is allowed.</summary>
+    Lost = 3,
+}
+
+/// <summary>Signal-processing mode actually in use by the seeker on the latest tick.</summary>
+public enum IrSeekerMode : byte
+{
+    /// <summary>Not yet resolved (default pre-first-tick state only).</summary>
+    None = 0,
+
+    /// <summary>Gen 1 polar AM reticle summation with central dead-zone window and lamp DIRCM pull.</summary>
+    ReticleAm = 1,
+
+    /// <summary>Gen 2 all-aspect con-scan FM / rosette MWIR tracking with dual-trigger kinematic IRCCM.</summary>
+    RosetteFm = 2,
+
+    /// <summary>Gen 3 MWIR/SWIR two-colour ratio gating (<c>R_m = E_MWIR / max(E_SWIR, eps)</c>).</summary>
+    TwoColorRatio = 3,
+
+    /// <summary>Gen 3 daytime MWIR/Near-UV negative-contrast silhouette tracking.</summary>
+    TwoColorNearUv = 4,
+
+    /// <summary>Gen 3 night fallback: MWIR tracking with the Gen 2 rosette kinematic IRCCM (no spectral gate).</summary>
+    RosetteFallback = 5,
+}
+
+/// <summary>
+/// Immutable, validated Gen 1-3 infrared seeker description. Defaults are chosen per generation by
+/// <see cref="Default(IrSeekerKind, IrSeekerMode)"/>; a bare <c>new IrSeekerSpec()</c> carries the Gen 1
+/// reticle defaults. All values are linear SI doubles (radians, seconds, hertz, W/m^2).
+/// </summary>
+public sealed record IrSeekerSpec
+{
+    // ------------------------------------------------------------------ kind / mode
+
+    /// <summary>Seeker generation. Property defaults describe <see cref="IrSeekerKind.Gen1Reticle"/>; use <see cref="Default"/> for Gen 2/3.</summary>
+    public IrSeekerKind Kind { get; init; } = IrSeekerKind.Gen1Reticle;
+
+    /// <summary>
+    /// Optional variant selection. <see cref="IrSeekerMode.None"/> selects the generation default
+    /// (Gen 1 reticle AM, Gen 2 rosette FM, Gen 3 MWIR/SWIR two-colour ratio). For Gen 3,
+    /// <see cref="IrSeekerMode.TwoColorNearUv"/> selects the Stinger-POST-style MWIR/Near-UV
+    /// variant that falls back to MWIR + rosette kinematic gating at night.
+    /// </summary>
+    public IrSeekerMode PreferredMode { get; init; } = IrSeekerMode.None;
+
+    // ------------------------------------------------------------------ detector / cryogenics
+
+    /// <summary>Read-noise equivalent irradiance of the cooled (or inherently uncooled Gen 1) detector, W/m^2. Defaults: Gen 1 5e-8, Gen 2/3 1e-10.</summary>
+    public double NoiseEquivalentIrradianceWm2 { get; init; } = 5.0e-8;
+
+    /// <summary>Degraded NEI after cryo-coolant exhaustion, W/m^2. Defaults: Gen 1 5e-8 (unused), Gen 2/3 2e-5.</summary>
+    public double UncooledNoiseEquivalentIrradianceWm2 { get; init; } = 5.0e-8;
+
+    /// <summary>Cryo-coolant endurance, s. Decremented every powered/uncaged tick for Gen 2/3; 0 for uncooled Gen 1. Defaults: Gen 1 0, Gen 2/3 60.</summary>
+    public double CoolantDurationS { get; init; }
+
+    /// <summary>
+    /// Band BLIP shot-noise coefficient c_b in <c>N_eff^2 = NEI_eff^2 + c_b * E_bgPixel_b</c>, W/m^2.
+    /// <c>E_bgPixel_b</c> is the target-plane sky/terrain plus foreground path radiance irradiance
+    /// reported by <see cref="OpticalPathIntegrator"/> for the seeker IFOV. This is the
+    /// foreground-L_path BLIP term that sets the sky-background-limited acquisition range.
+    /// Defaults calibrated against the Phase 4A physical signatures (see kernel remarks).
+    /// </summary>
+    public double SwirBlipNoiseCoefficientWm2 { get; init; } = 8.0e-7;
+
+    /// <summary>MWIR (MWIR_Cont + MWIR_Plume) band BLIP shot-noise coefficient, W/m^2. Default 8e-11.</summary>
+    public double MwirBlipNoiseCoefficientWm2 { get; init; } = 8.0e-11;
+
+    /// <summary>Near-UV band BLIP shot-noise coefficient, W/m^2. Default 2e-13.</summary>
+    public double NearUvBlipNoiseCoefficientWm2 { get; init; } = 2.0e-13;
+
+    /// <summary>Near-UV channel read-noise equivalent irradiance, W/m^2 (Gen 3 Near-UV mode). Default 5e-8.</summary>
+    public double NearUvNoiseEquivalentIrradianceWm2 { get; init; } = 5.0e-8;
+
+    // ------------------------------------------------------------------ optics / gimbal
+
+    /// <summary>Half-angle radius of the seeker instantaneous field of view, rad. Defaults: Gen 1 0.05 (2.86 deg), Gen 2/3 0.035 (2.0 deg).</summary>
+    public double FieldOfViewRad { get; init; } = 0.05;
+
+    /// <summary>Mechanical gimbal deflection limit measured from body FRD +X, rad. Defaults: Gen 1 0.45 (25.8 deg), Gen 2 0.9 (51.6 deg), Gen 3 1.0472 (60 deg).</summary>
+    public double GimbalLimitRad { get; init; } = 0.45;
+
+    /// <summary>Maximum gimbal slew rate, rad/s. Defaults: Gen 1 1.0472 (60 deg/s), Gen 2 1.0472 (60 deg/s), Gen 3 1.3090 (75 deg/s).</summary>
+    public double MaxSlewRateRadps { get; init; } = 1.0471975511965976;
+
+    /// <summary>
+    /// Gimbal precession gain K_g in rad/s of commanded gimbal rate per unit of normalised centroid
+    /// error (Gen 1: <c>omega_cmd = clamp(K_g * e_AM, |omega| &lt;= MaxSlewRateRadps)</c>; Gen 2/3: same
+    /// form using the energy-weighted centroid error). Defaults: Gen 1 1.5, Gen 2 1.4, Gen 3 1.6.
+    /// </summary>
+    public double ReticleGainRadpsPerUnit { get; init; } = 1.5;
+
+    // ------------------------------------------------------------------ thresholds
+
+    /// <summary>Minimum SNR for acquisition (Searching/Lost -> Locked), default 2.0.</summary>
+    public double AcquisitionSnrThreshold { get; init; } = 2.0;
+
+    /// <summary>Minimum SNR for holding a lock; below this the lock is lost. Default 1.4 (must not exceed acquisition threshold).</summary>
+    public double TrackSnrThreshold { get; init; } = 1.4;
+
+    /// <summary>Magnitude cap applied to the emitted LOS rate, rad/s. Default 5.0.</summary>
+    public double MaxLosRateRadps { get; init; } = 5.0;
+
+    // ------------------------------------------------------------------ reticle / scan
+
+    /// <summary>
+    /// Spin / scan frequency in hertz. Gen 1: AM reticle spin omega_r = 2*pi*ReticleSpinHz (default
+    /// 100 Hz, 70-125 Hz band). Gen 2/3 rosette/con-scan: 275 Hz. Also the reticle frequency a
+    /// modulated arc-lamp DIRCM must match to inject the rotating false vector.
+    /// </summary>
+    public double ReticleSpinHz { get; init; } = 100.0;
+
+    /// <summary>Normalised reticle radius of the central dead zone (Gen 1 only; Gen 2/3 use no dead zone). Defaults: Gen 1 0.15, Gen 2/3 0.0.</summary>
+    public double DeadZoneRadius { get; init; } = 0.15;
+
+    /// <summary>Normalised reticle radius where the dead-zone window reaches unity (Gen 1 only). Defaults: Gen 1 0.45, Gen 2/3 1.0.</summary>
+    public double LinearZoneRadius { get; init; } = 0.45;
+
+    // ------------------------------------------------------------------ IRCCM (Gen 2 / Gen 3 rosette fallback)
+
+    /// <summary>Brightness-jump trigger eta: coast when the current in-gate energy exceeds eta times the tracked reference baseline, <c>E_gate(t) &gt; eta * E_track(t^-)</c>. The baseline is an EMA of prior tracked in-gate energy (see <see cref="IrccmBrightnessBaselineTauS"/>). Default 1.5 (150% of the baseline; 1.5-3.0 band).</summary>
+    public double IrccmBrightnessJumpEta { get; init; } = 1.5;
+    /// <summary>Time constant of the tracked-energy reference baseline EMA used by the brightness-jump trigger, s. Default 0.5.</summary>
+    public double IrccmBrightnessBaselineTauS { get; init; } = 0.5;
+
+    /// <summary>Centroid-jump trigger theta_step, rad: coast when the measured in-gate centroid error moves by more than this in one tick. Default 0.5 deg (0.0087266 rad).</summary>
+    public double IrccmCentroidStepRad { get; init; } = 0.008726646259971648;
+
+    /// <summary>Lower bound of the gimbal rate-memory coast duration, s. Default 0.4.</summary>
+    public double IrccmCoastMinS { get; init; } = 0.4;
+
+    /// <summary>Upper bound of the gimbal rate-memory coast duration, s. Default 1.2.</summary>
+    public double IrccmCoastMaxS { get; init; } = 1.2;
+
+    /// <summary>Nominal coast duration, s; the effective duration is clamped to [IrccmCoastMinS, IrccmCoastMaxS]. Default 0.8.</summary>
+    public double IrccmCoastDurationS { get; init; } = 0.8;
+
+    /// <summary>Narrowed rosette dwell-gate radius used while coasting, rad. Default 0.75 deg (0.01308997 rad), clamped to the IFOV; a flare that has drifted more than this from the extrapolated boresight is excluded at coast expiry.</summary>
+    public double IrccmNarrowGateRad { get; init; } = 0.01308996938995747;
+
+    /// <summary>Exponential decay rate of the held LOS rate output during coast, 1/s. Default 0.25 (the gimbal itself keeps the memorised rate).</summary>
+    public double IrccmCoastRateDecayPerS { get; init; } = 0.25;
+
+    /// <summary>Tolerance |f_beam - ReticleSpinHz| for a modulated arc-lamp to couple into the reticle, Hz. Default 2.0.</summary>
+    public double IrccmLampFrequencyToleranceHz { get; init; } = 2.0;
+
+    // ------------------------------------------------------------------ Gen 3 spectral gates
+
+    /// <summary>Two-colour rejection threshold: a dwell with <c>R_m = E_MWIR / max(E_SWIR, eps) &lt; threshold</c> is rejected as a hot-blackbody decoy. Default 1.5.</summary>
+    public double TwoColorRatioThreshold { get; init; } = 1.5;
+
+    /// <summary>Ratio denominator noise floor eps_noise, W/m^2. Default 1e-18 (matches OpticalPathIntegrator.TwoColorNoiseFloorWm2).</summary>
+    public double TwoColorNoiseFloorWm2 { get; init; } = 1e-18;
+
+    /// <summary>Near-UV silhouette gate: a dwell is admissible only when its signed Near-UV contrast is below minus this value, W/m^2. Default 1e-8.</summary>
+    public double NearUvNegativeThresholdWm2 { get; init; } = 1.0e-8;
+
+    /// <summary>Boresight near-UV background pixel irradiance above which the Near-UV variant is in daytime silhouette mode rather than night rosette fallback, W/m^2. Default 1e-5.</summary>
+    public double NearUvDaylightThresholdWm2 { get; init; } = 1.0e-5;
+
+    // ------------------------------------------------------------------ sun exclusion / DIRCM dazzle
+
+    /// <summary>Half-angle of the solar exclusion / dazzle cone around the seeker boresight, rad. Default 15 deg (0.261799 rad).</summary>
+    public double SunExclusionHalfAngleRad { get; init; } = 0.2617993877991494;
+
+    /// <summary>In-band solar irradiance above which the sun direction inside the exclusion cone breaks or refuses lock, W/m^2. Default 1e-3.</summary>
+    public double SunDazzleThresholdWm2 { get; init; } = 1.0e-3;
+
+    /// <summary>In-band laser DIRCM on-dome irradiance at which the detector is treated as saturated/dazzled and lock breaks, W/m^2. Default 1e-3.</summary>
+    public double LaserDazzleThresholdWm2 { get; init; } = 1.0e-3;
+
+    /// <summary>
+    /// Factory for the generation defaults. <paramref name="preferredMode"/> may be
+    /// <see cref="IrSeekerMode.None"/> (generation default) or a mode valid for that generation;
+    /// the usual non-default choice is <c>Default(IrSeekerKind.Gen3TwoColor, IrSeekerMode.TwoColorNearUv)</c>.
+    /// </summary>
+    public static IrSeekerSpec Default(IrSeekerKind kind, IrSeekerMode preferredMode = IrSeekerMode.None)
+    {
+        switch (kind)
+        {
+            case IrSeekerKind.Gen1Reticle:
+                return new IrSeekerSpec
+                {
+                    Kind = IrSeekerKind.Gen1Reticle,
+                    PreferredMode = preferredMode,
+                    NoiseEquivalentIrradianceWm2 = 5.0e-8,
+                    UncooledNoiseEquivalentIrradianceWm2 = 5.0e-8,
+                    CoolantDurationS = 0.0,
+                    FieldOfViewRad = 0.05,
+                    GimbalLimitRad = 0.45,
+                    MaxSlewRateRadps = 1.0471975511965976,
+                    ReticleGainRadpsPerUnit = 1.5,
+                    AcquisitionSnrThreshold = 2.0,
+                    TrackSnrThreshold = 1.4,
+                    MaxLosRateRadps = 5.0,
+                    ReticleSpinHz = 100.0,
+                    DeadZoneRadius = 0.15,
+                    LinearZoneRadius = 0.45,
+                    IrccmBrightnessJumpEta = 1.5,
+                    IrccmBrightnessBaselineTauS = 0.5,
+                    IrccmCentroidStepRad = 0.008726646259971648,
+                    IrccmCoastMinS = 0.4,
+                    IrccmCoastMaxS = 1.2,
+                    IrccmCoastDurationS = 0.8,
+                    IrccmNarrowGateRad = 0.01308996938995747,
+                    IrccmCoastRateDecayPerS = 0.25,
+                    IrccmLampFrequencyToleranceHz = 2.0,
+                    TwoColorRatioThreshold = 1.5,
+                    TwoColorNoiseFloorWm2 = 1e-18,
+                    NearUvNegativeThresholdWm2 = 1.0e-8,
+                    NearUvNoiseEquivalentIrradianceWm2 = 5.0e-8,
+                    NearUvDaylightThresholdWm2 = 1.0e-5,
+                    SunExclusionHalfAngleRad = 0.2617993877991494,
+                    SunDazzleThresholdWm2 = 1.0e-3,
+                    LaserDazzleThresholdWm2 = 1.0e-3,
+                    SwirBlipNoiseCoefficientWm2 = 8.0e-7,
+                    MwirBlipNoiseCoefficientWm2 = 8.0e-11,
+                    NearUvBlipNoiseCoefficientWm2 = 2.0e-13,
+                };
+
+            case IrSeekerKind.Gen2Rosette:
+                return new IrSeekerSpec
+                {
+                    Kind = IrSeekerKind.Gen2Rosette,
+                    PreferredMode = preferredMode,
+                    NoiseEquivalentIrradianceWm2 = 1.0e-10,
+                    UncooledNoiseEquivalentIrradianceWm2 = 2.0e-5,
+                    CoolantDurationS = 60.0,
+                    FieldOfViewRad = 0.035,
+                    GimbalLimitRad = 0.9,
+                    MaxSlewRateRadps = 1.0471975511965976,
+                    ReticleGainRadpsPerUnit = 1.4,
+                    AcquisitionSnrThreshold = 2.0,
+                    TrackSnrThreshold = 1.4,
+                    MaxLosRateRadps = 5.0,
+                    ReticleSpinHz = 275.0,
+                    DeadZoneRadius = 0.0,
+                    LinearZoneRadius = 1.0,
+                    IrccmBrightnessJumpEta = 1.5,
+                    IrccmBrightnessBaselineTauS = 0.5,
+                    IrccmCentroidStepRad = 0.008726646259971648,
+                    IrccmCoastMinS = 0.4,
+                    IrccmCoastMaxS = 1.2,
+                    IrccmCoastDurationS = 0.8,
+                    IrccmNarrowGateRad = 0.01308996938995747,
+                    IrccmCoastRateDecayPerS = 0.25,
+                    IrccmLampFrequencyToleranceHz = 2.0,
+                    TwoColorRatioThreshold = 1.5,
+                    TwoColorNoiseFloorWm2 = 1e-18,
+                    NearUvNegativeThresholdWm2 = 1.0e-8,
+                    NearUvNoiseEquivalentIrradianceWm2 = 5.0e-8,
+                    NearUvDaylightThresholdWm2 = 1.0e-5,
+                    SunExclusionHalfAngleRad = 0.2617993877991494,
+                    SunDazzleThresholdWm2 = 1.0e-3,
+                    LaserDazzleThresholdWm2 = 1.0e-3,
+                    SwirBlipNoiseCoefficientWm2 = 8.0e-7,
+                    MwirBlipNoiseCoefficientWm2 = 8.0e-11,
+                    NearUvBlipNoiseCoefficientWm2 = 2.0e-13,
+                };
+
+            case IrSeekerKind.Gen3TwoColor:
+                return new IrSeekerSpec
+                {
+                    Kind = IrSeekerKind.Gen3TwoColor,
+                    PreferredMode = preferredMode,
+                    NoiseEquivalentIrradianceWm2 = 1.0e-10,
+                    UncooledNoiseEquivalentIrradianceWm2 = 2.0e-5,
+                    CoolantDurationS = 60.0,
+                    FieldOfViewRad = 0.035,
+                    GimbalLimitRad = 1.0471975511965976,
+                    MaxSlewRateRadps = 1.3089969389957472,
+                    ReticleGainRadpsPerUnit = 1.6,
+                    AcquisitionSnrThreshold = 2.0,
+                    TrackSnrThreshold = 1.4,
+                    MaxLosRateRadps = 5.0,
+                    ReticleSpinHz = 275.0,
+                    DeadZoneRadius = 0.0,
+                    LinearZoneRadius = 1.0,
+                    IrccmBrightnessJumpEta = 1.5,
+                    IrccmBrightnessBaselineTauS = 0.5,
+                    IrccmCentroidStepRad = 0.008726646259971648,
+                    IrccmCoastMinS = 0.4,
+                    IrccmCoastMaxS = 1.2,
+                    IrccmCoastDurationS = 0.8,
+                    IrccmNarrowGateRad = 0.01308996938995747,
+                    IrccmCoastRateDecayPerS = 0.25,
+                    IrccmLampFrequencyToleranceHz = 2.0,
+                    TwoColorRatioThreshold = 1.5,
+                    TwoColorNoiseFloorWm2 = 1e-18,
+                    NearUvNegativeThresholdWm2 = 1.0e-8,
+                    NearUvNoiseEquivalentIrradianceWm2 = 5.0e-8,
+                    NearUvDaylightThresholdWm2 = 1.0e-5,
+                    SunExclusionHalfAngleRad = 0.2617993877991494,
+                    SunDazzleThresholdWm2 = 1.0e-3,
+                    LaserDazzleThresholdWm2 = 1.0e-3,
+                    SwirBlipNoiseCoefficientWm2 = 8.0e-7,
+                    MwirBlipNoiseCoefficientWm2 = 8.0e-11,
+                    NearUvBlipNoiseCoefficientWm2 = 2.0e-13,
+                };
+
+            default:
+                throw new ArgumentOutOfRangeException(nameof(kind), "Undefined IR seeker kind.");
+        }
+    }
+
+    /// <summary>
+    /// Validates every authored value. Throws <see cref="ArgumentOutOfRangeException"/> for undefined
+    /// enums, non-finite or out-of-domain numbers, and inconsistent dependent bounds.
+    /// </summary>
+    public void Validate()
+    {
+        if (Kind is not (IrSeekerKind.Gen1Reticle or IrSeekerKind.Gen2Rosette or IrSeekerKind.Gen3TwoColor))
+        {
+            throw new ArgumentOutOfRangeException(nameof(Kind), "Undefined IR seeker kind.");
+        }
+
+        if (PreferredMode != IrSeekerMode.None)
+        {
+            bool modeValid = Kind switch
+            {
+                IrSeekerKind.Gen1Reticle => PreferredMode == IrSeekerMode.ReticleAm,
+                IrSeekerKind.Gen2Rosette => PreferredMode == IrSeekerMode.RosetteFm,
+                IrSeekerKind.Gen3TwoColor => PreferredMode is IrSeekerMode.TwoColorRatio or IrSeekerMode.TwoColorNearUv,
+                _ => false,
+            };
+            if (!modeValid)
+            {
+                throw new ArgumentOutOfRangeException(nameof(PreferredMode), "PreferredMode is not valid for this IR seeker kind.");
+            }
+        }
+
+        if (!Positive(NoiseEquivalentIrradianceWm2))
+        {
+            throw new ArgumentOutOfRangeException(nameof(NoiseEquivalentIrradianceWm2), "NEI must be finite and positive.");
+        }
+
+        if (!Positive(UncooledNoiseEquivalentIrradianceWm2))
+        {
+            throw new ArgumentOutOfRangeException(nameof(UncooledNoiseEquivalentIrradianceWm2), "Uncooled NEI must be finite and positive.");
+        }
+
+        if (UncooledNoiseEquivalentIrradianceWm2 < NoiseEquivalentIrradianceWm2)
+        {
+            throw new ArgumentOutOfRangeException(nameof(UncooledNoiseEquivalentIrradianceWm2), "Uncooled NEI must not be better than the cooled/current NEI.");
+        }
+
+        if (!NonNegative(CoolantDurationS) || (Kind != IrSeekerKind.Gen1Reticle && !(CoolantDurationS > 0.0)))
+        {
+            throw new ArgumentOutOfRangeException(nameof(CoolantDurationS), "CoolantDurationS must be finite, nonnegative for uncooled Gen 1 and positive for cooled Gen 2/3.");
+        }
+
+        if (!NonNegative(SwirBlipNoiseCoefficientWm2) || !NonNegative(MwirBlipNoiseCoefficientWm2) || !NonNegative(NearUvBlipNoiseCoefficientWm2))
+        {
+            throw new ArgumentOutOfRangeException(nameof(SwirBlipNoiseCoefficientWm2), "BLIP shot-noise coefficients must be finite and nonnegative.");
+        }
+
+        if (!Positive(NearUvNoiseEquivalentIrradianceWm2))
+        {
+            throw new ArgumentOutOfRangeException(nameof(NearUvNoiseEquivalentIrradianceWm2), "Near-UV NEI must be finite and positive.");
+        }
+
+        if (!(FieldOfViewRad > 0.0 && FieldOfViewRad <= 0.5))
+        {
+            throw new ArgumentOutOfRangeException(nameof(FieldOfViewRad), "FieldOfViewRad must be in (0, 0.5] rad.");
+        }
+
+        if (!(GimbalLimitRad > 0.0 && GimbalLimitRad <= 1.5))
+        {
+            throw new ArgumentOutOfRangeException(nameof(GimbalLimitRad), "GimbalLimitRad must be in (0, 1.5] rad.");
+        }
+
+        if (!(MaxSlewRateRadps > 0.0 && MaxSlewRateRadps <= 6.283185307179586))
+        {
+            throw new ArgumentOutOfRangeException(nameof(MaxSlewRateRadps), "MaxSlewRateRadps must be in (0, 2*pi] rad/s.");
+        }
+
+        if (!(ReticleGainRadpsPerUnit > 0.0 && ReticleGainRadpsPerUnit <= 100.0))
+        {
+            throw new ArgumentOutOfRangeException(nameof(ReticleGainRadpsPerUnit), "ReticleGainRadpsPerUnit must be in (0, 100].");
+        }
+
+        if (!Positive(AcquisitionSnrThreshold) || !Positive(TrackSnrThreshold) || TrackSnrThreshold > AcquisitionSnrThreshold)
+        {
+            throw new ArgumentOutOfRangeException(nameof(AcquisitionSnrThreshold), "SNR thresholds must be finite, positive and TrackSnrThreshold must not exceed AcquisitionSnrThreshold.");
+        }
+
+        if (!(MaxLosRateRadps > 0.0 && MaxLosRateRadps <= 50.0))
+        {
+            throw new ArgumentOutOfRangeException(nameof(MaxLosRateRadps), "MaxLosRateRadps must be in (0, 50] rad/s.");
+        }
+
+        if (!(ReticleSpinHz > 0.0 && ReticleSpinHz <= 10000.0))
+        {
+            throw new ArgumentOutOfRangeException(nameof(ReticleSpinHz), "ReticleSpinHz must be in (0, 10000] Hz.");
+        }
+
+        if (!NonNegative(DeadZoneRadius) || !(LinearZoneRadius > DeadZoneRadius) || LinearZoneRadius > 1.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(DeadZoneRadius), "Reticle zone radii must satisfy 0 <= DeadZoneRadius < LinearZoneRadius <= 1.");
+        }
+
+        if (!Positive(IrccmBrightnessJumpEta))
+        {
+            throw new ArgumentOutOfRangeException(nameof(IrccmBrightnessJumpEta), "IrccmBrightnessJumpEta must be finite and positive.");
+        }
+        if (!(IrccmBrightnessBaselineTauS > 0.0 && IrccmBrightnessBaselineTauS <= 10.0))
+        {
+            throw new ArgumentOutOfRangeException(nameof(IrccmBrightnessBaselineTauS), "IrccmBrightnessBaselineTauS must be in (0, 10] s.");
+        }
+
+        if (!Positive(IrccmCentroidStepRad) || IrccmCentroidStepRad > 0.5)
+        {
+            throw new ArgumentOutOfRangeException(nameof(IrccmCentroidStepRad), "IrccmCentroidStepRad must be in (0, 0.5] rad.");
+        }
+
+        if (!(IrccmCoastMinS > 0.0) || !(IrccmCoastMaxS >= IrccmCoastMinS) || IrccmCoastMaxS > 60.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(IrccmCoastMinS), "Coast duration bounds must satisfy 0 < IrccmCoastMinS <= IrccmCoastMaxS <= 60 s.");
+        }
+
+        if (!(IrccmCoastDurationS > 0.0) || IrccmCoastDurationS > 60.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(IrccmCoastDurationS), "IrccmCoastDurationS must be finite and in (0, 60] s.");
+        }
+
+        if (!(IrccmNarrowGateRad > 0.0 && IrccmNarrowGateRad <= 0.5))
+        {
+            throw new ArgumentOutOfRangeException(nameof(IrccmNarrowGateRad), "IrccmNarrowGateRad must be in (0, 0.5] rad.");
+        }
+
+        if (!NonNegative(IrccmCoastRateDecayPerS) || IrccmCoastRateDecayPerS > 100.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(IrccmCoastRateDecayPerS), "IrccmCoastRateDecayPerS must be in [0, 100] 1/s.");
+        }
+
+        if (!NonNegative(IrccmLampFrequencyToleranceHz))
+        {
+            throw new ArgumentOutOfRangeException(nameof(IrccmLampFrequencyToleranceHz), "IrccmLampFrequencyToleranceHz must be finite and nonnegative.");
+        }
+
+        if (!Positive(TwoColorRatioThreshold))
+        {
+            throw new ArgumentOutOfRangeException(nameof(TwoColorRatioThreshold), "TwoColorRatioThreshold must be finite and positive.");
+        }
+
+        if (!(TwoColorNoiseFloorWm2 > 0.0))
+        {
+            throw new ArgumentOutOfRangeException(nameof(TwoColorNoiseFloorWm2), "TwoColorNoiseFloorWm2 must be finite and positive.");
+        }
+
+        if (!NonNegative(NearUvNegativeThresholdWm2))
+        {
+            throw new ArgumentOutOfRangeException(nameof(NearUvNegativeThresholdWm2), "NearUvNegativeThresholdWm2 must be finite and nonnegative.");
+        }
+
+        if (!NonNegative(NearUvDaylightThresholdWm2))
+        {
+            throw new ArgumentOutOfRangeException(nameof(NearUvDaylightThresholdWm2), "NearUvDaylightThresholdWm2 must be finite and nonnegative.");
+        }
+
+        if (!NonNegative(SunExclusionHalfAngleRad) || SunExclusionHalfAngleRad > Math.PI)
+        {
+            throw new ArgumentOutOfRangeException(nameof(SunExclusionHalfAngleRad), "SunExclusionHalfAngleRad must be in [0, pi] rad.");
+        }
+
+        if (!Positive(SunDazzleThresholdWm2))
+        {
+            throw new ArgumentOutOfRangeException(nameof(SunDazzleThresholdWm2), "SunDazzleThresholdWm2 must be finite and positive.");
+        }
+
+        if (!Positive(LaserDazzleThresholdWm2))
+        {
+            throw new ArgumentOutOfRangeException(nameof(LaserDazzleThresholdWm2), "LaserDazzleThresholdWm2 must be finite and positive.");
+        }
+    }
+
+    private static bool Positive(double value) => double.IsFinite(value) && value > 0.0;
+    private static bool NonNegative(double value) => double.IsFinite(value) && value >= 0.0;
+}
+
+/// <summary>
+/// Complete value-type state of one IR seeker. <c>default(IrSeekerState)</c> is the pre-first-tick
+/// state: every number is zero and the kernel treats a zero <see cref="GimbalDirBody"/> as "caged on
+/// body +X, coolant not yet drawn". <see cref="IrSeekerKernel.InitializeState"/> returns the explicit
+/// initial state. Every field participates in <see cref="IrSeekerKernel.WriteStateHash"/>.
+/// </summary>
+public readonly record struct IrSeekerState
+{
+    /// <summary>Tracking phase.</summary>
+    public IrSeekerPhase Phase { get; init; }
+
+    /// <summary>Signal-processing mode in use on the latest tick (None only before the first tick).</summary>
+    public IrSeekerMode Mode { get; init; }
+
+    /// <summary>Unit gimbal boresight direction in sensor body FRD; zero only in the default pre-first-tick state (interpreted as +X).</summary>
+    public Vec3d GimbalDirBody { get; init; }
+
+    /// <summary>Unit tracked line-of-sight direction in world ENU; zero when there is no track.</summary>
+    public Vec3d LosDirWorld { get; init; }
+
+    /// <summary>Emitted LOS-rate vector in world ENU, rad/s; zero when there is no track.</summary>
+    public Vec3d LosRateWorldRadps { get; init; }
+
+    /// <summary>Unit tracked centroid direction in sensor body FRD at the last tracked tick; zero when there is no track.</summary>
+    public Vec3d TrackCentroidDirBody { get; init; }
+
+    /// <summary>Last measured in-gate centroid error in normalised reticle coordinates: X = gimbal right, Y = gimbal down, Z = 0. Used for the centroid-jump IRCCM trigger.</summary>
+    public Vec3d LastCentroidErrorRd { get; init; }
+
+    /// <summary>Inertial gimbal rate memory held during an IRCCM coast, world rad/s.</summary>
+    public Vec3d CoastRateMemoryWorldRadps { get; init; }
+
+    /// <summary>World LOS direction recorded at the coast trigger.</summary>
+    public Vec3d CoastAnchorLosDirWorld { get; init; }
+
+    /// <summary>Remaining cryo-coolant endurance, s (0 for uncooled Gen 1 and after exhaustion).</summary>
+    public double CoolantRemainingS { get; init; }
+
+    /// <summary>True once the finite cryo-coolant bottle has been exhausted; NEI then degrades to the uncooled value.</summary>
+    public bool CoolantExhausted { get; init; }
+
+    /// <summary>Remaining gimbal rate-memory coast time, s; zero unless <see cref="Phase"/> is Coasting.</summary>
+    public double CoastRemainingS { get; init; }
+
+    /// <summary>Elapsed gimbal rate-memory coast time, s; zero unless <see cref="Phase"/> is Coasting.</summary>
+    public double CoastElapsedS { get; init; }
+
+    /// <summary>
+    /// Remaining post-coast narrowed-gate hold, s. When a coast expires and the seeker reacquires
+    /// inside the narrowed gate, the gate stays narrowed for <see cref="IrSeekerSpec.IrccmCoastMinS"/>
+    /// seconds so a separated flare can drift out of the full IFOV before full-IFOV tracking resumes.
+    /// Zero outside the hold; only non-zero while <see cref="Phase"/> is Locked.
+    /// </summary>
+    public double PostCoastHoldS { get; init; }
+
+    /// <summary>Tracked reference energy baseline E_track(t^-), W/m^2: an EMA (time constant IrccmBrightnessBaselineTauS) of the tracked in-gate in-band irradiance. The brightness-jump trigger fires when the current in-gate energy exceeds IrccmBrightnessJumpEta times this baseline. Reset to the measured energy on acquisition/reacquisition.</summary>
+    public double TrackIrradianceWm2 { get; init; }
+
+    /// <summary>In-gate SNR measured on the last tracked tick.</summary>
+    public double TrackSnr { get; init; }
+
+    /// <summary>Accumulated time spent in the Locked phase, s.</summary>
+    public double LockTimeS { get; init; }
+
+    /// <summary>Simulation time of the latest tick, s.</summary>
+    public double SimTimeS { get; init; }
+
+    /// <summary>Integration step of the latest tick, s.</summary>
+    public double LastDtS { get; init; }
+
+    /// <summary>Number of ticks evaluated since initialization.</summary>
+    public ulong TickCount { get; init; }
+
+    /// <summary>Total number of IRCCM coast entries since initialization.</summary>
+    public uint CoastTriggerCount { get; init; }
+}
+
+/// <summary>
+/// Finite-only diagnostics of one <see cref="IrSeekerKernel.Evaluate"/> tick. Not part of the hashed
+/// seeker state. Unless stated otherwise every field is zero/false when the corresponding measurement
+/// is masked for the current kind/mode.
+/// </summary>
+public readonly record struct IrSeekerDiagnostics
+{
+    /// <summary>Signal-processing mode actually used on this tick.</summary>
+    public IrSeekerMode Mode { get; init; }
+
+    /// <summary>True when the seeker has a usable tone: phase is Locked or Coasting, and <c>estimate.Valid</c> is set.</summary>
+    public bool Tone { get; init; }
+
+    /// <summary>Aggregate in-gate SNR of the admitted signal used for acquisition / track decisions.</summary>
+    public double Snr { get; init; }
+
+    /// <summary>Positive MWIR (MWIR_Cont + MWIR_Plume) contrast irradiance of the dominant in-gate dwell, W/m^2. 0.0 for Gen 1 (masked).</summary>
+    public double MwirIrradianceWm2 { get; init; }
+
+    /// <summary>SWIR contrast irradiance of the dominant in-gate dwell, W/m^2 (signed for Gen 3; positive-part for Gen 1; 0.0 for Gen 2 where SWIR is masked).</summary>
+    public double SwirIrradianceWm2 { get; init; }
+
+    /// <summary>Signed Near-UV contrast irradiance of the dominant in-gate dwell, W/m^2 (negative for an aircraft silhouette, positive for an emitter); 0.0 outside Gen 3.</summary>
+    public double NearUvContrastWm2 { get; init; }
+
+    /// <summary>Two-colour ratio <c>E_MWIR / max(E_SWIR, eps)</c> of the dominant in-gate dwell for Gen 3; 0.0 for Gen 1/2 (not applicable).</summary>
+    public double Ratio { get; init; }
+
+    /// <summary>True when the bright sun lies inside the exclusion cone and the in-band sun irradiance is above threshold; the seeker refuses or breaks lock.</summary>
+    public bool SunExcluded { get; init; }
+
+    /// <summary>True when the phase on this tick is Coasting (gimbal rate memory held, narrowed dwell gate).</summary>
+    public bool IrccmCoasting { get; init; }
+
+    /// <summary>Remaining coast time, s (0 when not coasting).</summary>
+    public double CoastRemainingS { get; init; }
+
+    /// <summary>Detector read-noise NEI currently in effect: cooled/current NEI, or the uncooled NEI after coolant exhaustion, W/m^2.</summary>
+    public double EffectiveNei { get; init; }
+
+    /// <summary>Total in-band DIRCM on-dome irradiance from valid beams for the active passband, W/m^2.</summary>
+    public double JamIrradianceWm2 { get; init; }
+
+    /// <summary>Number of visible primitives inside the active gate (IFOV, or the narrowed dwell gate while coasting).</summary>
+    public int PrimitivesInField { get; init; }
+
+    /// <summary>Total admitted in-band irradiance used for SNR and centroiding on this tick, W/m^2.</summary>
+    public double TrackedIrradianceWm2 { get; init; }
+
+    /// <summary>Total reticle-frequency modulated arc-lamp in-band irradiance injected as a false vector on this tick, W/m^2 (0.0 outside Gen 1/2).</summary>
+    public double LampPullIrradianceWm2 { get; init; }
+
+    /// <summary>True when an in-band laser DIRCM beam at or above <see cref="IrSeekerSpec.LaserDazzleThresholdWm2"/> breaks lock (dazzle/saturation).</summary>
+    public bool Dazzled { get; init; }
+
+    /// <summary>True on the tick a coast was triggered by the brightness-jump branch.</summary>
+    public bool IrccmBrightnessJump { get; init; }
+
+    /// <summary>True on the tick a coast was triggered by the centroid-jump branch.</summary>
+    public bool IrccmCentroidJump { get; init; }
+
+    /// <summary>Measured centroid-error jump in radians on this tick (0 when no prior tracked centroid error exists).</summary>
+    public double CentroidJumpRad { get; init; }
+
+    /// <summary>Number of visible in-gate dwells rejected by the Gen 3 spectral / Near-UV sign gate on this tick.</summary>
+    public int SpectralRejectedPrimitives { get; init; }
+
+    /// <summary>Cumulative count of IRCCM coast entries since initialization.</summary>
+    public uint CoastTriggerCount { get; init; }
+
+    /// <summary>True when the gimbal was clamped at its mechanical deflection limit on this tick.</summary>
+    public bool GimbalAtLimit { get; init; }
+
+    /// <summary>True when the commanded gimbal rate magnitude exceeded <see cref="IrSeekerSpec.MaxSlewRateRadps"/> on this tick.</summary>
+    public bool SlewSaturated { get; init; }
+}

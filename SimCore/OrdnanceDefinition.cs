@@ -25,6 +25,22 @@ public enum OrdnanceTrackKind : byte
     AngleRateOnly = 1,
 }
 
+/// <summary>
+/// Physical provenance of the closing-speed term carried by an angle-rate
+/// <see cref="OrdnanceTrackEstimate"/>. Passive IR seekers have no Doppler
+/// measurement and must emit <see cref="NominalConstant"/>; SARH seekers emit
+/// <see cref="MeasuredDoppler"/>; <see cref="InsOrOpticalExpansion"/> is reserved
+/// for the Gen 4 IIR slice. <see cref="None"/> is the legacy Cartesian/pure-pursuit
+/// default and keeps pre-4B tracks bit-identical.
+/// </summary>
+public enum ClosingSpeedSource : byte
+{
+    None = 0,
+    MeasuredDoppler = 1,
+    NominalConstant = 2,
+    InsOrOpticalExpansion = 3,
+}
+
 public readonly record struct OrdnanceTrackEstimate
 {
     public OrdnanceTrackEstimate(
@@ -45,7 +61,8 @@ public readonly record struct OrdnanceTrackEstimate
         OrdnanceTrackKind Kind,
         Vec3d LosDirWorld,
         Vec3d LosRateRadpsWorld,
-        double ClosingSpeedMps)
+        double ClosingSpeedMps,
+        ClosingSpeedSource closingSpeedSource = ClosingSpeedSource.None)
     {
         this.Valid = Valid;
         this.PositionM = PositionM;
@@ -55,6 +72,7 @@ public readonly record struct OrdnanceTrackEstimate
         this.LosDirWorld = LosDirWorld;
         this.LosRateRadpsWorld = LosRateRadpsWorld;
         this.ClosingSpeedMps = ClosingSpeedMps;
+        this.ClosingSpeedSource = closingSpeedSource;
     }
 
     public bool Valid { get; init; }
@@ -65,6 +83,7 @@ public readonly record struct OrdnanceTrackEstimate
     public Vec3d LosDirWorld { get; init; }
     public Vec3d LosRateRadpsWorld { get; init; }
     public double ClosingSpeedMps { get; init; }
+    public ClosingSpeedSource ClosingSpeedSource { get; init; }
 
     public void Deconstruct(
         out bool valid,
@@ -81,7 +100,8 @@ public readonly record struct OrdnanceTrackEstimate
     public static OrdnanceTrackEstimate FromAngleRate(
         Vec3d losDirWorld,
         Vec3d losRateRadpsWorld,
-        double closingSpeedMps = 0.0)
+        double closingSpeedMps = 0.0,
+        ClosingSpeedSource closingSpeedSource = ClosingSpeedSource.None)
     {
         if (!double.IsFinite(losDirWorld.X) || !double.IsFinite(losDirWorld.Y) || !double.IsFinite(losDirWorld.Z))
         {
@@ -106,6 +126,12 @@ public readonly record struct OrdnanceTrackEstimate
             throw new ArgumentOutOfRangeException(nameof(closingSpeedMps), "Closing speed must be finite.");
         }
 
+        if (closingSpeedSource is not (ClosingSpeedSource.None or ClosingSpeedSource.MeasuredDoppler or
+            ClosingSpeedSource.NominalConstant or ClosingSpeedSource.InsOrOpticalExpansion))
+        {
+            throw new ArgumentOutOfRangeException(nameof(closingSpeedSource), "Undefined closing speed source.");
+        }
+
         return new OrdnanceTrackEstimate(
             true,
             default,
@@ -114,7 +140,8 @@ public readonly record struct OrdnanceTrackEstimate
             OrdnanceTrackKind.AngleRateOnly,
             losDirWorld,
             losRateRadpsWorld,
-            closingSpeedMps);
+            closingSpeedMps,
+            closingSpeedSource);
     }
 }
 
@@ -140,7 +167,68 @@ public readonly record struct OrdnanceGuidanceState(
     double CmdRatePitchRadps,
     double CmdRateYawRadps,
     bool GuidanceInitialized,
-    bool HobsLatched);
+    bool HobsLatched,
+    bool AnalogLosRateFilterInitialized = false,
+    Vec3d AnalogFilteredLosRateWorld = default,
+    NavSensorMask ActiveNavSensors = NavSensorMask.None,
+    ushort JammedMask = 0);
+
+/// <summary>
+/// Additive navigation-sensor capability bits installed on a missile. Legacy section-17
+/// <see cref="OrdnanceNavigationSuite"/> values map onto these bits at load time. Software
+/// jamming clears installed bits at runtime via <see cref="OrdnanceGuidanceState.JammedMask"/>.
+/// </summary>
+[Flags]
+public enum NavSensorMask : ushort
+{
+    None = 0,
+    RollRateDamper = 1 << 0,
+    RateGyro3Axis = 1 << 1,
+    VerticalReference = 1 << 2,
+    ImuIns = 1 << 3,
+    Gnss = 1 << 4,
+    BaroAltimeter = 1 << 5,
+    RadarAltimeter = 1 << 6,
+}
+
+public static class NavSensorMapping
+{
+    public const NavSensorMask DefinedMask =
+        NavSensorMask.RollRateDamper |
+        NavSensorMask.RateGyro3Axis |
+        NavSensorMask.VerticalReference |
+        NavSensorMask.ImuIns |
+        NavSensorMask.Gnss |
+        NavSensorMask.BaroAltimeter |
+        NavSensorMask.RadarAltimeter;
+
+    /// <summary>Active-sensor bitmask produced by a default legacy <c>ins_gnss</c> pack.</summary>
+    public const NavSensorMask LegacyDefault =
+        NavSensorMask.ImuIns | NavSensorMask.VerticalReference | NavSensorMask.Gnss;
+
+    /// <summary>Legacy section-17 <see cref="OrdnanceNavigationSuite"/> to sensor-bit mapping.</summary>
+    public static NavSensorMask FromLegacy(OrdnanceNavigationSuite suite) => suite switch
+    {
+        OrdnanceNavigationSuite.None => NavSensorMask.RollRateDamper,
+        OrdnanceNavigationSuite.VerticalGyro => NavSensorMask.VerticalReference,
+        OrdnanceNavigationSuite.Ins => NavSensorMask.ImuIns | NavSensorMask.VerticalReference,
+        OrdnanceNavigationSuite.InsGnss => NavSensorMask.ImuIns | NavSensorMask.VerticalReference | NavSensorMask.Gnss,
+        _ => throw new ArgumentOutOfRangeException(nameof(suite)),
+    };
+}
+
+/// <summary>
+/// Guidance flight-computer class. <see cref="AnalogRateLoop"/> is the single-channel
+/// lag-filtered analog rate loop of early IR/SARH missiles: one seeker channel only, no
+/// multi-sensor/datalink fusion, and gravity compensation gated strictly on an installed
+/// (and unjammed) <see cref="NavSensorMask.VerticalReference"/>. <see cref="DigitalHybridGnc"/>
+/// preserves the legacy Cartesian/datalink/SARH behavior bit-for-bit.
+/// </summary>
+public enum GuidanceComputerKind : byte
+{
+    AnalogRateLoop = 0,
+    DigitalHybridGnc = 1,
+}
 
 public enum OrdnanceNavigationSuite : byte
 {
@@ -239,7 +327,10 @@ public sealed class OrdnanceGuidanceDefinition
         OrdnanceGuidanceLaw guidanceLaw = OrdnanceGuidanceLaw.PnApn,
         OrdnanceHandoffMode handoffMode = OrdnanceHandoffMode.OmniscientHobs,
         double nominalClosingSpeedMps = 0.0,
-        double finHingeQRefPa = 0.0)
+        double finHingeQRefPa = 0.0,
+        NavSensorMask? installedNavSensors = null,
+        GuidanceComputerKind guidanceComputerKind = GuidanceComputerKind.DigitalHybridGnc,
+        ClosingSpeedSource closingSpeedSource = ClosingSpeedSource.None)
     {
         if (navigationSuite is not (OrdnanceNavigationSuite.None or OrdnanceNavigationSuite.VerticalGyro or
             OrdnanceNavigationSuite.Ins or OrdnanceNavigationSuite.InsGnss))
@@ -256,6 +347,29 @@ public sealed class OrdnanceGuidanceDefinition
         if (handoffMode is not (OrdnanceHandoffMode.OmniscientHobs or OrdnanceHandoffMode.LoblFovOnly))
         {
             throw new ArgumentOutOfRangeException(nameof(handoffMode));
+        }
+
+        if (guidanceComputerKind is not (GuidanceComputerKind.AnalogRateLoop or GuidanceComputerKind.DigitalHybridGnc))
+        {
+            throw new ArgumentOutOfRangeException(nameof(guidanceComputerKind));
+        }
+
+        if (closingSpeedSource is not (ClosingSpeedSource.None or ClosingSpeedSource.MeasuredDoppler or
+            ClosingSpeedSource.NominalConstant or ClosingSpeedSource.InsOrOpticalExpansion))
+        {
+            throw new ArgumentOutOfRangeException(nameof(closingSpeedSource));
+        }
+
+        // Analog rate loops default to passive rollerons (no Earth vertical reference), so an
+        // analog IR/SARH asset authored without explicit nav_sensors never inherits gravity
+        // compensation from the legacy ins_gnss default. Legacy/digital packs map section-17.
+        NavSensorMask resolvedNavSensors = installedNavSensors ??
+            (guidanceComputerKind == GuidanceComputerKind.AnalogRateLoop
+                ? NavSensorMask.RollRateDamper
+                : NavSensorMapping.FromLegacy(navigationSuite));
+        if ((resolvedNavSensors & ~NavSensorMapping.DefinedMask) != 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(installedNavSensors), "Undefined navigation sensor flag bits.");
         }
 
         if (!double.IsFinite(midcourseHz) || midcourseHz < 0.0 || midcourseHz > 240.0)
@@ -326,6 +440,9 @@ public sealed class OrdnanceGuidanceDefinition
         HandoffMode = handoffMode;
         NominalClosingSpeedMps = nominalClosingSpeedMps;
         FinHingeQRefPa = finHingeQRefPa;
+        InstalledNavSensors = resolvedNavSensors;
+        GuidanceComputerKind = guidanceComputerKind;
+        ClosingSpeedSource = closingSpeedSource;
     }
 
     public double MidcourseHz { get; }
@@ -358,11 +475,20 @@ public sealed class OrdnanceGuidanceDefinition
     /// the legacy bit-identical fin law; it is deliberately not part of section 17 flags.
     /// </summary>
     public double FinHingeQRefPa { get; }
+    /// <summary>Navigation sensors installed on the airframe at load time.</summary>
+    public NavSensorMask InstalledNavSensors { get; }
+    public GuidanceComputerKind GuidanceComputerKind { get; }
+    /// <summary>Configured closing-speed provenance; seeker kernels also stamp the track estimate.</summary>
+    public ClosingSpeedSource ClosingSpeedSource { get; }
     internal bool HasNonDefaultCapabilities =>
         NavigationSuite != OrdnanceNavigationSuite.InsGnss ||
         GuidanceLaw != OrdnanceGuidanceLaw.PnApn ||
         HandoffMode != OrdnanceHandoffMode.OmniscientHobs ||
         NominalClosingSpeedMps != 0.0;
+    internal bool HasNonDefaultGncExtensions =>
+        GuidanceComputerKind != GuidanceComputerKind.DigitalHybridGnc ||
+        ClosingSpeedSource != ClosingSpeedSource.None ||
+        InstalledNavSensors != NavSensorMapping.FromLegacy(NavigationSuite);
 
     internal OrdnanceGuidanceDefinition WithFinHingeQRefPa(double finHingeQRefPa) =>
         new(
@@ -390,7 +516,47 @@ public sealed class OrdnanceGuidanceDefinition
             GuidanceLaw,
             HandoffMode,
             NominalClosingSpeedMps,
-            finHingeQRefPa);
+            finHingeQRefPa,
+            InstalledNavSensors,
+            GuidanceComputerKind,
+            ClosingSpeedSource);
+
+    internal OrdnanceGuidanceDefinition WithClosingSpeedSource(ClosingSpeedSource closingSpeedSource) =>
+        WithGncExtension(InstalledNavSensors, GuidanceComputerKind, closingSpeedSource);
+
+    internal OrdnanceGuidanceDefinition WithGncExtension(
+        NavSensorMask installedNavSensors,
+        GuidanceComputerKind guidanceComputerKind,
+        ClosingSpeedSource closingSpeedSource) =>
+        new(
+            MidcourseHz,
+            TerminalHz,
+            PnGain,
+            ApnGain,
+            CnAlphaPerRad,
+            CnMax,
+            InducedDragK,
+            FinCnPerRad,
+            FinArmM,
+            FinMaxRad,
+            FinRateRadps,
+            TvcMaxRad,
+            TvcRateRadps,
+            TvcArmM,
+            MaxAccelMps2,
+            MaxAoaRad,
+            MaxRateRadps,
+            HandoffConeRad,
+            RateKp,
+            AoaKp,
+            NavigationSuite,
+            GuidanceLaw,
+            HandoffMode,
+            NominalClosingSpeedMps,
+            FinHingeQRefPa,
+            installedNavSensors,
+            guidanceComputerKind,
+            closingSpeedSource);
 
     private static void RequirePositive(double value, string name)
     {
@@ -419,6 +585,10 @@ public sealed class OrdnanceDefinition
     public RcsProfile? Rcs { get; private set; }
     public System.Collections.Generic.IReadOnlyList<SensorMountSpec> SensorMounts { get; private set; } = Array.Empty<SensorMountSpec>();
     public SarhSeekerSpec? SarhSeeker { get; private set; }
+    /// <summary>Optional blind Gen 1-3 infrared seeker definition.</summary>
+    public IrSeekerSpec? IrSeeker { get; private set; }
+    /// <summary>Optional authored static thermal-source template (e.g. rocket motor plume).</summary>
+    public ThermalSourceProfile? ThermalSource { get; private set; }
 
     /// <summary>
     /// Seeker/homing mode implied by the definition. An inline passive
@@ -441,6 +611,17 @@ public sealed class OrdnanceDefinition
                 return OrdnanceSeekerKind.SemiActiveRadar;
             }
 
+            if (IrSeeker is not null)
+            {
+                return IrSeeker.Kind switch
+                {
+                    IrSeekerKind.Gen1Reticle => OrdnanceSeekerKind.IrGen1Reticle,
+                    IrSeekerKind.Gen2Rosette => OrdnanceSeekerKind.IrGen2Rosette,
+                    IrSeekerKind.Gen3TwoColor => OrdnanceSeekerKind.IrGen3TwoColor,
+                    _ => OrdnanceSeekerKind.IrGen4Iir,
+                };
+            }
+
             for (int i = 0; i < SensorMounts.Count; i++)
             {
                 if (SensorMounts[i].Kind == SensorMountKind.Radar)
@@ -461,9 +642,66 @@ public sealed class OrdnanceDefinition
             throw new ArgumentException("A passive SARH seeker requires guidance.", nameof(seeker));
         }
 
+        if (IrSeeker is not null)
+        {
+            throw new ArgumentException("An ordnance cannot carry both a SARH and an IR seeker.", nameof(seeker));
+        }
+
         var copy = (OrdnanceDefinition)MemberwiseClone();
         copy.SarhSeeker = seeker;
+        copy.ValidateGncCompatibility();
         return copy;
+    }
+
+    internal OrdnanceDefinition WithIrSeeker(IrSeekerSpec seeker)
+    {
+        ArgumentNullException.ThrowIfNull(seeker);
+        if (Guidance is null)
+        {
+            throw new ArgumentException("An infrared seeker requires guidance.", nameof(seeker));
+        }
+
+        if (SarhSeeker is not null)
+        {
+            throw new ArgumentException("An ordnance cannot carry both a SARH and an IR seeker.", nameof(seeker));
+        }
+
+        seeker.Validate();
+        var copy = (OrdnanceDefinition)MemberwiseClone();
+        copy.IrSeeker = seeker;
+        copy.ValidateGncCompatibility();
+        return copy;
+    }
+
+    /// <summary>
+    /// Enforces the analog rate-loop capability boundary: one inline seeker channel, no
+    /// multi-sensor/fusion mounts, no midcourse datalink, and no seeker pairing. Digital
+    /// hybrid assets are unrestricted. Throws <see cref="ArgumentException"/> so both direct
+    /// construction and <see cref="SimDef"/> loading reject invalid combinations.
+    /// </summary>
+    internal void ValidateGncCompatibility()
+    {
+        if (Guidance is null || Guidance.GuidanceComputerKind != GuidanceComputerKind.AnalogRateLoop)
+        {
+            return;
+        }
+
+        if (SensorMounts.Count > 0)
+        {
+            throw new ArgumentException(
+                "AnalogRateLoop supports a single inline seeker channel and rejects multi-sensor/fusion sensor mounts.");
+        }
+
+        if (SarhSeeker is { MidcourseDatalinkEnabled: true })
+        {
+            throw new ArgumentException(
+                "AnalogRateLoop rejects midcourse datalink/multi-sensor fusion (seeker.midcourse_datalink must be false).");
+        }
+
+        if (SarhSeeker is not null && IrSeeker is not null)
+        {
+            throw new ArgumentException("An ordnance cannot carry both a SARH and an IR seeker.");
+        }
     }
 
     internal OrdnanceDefinition WithRcs(in RcsProfile rcs)
@@ -474,11 +712,20 @@ public sealed class OrdnanceDefinition
         return copy;
     }
 
+    internal OrdnanceDefinition WithThermalSource(in ThermalSourceProfile profile)
+    {
+        ThermalSignatureModel.ValidateProfile(in profile);
+        var copy = (OrdnanceDefinition)MemberwiseClone();
+        copy.ThermalSource = profile;
+        return copy;
+    }
+
     internal OrdnanceDefinition WithSensorMounts(SensorMountSpec[] mounts)
     {
         RfDefinitionValidation.ValidateSensorMountList(mounts);
         var copy = (OrdnanceDefinition)MemberwiseClone();
         copy.SensorMounts = Array.AsReadOnly(mounts);
+        copy.ValidateGncCompatibility();
         return copy;
     }
 
@@ -503,6 +750,20 @@ public sealed class OrdnanceDefinition
 
         var copy = (OrdnanceDefinition)MemberwiseClone();
         copy.Guidance = Guidance.WithFinHingeQRefPa(finHingeQRefPa);
+        return copy;
+    }
+
+    internal OrdnanceDefinition WithGuidance(OrdnanceGuidanceDefinition guidance)
+    {
+        ArgumentNullException.ThrowIfNull(guidance);
+        if (Guidance is null)
+        {
+            throw new InvalidOperationException("Unguided ordnance has no guidance block.");
+        }
+
+        var copy = (OrdnanceDefinition)MemberwiseClone();
+        copy.Guidance = guidance;
+        copy.ValidateGncCompatibility();
         return copy;
     }
 

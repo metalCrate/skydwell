@@ -148,6 +148,34 @@ public sealed partial class SimWorld
         ordnanceTrack = track;
     }
 
+    /// <summary>
+    /// Sets the runtime navigation-sensor jamming mask for the single-body guided ordnance.
+    /// Active sensors immediately become <c>InstalledNavSensors &amp; ~JammedMask</c> and the
+    /// next guidance tick gates gravity compensation on the resulting VerticalReference bit.
+    /// </summary>
+    public void SetOrdnanceNavJammedMask(NavSensorMask jammedMask)
+    {
+        if (ordnance?.Definition.Guidance is null)
+        {
+            throw new InvalidOperationException("The world has no configured guided ordnance.");
+        }
+
+        ValidateNavJammedMask(jammedMask);
+        ordnanceGuidanceState = ordnanceGuidanceState with
+        {
+            JammedMask = (ushort)jammedMask,
+            ActiveNavSensors = ordnance.Value.Definition.Guidance.InstalledNavSensors & ~jammedMask,
+        };
+    }
+
+    private static void ValidateNavJammedMask(NavSensorMask jammedMask)
+    {
+        if ((jammedMask & ~NavSensorMapping.DefinedMask) != 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(jammedMask), "Undefined navigation sensor flag bits.");
+        }
+    }
+
     private uint SnapshotSchemaVersion => isMultiBody ? MultiBodySchemaVersion
         : ballistic is not null ? BallisticSchemaVersion
         : ordnance is not null
@@ -202,7 +230,16 @@ public sealed partial class SimWorld
         }
 
         var setup = new OrdnanceSetup(ordnanceDef, atmosphere, ordnanceKey, airKey);
-        return new SimWorld(dt, seed, entityCapacity, eventCapacity, assets.ConfigSetHash, null, default, setup, in initial);
+        var world = new SimWorld(dt, seed, entityCapacity, eventCapacity, assets.ConfigSetHash, null, default, setup, in initial);
+        if (ordnanceDef.Guidance is { } guidance)
+        {
+            world.ordnanceGuidanceState = world.ordnanceGuidanceState with
+            {
+                ActiveNavSensors = guidance.InstalledNavSensors,
+            };
+        }
+
+        return world;
     }
 
     public static SimWorld CreateBallistic(double dt, ulong seed, int entityCapacity, int eventCapacity,
@@ -369,13 +406,17 @@ public sealed partial class SimWorld
                  !double.IsFinite(ordnanceGuidanceState.FinYawRad) ||
                  !double.IsFinite(ordnanceGuidanceState.TvcPitchRad) ||
                  !double.IsFinite(ordnanceGuidanceState.TvcYawRad) ||
-                 !double.IsFinite(ordnanceGuidanceState.GuidanceElapsedS)))
+                 !double.IsFinite(ordnanceGuidanceState.GuidanceElapsedS) ||
+                 !double.IsFinite(ordnanceGuidanceState.AnalogFilteredLosRateWorld.X) ||
+                 !double.IsFinite(ordnanceGuidanceState.AnalogFilteredLosRateWorld.Y) ||
+                 !double.IsFinite(ordnanceGuidanceState.AnalogFilteredLosRateWorld.Z)))
             {
                 throw new InvalidOperationException("Nonfinite ordnance guidance state.");
             }
 
             if (ordnance.Value.Definition.Guidance is not null)
             {
+                RequireValidGuidanceExtension(ordnanceGuidanceState, ordnance.Value.Definition.Guidance);
                 RequireValidOrdnanceTrack(in ordnanceTrack, ordnance.Value.Definition.Guidance);
             }
         }
@@ -422,6 +463,12 @@ public sealed partial class SimWorld
             throw new InvalidOperationException("Nonfinite ordnance angle-rate track.");
         }
 
+        if (track.ClosingSpeedSource is not (ClosingSpeedSource.None or ClosingSpeedSource.MeasuredDoppler or
+            ClosingSpeedSource.NominalConstant or ClosingSpeedSource.InsOrOpticalExpansion))
+        {
+            throw new InvalidOperationException("Undefined ordnance closing speed source.");
+        }
+
         double normSq = (track.LosDirWorld.X * track.LosDirWorld.X) +
             (track.LosDirWorld.Y * track.LosDirWorld.Y) +
             (track.LosDirWorld.Z * track.LosDirWorld.Z);
@@ -434,6 +481,23 @@ public sealed partial class SimWorld
         {
             throw new InvalidOperationException(
                 "Angle-rate PN guidance requires a positive measured or nominal closing speed.");
+        }
+    }
+
+    private static void RequireValidGuidanceExtension(
+        in OrdnanceGuidanceState state,
+        OrdnanceGuidanceDefinition guidance)
+    {
+        if ((state.ActiveNavSensors & ~NavSensorMapping.DefinedMask) != 0 ||
+            (((NavSensorMask)state.JammedMask) & ~NavSensorMapping.DefinedMask) != 0)
+        {
+            throw new InvalidOperationException("Undefined navigation sensor flag bits in guidance state.");
+        }
+
+        NavSensorMask expectedActive = guidance.InstalledNavSensors & ~(NavSensorMask)state.JammedMask;
+        if (state.ActiveNavSensors != expectedActive)
+        {
+            throw new InvalidOperationException("Active navigation sensors disagree with installed and jammed masks.");
         }
     }
 
@@ -684,6 +748,7 @@ public sealed partial class SimWorld
                 writer.Write(world.ordnanceGuidanceState.CmdRateYawRadps);
                 writer.Write(world.ordnanceGuidanceState.GuidanceInitialized);
                 writer.Write(world.ordnanceGuidanceState.HobsLatched);
+                WriteGuidanceExtensionHash(writer, in world.ordnanceGuidanceState, ordnanceSetup.Definition.Guidance);
                 WriteOrdnanceTrackHash(writer, in world.ordnanceTrack);
             }
         }
@@ -728,6 +793,34 @@ public sealed partial class SimWorld
             WriteVector(writer, track.LosDirWorld);
             WriteVector(writer, track.LosRateRadpsWorld);
             writer.Write(track.ClosingSpeedMps);
+            if (track.ClosingSpeedSource != ClosingSpeedSource.None)
+            {
+                writer.Write((byte)track.ClosingSpeedSource);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Hashes the additive Phase 4B guidance-loop state only when it differs from the
+    /// pre-4B legacy default. Legacy packs and tracks therefore keep their exact SHA-256
+    /// state hash while analog filters, nav-sensor masks and jammed masks are fully covered.
+    /// </summary>
+    private static void WriteGuidanceExtensionHash(
+        BinaryWriter writer,
+        in OrdnanceGuidanceState state,
+        OrdnanceGuidanceDefinition guidance)
+    {
+        bool extended = state.AnalogLosRateFilterInitialized ||
+            state.AnalogFilteredLosRateWorld.X != 0.0 || state.AnalogFilteredLosRateWorld.Y != 0.0 ||
+            state.AnalogFilteredLosRateWorld.Z != 0.0 ||
+            state.JammedMask != 0 ||
+            state.ActiveNavSensors != guidance.InstalledNavSensors;
+        if (extended)
+        {
+            writer.Write(state.AnalogLosRateFilterInitialized);
+            WriteVector(writer, state.AnalogFilteredLosRateWorld);
+            writer.Write((ushort)state.ActiveNavSensors);
+            writer.Write(state.JammedMask);
         }
     }
 

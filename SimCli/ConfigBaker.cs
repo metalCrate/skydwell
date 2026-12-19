@@ -414,6 +414,7 @@ public static class ConfigBaker
             "radar" => (ushort)SimDefRole.Radar,
             "rwr" => (ushort)SimDefRole.Rwr,
             "ew_pod" => (ushort)SimDefRole.EwPod,
+            "dircm" => (ushort)SimDefRole.Dircm,
             _ => throw new InvalidDataException($"Unsupported asset role '{role}'.")
         });
         encoding.Write((ushort)1);
@@ -445,6 +446,9 @@ public static class ConfigBaker
         FrontEndConfig? ewPodFrontEnd = null;
         FrontEndConfig? seekerFrontEnd = null;
         OrdnanceGuidanceDefinition? ordnanceGuidance = null;
+        ThermalSourceProfile? thermalSource = null;
+        DircmSpec? dircmSpec = null;
+        IrSeekerSpec? irSeekerSpec = null;
         int? radarMaxTracks = null;
         RadarTrackerKind radarTrackerKind = RadarTrackerKind.ImmKalman;
         double radarAlphaGain = 0.0;
@@ -465,11 +469,13 @@ public static class ConfigBaker
                 rcsFields = fields.OptionalMapping("rcs");
                 mountSeq = fields.OptionalSequence("sensor_mounts");
                 propulsionKind = ReadOptionalAirframePropulsionKind(fields);
+                thermalSource = ReadOptionalThermalSource(fields, defaultRocket: false);
                 schema = WriteAirframe(encoding, fields);
                 break;
             case "ordnance":
                 rcsFields = fields.OptionalMapping("rcs");
                 mountSeq = fields.OptionalSequence("sensor_mounts");
+                thermalSource = ReadOptionalThermalSource(fields, defaultRocket: true);
                 schema = WriteOrdnance(
                     encoding,
                     fields,
@@ -477,7 +483,8 @@ public static class ConfigBaker
                     out unguidedCnAlpha,
                     out seekerCcm,
                     out seekerFrontEnd,
-                    out ordnanceGuidance);
+                    out ordnanceGuidance,
+                    out irSeekerSpec);
                 break;
             case "ballistic":
                 rcsFields = fields.OptionalMapping("rcs");
@@ -501,6 +508,11 @@ public static class ConfigBaker
                 ewPodFrontEnd = ReadOptionalFrontEnd(fields, "front_end");
                 ewPodLimits = ReadOptionalEwPodLimits(fields, ReadReceiverSpecFields(fields.PeekMapping("receiver")).Antenna);
                 WriteEwPod(encoding, fields);
+                break;
+            case "dircm":
+                dircmSpec = ReadDircm(fields);
+                WriteDircm(encoding, dircmSpec);
+                schema = 1;
                 break;
         }
 
@@ -986,6 +998,70 @@ public static class ConfigBaker
             encoding.Write(checked((uint)pack.Length) - SimDef.HeaderSize);
         }
 
+        if (role == "ordnance" && ordnanceGuidance is { HasNonDefaultGncExtensions: true } guidanceWithGnc)
+        {
+            // Optional role-local ordnance section 23 (flags=0, version=1, 6 bytes):
+            // installed nav-sensor bitmask (LE u16), guidance-computer kind (u8),
+            // closing-speed source (u8), and two strict zero reserved bytes. Omitted for
+            // legacy section-17 defaults so existing guided packs remain byte-identical.
+            pack.Position = pack.Length;
+            encoding.Write((ushort)23);
+            encoding.Write((ushort)0);
+            encoding.Write((ushort)1);
+            encoding.Write((ushort)0);
+            encoding.Write((uint)(sizeof(ushort) + 4));
+            encoding.Write((ushort)guidanceWithGnc.InstalledNavSensors);
+            encoding.Write((byte)guidanceWithGnc.GuidanceComputerKind);
+            encoding.Write((byte)guidanceWithGnc.ClosingSpeedSource);
+            encoding.Write((ushort)0);
+            sectionCount++;
+            pack.Position = 14;
+            encoding.Write(sectionCount);
+            encoding.Write(checked((uint)pack.Length) - SimDef.HeaderSize);
+        }
+
+        if (role == "ordnance" && irSeekerSpec is { } irSpec)
+        {
+            // Optional role-local ordnance section 24 (flags=0, version=1, 268 bytes = 4 + 33 f64):
+            // byte kind, byte preferred mode, LE u16 zero reserved, then 33 LE f64 knobs in
+            // IrSeekerPersistence order. Emitted only when an ir_seeker block is authored.
+            pack.Position = pack.Length;
+            encoding.Write((ushort)24);
+            encoding.Write((ushort)0);
+            encoding.Write((ushort)1);
+            encoding.Write((ushort)0);
+            encoding.Write((uint)IrSeekerPersistence.PayloadBytes);
+            IrSeekerPersistence.Write(encoding, irSpec);
+            sectionCount++;
+            pack.Position = 14;
+            encoding.Write(sectionCount);
+            encoding.Write(checked((uint)pack.Length) - SimDef.HeaderSize);
+        }
+
+        if (role is ("airframe" or "ordnance") && thermalSource is { } thermalProfile)
+        {
+            // Optional role-local section 25 (flags=0, version=1): static thermal-source
+            // template emitted as blind RadiantPrimitive scene sources by the world.
+            pack.Position = pack.Length;
+            encoding.Write((ushort)25);
+            encoding.Write((ushort)0);
+            encoding.Write((ushort)1);
+            encoding.Write((ushort)0);
+            encoding.Write((uint)ThermalSourcePersistence.PayloadBytes);
+            using (var thermalStream = new MemoryStream())
+            using (var thermalWriter = new BinaryWriter(thermalStream, System.Text.Encoding.UTF8, leaveOpen: true))
+            {
+                ThermalSourcePersistence.Write(thermalWriter, thermalProfile);
+                thermalWriter.Flush();
+                encoding.Write(thermalStream.GetBuffer(), 0, checked((int)thermalStream.Length));
+            }
+
+            sectionCount++;
+            pack.Position = 14;
+            encoding.Write(sectionCount);
+            encoding.Write(checked((uint)pack.Length) - SimDef.HeaderSize);
+        }
+
         byte[] result = pack.ToArray();
         if (role is "airframe" or "ordnance" or "ballistic" or "radar" or "rwr" or "ew_pod" || gear is not null)
         {
@@ -1176,13 +1252,14 @@ public static class ConfigBaker
 
     private static ushort WriteOrdnance(BinaryWriter writer, Fields fields, out SarhSeekerSpec? seekerSpec,
         out double? unguidedCnAlpha, out CcmConfig? seekerCcm, out FrontEndConfig? seekerFrontEnd,
-        out OrdnanceGuidanceDefinition? guidanceOut)
+        out OrdnanceGuidanceDefinition? guidanceOut, out IrSeekerSpec? irSeekerOut)
     {
         seekerSpec = null;
         unguidedCnAlpha = null;
         seekerCcm = null;
         seekerFrontEnd = null;
         guidanceOut = null;
+        irSeekerOut = null;
         double launchMass = fields.Number("launch_mass_kg");
         double[] inertia = fields.Numbers("inertia_kgm2");
         if (inertia.Length != 2)
@@ -1279,6 +1356,9 @@ public static class ConfigBaker
             string navigationSuiteText = guidanceFields.OptionalText("navigation_suite") ?? "ins_gnss";
             string guidanceLawText = guidanceFields.OptionalText("guidance_law") ?? "pn_apn";
             string handoffModeText = guidanceFields.OptionalText("handoff_mode") ?? "omniscient_hobs";
+            string guidanceComputerText = guidanceFields.OptionalText("guidance_computer") ?? "digital_hybrid_gnc";
+            string closingSpeedSourceText = guidanceFields.OptionalText("closing_speed_source") ?? "none";
+            YamlSequenceNode? navSensorsSequence = guidanceFields.OptionalSequence("nav_sensors");
             double nominalClosingSpeedMps = guidanceFields.OptionalNumber("nominal_closing_speed_mps") ?? 0.0;
             double finHingeQRefPa = guidanceFields.OptionalNumber("fin_hinge_q_ref_pa") ?? 0.0;
             guidanceFields.Finish();
@@ -1307,6 +1387,25 @@ public static class ConfigBaker
                 _ => throw new InvalidDataException(
                     "Unsupported guidance.handoff_mode; expected omniscient_hobs or lobl_fov_only."),
             };
+            GuidanceComputerKind guidanceComputer = guidanceComputerText switch
+            {
+                "analog_rate_loop" => GuidanceComputerKind.AnalogRateLoop,
+                "digital_hybrid_gnc" => GuidanceComputerKind.DigitalHybridGnc,
+                _ => throw new InvalidDataException(
+                    "Unsupported guidance.guidance_computer; expected analog_rate_loop or digital_hybrid_gnc."),
+            };
+            ClosingSpeedSource closingSpeedSource = closingSpeedSourceText switch
+            {
+                "none" => ClosingSpeedSource.None,
+                "measured_doppler" => ClosingSpeedSource.MeasuredDoppler,
+                "nominal_constant" => ClosingSpeedSource.NominalConstant,
+                "ins_or_optical_expansion" => ClosingSpeedSource.InsOrOpticalExpansion,
+                _ => throw new InvalidDataException(
+                    "Unsupported guidance.closing_speed_source; expected none, measured_doppler, nominal_constant, or ins_or_optical_expansion."),
+            };
+            NavSensorMask? installedNavSensors = navSensorsSequence is null
+                ? null
+                : ParseNavSensorMask(navSensorsSequence);
 
             try
             {
@@ -1314,7 +1413,8 @@ public static class ConfigBaker
                     midcourseHz, terminalHz, pnGain, apnGain, cnAlpha, cnMax, inducedDragK,
                     finCnPerRad, finArmM, finMaxRad, finRateRadps, tvcMaxRad, tvcRateRadps, tvcArmM,
                     maxAccelMps2, maxAoaRad, maxRateRadps, handoffConeRad, rateKp, aoaKp,
-                    navigationSuite, guidanceLaw, handoffMode, nominalClosingSpeedMps, finHingeQRefPa);
+                    navigationSuite, guidanceLaw, handoffMode, nominalClosingSpeedMps, finHingeQRefPa,
+                    installedNavSensors, guidanceComputer, closingSpeedSource);
             }
             catch (ArgumentException error)
             {
@@ -1378,6 +1478,23 @@ public static class ConfigBaker
             {
                 throw new InvalidDataException("An ordnance 'seeker' block requires a 'guidance' block.");
             }
+        }
+
+        Fields? irSeekerFields = fields.OptionalMapping("ir_seeker");
+        if (irSeekerFields is not null)
+        {
+            IrSeekerSpec parsed = ReadIrSeekerSpec(irSeekerFields);
+            if (guidance is null)
+            {
+                throw new InvalidDataException("An ordnance 'ir_seeker' block requires a 'guidance' block.");
+            }
+
+            if (seekerSpec is not null)
+            {
+                throw new InvalidDataException("An ordnance cannot declare both 'seeker' (SARH) and 'ir_seeker' blocks.");
+            }
+
+            irSeekerOut = parsed;
         }
 
         if (cnAlphaInput is { } cnAlphaValue)
@@ -2306,6 +2423,99 @@ public static class ConfigBaker
         };
     }
 
+    private static ThermalSourceProfile? ReadOptionalThermalSource(Fields fields, bool defaultRocket)
+    {
+        Fields? src = fields.OptionalMapping("thermal_source");
+        if (src is null)
+        {
+            return null;
+        }
+
+        string profileText = src.OptionalText("profile") ?? (defaultRocket ? "default_rocket_motor" : "default_aircraft");
+        ThermalSourceProfile p = profileText switch
+        {
+            "default_aircraft" => ThermalSourceProfile.DefaultAircraft,
+            "recessed_lo_aircraft" => ThermalSourceProfile.RecessedLoAircraft,
+            "default_rocket_motor" => ThermalSourceProfile.DefaultRocketMotor,
+            _ => throw new InvalidDataException(
+                $"Unknown thermal_source.profile '{profileText}'; expected default_aircraft, recessed_lo_aircraft, or default_rocket_motor."),
+        };
+        string? kindText = src.OptionalText("kind");
+        if (kindText is not null)
+        {
+            ThermalSourceKind kind = kindText switch
+            {
+                "aircraft" => ThermalSourceKind.Aircraft,
+                "rocket_motor" => ThermalSourceKind.RocketMotor,
+                _ => throw new InvalidDataException(
+                    $"Unknown thermal_source.kind '{kindText}'; expected aircraft or rocket_motor."),
+            };
+            if (kind != p.Kind)
+            {
+                p = kind == ThermalSourceKind.RocketMotor
+                    ? ThermalSourceProfile.DefaultRocketMotor
+                    : ThermalSourceProfile.DefaultAircraft;
+            }
+        }
+
+        p = p with
+        {
+            AfterburnerOn = src.OptionalBoolean("afterburner_on") ?? p.AfterburnerOn,
+            LengthM = src.OptionalNumber("length_m") ?? p.LengthM,
+            FuselageRadiusM = src.OptionalNumber("fuselage_radius_m") ?? p.FuselageRadiusM,
+            NozzleExitAreaM2 = src.OptionalNumber("nozzle_exit_area_m2") ?? p.NozzleExitAreaM2,
+            NozzleEmissivity = src.OptionalNumber("nozzle_emissivity") ?? p.NozzleEmissivity,
+            NozzleIdleTemperatureK = src.OptionalNumber("nozzle_idle_temperature_k") ?? p.NozzleIdleTemperatureK,
+            NozzleMilTemperatureK = src.OptionalNumber("nozzle_mil_temperature_k") ?? p.NozzleMilTemperatureK,
+            NozzleAfterburnerTemperatureK = src.OptionalNumber("nozzle_afterburner_temperature_k") ?? p.NozzleAfterburnerTemperatureK,
+            NozzleCavityHalfAngleRad = src.OptionalNumber("nozzle_cavity_half_angle_rad") ?? p.NozzleCavityHalfAngleRad,
+            NozzleCavityExponent = src.OptionalNumber("nozzle_cavity_exponent") ?? p.NozzleCavityExponent,
+            NozzleVentralMaskStart = src.OptionalNumber("nozzle_ventral_mask_start") ?? p.NozzleVentralMaskStart,
+            NozzleVentralMaskEnd = src.OptionalNumber("nozzle_ventral_mask_end") ?? p.NozzleVentralMaskEnd,
+            NozzleVentralMaskStrength = src.OptionalNumber("nozzle_ventral_mask_strength") ?? p.NozzleVentralMaskStrength,
+            PlumeMwirPlumeMilWsr = src.OptionalNumber("plume_mwir_plume_mil_wsr") ?? p.PlumeMwirPlumeMilWsr,
+            PlumeMwirPlumeAfterburnerWsr = src.OptionalNumber("plume_mwir_plume_afterburner_wsr") ?? p.PlumeMwirPlumeAfterburnerWsr,
+            PlumeSwirMilWsr = src.OptionalNumber("plume_swir_mil_wsr") ?? p.PlumeSwirMilWsr,
+            PlumeSwirAfterburnerWsr = src.OptionalNumber("plume_swir_afterburner_wsr") ?? p.PlumeSwirAfterburnerWsr,
+            PlumeMwirContMilWsr = src.OptionalNumber("plume_mwir_cont_mil_wsr") ?? p.PlumeMwirContMilWsr,
+            PlumeMwirContAfterburnerWsr = src.OptionalNumber("plume_mwir_cont_afterburner_wsr") ?? p.PlumeMwirContAfterburnerWsr,
+            PlumePressureExponent = src.OptionalNumber("plume_pressure_exponent") ?? p.PlumePressureExponent,
+            PlumeAspectBase = src.OptionalNumber("plume_aspect_base") ?? p.PlumeAspectBase,
+            PlumeLengthM = src.OptionalNumber("plume_length_m") ?? p.PlumeLengthM,
+            PlumeRadiusM = src.OptionalNumber("plume_radius_m") ?? p.PlumeRadiusM,
+            PlumeOcclusionStrength = src.OptionalNumber("plume_occlusion_strength") ?? p.PlumeOcclusionStrength,
+            SkinPlanformAreaM2 = src.OptionalNumber("skin_planform_area_m2") ?? p.SkinPlanformAreaM2,
+            SkinFrontalAreaM2 = src.OptionalNumber("skin_frontal_area_m2") ?? p.SkinFrontalAreaM2,
+            SkinEmissivity = src.OptionalNumber("skin_emissivity") ?? p.SkinEmissivity,
+            SkinRecoveryFactor = src.OptionalNumber("skin_recovery_factor") ?? p.SkinRecoveryFactor,
+            IntakeCompressorAreaM2 = src.OptionalNumber("intake_compressor_area_m2") ?? p.IntakeCompressorAreaM2,
+            IntakeCompressorTemperatureK = src.OptionalNumber("intake_compressor_temperature_k") ?? p.IntakeCompressorTemperatureK,
+            IntakeEmissivity = src.OptionalNumber("intake_emissivity") ?? p.IntakeEmissivity,
+            IntakeHalfAngleRad = src.OptionalNumber("intake_half_angle_rad") ?? p.IntakeHalfAngleRad,
+            IntakeExponent = src.OptionalNumber("intake_exponent") ?? p.IntakeExponent,
+            RocketMotorThrustN = src.OptionalNumber("rocket_motor_thrust_n") ?? p.RocketMotorThrustN,
+            RocketMotorReferenceThrustN = src.OptionalNumber("rocket_motor_reference_thrust_n") ?? p.RocketMotorReferenceThrustN,
+            RocketUvcPeakWsr = src.OptionalNumber("rocket_uvc_peak_wsr") ?? p.RocketUvcPeakWsr,
+            RocketSwirPeakWsr = src.OptionalNumber("rocket_swir_peak_wsr") ?? p.RocketSwirPeakWsr,
+            RocketMwirPlumePeakWsr = src.OptionalNumber("rocket_mwir_plume_peak_wsr") ?? p.RocketMwirPlumePeakWsr,
+            RocketMwirContPeakWsr = src.OptionalNumber("rocket_mwir_cont_peak_wsr") ?? p.RocketMwirContPeakWsr,
+            RocketLwirPeakWsr = src.OptionalNumber("rocket_lwir_peak_wsr") ?? p.RocketLwirPeakWsr,
+            RocketPlumeLengthM = src.OptionalNumber("rocket_plume_length_m") ?? p.RocketPlumeLengthM,
+            RocketPlumeRadiusM = src.OptionalNumber("rocket_plume_radius_m") ?? p.RocketPlumeRadiusM,
+        };
+        src.Finish();
+        try
+        {
+            ThermalSignatureModel.ValidateProfile(in p);
+        }
+        catch (ArgumentException error)
+        {
+            throw new InvalidDataException($"Invalid thermal_source: {error.Message}", error);
+        }
+
+        return p;
+    }
+
     private static EwPodLimits? ReadOptionalEwPodLimits(Fields fields, in RfAntennaPattern receiverAntenna)
     {
         Fields? limitFields = fields.OptionalMapping("pod_limits");
@@ -2748,13 +2958,236 @@ public static class ConfigBaker
         ushort.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out ushort v)
             ? v : throw new InvalidDataException($"Expected unsigned 16-bit integer for '{name}'.");
 
+    private static DircmSpec ReadDircm(Fields fields)
+    {
+        string kindText = fields.OptionalText("kind") ?? "arc_lamp";
+        DircmKind kind = kindText switch
+        {
+            "arc_lamp" => DircmKind.ArcLamp,
+            "laser" => DircmKind.Laser,
+            _ => throw new InvalidDataException($"Unknown dircm.kind '{kindText}'; expected arc_lamp or laser."),
+        };
+        YamlSequenceNode? bandSequence = fields.OptionalSequence("emission_bands");
+        SpectralBandMask emissionBands = bandSequence is null
+            ? SpectralBandMask.Swir | SpectralBandMask.MwirCont
+            : ParseSpectralBandMask(bandSequence);
+        double powerW = fields.OptionalNumber("power_w") ?? 1000.0;
+        double divergenceRad = fields.OptionalNumber("divergence_rad") ?? 0.002;
+        double jitterSigmaRad = fields.OptionalNumber("jitter_sigma_rad") ?? 0.0004;
+        double jitterCorrelationTimeS = fields.OptionalNumber("jitter_correlation_time_s") ?? 0.05;
+        double maxSlewRateRadps = fields.OptionalNumber("max_slew_rate_radps") ?? 3.0;
+        double azimuthMinRad = fields.OptionalNumber("azimuth_min_rad") ?? (-Math.PI / 3.0);
+        double azimuthMaxRad = fields.OptionalNumber("azimuth_max_rad") ?? (Math.PI / 3.0);
+        double elevationMinRad = fields.OptionalNumber("elevation_min_rad") ?? (-Math.PI / 6.0);
+        double elevationMaxRad = fields.OptionalNumber("elevation_max_rad") ?? (Math.PI / 3.0);
+        double modulationFrequencyHz = fields.OptionalNumber("modulation_frequency_hz") ??
+            (kind == DircmKind.ArcLamp ? 275.0 : 0.0);
+        double modulationPhaseOffsetRad = fields.OptionalNumber("modulation_phase_offset_rad") ?? Math.PI;
+        fields.Finish();
+        var spec = new DircmSpec
+        {
+            Kind = kind,
+            EmissionBands = emissionBands,
+            PowerW = powerW,
+            DivergenceRad = divergenceRad,
+            JitterSigmaRad = jitterSigmaRad,
+            JitterCorrelationTimeS = jitterCorrelationTimeS,
+            MaxSlewRateRadps = maxSlewRateRadps,
+            AzimuthMinRad = azimuthMinRad,
+            AzimuthMaxRad = azimuthMaxRad,
+            ElevationMinRad = elevationMinRad,
+            ElevationMaxRad = elevationMaxRad,
+            ModulationFrequencyHz = modulationFrequencyHz,
+            ModulationPhaseOffsetRad = modulationPhaseOffsetRad,
+        };
+        try
+        {
+            spec.Validate();
+        }
+        catch (ArgumentException error)
+        {
+            throw new InvalidDataException($"Invalid dircm definition: {error.Message}", error);
+        }
+
+        return spec;
+    }
+
+    private static IrSeekerSpec ReadIrSeekerSpec(Fields fields)
+    {
+        string kindText = fields.Text("kind");
+        IrSeekerKind kind = kindText switch
+        {
+            "gen1_reticle" => IrSeekerKind.Gen1Reticle,
+            "gen2_rosette" => IrSeekerKind.Gen2Rosette,
+            "gen3_two_color" => IrSeekerKind.Gen3TwoColor,
+            _ => throw new InvalidDataException(
+                $"Unknown ir_seeker.kind '{kindText}'; expected gen1_reticle, gen2_rosette, or gen3_two_color."),
+        };
+        string preferredText = fields.OptionalText("preferred_mode") ?? "none";
+        IrSeekerMode preferredMode = preferredText switch
+        {
+            "none" => IrSeekerMode.None,
+            "reticle_am" => IrSeekerMode.ReticleAm,
+            "rosette_fm" => IrSeekerMode.RosetteFm,
+            "two_color_ratio" => IrSeekerMode.TwoColorRatio,
+            "two_color_near_uv" => IrSeekerMode.TwoColorNearUv,
+            "rosette_fallback" => IrSeekerMode.RosetteFallback,
+            _ => throw new InvalidDataException(
+                $"Unknown ir_seeker.preferred_mode '{preferredText}'."),
+        };
+        if (fields.OptionalBoolean("midcourse_datalink") is true)
+        {
+            throw new InvalidDataException(
+                "ir_seeker.midcourse_datalink is not supported: Gen 1-3 IR seekers are fire-and-forget and accept an external cue only (no LOAL/midcourse datalink fusion).");
+        }
+
+        IrSeekerSpec d = IrSeekerSpec.Default(kind, preferredMode);
+        IrSeekerSpec spec = d with
+        {
+            NoiseEquivalentIrradianceWm2 = fields.OptionalNumber("noise_equivalent_irradiance_wm2") ?? d.NoiseEquivalentIrradianceWm2,
+            UncooledNoiseEquivalentIrradianceWm2 = fields.OptionalNumber("uncooled_noise_equivalent_irradiance_wm2") ?? d.UncooledNoiseEquivalentIrradianceWm2,
+            CoolantDurationS = fields.OptionalNumber("coolant_duration_s") ?? d.CoolantDurationS,
+            SwirBlipNoiseCoefficientWm2 = fields.OptionalNumber("swir_blip_noise_coefficient_wm2") ?? d.SwirBlipNoiseCoefficientWm2,
+            MwirBlipNoiseCoefficientWm2 = fields.OptionalNumber("mwir_blip_noise_coefficient_wm2") ?? d.MwirBlipNoiseCoefficientWm2,
+            NearUvBlipNoiseCoefficientWm2 = fields.OptionalNumber("near_uv_blip_noise_coefficient_wm2") ?? d.NearUvBlipNoiseCoefficientWm2,
+            NearUvNoiseEquivalentIrradianceWm2 = fields.OptionalNumber("near_uv_noise_equivalent_irradiance_wm2") ?? d.NearUvNoiseEquivalentIrradianceWm2,
+            FieldOfViewRad = fields.OptionalNumber("field_of_view_rad") ?? d.FieldOfViewRad,
+            GimbalLimitRad = fields.OptionalNumber("gimbal_limit_rad") ?? d.GimbalLimitRad,
+            MaxSlewRateRadps = fields.OptionalNumber("max_slew_rate_radps") ?? d.MaxSlewRateRadps,
+            ReticleGainRadpsPerUnit = fields.OptionalNumber("reticle_gain_radps_per_unit") ?? d.ReticleGainRadpsPerUnit,
+            AcquisitionSnrThreshold = fields.OptionalNumber("acquisition_snr_threshold") ?? d.AcquisitionSnrThreshold,
+            TrackSnrThreshold = fields.OptionalNumber("track_snr_threshold") ?? d.TrackSnrThreshold,
+            MaxLosRateRadps = fields.OptionalNumber("max_los_rate_radps") ?? d.MaxLosRateRadps,
+            ReticleSpinHz = fields.OptionalNumber("reticle_spin_hz") ?? d.ReticleSpinHz,
+            DeadZoneRadius = fields.OptionalNumber("dead_zone_radius") ?? d.DeadZoneRadius,
+            LinearZoneRadius = fields.OptionalNumber("linear_zone_radius") ?? d.LinearZoneRadius,
+            IrccmBrightnessJumpEta = fields.OptionalNumber("irccm_brightness_jump_eta") ?? d.IrccmBrightnessJumpEta,
+            IrccmBrightnessBaselineTauS = fields.OptionalNumber("irccm_brightness_baseline_tau_s") ?? d.IrccmBrightnessBaselineTauS,
+            IrccmCentroidStepRad = fields.OptionalNumber("irccm_centroid_step_rad") ?? d.IrccmCentroidStepRad,
+            IrccmCoastMinS = fields.OptionalNumber("irccm_coast_min_s") ?? d.IrccmCoastMinS,
+            IrccmCoastMaxS = fields.OptionalNumber("irccm_coast_max_s") ?? d.IrccmCoastMaxS,
+            IrccmCoastDurationS = fields.OptionalNumber("irccm_coast_duration_s") ?? d.IrccmCoastDurationS,
+            IrccmNarrowGateRad = fields.OptionalNumber("irccm_narrow_gate_rad") ?? d.IrccmNarrowGateRad,
+            IrccmCoastRateDecayPerS = fields.OptionalNumber("irccm_coast_rate_decay_per_s") ?? d.IrccmCoastRateDecayPerS,
+            IrccmLampFrequencyToleranceHz = fields.OptionalNumber("irccm_lamp_frequency_tolerance_hz") ?? d.IrccmLampFrequencyToleranceHz,
+            TwoColorRatioThreshold = fields.OptionalNumber("two_color_ratio_threshold") ?? d.TwoColorRatioThreshold,
+            TwoColorNoiseFloorWm2 = fields.OptionalNumber("two_color_noise_floor_wm2") ?? d.TwoColorNoiseFloorWm2,
+            NearUvNegativeThresholdWm2 = fields.OptionalNumber("near_uv_negative_threshold_wm2") ?? d.NearUvNegativeThresholdWm2,
+            NearUvDaylightThresholdWm2 = fields.OptionalNumber("near_uv_daylight_threshold_wm2") ?? d.NearUvDaylightThresholdWm2,
+            SunExclusionHalfAngleRad = fields.OptionalNumber("sun_exclusion_half_angle_rad") ?? d.SunExclusionHalfAngleRad,
+            SunDazzleThresholdWm2 = fields.OptionalNumber("sun_dazzle_threshold_wm2") ?? d.SunDazzleThresholdWm2,
+            LaserDazzleThresholdWm2 = fields.OptionalNumber("laser_dazzle_threshold_wm2") ?? d.LaserDazzleThresholdWm2,
+        };
+        fields.Finish();
+        try
+        {
+            spec.Validate();
+        }
+        catch (ArgumentException error)
+        {
+            throw new InvalidDataException($"Invalid ir_seeker definition: {error.Message}", error);
+        }
+
+        return spec;
+    }
+
+    private static void WriteDircm(BinaryWriter encoding, DircmSpec spec)
+    {
+        encoding.Write((byte)spec.Kind);
+        encoding.Write((ushort)spec.EmissionBands);
+        encoding.Write((byte)0);
+        encoding.Write(spec.PowerW);
+        encoding.Write(spec.DivergenceRad);
+        encoding.Write(spec.JitterSigmaRad);
+        encoding.Write(spec.JitterCorrelationTimeS);
+        encoding.Write(spec.MaxSlewRateRadps);
+        encoding.Write(spec.AzimuthMinRad);
+        encoding.Write(spec.AzimuthMaxRad);
+        encoding.Write(spec.ElevationMinRad);
+        encoding.Write(spec.ElevationMaxRad);
+        encoding.Write(spec.ModulationFrequencyHz);
+        encoding.Write(spec.ModulationPhaseOffsetRad);
+    }
+
+    private static SpectralBandMask ParseSpectralBandMask(YamlSequenceNode seq)
+    {
+        SpectralBandMask mask = SpectralBandMask.None;
+        foreach (YamlNode node in seq.Children)
+        {
+            if (node is not YamlScalarNode { Value: string text })
+            {
+                throw new InvalidDataException("Each spectral band entry must be a scalar name.");
+            }
+
+            mask |= text switch
+            {
+                "uvc" => SpectralBandMask.Uvc,
+                "near_uv" => SpectralBandMask.NearUv,
+                "swir" => SpectralBandMask.Swir,
+                "mwir_cont" => SpectralBandMask.MwirCont,
+                "mwir_plume" => SpectralBandMask.MwirPlume,
+                "lwir" => SpectralBandMask.Lwir,
+                "laser_1064" => SpectralBandMask.Laser1064,
+                "laser_1540" => SpectralBandMask.Laser1540,
+                "laser_10600" => SpectralBandMask.Laser10600,
+                "all_radiometric" => SpectralBandMask.AllRadiometric,
+                _ => throw new InvalidDataException($"Unknown spectral band name '{text}'."),
+            };
+        }
+
+        return mask;
+    }
+
     private static SensorMountKind ParseSensorMountKind(string text) => text switch
     {
         "radar" => SensorMountKind.Radar,
         "rwr" => SensorMountKind.Rwr,
         "ew_pod" => SensorMountKind.EwPod,
+        "irst" => SensorMountKind.Irst,
+        "maws" => SensorMountKind.Maws,
+        "lwr" => SensorMountKind.Lwr,
+        "dircm" => SensorMountKind.Dircm,
         _ => throw new InvalidDataException($"Unknown sensor mount kind '{text}'."),
     };
+
+    private static NavSensorMask ParseNavSensorMask(YamlSequenceNode seq)
+    {
+        NavSensorMask flags = NavSensorMask.None;
+        bool sawNone = false;
+        foreach (YamlNode node in seq.Children)
+        {
+            if (node is not YamlScalarNode { Value: string text })
+            {
+                throw new InvalidDataException("Each guidance.nav_sensors entry must be a scalar flag name.");
+            }
+
+            NavSensorMask bit = text switch
+            {
+                "none" => NavSensorMask.None,
+                "roll_rate_damper" => NavSensorMask.RollRateDamper,
+                "rate_gyro_3axis" => NavSensorMask.RateGyro3Axis,
+                "vertical_reference" => NavSensorMask.VerticalReference,
+                "imu_ins" => NavSensorMask.ImuIns,
+                "gnss" => NavSensorMask.Gnss,
+                "baro_altimeter" => NavSensorMask.BaroAltimeter,
+                "radar_altimeter" => NavSensorMask.RadarAltimeter,
+                _ => throw new InvalidDataException($"Unknown guidance.nav_sensors flag '{text}'."),
+            };
+            if (bit == NavSensorMask.None)
+            {
+                sawNone = true;
+            }
+
+            flags |= bit;
+        }
+
+        if (sawNone && flags != NavSensorMask.None)
+        {
+            throw new InvalidDataException("guidance.nav_sensors cannot combine 'none' with other flags.");
+        }
+
+        return flags;
+    }
 
     private static RfReceiverRole ParseReceiverRole(string text) => text switch
     {

@@ -119,6 +119,8 @@ public sealed class AirframeDefinition
     public RcsProfile? Rcs { get; private set; }
     public System.Collections.Generic.IReadOnlyList<SensorMountSpec> SensorMounts { get; private set; } = Array.Empty<SensorMountSpec>();
     public RfTargetPropulsionKind PropulsionKind { get; private set; }
+    /// <summary>Optional authored static thermal-source template emitted as blind EO/IR primitives.</summary>
+    public ThermalSourceProfile? ThermalSource { get; private set; }
 
     internal AirframeDefinition WithPropulsionKind(RfTargetPropulsionKind propulsionKind)
     {
@@ -145,6 +147,14 @@ public sealed class AirframeDefinition
         RfDefinitionValidation.ValidateSensorMountList(mounts);
         var copy = (AirframeDefinition)MemberwiseClone();
         copy.SensorMounts = Array.AsReadOnly(mounts);
+        return copy;
+    }
+
+    internal AirframeDefinition WithThermalSource(in ThermalSourceProfile profile)
+    {
+        ThermalSignatureModel.ValidateProfile(in profile);
+        var copy = (AirframeDefinition)MemberwiseClone();
+        copy.ThermalSource = profile;
         return copy;
     }
 

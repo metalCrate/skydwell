@@ -18,7 +18,8 @@ public enum SimDefRole : ushort
     Dlz = 6,
     Radar = 7,
     Rwr = 8,
-    EwPod = 9
+    EwPod = 9,
+    Dircm = 10,
 }
 
 public sealed class SimDefSet
@@ -27,7 +28,8 @@ public sealed class SimDefSet
         Dictionary<string, PlanarTerrainService> terrains, Dictionary<string, AirframeDefinition> airframes,
         Dictionary<string, OrdnanceDefinition> ordnances, Dictionary<string, BallisticDefinition> ballistics,
         Dictionary<string, DlzTable> dlzTables, Dictionary<string, RadarDefinition> radars,
-        Dictionary<string, RwrDefinition> rwrs, Dictionary<string, EwPodDefinition> ewPods, ulong configSetHash)
+        Dictionary<string, RwrDefinition> rwrs, Dictionary<string, EwPodDefinition> ewPods,
+        Dictionary<string, DircmSpec> dircms, ulong configSetHash)
     {
         Atmospheres = new ReadOnlyDictionary<string, AtmosphereService>(atmospheres);
         Terrains = new ReadOnlyDictionary<string, PlanarTerrainService>(terrains);
@@ -38,6 +40,7 @@ public sealed class SimDefSet
         Radars = new ReadOnlyDictionary<string, RadarDefinition>(radars);
         Rwrs = new ReadOnlyDictionary<string, RwrDefinition>(rwrs);
         EwPods = new ReadOnlyDictionary<string, EwPodDefinition>(ewPods);
+        Dircms = new ReadOnlyDictionary<string, DircmSpec>(dircms);
         ConfigSetHash = configSetHash;
     }
 
@@ -50,6 +53,7 @@ public sealed class SimDefSet
     public IReadOnlyDictionary<string, RadarDefinition> Radars { get; }
     public IReadOnlyDictionary<string, RwrDefinition> Rwrs { get; }
     public IReadOnlyDictionary<string, EwPodDefinition> EwPods { get; }
+    public IReadOnlyDictionary<string, DircmSpec> Dircms { get; }
     public ulong ConfigSetHash { get; }
 
     public void VerifySensorMounts()
@@ -81,6 +85,9 @@ public sealed class SimDefSet
                 SensorMountKind.Radar => Radars.ContainsKey(target),
                 SensorMountKind.Rwr => Rwrs.ContainsKey(target),
                 SensorMountKind.EwPod => EwPods.ContainsKey(target),
+                SensorMountKind.Dircm => Dircms.ContainsKey(target),
+                // Reserved for Phase 4D passive IRST/MAWS/LWR assets: accepted as inert mounts.
+                SensorMountKind.Irst or SensorMountKind.Maws or SensorMountKind.Lwr => true,
                 _ => false,
             };
             if (!found)
@@ -243,6 +250,7 @@ public static class SimDef
         var radars = new Dictionary<string, RadarDefinition>(StringComparer.Ordinal);
         var rwrs = new Dictionary<string, RwrDefinition>(StringComparer.Ordinal);
         var ewPods = new Dictionary<string, EwPodDefinition>(StringComparer.Ordinal);
+        var dircms = new Dictionary<string, DircmSpec>(StringComparer.Ordinal);
         foreach (var pack in ordered)
         {
             ReadOnlySpan<byte> payload = DefinitionPayload(pack.Value.Span, out SimDefRole role, out ushort schema,
@@ -255,7 +263,9 @@ public static class SimDef
                 out ReadOnlySpan<byte> radarStageSection, out ReadOnlySpan<byte> frontEndSection,
                 out ReadOnlySpan<byte> guidanceCapabilitySection, out ReadOnlySpan<byte> radarMaxTracksSection,
                 out ReadOnlySpan<byte> finHingeSection, out ReadOnlySpan<byte> radarTrackerSection,
-                out ReadOnlySpan<byte> radarModeProfilesSection, out ReadOnlySpan<byte> ballisticThermalSection);
+                out ReadOnlySpan<byte> radarModeProfilesSection, out ReadOnlySpan<byte> ballisticThermalSection,
+                out ReadOnlySpan<byte> gncExtensionSection, out ReadOnlySpan<byte> irSeekerSection,
+                out ReadOnlySpan<byte> thermalSourceSection);
             try
             {
                 switch (role)
@@ -302,6 +312,11 @@ public static class SimDef
                             airframe = airframe.WithPropulsionKind((Contracts.RfTargetPropulsionKind)propulsionRaw);
                         }
 
+                        if (!thermalSourceSection.IsEmpty)
+                        {
+                            airframe = airframe.WithThermalSource(ReadThermalSource(thermalSourceSection));
+                        }
+
                         airframes.Add(pack.Key, airframe);
                         break;
                     case SimDefRole.Ordnance:
@@ -309,6 +324,36 @@ public static class SimDef
                         if (!guidanceCapabilitySection.IsEmpty && ordnance.Guidance is null)
                         {
                             throw new InvalidDataException("Guidance capability section requires guided ordnance.");
+                        }
+
+                        if (!gncExtensionSection.IsEmpty)
+                        {
+                            if (ordnance.Guidance is null)
+                            {
+                                throw new InvalidDataException("GNC extension section requires guided ordnance.");
+                            }
+
+                            if (gncExtensionSection.Length != sizeof(ushort) + 4)
+                            {
+                                throw new InvalidDataException("Incompatible ordnance GNC extension section.");
+                            }
+
+                            ReadOnlySpan<byte> gncBytes = gncExtensionSection;
+                            ushort rawNavSensors = BinaryPrimitives.ReadUInt16LittleEndian(gncBytes);
+                            var rawComputer = (GuidanceComputerKind)gncBytes[2];
+                            var rawClosingSource = (ClosingSpeedSource)gncBytes[3];
+                            ushort reserved = BinaryPrimitives.ReadUInt16LittleEndian(gncBytes[4..]);
+                            if (reserved != 0 ||
+                                (rawNavSensors & ~(ushort)NavSensorMapping.DefinedMask) != 0 ||
+                                rawComputer is not (GuidanceComputerKind.AnalogRateLoop or GuidanceComputerKind.DigitalHybridGnc) ||
+                                rawClosingSource is not (ClosingSpeedSource.None or ClosingSpeedSource.MeasuredDoppler or
+                                    ClosingSpeedSource.NominalConstant or ClosingSpeedSource.InsOrOpticalExpansion))
+                            {
+                                throw new InvalidDataException("Invalid ordnance GNC extension section.");
+                            }
+
+                            ordnance = ordnance.WithGuidance(ordnance.Guidance!.WithGncExtension(
+                                (NavSensorMask)rawNavSensors, rawComputer, rawClosingSource));
                         }
 
                         if (!finHingeSection.IsEmpty)
@@ -341,6 +386,11 @@ public static class SimDef
                         if (!seekerSection.IsEmpty)
                         {
                             ordnance = ordnance.WithSarhSeeker(ReadSarhSeeker(seekerSection));
+                        }
+
+                        if (!irSeekerSection.IsEmpty)
+                        {
+                            ordnance = ordnance.WithIrSeeker(ReadIrSeeker(irSeekerSection));
                         }
 
                         if (!seekerCcmSection.IsEmpty)
@@ -398,6 +448,11 @@ public static class SimDef
                             }
 
                             ordnance = ordnance.WithSarhSeeker(seekerForFrontEnd.WithFrontEnd(ReadFrontEndSection(frontEndSection)));
+                        }
+
+                        if (!thermalSourceSection.IsEmpty)
+                        {
+                            ordnance = ordnance.WithThermalSource(ReadThermalSource(thermalSourceSection));
                         }
 
                         ordnances.Add(pack.Key, ordnance);
@@ -658,6 +713,9 @@ public static class SimDef
 
                         ewPods.Add(pack.Key, ewPod);
                         break;
+                    case SimDefRole.Dircm:
+                        dircms.Add(pack.Key, ReadDircm(payload, schema));
+                        break;
                     default:
                         throw new InvalidDataException("Unsupported production pack role.");
                 }
@@ -673,7 +731,7 @@ public static class SimDef
             BinaryPrimitives.ReadUInt64BigEndian(digest.AsSpan(8)) ^
             BinaryPrimitives.ReadUInt64BigEndian(digest.AsSpan(16)) ^
             BinaryPrimitives.ReadUInt64BigEndian(digest.AsSpan(24));
-        return new SimDefSet(atmospheres, terrains, airframes, ordnances, ballistics, dlzTables, radars, rwrs, ewPods, folded);
+        return new SimDefSet(atmospheres, terrains, airframes, ordnances, ballistics, dlzTables, radars, rwrs, ewPods, dircms, folded);
     }
 
     public static byte[] ComputeConfigSetDigest(IReadOnlyDictionary<string, ReadOnlyMemory<byte>> packs) => Hash(Order(packs));
@@ -723,7 +781,9 @@ public static class SimDef
         out ReadOnlySpan<byte> radarStageSection, out ReadOnlySpan<byte> frontEndSection,
         out ReadOnlySpan<byte> guidanceCapabilitySection, out ReadOnlySpan<byte> radarMaxTracksSection,
         out ReadOnlySpan<byte> finHingeSection, out ReadOnlySpan<byte> radarTrackerSection,
-        out ReadOnlySpan<byte> radarModeProfilesSection, out ReadOnlySpan<byte> ballisticThermalSection)
+        out ReadOnlySpan<byte> radarModeProfilesSection, out ReadOnlySpan<byte> ballisticThermalSection,
+        out ReadOnlySpan<byte> gncExtensionSection, out ReadOnlySpan<byte> irSeekerSection,
+        out ReadOnlySpan<byte> thermalSourceSection)
     {
         gear = default;
         groundEffect = default;
@@ -746,6 +806,9 @@ public static class SimDef
         radarTrackerSection = default;
         radarModeProfilesSection = default;
         ballisticThermalSection = default;
+        gncExtensionSection = default;
+        irSeekerSection = default;
+        thermalSourceSection = default;
         if (pack.Length < HeaderSize || pack.Length > MaxPackBytes || !pack[..8].SequenceEqual(Magic) ||
             BinaryPrimitives.ReadUInt16LittleEndian(pack[8..]) != 1 ||
             BinaryPrimitives.ReadUInt32LittleEndian(pack[16..]) != pack.Length - HeaderSize)
@@ -755,7 +818,8 @@ public static class SimDef
 
         role = (SimDefRole)BinaryPrimitives.ReadUInt16LittleEndian(pack[12..]);
         if (role is not (SimDefRole.Atmosphere or SimDefRole.Terrain or SimDefRole.Airframe or SimDefRole.Ordnance or
-            SimDefRole.Ballistic or SimDefRole.Dlz or SimDefRole.Radar or SimDefRole.Rwr or SimDefRole.EwPod))
+            SimDefRole.Ballistic or SimDefRole.Dlz or SimDefRole.Radar or SimDefRole.Rwr or SimDefRole.EwPod or
+            SimDefRole.Dircm))
         {
             throw new InvalidDataException("Unsupported production pack role.");
         }
@@ -1047,6 +1111,55 @@ public static class SimDef
 
                 ballisticThermalSection = payload;
             }
+            else if (id == 23)
+            {
+                // Optional role-local ordnance section 23 (flags=0, version=1, 6 bytes):
+                // installed nav-sensor bitmask (LE u16), guidance-computer kind, closing-speed
+                // source and two strict zero reserved bytes. On other roles it is corrupt.
+                if (role != SimDefRole.Ordnance)
+                {
+                    throw new InvalidDataException("Ordnance GNC extension section is only valid for ordnance packs.");
+                }
+
+                if (flags != 0 || version != 1 || payload.Length != sizeof(ushort) + 4)
+                {
+                    throw new InvalidDataException("Incompatible ordnance GNC extension section.");
+                }
+
+                gncExtensionSection = payload;
+            }
+            else if (id == 24)
+            {
+                // Optional role-local ordnance section 24 (flags=0, version=1): blind IR seeker
+                // definition. On other roles it is corrupt.
+                if (role != SimDefRole.Ordnance)
+                {
+                    throw new InvalidDataException("IR seeker section is only valid for ordnance packs.");
+                }
+
+                if (flags != 0 || version != 1 || payload.IsEmpty)
+                {
+                    throw new InvalidDataException("Incompatible IR seeker section.");
+                }
+
+                irSeekerSection = payload;
+            }
+            else if (id == 25)
+            {
+                // Optional role-local airframe/ordnance section 25 (flags=0, version=1):
+                // static thermal-source template. On other roles it is corrupt.
+                if (role is not (SimDefRole.Airframe or SimDefRole.Ordnance))
+                {
+                    throw new InvalidDataException("Thermal source section is only valid for airframe or ordnance packs.");
+                }
+
+                if (flags != 0 || version != 1 || payload.Length != ThermalSourcePersistence.PayloadBytes)
+                {
+                    throw new InvalidDataException("Incompatible thermal source section.");
+                }
+
+                thermalSourceSection = payload;
+            }
             else if (flags == 1)
             {
                 throw new InvalidDataException("Unknown required section.");
@@ -1279,6 +1392,85 @@ public static class SimDef
         catch (ArgumentException error)
         {
             throw new InvalidDataException("Invalid ordnance SARH seeker definition.", error);
+        }
+    }
+
+    private static DircmSpec ReadDircm(ReadOnlySpan<byte> payload, ushort schema)
+    {
+        if (schema != 1 || payload.Length != 4 + (11 * sizeof(double)))
+        {
+            throw new InvalidDataException("Incompatible DIRCM definition payload.");
+        }
+
+        byte rawKind = payload[0];
+        ushort rawBands = BinaryPrimitives.ReadUInt16LittleEndian(payload[1..]);
+        if (payload[3] != 0 || rawKind > (byte)DircmKind.Laser)
+        {
+            throw new InvalidDataException("Invalid DIRCM kind or reserved byte.");
+        }
+
+        ReadOnlySpan<byte> doubles = payload[4..];
+        double powerW = ReadDouble(ref doubles);
+        double divergenceRad = ReadDouble(ref doubles);
+        double jitterSigmaRad = ReadDouble(ref doubles);
+        double jitterCorrelationTimeS = ReadDouble(ref doubles);
+        double maxSlewRateRadps = ReadDouble(ref doubles);
+        double azimuthMinRad = ReadDouble(ref doubles);
+        double azimuthMaxRad = ReadDouble(ref doubles);
+        double elevationMinRad = ReadDouble(ref doubles);
+        double elevationMaxRad = ReadDouble(ref doubles);
+        double modulationFrequencyHz = ReadDouble(ref doubles);
+        double modulationPhaseOffsetRad = ReadDouble(ref doubles);
+
+        var spec = new DircmSpec
+        {
+            Kind = (DircmKind)rawKind,
+            EmissionBands = (Contracts.SpectralBandMask)rawBands,
+            PowerW = powerW,
+            DivergenceRad = divergenceRad,
+            JitterSigmaRad = jitterSigmaRad,
+            JitterCorrelationTimeS = jitterCorrelationTimeS,
+            MaxSlewRateRadps = maxSlewRateRadps,
+            AzimuthMinRad = azimuthMinRad,
+            AzimuthMaxRad = azimuthMaxRad,
+            ElevationMinRad = elevationMinRad,
+            ElevationMaxRad = elevationMaxRad,
+            ModulationFrequencyHz = modulationFrequencyHz,
+            ModulationPhaseOffsetRad = modulationPhaseOffsetRad,
+        };
+        try
+        {
+            spec.Validate();
+        }
+        catch (ArgumentException error)
+        {
+            throw new InvalidDataException("Invalid DIRCM definition payload.", error);
+        }
+
+        return spec;
+    }
+
+    private static IrSeekerSpec ReadIrSeeker(ReadOnlySpan<byte> payload)
+    {
+        try
+        {
+            return IrSeekerPersistence.Read(payload);
+        }
+        catch (ArgumentException error)
+        {
+            throw new InvalidDataException("Invalid IR seeker section.", error);
+        }
+    }
+
+    private static ThermalSourceProfile ReadThermalSource(ReadOnlySpan<byte> payload)
+    {
+        try
+        {
+            return ThermalSourcePersistence.Read(payload);
+        }
+        catch (ArgumentException error)
+        {
+            throw new InvalidDataException("Invalid thermal source section.", error);
         }
     }
 

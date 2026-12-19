@@ -1,0 +1,276 @@
+using System;
+using System.IO;
+using SimCore.Contracts;
+
+namespace SimCore;
+
+/// <summary>
+/// Binary persistence for the optional Phase 4B <c>thermal_source:</c> section (role-local
+/// section 25 on airframe and ordnance packs). Stores the static template fields of
+/// <see cref="ThermalSourceProfile"/>; runtime kinematic and atmospheric fields are filled
+/// from the live entity each tick and are not persisted.
+/// </summary>
+public static class ThermalSourcePersistence
+{
+    public const int DoubleCount = 41;
+    public const int PayloadBytes = 2 + (DoubleCount * sizeof(double));
+
+    public static void Write(BinaryWriter writer, in ThermalSourceProfile p)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        ThermalSignatureModel.ValidateProfile(in p);
+        writer.Write((byte)p.Kind);
+        writer.Write((byte)(p.AfterburnerOn ? 1 : 0));
+        writer.Write(p.LengthM);
+        writer.Write(p.FuselageRadiusM);
+        writer.Write(p.NozzleExitAreaM2);
+        writer.Write(p.NozzleEmissivity);
+        writer.Write(p.NozzleIdleTemperatureK);
+        writer.Write(p.NozzleMilTemperatureK);
+        writer.Write(p.NozzleAfterburnerTemperatureK);
+        writer.Write(p.NozzleCavityHalfAngleRad);
+        writer.Write(p.NozzleCavityExponent);
+        writer.Write(p.NozzleVentralMaskStart);
+        writer.Write(p.NozzleVentralMaskEnd);
+        writer.Write(p.NozzleVentralMaskStrength);
+        writer.Write(p.PlumeMwirPlumeMilWsr);
+        writer.Write(p.PlumeMwirPlumeAfterburnerWsr);
+        writer.Write(p.PlumeSwirMilWsr);
+        writer.Write(p.PlumeSwirAfterburnerWsr);
+        writer.Write(p.PlumeMwirContMilWsr);
+        writer.Write(p.PlumeMwirContAfterburnerWsr);
+        writer.Write(p.PlumePressureExponent);
+        writer.Write(p.PlumeAspectBase);
+        writer.Write(p.PlumeLengthM);
+        writer.Write(p.PlumeRadiusM);
+        writer.Write(p.PlumeOcclusionStrength);
+        writer.Write(p.SkinPlanformAreaM2);
+        writer.Write(p.SkinFrontalAreaM2);
+        writer.Write(p.SkinEmissivity);
+        writer.Write(p.SkinRecoveryFactor);
+        writer.Write(p.IntakeCompressorAreaM2);
+        writer.Write(p.IntakeCompressorTemperatureK);
+        writer.Write(p.IntakeEmissivity);
+        writer.Write(p.IntakeHalfAngleRad);
+        writer.Write(p.IntakeExponent);
+        writer.Write(p.RocketMotorThrustN);
+        writer.Write(p.RocketMotorReferenceThrustN);
+        writer.Write(p.RocketUvcPeakWsr);
+        writer.Write(p.RocketSwirPeakWsr);
+        writer.Write(p.RocketMwirPlumePeakWsr);
+        writer.Write(p.RocketMwirContPeakWsr);
+        writer.Write(p.RocketLwirPeakWsr);
+        writer.Write(p.RocketPlumeLengthM);
+        writer.Write(p.RocketPlumeRadiusM);
+    }
+
+    public static ThermalSourceProfile Read(ReadOnlySpan<byte> payload)
+    {
+        if (payload.Length != PayloadBytes)
+        {
+            throw new InvalidDataException("Incompatible thermal source section length.");
+        }
+
+        byte rawKind = payload[0];
+        byte rawAfterburner = payload[1];
+        if (rawKind > (byte)ThermalSourceKind.RocketMotor || rawAfterburner > 1)
+        {
+            throw new InvalidDataException("Invalid thermal source kind or afterburner flag.");
+        }
+
+        int offset = 2;
+
+        var profile = new ThermalSourceProfile
+        {
+            Kind = (ThermalSourceKind)rawKind,
+            AfterburnerOn = rawAfterburner == 1,
+            BodyToWorld = FrameRotation.BodyToWorld(0.0, 0.0, 0.0),
+            AmbientTemperatureK = 288.15,
+            AmbientPressurePa = 101_325.0,
+            LengthM = NextDouble(payload, ref offset),
+            FuselageRadiusM = NextDouble(payload, ref offset),
+            NozzleExitAreaM2 = NextDouble(payload, ref offset),
+            NozzleEmissivity = NextDouble(payload, ref offset),
+            NozzleIdleTemperatureK = NextDouble(payload, ref offset),
+            NozzleMilTemperatureK = NextDouble(payload, ref offset),
+            NozzleAfterburnerTemperatureK = NextDouble(payload, ref offset),
+            NozzleCavityHalfAngleRad = NextDouble(payload, ref offset),
+            NozzleCavityExponent = NextDouble(payload, ref offset),
+            NozzleVentralMaskStart = NextDouble(payload, ref offset),
+            NozzleVentralMaskEnd = NextDouble(payload, ref offset),
+            NozzleVentralMaskStrength = NextDouble(payload, ref offset),
+            PlumeMwirPlumeMilWsr = NextDouble(payload, ref offset),
+            PlumeMwirPlumeAfterburnerWsr = NextDouble(payload, ref offset),
+            PlumeSwirMilWsr = NextDouble(payload, ref offset),
+            PlumeSwirAfterburnerWsr = NextDouble(payload, ref offset),
+            PlumeMwirContMilWsr = NextDouble(payload, ref offset),
+            PlumeMwirContAfterburnerWsr = NextDouble(payload, ref offset),
+            PlumePressureExponent = NextDouble(payload, ref offset),
+            PlumeAspectBase = NextDouble(payload, ref offset),
+            PlumeLengthM = NextDouble(payload, ref offset),
+            PlumeRadiusM = NextDouble(payload, ref offset),
+            PlumeOcclusionStrength = NextDouble(payload, ref offset),
+            SkinPlanformAreaM2 = NextDouble(payload, ref offset),
+            SkinFrontalAreaM2 = NextDouble(payload, ref offset),
+            SkinEmissivity = NextDouble(payload, ref offset),
+            SkinRecoveryFactor = NextDouble(payload, ref offset),
+            IntakeCompressorAreaM2 = NextDouble(payload, ref offset),
+            IntakeCompressorTemperatureK = NextDouble(payload, ref offset),
+            IntakeEmissivity = NextDouble(payload, ref offset),
+            IntakeHalfAngleRad = NextDouble(payload, ref offset),
+            IntakeExponent = NextDouble(payload, ref offset),
+            RocketMotorThrustN = NextDouble(payload, ref offset),
+            RocketMotorReferenceThrustN = NextDouble(payload, ref offset),
+            RocketUvcPeakWsr = NextDouble(payload, ref offset),
+            RocketSwirPeakWsr = NextDouble(payload, ref offset),
+            RocketMwirPlumePeakWsr = NextDouble(payload, ref offset),
+            RocketMwirContPeakWsr = NextDouble(payload, ref offset),
+            RocketLwirPeakWsr = NextDouble(payload, ref offset),
+            RocketPlumeLengthM = NextDouble(payload, ref offset),
+            RocketPlumeRadiusM = NextDouble(payload, ref offset),
+        };
+        ThermalSignatureModel.ValidateProfile(in profile);
+        return profile;
+    }
+
+    private static double NextDouble(ReadOnlySpan<byte> payload, ref int offset)
+    {
+        double value = BitConverter.ToDouble(payload.Slice(offset, sizeof(double)));
+        offset += sizeof(double);
+        return value;
+    }
+}
+
+/// <summary>
+/// Binary persistence for the optional Phase 4B <c>ir_seeker:</c> section (role-local
+/// ordnance section 24): kind, preferred mode, two reserved zero bytes and all 33 numeric
+/// knobs of <see cref="IrSeekerSpec"/> in declaration order.
+/// </summary>
+public static class IrSeekerPersistence
+{
+    public const int DoubleCount = 33;
+    public const int PayloadBytes = 4 + (DoubleCount * sizeof(double));
+
+    public static void Write(BinaryWriter writer, IrSeekerSpec spec)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        ArgumentNullException.ThrowIfNull(spec);
+        spec.Validate();
+        writer.Write((byte)spec.Kind);
+        writer.Write((byte)spec.PreferredMode);
+        writer.Write((ushort)0);
+        writer.Write(spec.NoiseEquivalentIrradianceWm2);
+        writer.Write(spec.UncooledNoiseEquivalentIrradianceWm2);
+        writer.Write(spec.CoolantDurationS);
+        writer.Write(spec.SwirBlipNoiseCoefficientWm2);
+        writer.Write(spec.MwirBlipNoiseCoefficientWm2);
+        writer.Write(spec.NearUvBlipNoiseCoefficientWm2);
+        writer.Write(spec.NearUvNoiseEquivalentIrradianceWm2);
+        writer.Write(spec.FieldOfViewRad);
+        writer.Write(spec.GimbalLimitRad);
+        writer.Write(spec.MaxSlewRateRadps);
+        writer.Write(spec.ReticleGainRadpsPerUnit);
+        writer.Write(spec.AcquisitionSnrThreshold);
+        writer.Write(spec.TrackSnrThreshold);
+        writer.Write(spec.MaxLosRateRadps);
+        writer.Write(spec.ReticleSpinHz);
+        writer.Write(spec.DeadZoneRadius);
+        writer.Write(spec.LinearZoneRadius);
+        writer.Write(spec.IrccmBrightnessJumpEta);
+        writer.Write(spec.IrccmBrightnessBaselineTauS);
+        writer.Write(spec.IrccmCentroidStepRad);
+        writer.Write(spec.IrccmCoastMinS);
+        writer.Write(spec.IrccmCoastMaxS);
+        writer.Write(spec.IrccmCoastDurationS);
+        writer.Write(spec.IrccmNarrowGateRad);
+        writer.Write(spec.IrccmCoastRateDecayPerS);
+        writer.Write(spec.IrccmLampFrequencyToleranceHz);
+        writer.Write(spec.TwoColorRatioThreshold);
+        writer.Write(spec.TwoColorNoiseFloorWm2);
+        writer.Write(spec.NearUvNegativeThresholdWm2);
+        writer.Write(spec.NearUvDaylightThresholdWm2);
+        writer.Write(spec.SunExclusionHalfAngleRad);
+        writer.Write(spec.SunDazzleThresholdWm2);
+        writer.Write(spec.LaserDazzleThresholdWm2);
+    }
+
+    public static IrSeekerSpec Read(ReadOnlySpan<byte> payload)
+    {
+        if (payload.Length != PayloadBytes)
+        {
+            throw new InvalidDataException("Incompatible IR seeker section length.");
+        }
+
+        byte rawKind = payload[0];
+        byte rawMode = payload[1];
+        if (rawKind is < (byte)IrSeekerKind.Gen1Reticle or > (byte)IrSeekerKind.Gen3TwoColor ||
+            payload[2] != 0 || payload[3] != 0)
+        {
+            throw new InvalidDataException("Invalid IR seeker kind or reserved bytes.");
+        }
+
+        var kind = (IrSeekerKind)rawKind;
+        var preferredMode = (IrSeekerMode)rawMode;
+        IrSeekerSpec defaults = IrSeekerSpec.Default(kind, preferredMode);
+        int offset = 4;
+
+        IrSeekerSpec spec = defaults with
+        {
+            NoiseEquivalentIrradianceWm2 = NextDouble(payload, ref offset),
+            UncooledNoiseEquivalentIrradianceWm2 = NextDouble(payload, ref offset),
+            CoolantDurationS = NextDouble(payload, ref offset),
+            SwirBlipNoiseCoefficientWm2 = NextDouble(payload, ref offset),
+            MwirBlipNoiseCoefficientWm2 = NextDouble(payload, ref offset),
+            NearUvBlipNoiseCoefficientWm2 = NextDouble(payload, ref offset),
+            NearUvNoiseEquivalentIrradianceWm2 = NextDouble(payload, ref offset),
+            FieldOfViewRad = NextDouble(payload, ref offset),
+            GimbalLimitRad = NextDouble(payload, ref offset),
+            MaxSlewRateRadps = NextDouble(payload, ref offset),
+            ReticleGainRadpsPerUnit = NextDouble(payload, ref offset),
+            AcquisitionSnrThreshold = NextDouble(payload, ref offset),
+            TrackSnrThreshold = NextDouble(payload, ref offset),
+            MaxLosRateRadps = NextDouble(payload, ref offset),
+            ReticleSpinHz = NextDouble(payload, ref offset),
+            DeadZoneRadius = NextDouble(payload, ref offset),
+            LinearZoneRadius = NextDouble(payload, ref offset),
+            IrccmBrightnessJumpEta = NextDouble(payload, ref offset),
+            IrccmBrightnessBaselineTauS = NextDouble(payload, ref offset),
+            IrccmCentroidStepRad = NextDouble(payload, ref offset),
+            IrccmCoastMinS = NextDouble(payload, ref offset),
+            IrccmCoastMaxS = NextDouble(payload, ref offset),
+            IrccmCoastDurationS = NextDouble(payload, ref offset),
+            IrccmNarrowGateRad = NextDouble(payload, ref offset),
+            IrccmCoastRateDecayPerS = NextDouble(payload, ref offset),
+            IrccmLampFrequencyToleranceHz = NextDouble(payload, ref offset),
+            TwoColorRatioThreshold = NextDouble(payload, ref offset),
+            TwoColorNoiseFloorWm2 = NextDouble(payload, ref offset),
+            NearUvNegativeThresholdWm2 = NextDouble(payload, ref offset),
+            NearUvDaylightThresholdWm2 = NextDouble(payload, ref offset),
+            SunExclusionHalfAngleRad = NextDouble(payload, ref offset),
+            SunDazzleThresholdWm2 = NextDouble(payload, ref offset),
+            LaserDazzleThresholdWm2 = NextDouble(payload, ref offset),
+        };
+        try
+        {
+            spec.Validate();
+        }
+        catch (ArgumentException error)
+        {
+            throw new InvalidDataException("Invalid IR seeker section values.", error);
+        }
+
+        return spec;
+    }
+
+    private static double NextDouble(ReadOnlySpan<byte> payload, ref int offset)
+    {
+        if (offset + sizeof(double) > payload.Length)
+        {
+            throw new InvalidDataException("Truncated IR seeker section.");
+        }
+
+        double value = BitConverter.ToDouble(payload.Slice(offset, sizeof(double)));
+        offset += sizeof(double);
+        return value;
+    }
+}

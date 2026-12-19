@@ -1,7 +1,7 @@
 ---
 title: "Ordnance YAML Schema"
 status: design-note
-last_verified: "2026-12-15"
+last_verified: "2026-12-20"
 sources:
   - "CONTRACTS.md"
   - "research/WT_ORDNANCE_FM.md"
@@ -11,7 +11,7 @@ sources:
 
 An ordnance YAML asset (`role: ordnance`) defines a 6-DOF axisymmetric rigid body (missile, rocket, or unguided bomb) baked to production role ID `4`, section `1`, payload schema `1` (unguided) or payload schema `2` (when `guidance:` is present).
 
-Modular composition: on `role: ordnance`, `aero`, `motor`, `guidance`, `seeker`, and `rcs` may each be inline or a `ref:` to a standalone component YAML with optional `override:`. A seeker component may in turn reference `receiver`, `front_end`, and `ccm` components. On `role: ballistic`, `rcs`, `decoy`, and `chaff_obscuration` accept the same syntax. See [modular YAML component composition](CONTRACTS.md#modular-yaml-component-composition) for the component format, frozen allowlist, root-jailed path rules, override merge, cycle/depth limits, and `BakeDirectory` validation. The assembled pack is byte-identical to the inline asset.
+Modular composition: on `role: ordnance`, `aero`, `motor`, `guidance`, `seeker`, and `rcs` may each be inline or a `ref:` to a standalone component YAML with optional `override:`. A seeker component may in turn reference `receiver`, `front_end`, and `ccm` components. On `role: ballistic`, `rcs`, `decoy`, and `chaff_obscuration` accept the same syntax. See [modular YAML component composition](CONTRACTS.md#modular-yaml-component-composition) for the component format, frozen allowlist, root-jailed path rules, override merge, cycle/depth limits, and `BakeDirectory` validation. The assembled pack is byte-identical to the inline asset. Phase 4B adds a top-level `ir_seeker:` optional mapping (inline only; it is not a `ref:` component type) and an optional top-level `thermal_source:` mapping on `role: airframe` and `role: ordnance` (inline only). `SensorMountKind.Dircm = 7` adds `kind: dircm` to `sensor_mounts`, resolving a `role: dircm` asset documented in [SENSOR_SCHEMA.md](SENSOR_SCHEMA.md#role-dircm).
 
 ## Required fields
 
@@ -113,6 +113,27 @@ guidance:
 The four capability keys are optional and default to legacy behavior. When all four are default, baking emits no new section and legacy packs are byte-identical. When any is non-default, baking appends optional role-local **section 17** after the other ordnance sections: header `id = 17`, `flags = 0`, `version = 1`, `reserved = 0`, `length = 12` (little-endian header as for other ordnance sections), followed by `navigation_suite u8`, `guidance_law u8`, `handoff_mode u8`, `reserved u8` (must be zero), and `f64 nominal_closing_speed_mps` (little-endian). The base payload schema remains `2`. Load rejects wrong flags/version/length, unknown enum bytes, nonzero reserved byte, invalid nominal closure, and section 17 on unguided ordnance. See [the Slice 1 guidance contract](design/R3C_MISSILE_GUIDANCE_CONTRACT.md) for the track, clock, and hashing rules.
 
 When `fin_hinge_q_ref_pa > 0`, baking appends optional role-local **section 19** after section 17 (if any) and before radar-only sections: header `id = 19`, `flags = 0`, `version = 1`, `reserved = 0`, `length = 8`, followed by one little-endian `f64` `fin_hinge_q_ref_pa` (Pa). Omitted when zero (including omitted key), so all legacy/current packs without the key remain byte-identical and the reference config-set hash is unchanged. Load rejects section 19 on non-ordnance roles, on unguided ordnance, any wrong flags/version/length, and non-finite or negative values. The base payload schema remains `2`; configs and tests can detect support by reading `OrdnanceGuidanceDefinition.FinHingeQRefPa` (0.0 default).
+
+### Phase 4B composable GNC fields
+
+Add these optional keys to the existing `guidance:` block (all omitted → legacy behavior and byte-identical pack):
+
+```yaml
+guidance:
+  # ... existing keys unchanged (navigation_suite, guidance_law, handoff_mode,
+  # nominal_closing_speed_mps, midcourse*, terminal_hz, handoff_cone_rad, ...) ...
+  guidance_computer: analog_rate_loop       # optional: digital_hybrid_gnc (default) | analog_rate_loop
+  closing_speed_source: nominal_constant    # optional: none (default) | measured_doppler | nominal_constant | ins_or_optical_expansion
+  nav_sensors: [roll_rate_damper]           # optional sequence of sensor flag names; omit to derive from the computer/suite
+```
+
+- **`guidance.guidance_computer`** (parsed inline in `ConfigBaker.WriteOrdnance`, `SimCli/ConfigBaker.cs` ~line 1359): optional string, default `digital_hybrid_gnc`. Accepted: `analog_rate_loop`, `digital_hybrid_gnc`. Any other scalar throws `InvalidDataException("Unsupported guidance.guidance_computer; expected analog_rate_loop or digital_hybrid_gnc.")`. `analog_rate_loop` is the single-channel lag-filtered analog rate loop (Gen 1–2 IR and early analog SARH); `digital_hybrid_gnc` is the legacy digital default. Bakes as `byte` `0`/`1` in section 23 only when non-default.
+- **`guidance.closing_speed_source`** (landed): optional string, default `none`. Accepted: `none` (`None=0`), `measured_doppler` (`1`), `nominal_constant` (`2`), `ins_or_optical_expansion` (`3`, reserved for 4C; accepted and stored, no new 4B behavior). Unknown text throws `InvalidDataException("Unsupported guidance.closing_speed_source; expected none, measured_doppler, nominal_constant, or ins_or_optical_expansion.")`. A Gen 1–3 passive IR asset should author `nominal_constant` with `nominal_closing_speed_mps` > 0 for angle-only PN (IR tracks are always stamped `NominalConstant` at runtime, so guidance picks the nominal speed regardless); SARH assets normally leave `none` (the kernel stamps `MeasuredDoppler`).
+- **`guidance.nav_sensors`** (landed): optional YAML sequence (not a scalar, not a bitmask integer) of flag names, resolved bitwise-OR:
+  `none` (`0`), `roll_rate_damper` (`1<<0`), `rate_gyro_3axis` (`1<<1`), `vertical_reference` (`1<<2`), `imu_ins` (`1<<3`), `gnss` (`1<<4`), `baro_altimeter` (`1<<5`), `radar_altimeter` (`1<<6`). Non-scalar entries throw `InvalidDataException("Each guidance.nav_sensors entry must be a scalar flag name.")`; unknown names throw `InvalidDataException("Unknown guidance.nav_sensors flag '<text>'.")`; `none` combined with any other flag throws `InvalidDataException("guidance.nav_sensors cannot combine 'none' with other flags.")`. An empty sequence `[]` or `[none]` resolves `NavSensorMask.None` (installed: no sensors; no implicit fallback). Omitting `nav_sensors` derives the installed mask: `analog_rate_loop` → `roll_rate_damper` only; `digital_hybrid_gnc` → legacy mapping of `navigation_suite` (`none` → `roll_rate_damper`; `vertical_gyro` → `vertical_reference`; `ins` → `imu_ins + vertical_reference`; `ins_gnss` → `imu_ins + vertical_reference + gnss`). When `nav_sensors` is authored it overrides that mapping; `navigation_suite` remains a legacy compatibility field and still drives section-17 emission through the unchanged `HasNonDefaultCapabilities` rule. `baro_altimeter`/`radar_altimeter` are reserved bits: accepted, stored and hashable, no sea-skimming or altitude behavior in 4B. Only `vertical_reference` changes guidance physics in 4B (it gates the `+(0,0,g)` gravity compensation in both Cartesian `PnApn` and angle-rate PN).
+- **Validation and compatibility.** Undefined bits or unknown computer/source bytes fail construction (`ArgumentOutOfRangeException`) and therefore bake/load (`InvalidDataException`). `analog_rate_loop` additionally rejects: any `sensor_mounts` on the asset, `seeker.midcourse_datalink: true`, and any asset carrying both `seeker:` (SARH) and `ir_seeker:`; these throw `ArgumentException` from `OrdnanceDefinition.ValidateGncCompatibility` (surfaced as a bake error; `InvalidDataException` from the self-load check on pack load). `digital_hybrid_gnc` accepts all combinations. Unknown keys under `guidance:` are rejected by `guidanceFields.Finish()`.
+- **Binary section 23 — GNC extension (landed; optional role-local ordnance section).** Emitted by `ConfigBaker` only when `GuidanceComputerKind != DigitalHybridGnc`, `ClosingSpeedSource != None`, or `InstalledNavSensors != FromLegacy(NavigationSuite)`. Header: `id=23` (`u16`), `flags=0` (`u16`), `version=1` (`u16`), reserved `0` (`u16`), `length=6` (`u32`); payload: `installed_nav_sensors` (`u16` LE), `guidance_computer` (`u8`: `0=analog_rate_loop`, `1=digital_hybrid_gnc`), `closing_speed_source` (`u8`: `0..3`), reserved (`u16` LE, must be zero). Emitted after section 19 and before 24/25. `SimDef.Load` rejects section 23 on a non-ordnance role (`InvalidDataException("Ordnance GNC extension section is only valid for ordnance packs.")`), wrong flags/version/length (`"Incompatible ordnance GNC extension section."`), section 23 on unguided ordnance (`"GNC extension section requires guided ordnance."`), and a payload length other than 6, nonzero reserved bytes, undefined nav bits or unknown computer/source enums (`"Invalid ordnance GNC extension section."`), all as `InvalidDataException`. Absent section 23 keeps the mapping above. Older readers skip it because `flags=0`. Base ordnance payload schema remains `2`.
+- **Legacy defaults on the wire.** A legacy guided asset (no new keys, default `navigation_suite: ins_gnss`, digital computer, source `none`) resolves `InstalledNavSensors = LegacyDefault` and emits neither section 23 nor changed section-17 bytes, so its pack bytes and hash are unchanged. An asset that already authored a non-default `navigation_suite` emits section 17 as before and still emits no section 23 when computer/source are default and `InstalledNavSensors == FromLegacy(NavigationSuite)`.
 
 ## Optional passive SARH seeker block (ordnance section 7)
 
@@ -225,6 +246,117 @@ legacy ordnance packs omit it, remain byte-identical, and default to
 bytes. Missing seeker with section 13, wrong length, invalid flag or invalid
 thresholds are rejected on load/bake; thresholds are validated by
 `CounterCountermeasureGate.ValidateConfig`.
+
+## Optional IR seeker block (`ir_seeker:`) — ordnance section 24
+
+Landed in `SimCore/IrSeeker.cs`, `SimCore/EoIrPersistence.cs` (`IrSeekerPersistence`), `ConfigBaker.ReadIrSeekerSpec`, `SimDef.ReadIrSeeker`. Allowed on `role: ordnance` only, requires a `guidance:` block, cannot be combined with the passive SARH `seeker:` block, and is fire-and-forget (external cue only; no LOAL/midcourse datalink). It defines the blind Gen 1–3 seeker; the guidance law, computer, nav sensors and nominal closing speed are still authored in `guidance:`.
+
+```yaml
+ir_seeker:
+  kind: gen1_reticle               # REQUIRED: gen1_reticle | gen2_rosette | gen3_two_color
+  preferred_mode: none             # optional: none (default) | reticle_am | rosette_fm | two_color_ratio | two_color_near_uv
+                                   #   gen1 accepts only none|reticle_am; gen2 only none|rosette_fm;
+                                   #   gen3 only none|two_color_ratio|two_color_near_uv
+  midcourse_datalink: false       # optional bool; only false accepted; true is rejected (no LOAL/midcourse datalink fusion)
+  # All 33 numeric knobs below are optional; omitted knobs take IrSeekerSpec.Default(kind, preferred_mode).
+  # Values shown are the Gen 1 defaults; Gen 2/3 differences are listed in the table.
+  noise_equivalent_irradiance_wm2: 5.0e-8
+  uncooled_noise_equivalent_irradiance_wm2: 5.0e-8
+  coolant_duration_s: 0.0
+  swir_blip_noise_coefficient_wm2: 8.0e-7
+  mwir_blip_noise_coefficient_wm2: 8.0e-11
+  near_uv_blip_noise_coefficient_wm2: 2.0e-13
+  near_uv_noise_equivalent_irradiance_wm2: 5.0e-8
+  field_of_view_rad: 0.05
+  gimbal_limit_rad: 0.45
+  max_slew_rate_radps: 1.0471975511965976
+  reticle_gain_radps_per_unit: 1.5
+  acquisition_snr_threshold: 2.0
+  track_snr_threshold: 1.4
+  max_los_rate_radps: 5.0
+  reticle_spin_hz: 100.0
+  dead_zone_radius: 0.15
+  linear_zone_radius: 0.45
+  irccm_brightness_jump_eta: 1.5
+  irccm_brightness_baseline_tau_s: 0.5
+  irccm_centroid_step_rad: 0.008726646259971648
+  irccm_coast_min_s: 0.4
+  irccm_coast_max_s: 1.2
+  irccm_coast_duration_s: 0.8
+  irccm_narrow_gate_rad: 0.01308996938995747
+  irccm_coast_rate_decay_per_s: 0.25
+  irccm_lamp_frequency_tolerance_hz: 2.0
+  two_color_ratio_threshold: 1.5
+  two_color_noise_floor_wm2: 1.0e-18
+  near_uv_negative_threshold_wm2: 1.0e-8
+  near_uv_daylight_threshold_wm2: 1.0e-5
+  sun_exclusion_half_angle_rad: 0.2617993877991494
+  sun_dazzle_threshold_wm2: 1.0e-3
+  laser_dazzle_threshold_wm2: 1.0e-3
+```
+
+### `kind` and `preferred_mode`
+
+- `kind` is required (`fields.Text("kind")`); `gen1_reticle` → `IrSeekerKind.Gen1Reticle = 1` (uncooled PbS SWIR spin-scan AM reticle; AIM-9B/R-3S class), `gen2_rosette` → `IrSeekerKind.Gen2Rosette = 2` (cooled 77 K InSb MWIR con-scan FM/rosette; AIM-9L/M/R-60M class), `gen3_two_color` → `IrSeekerKind.Gen3TwoColor = 3` (cooled dual-band MWIR/SWIR ratio or MWIR/Near-UV silhouette with night rosette fallback). Unknown text throws `InvalidDataException("Unknown ir_seeker.kind '<text>'; expected gen1_reticle, gen2_rosette, or gen3_two_color.")`. `OrdnanceSeekerKind.IrGen4Iir = 7` exists only as an enum reservation; there is no Gen 4 `IrSeekerKind` and no bake/load path for it (bake of a Gen 4 spec is impossible; `SimDef.Load` accepts only kind bytes `1..3`).
+- `preferred_mode` is optional, default `none`. Parser tokens: `none` → `IrSeekerMode.None` (generation default), `reticle_am` → `ReticleAm`, `rosette_fm` → `RosetteFm`, `two_color_ratio` → `TwoColorRatio`, `two_color_near_uv` → `TwoColorNearUv`, `rosette_fallback` → `RosetteFallback`. Unknown text throws `InvalidDataException("Unknown ir_seeker.preferred_mode '<text>'.")`. `IrSeekerSpec.Validate` then enforces per-kind validity: Gen 1 accepts only `none`/`reticle_am`; Gen 2 only `none`/`rosette_fm`; Gen 3 only `none`/`two_color_ratio`/`two_color_near_uv`. The token `rosette_fallback` parses but is not a valid `PreferredMode` for any kind, so it fails validation at bake (`Invalid ir_seeker definition: ...`); `RosetteFallback` is a runtime fallback state only (Gen 3 Near-UV at night). A bare `new IrSeekerSpec()` carries Gen 1 defaults; `IrSeekerSpec.Default(kind, preferredMode)` supplies the per-generation baseline used for omitted YAML knobs.
+- `midcourse_datalink`: optional boolean. Omitted or `false` accepted and not persisted (not a spec field). `true` throws `InvalidDataException("ir_seeker.midcourse_datalink is not supported: Gen 1-3 IR seekers are fire-and-forget and accept an external cue only (no LOAL/midcourse datalink fusion).")`. This rejection is independent of the guidance computer; an analog SARH asset with `seeker.midcourse_datalink: true` is separately rejected by `OrdnanceDefinition.ValidateGncCompatibility`.
+- Unknown keys under `ir_seeker:` are rejected by `fields.Finish()` ("Unknown field ..."). All numbers must be finite; `ReadIrSeekerSpec` catches `ArgumentException` from `spec.Validate()` and rethrows `InvalidDataException($"Invalid ir_seeker definition: {error.Message}", error)`.
+- Structural bake errors: missing guidance → `InvalidDataException("An ordnance 'ir_seeker' block requires a 'guidance' block.")`; both `seeker:` and `ir_seeker:` → `InvalidDataException("An ordnance cannot declare both 'seeker' (SARH) and 'ir_seeker' blocks.")`; `ir_seeker:` on a non-ordnance role is an unknown field for that role's schema (rejected).
+
+### Knob reference (all optional; units linear SI)
+
+| YAML key | `IrSeekerSpec` property | Gen 1 | Gen 2 | Gen 3 | Validation (`IrSeekerSpec.Validate`) and meaning |
+| --- | --- | --- | --- | --- | --- |
+| `noise_equivalent_irradiance_wm2` | `NoiseEquivalentIrradianceWm2` | 5.0e-8 | 1.0e-10 | 1.0e-10 | finite `> 0`. Cooled/inherently-uncooled detector read-noise NEI, W/m². |
+| `uncooled_noise_equivalent_irradiance_wm2` | `UncooledNoiseEquivalentIrradianceWm2` | 5.0e-8 | 2.0e-5 | 2.0e-5 | finite `> 0`, `>= NEI`. Degraded NEI after cryo-coolant exhaustion; Gen 1 unused (equal to NEI). |
+| `coolant_duration_s` | `CoolantDurationS` | 0.0 | 60.0 | 60.0 | finite; `>= 0` for Gen 1, `> 0` for Gen 2/3. Cryo endurance; decremented by `dt` on every kernel `Evaluate` call for Gen 2/3 (the kernel has no separate powered/caged flag or clock gate). Gen 1 is inherently uncooled and keeps zero. |
+| `swir_blip_noise_coefficient_wm2` | `SwirBlipNoiseCoefficientWm2` | 8.0e-7 | 8.0e-7 | 8.0e-7 | finite `>= 0`. Band BLIP shot-noise coefficient `c_b` in `N_eff² = NEI_eff² + c_b * E_bgPixel_b`, W/m². |
+| `mwir_blip_noise_coefficient_wm2` | `MwirBlipNoiseCoefficientWm2` | 8.0e-11 | 8.0e-11 | 8.0e-11 | finite `>= 0`. MWIR (`MWIR_Cont + MWIR_Plume`) BLIP coefficient. |
+| `near_uv_blip_noise_coefficient_wm2` | `NearUvBlipNoiseCoefficientWm2` | 2.0e-13 | 2.0e-13 | 2.0e-13 | finite `>= 0`. Near-UV BLIP coefficient (Gen 3 Near-UV mode). |
+| `near_uv_noise_equivalent_irradiance_wm2` | `NearUvNoiseEquivalentIrradianceWm2` | 5.0e-8 | 5.0e-8 | 5.0e-8 | finite `> 0`. Near-UV channel read-noise NEI, W/m². |
+| `field_of_view_rad` | `FieldOfViewRad` | 0.05 | 0.035 | 0.035 | `(0, 0.5]` rad. Half-angle radius of the instantaneous field of view. |
+| `gimbal_limit_rad` | `GimbalLimitRad` | 0.45 | 0.90 | 1.0471975511965976 | `(0, 1.5]` rad. Mechanical deflection limit measured from body FRD `+X`. |
+| `max_slew_rate_radps` | `MaxSlewRateRadps` | 1.0471975511965976 | 1.0471975511965976 | 1.3089969389957472 | `(0, 2π]` rad/s. Maximum gimbal slew rate. |
+| `reticle_gain_radps_per_unit` | `ReticleGainRadpsPerUnit` | 1.5 | 1.4 | 1.6 | `(0, 100]`. Gimbal precession gain `K_g`: commanded gimbal rate (rad/s) per unit normalised centroid error. |
+| `acquisition_snr_threshold` | `AcquisitionSnrThreshold` | 2.0 | 2.0 | 2.0 | finite `> 0`, `>= TrackSnrThreshold`. Minimum aggregate SNR to acquire (`Searching/Lost → Locked`). |
+| `track_snr_threshold` | `TrackSnrThreshold` | 1.4 | 1.4 | 1.4 | finite `> 0`, `<= AcquisitionSnrThreshold`. Below this the lock is lost. |
+| `max_los_rate_radps` | `MaxLosRateRadps` | 5.0 | 5.0 | 5.0 | `(0, 50]` rad/s. Magnitude cap applied to the emitted LOS rate. |
+| `reticle_spin_hz` | `ReticleSpinHz` | 100.0 | 275.0 | 275.0 | `(0, 10000]` Hz. Gen 1 AM reticle spin `ω_r = 2πf`; Gen 2/3 rosette/con-scan frequency; also the reticle frequency a modulated arc-lamp DIRCM must match. |
+| `dead_zone_radius` | `DeadZoneRadius` | 0.15 | 0.0 | 0.0 | `>= 0`, `< LinearZoneRadius`. Normalised reticle radius of the central dead zone (Gen 1; Gen 2/3 zero). |
+| `linear_zone_radius` | `LinearZoneRadius` | 0.45 | 1.0 | 1.0 | `> DeadZoneRadius`, `<= 1`. Normalised radius where the dead-zone window reaches unity (Gen 1). |
+| `irccm_brightness_jump_eta` | `IrccmBrightnessJumpEta` | 1.5 | 1.5 | 1.5 | finite `> 0` (design band 1.5–3.0). Coast trigger when the current in-gate energy exceeds eta times the tracked reference-energy baseline: `sumTrack > eta * E_baseline(t⁻)` (the baseline is an EMA, not the previous raw sample). |
+| `irccm_brightness_baseline_tau_s` | `IrccmBrightnessBaselineTauS` | 0.5 | 0.5 | 0.5 | finite in `(0, 10]` s. Time constant of the tracked reference-energy baseline EMA: on each non-trigger locked tick `E_baseline ← E_baseline + (sumTrack − E_baseline) * (1 − exp(−dt/tau))`; reset to `sumTrack` on acquisition/reacquisition. A finite tau lets a flare igniting over tens of milliseconds still register as a jump before the baseline adapts. |
+| `irccm_centroid_step_rad` | `IrccmCentroidStepRad` | 0.008726646259971648 | same | same | `(0, 0.5]` rad. Centroid-jump trigger `theta_step` (default 0.5°): while locked, the angle between the measured centroid LOS and the constant-rate prediction from prior `LosDirWorld`/`LosRateWorldRadps` over one `dt` exceeds this value (only evaluated once `LockTimeS >= 2*dt`). |
+| `irccm_coast_min_s` | `IrccmCoastMinS` | 0.4 | 0.4 | 0.4 | `> 0`, `<= IrccmCoastMaxS`. Lower bound of gimbal rate-memory coast duration. |
+| `irccm_coast_max_s` | `IrccmCoastMaxS` | 1.2 | 1.2 | 1.2 | `>= IrccmCoastMinS`, `<= 60` s. Upper bound of coast duration. |
+| `irccm_coast_duration_s` | `IrccmCoastDurationS` | 0.8 | 0.8 | 0.8 | `(0, 60]` s. Nominal coast duration; effective duration is clamped to `[IrccmCoastMinS, IrccmCoastMaxS]`. |
+| `irccm_narrow_gate_rad` | `IrccmNarrowGateRad` | 0.01308996938995747 | same | same | `(0, 0.5]` rad. Narrowed rosette dwell-gate radius used while coasting and during the post-coast settling hold (default 0.75°), clamped to the IFOV by the kernel. |
+| `irccm_coast_rate_decay_per_s` | `IrccmCoastRateDecayPerS` | 0.25 | 0.25 | 0.25 | `[0, 100]` 1/s. Exponential decay rate of the held LOS-rate output during coast (the gimbal itself keeps the memorised rate). |
+| `irccm_lamp_frequency_tolerance_hz` | `IrccmLampFrequencyToleranceHz` | 2.0 | 2.0 | 2.0 | finite `>= 0` Hz. Tolerance `|f_beam - ReticleSpinHz|` for a modulated arc-lamp to couple into the reticle. |
+| `two_color_ratio_threshold` | `TwoColorRatioThreshold` | 1.5 | 1.5 | 1.5 | finite `> 0`. Gen 3 ratio gate: a dwell with `R_m = E_MWIR / max(E_SWIR, eps) < threshold` is rejected as a hot-blackbody decoy (design band 1.3–1.6). |
+| `two_color_noise_floor_wm2` | `TwoColorNoiseFloorWm2` | 1.0e-18 | 1.0e-18 | 1.0e-18 | finite `> 0`. Ratio denominator noise floor `eps_noise`, W/m² (matches `OpticalPathIntegrator.TwoColorNoiseFloorWm2`). |
+| `near_uv_negative_threshold_wm2` | `NearUvNegativeThresholdWm2` | 1.0e-8 | 1.0e-8 | 1.0e-8 | finite `>= 0`. Gen 3 Near-UV silhouette gate: a dwell is admissible only when its signed Near-UV contrast is below minus this value, W/m² (aircraft silhouette negative, MTV flare positive). |
+| `near_uv_daylight_threshold_wm2` | `NearUvDaylightThresholdWm2` | 1.0e-5 | 1.0e-5 | 1.0e-5 | finite `>= 0`. Boresight near-UV background pixel irradiance above which the Near-UV variant uses daytime silhouette mode instead of night rosette fallback, W/m². |
+| `sun_exclusion_half_angle_rad` | `SunExclusionHalfAngleRad` | 0.2617993877991494 | same | same | `[0, π]` rad. Half-angle of the solar exclusion/dazzle cone around the seeker boresight (default 15°). |
+| `sun_dazzle_threshold_wm2` | `SunDazzleThresholdWm2` | 1.0e-3 | 1.0e-3 | 1.0e-3 | finite `> 0`. With the sun direction inside `SunExclusionHalfAngleRad` of the gate boresight, lock breaks/refuses acquisition when the environment's in-band solar irradiance (bands per generation/mode) reaches this value or an unoccluded primitive inside the solar cone carries at least this positive in-band contrast, W/m². |
+| `laser_dazzle_threshold_wm2` | `LaserDazzleThresholdWm2` | 1.0e-3 | 1.0e-3 | 1.0e-3 | finite `> 0`. In-band `DircmKind.Laser` on-dome irradiance at which the detector is treated as saturated/dazzled and lock breaks; arc-lamp beams never satisfy this gate, W/m². |
+
+Notes: the "design bands" (1.5–3.0 for `eta`, 1.3–1.6 for the ratio, sub-degree narrowed gate with landed default 0.75°, 70–125 Hz reticle, etc.) are the physical values expected for realistic assets; the landed `Validate()` enforces only the domain bounds in the table (it does not clamp `eta` to 3.0 or the ratio threshold to 1.6). The landed defaults were tuned so the physical MTV ignition ramp triggers the brightness-jump baseline EMA (`eta = 1.5`, `tau = 0.5 s`) and a separated flare is excluded by the 0.75° narrowed gate during coast and the post-coast settling hold. The `ir_seeker` spec carries no target identity, `IsFlare`, faction or hit-probability knob.
+
+### Binary section 24 — IR seeker definition (landed)
+
+Optional role-local ordnance section emitted by `ConfigBaker` only when `ir_seeker:` is authored, after section 23 and before section 25. Header `id=24` (`u16`), `flags=0`, `version=1`, reserved `0`, `length=268` (`IrSeekerPersistence.PayloadBytes = 4 + 33*8`; the `ConfigBaker` emission comment still says "260 bytes / 32 f64" but the code writes `IrSeekerPersistence.PayloadBytes` and `IrSeekerPersistence.Write`, so the landed payload and header length are 268 bytes / 33 doubles). Payload little-endian:
+
+| Offset | Type | Field |
+| --- | --- | --- |
+| 0 | `u8` | `kind`: `1=Gen1Reticle`, `2=Gen2Rosette`, `3=Gen3TwoColor` |
+| 1 | `u8` | `preferred_mode`: `0=None`, `1=ReticleAm`, `2=RosetteFm`, `3=TwoColorRatio`, `4=TwoColorNearUv`, `5=RosetteFallback` (validated per kind) |
+| 2 | `u16` | reserved, must be zero |
+| 4 + 8*i | `f64` | knob `i` in the order of `IrSeekerPersistence.Write` (below) |
+
+The 33 `f64` order: `noise_equivalent_irradiance_wm2`, `uncooled_noise_equivalent_irradiance_wm2`, `coolant_duration_s`, `swir_blip_noise_coefficient_wm2`, `mwir_blip_noise_coefficient_wm2`, `near_uv_blip_noise_coefficient_wm2`, `near_uv_noise_equivalent_irradiance_wm2`, `field_of_view_rad`, `gimbal_limit_rad`, `max_slew_rate_radps`, `reticle_gain_radps_per_unit`, `acquisition_snr_threshold`, `track_snr_threshold`, `max_los_rate_radps`, `reticle_spin_hz`, `dead_zone_radius`, `linear_zone_radius`, `irccm_brightness_jump_eta`, `irccm_brightness_baseline_tau_s`, `irccm_centroid_step_rad`, `irccm_coast_min_s`, `irccm_coast_max_s`, `irccm_coast_duration_s`, `irccm_narrow_gate_rad`, `irccm_coast_rate_decay_per_s`, `irccm_lamp_frequency_tolerance_hz`, `two_color_ratio_threshold`, `two_color_noise_floor_wm2`, `near_uv_negative_threshold_wm2`, `near_uv_daylight_threshold_wm2`, `sun_exclusion_half_angle_rad`, `sun_dazzle_threshold_wm2`, `laser_dazzle_threshold_wm2`. Every authored knob is persisted explicitly (overrides are not stored as deltas); on read, `IrSeekerPersistence.Read` starts from `IrSeekerSpec.Default(kind, preferredMode)`, overwrites all 33 doubles from the payload, and calls `Validate()` (confirmed in `IrSeekerPersistence.Read`).
+
+Load rules (`SimDef.Load` / `IrSeekerPersistence.Read` / `OrdnanceDefinition.WithIrSeeker`): section 24 on a non-ordnance role → `InvalidDataException("IR seeker section is only valid for ordnance packs.")`; wrong flags/version or empty payload → `InvalidDataException("Incompatible IR seeker section.")`; payload length ≠ 268 → `InvalidDataException("Incompatible IR seeker section length.")` (verified in `IrSeekerPersistence.Read`); kind byte outside 1..3 or nonzero reserved bytes → `InvalidDataException("Invalid IR seeker kind or reserved bytes.")`; invalid mode or out-of-domain knob → `InvalidDataException("Invalid IR seeker section values.", inner)`; any `ArgumentException` from the persistence read → `InvalidDataException("Invalid IR seeker section.", inner)`. Section 24 on an unguided ordnance or alongside section 7 fails through `WithIrSeeker` with `ArgumentException` ("An infrared seeker requires guidance." / "An ordnance cannot carry both a SARH and an IR seeker."). An analog computer with any sensor mount fails `ValidateGncCompatibility` after attachment. Older readers skip section 24 because `flags=0`. Bake→load→bake is byte-identical; assets without `ir_seeker:` emit no section 24 and remain byte-identical.
 
 # Ballistic YAML Schema (`role: ballistic`)
 
@@ -383,6 +515,77 @@ warhead:
 - `evasion_induced_drag_bleed_mps2_per_g2`: optional finite nonnegative effective excess induced-drag deceleration coefficient (default `0` = legacy constant-speed evader), in m/s^2 per squared lateral g. Only while the $R_{\text{ne}}$ evader turns: `a_lat = speed * abs(deltaH) / dt`, deceleration `a_bleed = coefficient * (a_lat / 9.80665)^2`, and explicit speed update `speed_next = max(0, speed - a_bleed * dt)`; with the current speed the turn rate is capped so lateral acceleration stays at `evasion_accel_g * 9.80665`. The helper clamps next speed at zero if the decrement reaches or crosses zero; otherwise, because the turn-rate guard is zero at speed `<= 1 m/s`, a step from above `1 m/s` that lands in `(0, 1]` leaves a residual speed with `deltaH == 0` on following ticks, so turning and further bleed stop and the evader coasts straight at that residual speed. Zero coefficient, zero heading change (reaction delay, straight flight, completed turn) or speed `<= 1 m/s` gives no bleed. Simplified 2D level-manoeuvre drag bleed only; no drag polar, thrust, stall, altitude loss, dive/3D evasion or energy recovery.
 - `warhead`: `arming_delay_s >= 0`, `proximity_radius_m >= 0`, `0 < frag_cone_half_angle_rad <= pi/2`, `frag_mass_kg >= 0`, `lethal_energy_threshold_j > 0`, `target_radius_m > 0`. Optional root keys for audit #29 v1 constraints (core evader keys and retained B43–B46 controls; the 41 removed synthetic error keys are unknown/rejected): `max_battery_s` (finite > 0 or `+Infinity`, default +Infinity = legacy max_flight_s only; caps launch-to-detonation flight to `floor(max_battery_s/dt+1e-9)` steps, zero steps means no flyout/detonation) and `require_lethal_kill` (boolean, default false = legacy detonation-only; true requires `outcome.Detonated` and `AirframeDestroyed` kill for a DLZ hit). `datalink_latency_s` (finite >= 0 seconds, default 0 = legacy real-time truth track cue) injects a stale guidance track: in RunShot and the finite-lag evading loop it is back-propagated from target truth with `lag=min(latency, flightTime)` (pos - v*lag + 0.5*a*lag^2, v - a*lag); in the evading loop when `latency >= elapsed flight` the cue is held at launch-time evader position/velocity with zero cue acceleration (RunShot launch-state hold). `seeker_acquisition_range_m` (default +Infinity = legacy always-current track; finite >0 or +Infinity accepted) gates active-seeker current target track inside actual range in RunShot and evading DLZ loop; outside the range the datalink/INS latency cue applies (zero latency truth outside and truth inside => unchanged legacy). `seeker_lock_time_s` (default 0 = immediate lock on entering; finite >= 0 seconds) requires continuous in-basket dwell before the seeker track replaces the datalink cue; leaving the basket resets the dwell (`TerminalLethality.AdvanceSeekerLock`). `evasion_reaction_delay_s` (default `0` s = legacy immediate evader turn; finite >= 0) delays the `R_ne` evading target's cold (+X) lateral turn: during the first delay seconds of flyout elapsed time the target keeps its nominal aspect heading, velocity and speed constant (zero turn/acceleration), and the first tick whose start-of-tick elapsed time reaches the delay (within 1e-12 s) resumes the turn toward cold (+X) using `turnRateMax = evasion_accel_g*9.80665/speed` (zero when current speed <= 1 m/s, with speed equal to targetSpeed when the induced-drag bleed below is zero) clamped to the shortest wrapped heading error. `DlzBaker.ComputeEvaderHeadingDelta` implements that tick step. `evasion_induced_drag_bleed_mps2_per_g2` (default `0` m/s^2 per squared lateral g = legacy constant-speed evader; finite >= 0) adds optional manoeuvre-induced drag speed bleed only while that evader is turning: achieved lateral acceleration `a_lat = speed * abs(deltaH) / dt`, lateral load factor magnitude `a_lat / g0` (`g0 = 9.80665 m/s^2`), excess induced-drag deceleration `a_bleed = evasion_induced_drag_bleed_mps2_per_g2 * (a_lat/g0)^2`, and explicit speed update `speed_next = max(0, speed - a_bleed*dt)` via `DlzBaker.ComputeEvaderNextSpeedMps`, with current speed used for `vel`, the current-speed turn-rate cap and `nextVel = speed_next*(cos nextHeading, sin nextHeading)` in the midpoint propagation and cue acceleration. Zero coefficient leaves speed and all legacy arithmetic unchanged; there is no bleed with zero heading change (reaction delay, straight/cold flight, completed turn, or speed <= 1 m/s), at sustained full lateral command the deceleration is the coefficient times `evasion_accel_g^2`, turns stay capped at `evasion_accel_g` g as speed falls. The helper clamps next speed at zero when a decrement reaches or crosses zero; otherwise, because the turn-rate guard is zero at speed <= 1 m/s, a step from above 1 m/s that lands in (0, 1] leaves a residual speed with deltaH == 0 on following ticks, so turning and further bleed stop and the evader coasts straight at that residual speed. Non-evading RunShot, RMax/RMin, the existing guidance/lethality/EVA models, RNG draw order/counts, pack layout and all other fields are unchanged (changed evader kinematics still feed the existing cue/guidance/lethality inputs). This models a deterministic pre-turn delay and a deterministic 2D level-manoeuvre excess-drag slowdown only (no variable/random reaction-time distribution, drag polar/thrust/density/Mach dependence, stall, altitude loss, diving/3D evasion, energy recovery or additional turn-rate limits). Negative/non-finite values of either evader key fail `InvalidDataException`. Zero `datalink_latency_s` and zero `seeker_lock_time_s` are valid defaults; invalid values (nonpositive or NaN `max_battery_s`/`seeker_acquisition_range_m`, negative or non-finite `datalink_latency_s`/`seeker_lock_time_s`, malformed booleans) fail `InvalidDataException`; legacy grids omitting them are unchanged. See `Docs/design/R3C_DLZ_CONSTRAINTS.md`. Zero `proximity_radius_m` denotes a contact-fuzed warhead (direct hit only); zero `frag_mass_kg` denotes a kinetic hit-to-kill warhead (direct hit only, no fragment/blast charge); negative values are rejected. DLZ grids use `TerminalLethality` detonation outcomes, so contact/kinetic cells register direct-hit detonations only.
 
+## Optional `thermal_source:` on airframe and ordnance (section 25)
+
+Landed in `SimCli/ConfigBaker.ReadOptionalThermalSource` (called from `WriteAirframe`/`WriteOrdnance`), emission inline in `ConfigBaker` via `ThermalSourcePersistence.Write` (~line 1054), and `SimCore/EoIrPersistence.cs` (`ThermalSourcePersistence`). Authored as an optional mapping at the root of a `role: airframe` or `role: ordnance` asset. Bakes to optional role-local **section 25** (`flags=0`, `version=1`, payload `330` bytes: `u8 kind`, `u8 afterburner_on`, then 41 little-endian `f64`), emitted on both roles after sections 23/24 (after every other optional section, so IDs stay strictly increasing). Omitted for assets without `thermal_source:`; existing packs stay byte-identical. Airframes/ordnance without a template emit no IR radiator from this path.
+
+```yaml
+thermal_source:
+  profile: default_aircraft    # optional; default default_aircraft on role: airframe, default_rocket_motor on role: ordnance
+                               # options: default_aircraft | recessed_lo_aircraft | default_rocket_motor
+  kind: aircraft               # optional: aircraft | rocket_motor; selects/overrides the template kind
+  afterburner_on: false        # optional template flag (radiant projection uses this template flag, not a live afterburner state)
+  # all 41 static template keys below are optional overrides on the selected preset.
+  # The values shown are the default_aircraft preset (ThermalSignatureModel.DefaultAircraft);
+  # the rocket-only keys at the bottom are 0/unused on aircraft and only set on rocket_motor templates.
+  length_m: 15.0
+  fuselage_radius_m: 1.5
+  nozzle_exit_area_m2: 0.55
+  nozzle_emissivity: 0.90
+  nozzle_idle_temperature_k: 650.0
+  nozzle_mil_temperature_k: 900.0
+  nozzle_afterburner_temperature_k: 1350.0
+  nozzle_cavity_half_angle_rad: 1.53588974175501
+  nozzle_cavity_exponent: 1.0
+  nozzle_ventral_mask_start: 0.20
+  nozzle_ventral_mask_end: 0.55
+  nozzle_ventral_mask_strength: 0.0
+  plume_mwir_plume_mil_wsr: 800.0
+  plume_mwir_plume_afterburner_wsr: 8000.0
+  plume_swir_mil_wsr: 10.0
+  plume_swir_afterburner_wsr: 4000.0
+  plume_mwir_cont_mil_wsr: 30.0
+  plume_mwir_cont_afterburner_wsr: 1500.0
+  plume_pressure_exponent: 0.32
+  plume_aspect_base: 0.20
+  plume_length_m: 6.0
+  plume_radius_m: 1.0
+  plume_occlusion_strength: 0.85
+  skin_planform_area_m2: 12.0
+  skin_frontal_area_m2: 3.0
+  skin_emissivity: 0.85
+  skin_recovery_factor: 0.88
+  intake_compressor_area_m2: 0.35
+  intake_compressor_temperature_k: 400.0
+  intake_emissivity: 0.60
+  intake_half_angle_rad: 0.4363323129985824
+  intake_exponent: 1.0
+  rocket_motor_thrust_n: 0.0
+  rocket_motor_reference_thrust_n: 10000.0
+  rocket_uvc_peak_wsr: 25.0
+  rocket_swir_peak_wsr: 3000.0
+  rocket_mwir_plume_peak_wsr: 5000.0
+  rocket_mwir_cont_peak_wsr: 1200.0
+  rocket_lwir_peak_wsr: 500.0
+  rocket_plume_length_m: 6.0
+  rocket_plume_radius_m: 1.5
+```
+
+- **Presets and defaults.** `profile` is optional; unknown text throws `InvalidDataException("Unknown thermal_source.profile '<text>'; expected default_aircraft, recessed_lo_aircraft, or default_rocket_motor.")`. It defaults to `default_aircraft` on `role: airframe` and `default_rocket_motor` on `role: ordnance`, so `thermal_source: {}` is valid and equivalent to the role's default preset. Every key is optional; unknown keys fail `src.Finish()`. The YAML values above are exactly `ThermalSignatureModel.DefaultAircraft`; the three presets in `SimCore/ThermalSignatureModel.cs` are:
+  - **`default_aircraft`** = `DefaultAircraft`: aircraft kind, `afterburner_on: false`; length 15 m, fuselage radius 1.5 m, nozzle exit area 0.55 m², nozzle emissivity 0.90, nozzle idle/mil/afterburner temperatures 650/900/1350 K, cavity half-angle 1.53588974175501 rad (88°), cavity exponent 1.0, ventral mask 0.20→0.55 with strength 0.0; plume MWIR-plume mil/AB 800/8000 W/sr, SWIR mil/AB 10/4000, MWIR-cont mil/AB 30/1500, pressure exponent 0.32, aspect base 0.20, length 6.0 m, radius 1.0 m, occlusion 0.85; skin planform 12.0 m², frontal 3.0 m², emissivity 0.85, recovery 0.88; intake compressor area 0.35 m², compressor temperature 400 K, emissivity 0.60, half-angle 0.4363323129985824 rad (25°), exponent 1.0; rocket-only fields at their profile defaults (zero).
+  - **`recessed_lo_aircraft`** = `DefaultAircraft` overridden with: nozzle exit area 0.35 m², nozzle emissivity 0.65, nozzle idle/mil/AB temperatures 600/750/1150 K, cavity half-angle 1.0471975511965976 rad (60°), cavity exponent 1.5, ventral mask 0.15→0.55 with strength 1.0; plume MWIR-plume mil/AB 180/1200, SWIR mil/AB 2/500, MWIR-cont mil/AB 6/300; skin emissivity 0.75; intake compressor area 0.0 m² (no straight-duct compressor face). All other fields equal `default_aircraft`.
+  - **`default_rocket_motor`** = `DefaultRocketMotor`: rocket-motor kind, `afterburner_on: false`, rocket motor thrust 10000 N, reference thrust 10000 N, UVC peak 25 W/sr, SWIR peak 3000, MWIR-plume peak 5000, MWIR-cont peak 1200, LWIR peak 500, plume length 6.0 m, plume radius 1.5 m; aircraft-specific fields remain at the profile defaults (unused by the rocket evaluator).
+  When authoring a template, only write the keys you want to override.
+- **`kind` and `afterburner_on`.** `kind: aircraft|rocket_motor` is optional; unknown text throws `InvalidDataException("Unknown thermal_source.kind '<text>'; expected aircraft or rocket_motor.")`. It sets the persisted kind byte (`0=aircraft`, `1=rocket_motor`). If it disagrees with the selected preset's kind, the template resets to that kind's default baseline before overrides (`rocket_motor` → `DefaultRocketMotor`; `aircraft` → `DefaultAircraft`), so e.g. `profile: default_rocket_motor, kind: aircraft` starts from `DefaultAircraft`; `profile: recessed_lo_aircraft, kind: aircraft` keeps the recessed preset. `afterburner_on` is an optional boolean persisted in byte 1 and used as the template's `AfterburnerOn` during projection.
+- **Persisted fields (41 doubles, exact order).** `length_m`, `fuselage_radius_m`, `nozzle_exit_area_m2`, `nozzle_emissivity`, `nozzle_idle_temperature_k`, `nozzle_mil_temperature_k`, `nozzle_afterburner_temperature_k`, `nozzle_cavity_half_angle_rad`, `nozzle_cavity_exponent`, `nozzle_ventral_mask_start`, `nozzle_ventral_mask_end`, `nozzle_ventral_mask_strength`, `plume_mwir_plume_mil_wsr`, `plume_mwir_plume_afterburner_wsr`, `plume_swir_mil_wsr`, `plume_swir_afterburner_wsr`, `plume_mwir_cont_mil_wsr`, `plume_mwir_cont_afterburner_wsr`, `plume_pressure_exponent`, `plume_aspect_base`, `plume_length_m`, `plume_radius_m`, `plume_occlusion_strength`, `skin_planform_area_m2`, `skin_frontal_area_m2`, `skin_emissivity`, `skin_recovery_factor`, `intake_compressor_area_m2`, `intake_compressor_temperature_k`, `intake_emissivity`, `intake_half_angle_rad`, `intake_exponent`, `rocket_motor_thrust_n`, `rocket_motor_reference_thrust_n`, `rocket_uvc_peak_wsr`, `rocket_swir_peak_wsr`, `rocket_mwir_plume_peak_wsr`, `rocket_mwir_cont_peak_wsr`, `rocket_lwir_peak_wsr`, `rocket_plume_length_m`, `rocket_plume_radius_m`. Total section payload `2 + 41*8 = 330` bytes (`ThermalSourcePersistence.PayloadBytes`). Runtime fields (`PositionM`, `VelocityMps`, `BodyToWorld`, `AmbientTemperatureK`, `AmbientPressurePa`, `Mach`, `ThrottleLin`, live `AfterburnerOn`, live `RocketMotorThrustN`) are filled from the live entity each projection tick and are not serialized; the template's `afterburner_on`/`rocket_motor_thrust_n` values are template inputs, not a second live state.
+- **Validation.** `ThermalSignatureModel.ValidateProfile` (now public) runs at bake and load: `kind` must be `Aircraft` or `RocketMotor`; the numeric fields must be finite and nonnegative where physically required, unit-interval quantities within `[0, 1]`; zero-temperature nozzle/intake components are accepted as radiometrically dark (Phase 4A rule) and negative/non-finite temperatures fail. Bake failure: `InvalidDataException("Invalid thermal_source: <reason>")`. Load: section length ≠ 330 → `InvalidDataException("Incompatible thermal source section length.")`; kind byte > 1 or afterburner byte > 1 → `InvalidDataException("Invalid thermal source kind or afterburner flag.")`; profile validation failure propagates its validation exception; `SimDef.ReadThermalSource` wraps `ArgumentException` as `InvalidDataException("Invalid thermal source section.", inner)`; section 25 on a role other than airframe/ordnance → `InvalidDataException("Thermal source section is only valid for airframe or ordnance packs.")`; wrong flags/version/length → `InvalidDataException("Incompatible thermal source section.")`. `AirframeDefinition.ThermalSource` / `OrdnanceDefinition.ThermalSource` expose the nullable loaded template.
+- **Runtime use.** `SimWorld` projects the template through `ThermalSignatureModel` into the blind per-evaluation `RadiantPrimitive` scene used by IR seekers and DIRCM: an airframe template contributes nozzle/plume/skin/intake primitives according to aspect and throttle; an ordnance template contributes a rocket-motor plume primitive only while live thrust `> 0`. The template is platform configuration, never read by seeker kernels; only the blind primitive output crosses the boundary.
+
 ## Optional RF & Sensor Mount Sections
 
-Both `role: ordnance` and `role: ballistic` accept optional `rcs` (`nose_m2`, `beam_m2`, `tail_m2`) and `sensor_mounts` (`kind`, `asset`, `offset_body_m`, optional `mount_to_body`). Additionally, `role: ballistic` with `kind: chaff` accepts an optional positive `peak_rcs_m2` bloom parameter and an optional `chaff_obscuration:` block (above); `kind: flare` accepts the optional `flare_thermal:` block (above).
+Both `role: ordnance` and `role: ballistic` accept optional `rcs` (`nose_m2`, `beam_m2`, `tail_m2`) and `sensor_mounts` (`kind`, `asset`, `offset_body_m`, optional `mount_to_body`). `role: airframe` accepts `sensor_mounts` too. `ConfigBaker.ParseSensorMountKind` now accepts all seven spellings `radar`, `rwr`, `ew_pod`, `irst`, `maws`, `lwr`, `dircm` (unknown → `InvalidDataException("Unknown sensor mount kind '<text>'.")`). For Phase 4B, `kind: dircm` resolves to a `role: dircm` asset in `SimDefSet.Dircms` (`SensorMountKind.Dircm = 7`); an unresolvable `dircm` mount fails pack verification with `InvalidDataException("Sensor mount does not resolve to a compatible asset.")` (or load `ArgumentException("Mounted DIRCM asset not found in SimDefSet.")`). `kind: irst/maws/lwr` are accepted as inert reserved mounts: `SimDef.VerifyMountList` returns `true` for them without requiring a corresponding asset pack, and `SimWorld.Rf.ResolveMounts` ignores them (no runtime behavior in 4B, deferred to 4D). At most one `kind: dircm` mount per entity; a duplicate throws `ArgumentException("Duplicate DIRCM mount on single entity.")`. An ordnance may carry a `kind: dircm` mount only if its guidance computer is `digital_hybrid_gnc`; `analog_rate_loop` rejects any sensor mount (`ValidateGncCompatibility`). `role: ballistic` with `kind: chaff` keeps its optional positive `peak_rcs_m2` and `chaff_obscuration:` block; `kind: flare` keeps `flare_thermal:`. `role: dircm` is a separate asset role documented in `SENSOR_SCHEMA.md`, not a `role: ballistic`/`ordnance` kind.
+
+## Explicitly not changed in 4B
+
+- Existing required fields, motor block, existing `guidance:` keys/defaults, `seeker:` (SARH), `chaff_obscuration:`, `flare_thermal:`, `rcs`, `sensor_mounts` layout (section 5) and payload schema `2` for guided ordnance are unchanged; `thermal_source:` and `ir_seeker:` are inline-only mappings (no new `ref:` component types).
+- `configs/` is not changed for the 4B baseline; no reference IR/DIRCM/thermal asset is added under `configs/`, so `config-set-hash=0x0e611e8b752f5590` stays unchanged. Tests use in-memory/fixture YAML outside `configs/`.
