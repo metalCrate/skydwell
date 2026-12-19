@@ -1,12 +1,12 @@
 # Range-free modular missile guidance contract
 
-Status: current implementation contract for Slice 1 (audits #1, #2, #3, #5); independently approved in Moldarium review #1010 on `d3179b161ba2ad1ce99bcae0e1a496326ebcd001`, findings none.
+Status: current implementation contract for Slice 1 (audits #1, #2, #3, #5), independently approved in Moldarium review #1010 on `d3179b161ba2ad1ce99bcae0e1a496326ebcd001`, findings none; Slice 2 (#23, passive SARH pure-observable migration) is implemented below and awaiting independent review.
 
 This design note fixes the additive contract used to simulate passive, range-free seekers alongside legacy
 INS/GNSS/datalink guided ordnance. It changes no existing default: YAML assets that omit the new keys bake
 byte-identical packs, and legacy guided worlds keep their existing guidance arithmetic and state-hash bytes.
-Audit #4 (three-loop missile autopilot, wind-probe removal) and #23 (SARH pure-observable migration) remain
-separate work; this contract is the guidance input they build on.
+Audit #4 (three-loop missile autopilot, wind-probe removal) remains separate work; audit #23 (SARH
+pure-observable migration) is implemented on this contract in Slice 2 below.
 
 ## Track contract (`OrdnanceTrackEstimate`)
 
@@ -114,10 +114,58 @@ In `SIM_INVARIANTS` builds, both single-body and multi-body sweeps validate all 
 `LosRateRadpsWorld` / `ClosingSpeedMps` must be finite; unknown `Kind` bytes are rejected. Public
 `SetOrdnanceTrack` also rejects unknown kinds and invalid angle-track payloads before storing them.
 
+## Slice 2: passive SARH pure-observable seeker (#23)
+
+`SarhSeekerKernel.EvaluateSarhSeeker` gains a trailing optional `double nominalClosingSpeedMps = 0.0`,
+validated finite and `>= 0`. `SimWorld.UpdateSarhOrdnance` forwards
+`OrdnanceGuidanceDefinition.Guidance?.NominalClosingSpeedMps ?? 0.0`. Closing speed is never constructed
+from target-truth platform velocity projections or an un-noised LOS; the three cases are:
+
+| Seeker configuration | `SarhSeekerState.ClosingSpeedMps` | Guidance input |
+| --- | --- | --- |
+| `RequireRearReference = true` | `Vc_est = clamp(max(0, -0.5 * (measuredPathRate - rearRefPathRateMps)))`, smoothed `0.6*Vc_est + 0.4*prior` on same-target updates | Measured closing speed |
+| `RequireRearReference = false`, `nominalClosingSpeedMps > 0` | exactly `0.0` | `AngleRateOnly` track with zero measured closure; `StepGuided` uses `NominalClosingSpeedMps` for angle-only PN |
+| `RequireRearReference = false`, `nominalClosingSpeedMps == 0` | `Vc_est = clamp(max(0, -0.5 * measuredPathRate))`, same smoothing | Front-dish-only Doppler approximate closure (default) |
+
+For the rear-reference mixer beat, the direct-path carrier Doppler is deterministic and physical:
+`f_d,ref = -(v_msl - v_tx) . u_tx->msl / lambda`, `rearRefPathRateMps = -lambda * f_d,ref`. It is computed
+only after the existing rear-reference validity checks (MDS, SINR against noise plus in-band jamming,
+horizon/terrain/atmosphere/chaff) pass; nonfinite results make the reference invalid. Subtracting that
+reference path rate from the measured front-dish path rate cancels illuminator common-mode motion and yields
+`-2 * Leg-2 closing speed` for a forward engagement. `SarhSeekerDiagnostics` gains trailing non-hashed
+`RearReferencePathRateMps` for this reference leg. The flight-state illuminator/missile velocities are used
+only for this direct-path reference observable and link geometry, never as target-truth guidance inputs.
+
+`SarhSeekerKernel.BuildEstimate(in SarhSeekerState state, double simTimeS)` replaces the synthetic Cartesian
+builder. It returns default outside `Locked`/`Coasting`; otherwise it propagates
+`Normalize(RotateLos(LosDirWorld, LosRateWorldRadps, elapsed))` with
+`elapsed = max(0, simTimeS - LastDetectTimeS)`, rejects nonfinite or non-unit directions and nonfinite
+rate/closure, projects `LosRateWorldRadps` orthogonal to the propagated LOS, and returns
+`OrdnanceTrackEstimate.FromAngleRate(losDir, losRate, state.ClosingSpeedMps)`. The estimate therefore has
+`Kind = AngleRateOnly` and zero Cartesian position, velocity and acceleration; there is no synthetic 500 m
+world point, no `DefaultAssumedRangeM`, and no own-ship velocity term. Missile position/velocity remain
+physical link-geometry inputs to the seeker but are not passed to `BuildEstimate`.
+
+`SarhSeekerState.RangeAssumedM` is retained only as a zero-valued field so multi-body snapshot schema `16`
+and its layout stay unchanged; it no longer carries a nominal range. `SimWorld.UpdateSarhOrdnance` still
+drives terminal guidance from the seeker's AngleRateOnly track, while the existing opt-in launcher Cartesian
+midcourse datalink path is unchanged.
+
+The illustrative `configs/reference/cold-war/sarh-missile.yaml` now sets
+`guidance.nominal_closing_speed_mps: 950.0` (synthetic, not historical calibration) so the plain
+non-rear-reference seeker uses pure angle-only guidance with nominal closure; config-set hash changes from
+`0xf2e7be50c99d562e` to `0x06f3ab1fa295bd4f`, and `ReferenceConfigTests`/`SensorConfigTests` assert the new
+value. Absent or zero nominal closure keeps the front-dish-only approximation. Closed-loop synthetic
+fixtures use nominal `950.0`: the clear-LOS engagement destroys the target, and its no-warhead flyby control
+records exact swept CPA `21.45944950263143 m` (inside the 22 m proximity radius; the warhead run's own
+tracked minimum before despawn is `21.46 m`). Rear-reference kernel tests cover an airborne moving
+illuminator, beat cancellation, and common-velocity-boost invariance.
+
 ## Compatibility and deferred scope
 
-Existing twenty-field guidance definitions, configs, packs, snapshots, and deterministic legacy guided
-trajectories must remain byte-identical. New standalone seeker dynamics and real passive SARH/IR sensors are
-not added here; `SarhSeekerKernel` keeps its current synthetic estimate until Slice 2 (#23) migrates it onto
-this contract. Additional roadmap laws/modes (`TruePn`, `Apn`, `BeamRider`, `Clos`, `LoalInsCued`,
-`LoalDatalinkCued`, roll modes) are not implemented by this slice.
+Existing twenty-field guidance definitions, untouched configs, packs, snapshots, and deterministic legacy
+guided trajectories remain byte-identical. New standalone seeker dynamics and real passive SARH/IR sensors
+are not added here; Slice 2 migrates the existing passive `SarhSeekerKernel` onto this contract and changes
+the illustrative reference SARH asset's guidance closure value as described above. Additional roadmap
+laws/modes (`TruePn`, `Apn`, `BeamRider`, `Clos`, `LoalInsCued`, `LoalDatalinkCued`, roll modes) are not
+implemented by these slices.

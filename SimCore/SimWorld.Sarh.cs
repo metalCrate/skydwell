@@ -17,6 +17,11 @@ public sealed partial class SimWorld
     /// (or while outside HandoffRangeM); once inside the handoff range the
     /// missile flies on its own seeker estimate. A non-continuous missile
     /// without datalink never reads launcher tracker state.
+    /// The pure seeker estimate is a range-free <see cref="OrdnanceTrackKind.AngleRateOnly"/>
+    /// track built by <see cref="SarhSeekerKernel.BuildEstimate"/> from observed
+    /// LOS/rate and Doppler-derived closing speed only. The guidance definition's
+    /// nominal closing speed is forwarded so angle-only missiles can emit zero
+    /// measured closure and let <see cref="OrdnanceDynamics.StepGuided"/> use it.
     /// </summary>
     private void UpdateSarhOrdnance(int w, SarhSeekerSpec spec, double simTimeS, ReadOnlySpan<ChaffCloudDescriptor> chaffClouds)
     {
@@ -94,6 +99,7 @@ public sealed partial class SimWorld
         }
 
         FrontEndConfig seekerFrontEnd = spec.FrontEnd;
+        double nominalClosingSpeedMps = ordnanceSetups![w]!.Definition.Guidance?.NominalClosingSpeedMps ?? 0.0;
         _ = SarhSeekerKernel.EvaluateSarhSeeker(
             rfBusEmissions.AsSpan(0, rfBusCount),
             rfBusModes.AsSpan(0, rfBusCount),
@@ -112,7 +118,8 @@ public sealed partial class SimWorld
             ref random[0],
             out SarhSeekerState next,
             out OrdnanceTrackEstimate seekerEstimate,
-            out SarhSeekerDiagnostics diagnostics);
+            out SarhSeekerDiagnostics diagnostics,
+            nominalClosingSpeedMps);
 
         ordnanceSarhStates![w] = next;
         sarhDiagnosticsScratch![w] = diagnostics;

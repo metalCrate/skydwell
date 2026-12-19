@@ -121,8 +121,8 @@ flowchart LR
 - **Addresses:** `#23`, `#34 (DRFM)`, `#14 (SARH illuminator/chaff)`
 - **Implementation Requirements:**
   1. **No Ground-Truth Illuminator/Own Velocity Leak (`SarhSeekerKernel.cs:274-338` — `#23`):**
-     - When `RequireRearReference == true`, compute closing rate directly from the measurable **target-minus-rear-reference beat Doppler** (no access to `emission.VelocityMps` or un-noised `u1`/`u2`).
-     - When `RequireRearReference == false` (plain receiver without INS/rear-ref), use angle-rate PN with configured nominal closing speed (or measured seeker Doppler if own-speed air-data is configured) and body-frame LOS rate without synthesizing a fake 500 m 3D world coordinate.
+     - When `RequireRearReference == true`, compute closing rate from the measurable **target-minus-rear-reference beat Doppler**: the direct-path reference carrier Doppler is the deterministic physical observable `f_d,ref = -(v_msl - v_tx) . u_tx->msl / lambda` (flight-state velocities only for this reference leg, not target-truth projections or un-noised target LOS); the beat `measuredPathRate - rearRefPathRateMps` drives closing speed and cancels illuminator common motion.
+     - When `RequireRearReference == false` (plain receiver without INS/rear-ref): with configured `nominal_closing_speed_mps > 0`, emit zero measured closure and guide with `AngleRateOnly` plus the nominal closing speed; with nominal zero/absent, derive a forward-engagement approximation from front-dish Doppler only (`max(0, -0.5 * measuredPathRate)`); never synthesize a fake 500 m 3D world coordinate or read un-noised target LOS/truth velocities for guidance.
   2. **Seeker CCM & DRFM (`SarhSeekerKernel.cs` — `#34`):**
      - Process collocated `DrfmRepeater` emissions on the SARH seeker and pass seeker detections through `CounterCountermeasureGate` (activating `Receiver.AngleTracker` conical-scan AM vulnerability vs. monopulse immunity).
   3. **Bistatic Chaff Resolution Cell & Channel Coding (`SarhSeekerKernel.cs:346-389` — `#14`):**

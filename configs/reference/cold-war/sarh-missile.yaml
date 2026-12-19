@@ -56,6 +56,9 @@ guidance:
   handoff_cone_rad: 1.0471975511965976
   rate_kp: 12.0
   aoa_kp: 5.0
+  # Plain non-rear-reference passive seeker (no Doppler speed estimator):
+  # illustrative nominal closure for angle-only PN, not historical calibration.
+  nominal_closing_speed_mps: 950.0
 seeker:
   receiver:
     role: one_way_intercept

@@ -171,8 +171,10 @@ public sealed class SarhSeekerTests
         double rxSystemLoss = 2.0,
         double? rearMainlobeGain = null,
         double rearSidelobeGain = 0.5,
-        double rearHalfBeamwidthRad = 1.2)
+        double rearHalfBeamwidthRad = 1.2,
+        double nominalClosingSpeedMps = 0.0)
     {
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
         string seekerBlock = string.Empty;
         if (includeSeeker)
         {
@@ -185,7 +187,6 @@ public sealed class SarhSeekerTests
                         half_beamwidth_rad: {rearHalfBeamwidthRad.ToString(System.Globalization.CultureInfo.InvariantCulture)}
                   """
                 : string.Empty;
-            var inv = System.Globalization.CultureInfo.InvariantCulture;
             seekerBlock = $"""
                 seeker:
                   receiver:
@@ -243,6 +244,10 @@ public sealed class SarhSeekerTests
               aoa_kp: 5.0
             """
             : string.Empty;
+        if (includeGuidance && nominalClosingSpeedMps > 0.0)
+        {
+            guidanceBlock += $"\n  nominal_closing_speed_mps: {nominalClosingSpeedMps.ToString(inv)}";
+        }
 
         return $"""
             role: ordnance
@@ -275,7 +280,8 @@ public sealed class SarhSeekerTests
     private static SimDefSet LoadSarhCombatAssets(
         bool requireContinuousIllumination = true,
         double handoffRangeM = 1500.0,
-        bool midcourseDatalink = false)
+        bool midcourseDatalink = false,
+        double nominalClosingSpeedMps = 0.0)
     {
         string airYaml = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "FlightFixtures", "air.yaml"));
         string basePlane = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "FlightFixtures", "synthetic-airframe.yaml"));
@@ -315,7 +321,8 @@ public sealed class SarhSeekerTests
             ["sarh-ord.simdef"] = ConfigBaker.Bake(BuildSarhOrdnanceYaml(
                 requireContinuousIllumination: requireContinuousIllumination,
                 midcourseDatalink: midcourseDatalink,
-                handoffRangeM: handoffRangeM)),
+                handoffRangeM: handoffRangeM,
+                nominalClosingSpeedMps: nominalClosingSpeedMps)),
             ["chaff.simdef"] = ConfigBaker.Bake(chaffYaml),
         });
         set.VerifySensorMounts();
@@ -644,25 +651,24 @@ public sealed class SarhSeekerTests
         Assert.Equal(0.0, next.LastDetectTimeS, 12);
         Assert.InRange(Math.Abs(Length(next.LosDirWorld) - 1.0), 0.0, 1e-9);
         Assert.True(next.ClosingSpeedMps > 0.0);
+        Assert.Equal(0.0, next.RangeAssumedM);
         Assert.True(estimate.Valid);
+        Assert.Equal(OrdnanceTrackKind.AngleRateOnly, estimate.Kind);
+        Assert.Equal(default, estimate.PositionM);
+        Assert.Equal(default, estimate.VelocityMps);
+        Assert.Equal(default, estimate.AccelerationMps2);
+        Assert.True(Length(Sub(next.LosDirWorld, estimate.LosDirWorld)) < 1e-12);
+        Assert.True(Length(Sub(next.LosRateWorldRadps, estimate.LosRateRadpsWorld)) < 1e-12);
+        Assert.Equal(next.ClosingSpeedMps, estimate.ClosingSpeedMps);
+        Assert.True(Math.Abs(Dot(estimate.LosRateRadpsWorld, estimate.LosDirWorld)) < 1e-12);
+        // Non-rear-reference seeker without a nominal fallback: closing speed is
+        // derived only from the measured front-dish Doppler path rate.
+        Assert.Equal(Math.Max(0.0, -0.5 * next.TrackedPathRateMps), next.ClosingSpeedMps, 12);
         Assert.Equal(targetHandle, next.Target);
-        double estRange = Length(Sub(estimate.PositionM, mslPos));
-        Assert.Equal(SarhSeekerKernel.DefaultAssumedRangeM, estRange, 6);
-
-        // The synthetic estimate must reproduce the seeker's closing speed and
-        // LOS angular rate when consumed by StepGuided's PN equations.
-        Vec3d estRel = Sub(estimate.VelocityMps, mslVel);
-        Vec3d estLos = Sub(estimate.PositionM, mslPos);
-        double estClosure = -Dot(estLos, estRel) / Length(estLos);
-        Assert.Equal(next.ClosingSpeedMps, estClosure, 6);
-        Vec3d omegaEst = new(
-            ((estLos.Y * estRel.Z) - (estLos.Z * estRel.Y)) / (estRange * estRange),
-            ((estLos.Z * estRel.X) - (estLos.X * estRel.Z)) / (estRange * estRange),
-            ((estLos.X * estRel.Y) - (estLos.Y * estRel.X)) / (estRange * estRange));
-        Assert.True(Length(Sub(omegaEst, next.LosRateWorldRadps)) < 1e-9);
 
         // Second dwell in a rotating LOS geometry: the alpha-beta observer
-        // produces a non-zero LOS rate and the estimate reproduces it.
+        // produces a non-zero LOS rate and the range-free estimate reproduces it
+        // while smoothing the observable closing speed.
         var mslPos2 = new Vec3d(mslPos.X + (mslVel.X * Dt), mslPos.Y + (mslVel.Y * Dt), mslPos.Z + (mslVel.Z * Dt));
         var targetPos2 = new Vec3d(targetPos.X + (targetVel.X * Dt), targetPos.Y + (targetVel.Y * Dt), targetPos.Z + (targetVel.Z * Dt));
         var txPos2 = new Vec3d(txPos.X + (txVel.X * Dt), txPos.Y + (txVel.Y * Dt), txPos.Z + (txVel.Z * Dt));
@@ -678,17 +684,290 @@ public sealed class SarhSeekerTests
         Assert.Equal(SarhSeekerPhase.Locked, next2.Phase);
         Assert.True(Length(next2.LosRateWorldRadps) > 1e-6);
         Assert.True(estimate2.Valid);
-        Vec3d rel2 = Sub(estimate2.VelocityMps, mslVel);
-        Vec3d los2 = Sub(estimate2.PositionM, mslPos2);
-        double range2 = Length(los2);
-        Assert.Equal(SarhSeekerKernel.DefaultAssumedRangeM, range2, 6);
-        double closure2 = -Dot(los2, rel2) / range2;
-        Assert.Equal(next2.ClosingSpeedMps, closure2, 6);
-        Vec3d omega2 = new(
-            ((los2.Y * rel2.Z) - (los2.Z * rel2.Y)) / (range2 * range2),
-            ((los2.Z * rel2.X) - (los2.X * rel2.Z)) / (range2 * range2),
-            ((los2.X * rel2.Y) - (los2.Y * rel2.X)) / (range2 * range2));
-        Assert.True(Length(Sub(omega2, next2.LosRateWorldRadps)) < 1e-9);
+        Assert.Equal(OrdnanceTrackKind.AngleRateOnly, estimate2.Kind);
+        Assert.Equal(default, estimate2.PositionM);
+        Assert.Equal(default, estimate2.VelocityMps);
+        Assert.Equal(default, estimate2.AccelerationMps2);
+        Assert.True(Length(Sub(next2.LosDirWorld, estimate2.LosDirWorld)) < 1e-12);
+        Assert.True(Length(Sub(next2.LosRateWorldRadps, estimate2.LosRateRadpsWorld)) < 1e-12);
+        Assert.True(Math.Abs(Dot(estimate2.LosRateRadpsWorld, estimate2.LosDirWorld)) < 1e-12);
+        double rawClosure2 = Math.Max(0.0, -0.5 * next2.TrackedPathRateMps);
+        double expectedClosure2 = (0.6 * rawClosure2) + (0.4 * next.ClosingSpeedMps);
+        Assert.Equal(expectedClosure2, next2.ClosingSpeedMps, 12);
+        Assert.Equal(next2.ClosingSpeedMps, estimate2.ClosingSpeedMps);
+    }
+
+    [Fact]
+    public void SarhEstimateIsPureObservableAngleRateWithoutGroundTruthLeakage()
+    {
+        SarhSeekerSpec spec = MakeSpec(minClosingSpeedMps: 0.0);
+        var terrain = new ClearTerrain();
+        var txPos = new Vec3d(0.0, 0.0, 5000.0);
+        var txVel = new Vec3d(220.0, 0.0, 0.0);
+        var targetPos = new Vec3d(3000.0, 0.0, 5000.0);
+        var targetVel = new Vec3d(-160.0, 0.0, 0.0);
+        var mslPos = new Vec3d(20.0, 500.0, 5000.0);
+        Vec3d u2 = Unit(Sub(targetPos, mslPos));
+        var mslVel = new Vec3d(u2.X * 520.0, u2.Y * 520.0, 0.0);
+        Quatd mslBody = QuatZ(Math.Atan2(u2.Y, u2.X));
+        Vec3d u1 = Unit(Sub(targetPos, txPos));
+        RfEmission emission = MakeEmission(txPos, txVel, u1, targetPos);
+        EntityHandle targetHandle = EntityHandle.Create(2, 1);
+        RfTargetDescriptor target = MakeTarget(targetPos, targetVel, QuatZ(Pi), handle: targetHandle);
+        FrontEndConfig fe = SarhSeekerKernel.DefaultFrontEndConfig with { BypassCfarThreshold = true };
+
+        (bool Detected, SarhSeekerState State, OrdnanceTrackEstimate Estimate, SarhSeekerDiagnostics Diag) Run(ulong seed, Vec3d delta)
+        {
+            RfEmission shiftedEmission = emission with
+            {
+                VelocityMps = new Vec3d(txVel.X + delta.X, txVel.Y + delta.Y, txVel.Z + delta.Z),
+            };
+            RfTargetDescriptor shiftedTarget = target with
+            {
+                VelocityMps = new Vec3d(targetVel.X + delta.X, targetVel.Y + delta.Y, targetVel.Z + delta.Z),
+            };
+            var shiftedMslVel = new Vec3d(mslVel.X + delta.X, mslVel.Y + delta.Y, mslVel.Z + delta.Z);
+            Xoroshiro128Plus rng = SeededRng(seed);
+            bool detected = SarhSeekerKernel.EvaluateSarhSeeker(
+                [shiftedEmission], [RfRadarMode.Stt], [shiftedTarget], terrain, spec, default,
+                mslPos, shiftedMslVel, mslBody, 0.0, Dt, fe, ReadOnlySpan<ChaffCloudDescriptor>.Empty,
+                default, ref rng, out SarhSeekerState state, out OrdnanceTrackEstimate estimate,
+                out SarhSeekerDiagnostics diag);
+            return (detected, state, estimate, diag);
+        }
+
+        var baseline = Run(1234UL, default);
+        Assert.True(baseline.Detected);
+        Assert.True(baseline.State.Locked);
+        Assert.Equal(0.0, baseline.State.RangeAssumedM);
+        Assert.False(baseline.State.RearReferenceValid);
+        Assert.True(baseline.Estimate.Valid);
+        Assert.Equal(OrdnanceTrackKind.AngleRateOnly, baseline.Estimate.Kind);
+        Assert.Equal(default, baseline.Estimate.PositionM);
+        Assert.Equal(default, baseline.Estimate.VelocityMps);
+        Assert.Equal(default, baseline.Estimate.AccelerationMps2);
+        double wavelength = RfMath.SpeedOfLightMps / emission.CenterFrequencyHz;
+        double measuredPathRateMps = -wavelength * baseline.State.DopplerHz;
+        Assert.Equal(baseline.State.TrackedPathRateMps, measuredPathRateMps, 12);
+        Assert.Equal(1.0, Length(baseline.Estimate.LosDirWorld), 12);
+        Assert.True(Length(Sub(baseline.Estimate.LosDirWorld, baseline.State.LosDirWorld)) < 1e-12);
+        Assert.True(Length(Sub(baseline.Estimate.LosRateRadpsWorld, baseline.State.LosRateWorldRadps)) < 1e-12);
+        Assert.Equal(0.0, Dot(baseline.Estimate.LosRateRadpsWorld, baseline.Estimate.LosDirWorld), 12);
+        double expectedClosure = Math.Max(0.0, -0.5 * measuredPathRateMps);
+        Assert.Equal(expectedClosure, baseline.State.ClosingSpeedMps, 12);
+        Assert.Equal(expectedClosure, baseline.Estimate.ClosingSpeedMps, 12);
+
+        // BuildEstimate propagates the tracked LOS/rate without ever creating a Cartesian point.
+        double futureS = 0.05;
+        Vec3d rate = new(-0.012, 0.016, 0.01);
+        SarhSeekerState rotating = baseline.State with
+        {
+            LastDetectTimeS = 0.0,
+            LosDirWorld = new Vec3d(0.8, 0.6, 0.0),
+            LosRateWorldRadps = rate,
+        };
+        OrdnanceTrackEstimate extrapolated = SarhSeekerKernel.BuildEstimate(in rotating, futureS);
+        Assert.True(extrapolated.Valid);
+        Assert.Equal(OrdnanceTrackKind.AngleRateOnly, extrapolated.Kind);
+        Assert.Equal(default, extrapolated.PositionM);
+        Assert.Equal(default, extrapolated.VelocityMps);
+        Assert.Equal(default, extrapolated.AccelerationMps2);
+        Assert.Equal(1.0, Length(extrapolated.LosDirWorld), 12);
+        Assert.True(Length(Sub(extrapolated.LosDirWorld, rotating.LosDirWorld)) > 1e-4);
+        Assert.Equal(0.0, Dot(extrapolated.LosRateRadpsWorld, extrapolated.LosDirWorld), 12);
+        Assert.Equal(Length(rate), Length(extrapolated.LosRateRadpsWorld), 12);
+        Assert.Equal(baseline.State.ClosingSpeedMps, extrapolated.ClosingSpeedMps);
+        SarhSeekerState skewed = rotating with
+        {
+            LosRateWorldRadps = Add(rate, Scale(rotating.LosDirWorld, 3.0)),
+        };
+        OrdnanceTrackEstimate orthogonal = SarhSeekerKernel.BuildEstimate(in skewed, 0.0);
+        Assert.True(orthogonal.Valid);
+        Assert.True(Length(Sub(orthogonal.LosRateRadpsWorld, rate)) < 1e-12);
+        Assert.Equal(0.0, Dot(orthogonal.LosRateRadpsWorld, orthogonal.LosDirWorld), 12);
+        Assert.Equal(default, SarhSeekerKernel.BuildEstimate(default, 0.0));
+        Assert.Equal(default, SarhSeekerKernel.BuildEstimate(rotating with { Phase = SarhSeekerPhase.Searching }, 0.0));
+        Assert.Equal(default, SarhSeekerKernel.BuildEstimate(rotating with { Phase = SarhSeekerPhase.Lost }, 0.0));
+        Assert.True(SarhSeekerKernel.BuildEstimate(rotating with { Phase = SarhSeekerPhase.Coasting }, 0.0).Valid);
+
+        // Galilean velocity boost: the same physical geometry with every platform
+        // velocity shifted by the same delta leaves both relative velocities (and
+        // the measured front Doppler) unchanged, so the response must be unchanged.
+        // The retired truth-velocity formula would shift by 0.5*delta.(u2-u1).
+        var delta = new Vec3d(0.0, 120.0, 30.0);
+        var shifted = Run(1234UL, delta);
+        Assert.True(shifted.Detected);
+        Assert.Equal(baseline.State.TrackedPathRateMps, shifted.State.TrackedPathRateMps, 9);
+        Assert.Equal(baseline.State.DopplerHz, shifted.State.DopplerHz, 6);
+        Assert.Equal(baseline.State.ClosingSpeedMps, shifted.State.ClosingSpeedMps, 9);
+        Assert.Equal(baseline.Estimate.ClosingSpeedMps, shifted.Estimate.ClosingSpeedMps, 9);
+        Assert.True(Length(Sub(baseline.Estimate.LosDirWorld, shifted.Estimate.LosDirWorld)) < 1e-12);
+        Assert.Equal(default, shifted.Estimate.PositionM);
+        Assert.Equal(default, shifted.Estimate.VelocityMps);
+        double retiredBaseline = 0.5 * (Dot(mslVel, u2) - Dot(txVel, u1) - baseline.State.TrackedPathRateMps);
+        double retiredShifted = 0.5 * (Dot(Add(mslVel, delta), u2) -
+            Dot(Add(txVel, delta), u1) - shifted.State.TrackedPathRateMps);
+        Assert.True(Math.Abs(retiredShifted - retiredBaseline) > 5.0,
+            $"The retired truth-velocity estimator should be frame-dependent ({retiredBaseline:F3} vs {retiredShifted:F3} m/s).");
+        Assert.True(Math.Abs(shifted.State.ClosingSpeedMps - retiredBaseline) > 5.0,
+            "Observable closing speed must not equal the retired truth-velocity leak.");
+    }
+
+    [Fact]
+    public void RearReferenceBeatDopplerCancelsIlluminatorMotionAndDrivesClosingSpeed()
+    {
+        SarhSeekerSpec spec = MakeSpec(minClosingSpeedMps: 0.0, requireRearReference: true,
+            rearAntenna: new RfAntennaPattern { MainlobeGainLin = 10.0, SidelobeGainLin = 0.5, HalfBeamwidthRad = 1.2 });
+        var terrain = new ClearTerrain();
+        var txPos = new Vec3d(0.0, 0.0, 5000.0);
+        var txVel = new Vec3d(260.0, 40.0, 0.0);
+        var targetPos = new Vec3d(3000.0, 0.0, 5000.0);
+        var targetVel = new Vec3d(-160.0, 0.0, 0.0);
+        var mslPos = new Vec3d(20.0, 500.0, 5000.0);
+        Vec3d u2 = Unit(Sub(targetPos, mslPos));
+        var mslVel = new Vec3d(u2.X * 520.0, u2.Y * 520.0, 0.0);
+        Quatd mslBody = QuatZ(Math.Atan2(u2.Y, u2.X));
+        Vec3d u1 = Unit(Sub(targetPos, txPos));
+        Vec3d uRef = Unit(Sub(mslPos, txPos));
+        RfEmission emission = MakeEmission(txPos, txVel, u1, targetPos);
+        RfTargetDescriptor target = MakeTarget(targetPos, targetVel, QuatZ(Pi));
+        FrontEndConfig fe = SarhSeekerKernel.DefaultFrontEndConfig with { BypassCfarThreshold = true };
+        double wavelength = RfMath.SpeedOfLightMps / emission.CenterFrequencyHz;
+
+        (bool Detected, SarhSeekerState State, OrdnanceTrackEstimate Estimate, SarhSeekerDiagnostics Diag, Vec3d TxVel) Run(ulong seed, Vec3d delta)
+        {
+            Vec3d txVelNow = Add(txVel, delta);
+            RfEmission shiftedEmission = emission with { VelocityMps = txVelNow };
+            RfTargetDescriptor shiftedTarget = target with { VelocityMps = Add(targetVel, delta) };
+            Vec3d shiftedMslVel = Add(mslVel, delta);
+            Xoroshiro128Plus rng = SeededRng(seed);
+            bool detected = SarhSeekerKernel.EvaluateSarhSeeker(
+                [shiftedEmission], [RfRadarMode.Stt], [shiftedTarget], terrain, spec, default,
+                mslPos, shiftedMslVel, mslBody, 0.0, Dt, fe, ReadOnlySpan<ChaffCloudDescriptor>.Empty,
+                default, ref rng, out SarhSeekerState state, out OrdnanceTrackEstimate estimate,
+                out SarhSeekerDiagnostics diag);
+            return (detected, state, estimate, diag, txVelNow);
+        }
+
+        var baseline = Run(4321UL, default);
+        Assert.True(baseline.Detected);
+        Assert.True(baseline.State.Locked);
+        Assert.True(baseline.Diag.RearReferenceRequired);
+        Assert.True(baseline.Diag.RearReferenceValid);
+        Assert.True(baseline.State.RearReferenceValid);
+        Assert.Equal(0.0, baseline.State.RangeAssumedM);
+        Assert.True(baseline.TxVel.X > 200.0, "Expected a fast-moving airborne illuminator.");
+        double expectedRearPathRate = Dot(Sub(mslVel, txVel), uRef);
+        Assert.Equal(expectedRearPathRate, baseline.Diag.RearReferencePathRateMps, 9);
+        double expectedRearDoppler = -expectedRearPathRate / wavelength;
+        Assert.Equal(-wavelength * expectedRearDoppler, baseline.Diag.RearReferencePathRateMps, 9);
+        double measuredPathRate = -wavelength * baseline.State.DopplerHz;
+        Assert.Equal(baseline.State.TrackedPathRateMps, measuredPathRate, 12);
+        double expectedBeatClosure = Math.Max(0.0, -0.5 * (measuredPathRate - baseline.Diag.RearReferencePathRateMps));
+        Assert.True(expectedBeatClosure > 50.0);
+        Assert.Equal(expectedBeatClosure, baseline.State.ClosingSpeedMps, 12);
+        Assert.Equal(expectedBeatClosure, baseline.Estimate.ClosingSpeedMps, 12);
+        Assert.Equal(OrdnanceTrackKind.AngleRateOnly, baseline.Estimate.Kind);
+        Assert.Equal(default, baseline.Estimate.PositionM);
+        Assert.Equal(default, baseline.Estimate.VelocityMps);
+        Assert.Equal(default, baseline.Estimate.AccelerationMps2);
+        Assert.True(Length(Sub(baseline.Estimate.LosDirWorld, baseline.State.LosDirWorld)) < 1e-12);
+        Assert.True(Length(Sub(baseline.Estimate.LosRateRadpsWorld, baseline.State.LosRateWorldRadps)) < 1e-12);
+
+        // The old ground-truth projection is measurably different from the physical beat estimator.
+        double retiredTruth = 0.5 * (Dot(mslVel, u2) - Dot(txVel, u1) - measuredPathRate);
+        Assert.True(Math.Abs(retiredTruth - expectedBeatClosure) > 20.0,
+            $"Beat closing speed {expectedBeatClosure:F2} m/s should differ from truth leak {retiredTruth:F2} m/s.");
+
+        // Common-mode (Galilean) velocity boost changes emission.VelocityMps while
+        // leaving the physical front and rear path rates unchanged; the beat closing
+        // speed must stay the same. A direct emission.VelocityMps leak would shift.
+        var delta = new Vec3d(30.0, 140.0, -25.0);
+        var shifted = Run(4321UL, delta);
+        Assert.True(shifted.Detected);
+        Assert.NotEqual(baseline.TxVel, shifted.TxVel);
+        Assert.Equal(expectedRearPathRate, shifted.Diag.RearReferencePathRateMps, 9);
+        Assert.Equal(baseline.State.TrackedPathRateMps, shifted.State.TrackedPathRateMps, 9);
+        Assert.Equal(baseline.State.ClosingSpeedMps, shifted.State.ClosingSpeedMps, 9);
+        Assert.Equal(baseline.Estimate.ClosingSpeedMps, shifted.Estimate.ClosingSpeedMps, 9);
+        double shiftedMeasuredPathRate = -wavelength * shifted.State.DopplerHz;
+        double shiftedBeatClosure = Math.Max(0.0, -0.5 * (shiftedMeasuredPathRate - shifted.Diag.RearReferencePathRateMps));
+        Assert.Equal(shiftedBeatClosure, shifted.State.ClosingSpeedMps, 12);
+        double retiredShifted = 0.5 * (Dot(Add(mslVel, delta), u2) - Dot(Add(txVel, delta), u1) - shiftedMeasuredPathRate);
+        Assert.True(Math.Abs(retiredShifted - retiredTruth) > 5.0,
+            $"Retired truth formula should change under a common-mode velocity boost ({retiredTruth:F2} -> {retiredShifted:F2} m/s).");
+        Assert.True(Math.Abs(shifted.State.ClosingSpeedMps - retiredShifted) > 5.0);
+    }
+
+    [Fact]
+    public void NominalClosingSpeedEmitsZeroClosureAndGuidesAngleOnly()
+    {
+        SarhSeekerSpec spec = MakeSpec(minClosingSpeedMps: 0.0);
+        var terrain = new ClearTerrain();
+        var txPos = new Vec3d(0.0, 0.0, 5000.0);
+        var txVel = new Vec3d(220.0, 0.0, 0.0);
+        var targetPos = new Vec3d(3000.0, 0.0, 5000.0);
+        var targetVel = new Vec3d(-160.0, 0.0, 0.0);
+        var mslPos = new Vec3d(20.0, 500.0, 5000.0);
+        Vec3d u2 = Unit(Sub(targetPos, mslPos));
+        var mslVel = new Vec3d(u2.X * 520.0, u2.Y * 520.0, 0.0);
+        Quatd mslBody = QuatZ(Math.Atan2(u2.Y, u2.X));
+        Vec3d u1 = Unit(Sub(targetPos, txPos));
+        RfEmission emission = MakeEmission(txPos, txVel, u1, targetPos);
+        RfTargetDescriptor target = MakeTarget(targetPos, targetVel, QuatZ(Pi));
+        FrontEndConfig fe = SarhSeekerKernel.DefaultFrontEndConfig with { BypassCfarThreshold = true };
+
+        (bool Detected, SarhSeekerState State, OrdnanceTrackEstimate Estimate, SarhSeekerDiagnostics Diag) Run(double nominalClosingSpeedMps)
+        {
+            Xoroshiro128Plus rng = SeededRng(2468);
+            bool detected = SarhSeekerKernel.EvaluateSarhSeeker(
+                [emission], [RfRadarMode.Stt], [target], terrain, spec, default,
+                mslPos, mslVel, mslBody, 0.0, Dt, fe, ReadOnlySpan<ChaffCloudDescriptor>.Empty,
+                default, ref rng, out SarhSeekerState state, out OrdnanceTrackEstimate estimate,
+                out SarhSeekerDiagnostics diag, nominalClosingSpeedMps);
+            return (detected, state, estimate, diag);
+        }
+
+        var dopplerOnly = Run(0.0);
+        Assert.True(dopplerOnly.Detected);
+        Assert.True(dopplerOnly.State.ClosingSpeedMps > 50.0);
+        Assert.Equal(dopplerOnly.State.ClosingSpeedMps, dopplerOnly.Estimate.ClosingSpeedMps);
+
+        var nominal = Run(950.0);
+        Assert.True(nominal.Detected);
+        Assert.False(nominal.Diag.RearReferenceRequired);
+        Assert.False(nominal.State.RearReferenceValid);
+        Assert.Equal(0.0, nominal.State.RangeAssumedM);
+        // Front-dish Doppler would yield positive closure, but the angle-only
+        // configuration deliberately emits zero measured closure.
+        Assert.True(-0.5 * nominal.State.TrackedPathRateMps > 50.0);
+        Assert.Equal(0.0, nominal.State.ClosingSpeedMps);
+        Assert.Equal(0.0, nominal.Estimate.ClosingSpeedMps);
+        Assert.True(nominal.Estimate.Valid);
+        Assert.Equal(OrdnanceTrackKind.AngleRateOnly, nominal.Estimate.Kind);
+        Assert.Equal(default, nominal.Estimate.PositionM);
+        Assert.Equal(default, nominal.Estimate.VelocityMps);
+        Assert.Equal(default, nominal.Estimate.AccelerationMps2);
+        Assert.Equal(1.0, Length(nominal.Estimate.LosDirWorld), 12);
+        Assert.Equal(0.0, Dot(nominal.Estimate.LosRateRadpsWorld, nominal.Estimate.LosDirWorld), 12);
+
+        // Invalid nominal closing speed is rejected defensively.
+        Assert.Throws<ArgumentOutOfRangeException>(() => Run(-1.0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Run(double.NaN));
+
+        // End-to-end: the same plain non-rear-reference missile with a configured
+        // NominalClosingSpeedMps flies on AngleRateOnly + nominal closure and
+        // physically intercepts; StepGuided throws when both measured and nominal
+        // closure are zero, so a passing intercept also proves the wiring.
+        (SimWorld world, SimDefSet assets, EntityHandle shooter, EntityHandle targetEntity, EntityHandle missile, _) =
+            CreateSarhWorld(303UL, nominalClosingSpeedMps: 950.0);
+        Assert.Equal(950.0, assets.Ordnances["sarh-ord.simdef"].Guidance!.NominalClosingSpeedMps, 12);
+        Assert.False(assets.Ordnances["sarh-ord.simdef"].SarhSeeker!.RequireRearReference);
+        SarhWorldRun run = RunSarhScenario(world, assets, shooter, targetEntity, missile, 1600, chaffLeg: string.Empty);
+        Assert.True(run.SeekerEverLocked, $"Nominal-closure seeker never locked; final state {run.FinalSeekerState}, min miss {run.MinMissDistanceM:F1} m.");
+        Assert.True(run.SawAngleRateOnlyTrack, "Expected AngleRateOnly guidance track for nominal-closure SARH.");
+        Assert.True(run.SawZeroClosureAngleTrack, "Expected zero measured closure on the AngleRateOnly track while using nominal closure.");
+        Assert.True(run.TargetDestroyed, $"Expected nominal-closure angle-only SARH intercept; steps={run.Steps}, sweptCpa={run.MinSweptCpaM:F3} m, minMiss={run.MinMissDistanceM:F3} m, firstLost={run.FirstLostStep}, lastDiag={run.LastDiagnostics}.");
     }
 
     [Fact]
@@ -1257,7 +1536,13 @@ public sealed class SarhSeekerTests
         Assert.True(coasting.Coasting);
         Assert.False(coasting.Locked);
         Assert.True(coastEst.Valid);
-        Assert.True(Length(coastEst.PositionM) > 0.0);
+        Assert.Equal(OrdnanceTrackKind.AngleRateOnly, coastEst.Kind);
+        Assert.Equal(default, coastEst.PositionM);
+        Assert.Equal(default, coastEst.VelocityMps);
+        Assert.Equal(default, coastEst.AccelerationMps2);
+        Assert.Equal(1.0, Length(coastEst.LosDirWorld), 12);
+        Assert.Equal(0.0, Dot(coastEst.LosRateRadpsWorld, coastEst.LosDirWorld), 12);
+        Assert.Equal(locked.ClosingSpeedMps, coastEst.ClosingSpeedMps);
 
         // Coast expiry: Lost and guidance estimate invalid.
         Xoroshiro128Plus rng3 = SeededRng(102);
@@ -1410,6 +1695,9 @@ public sealed class SarhSeekerTests
         public bool LauncherFirmAtEnd;
         public int Steps;
         public double MinMissDistanceM = double.PositiveInfinity;
+        public double MinSweptCpaM = double.PositiveInfinity;
+        public bool SawAngleRateOnlyTrack;
+        public bool SawZeroClosureAngleTrack;
         public SarhSeekerState FinalSeekerState;
         public SarhSeekerState FirstLostState;
         public SarhSeekerDiagnostics FirstLostDiagnostics;
@@ -1427,6 +1715,12 @@ public sealed class SarhSeekerTests
         bool spawning = true;
         for (int step = 0; step < maxSteps; step++)
         {
+            OrdnanceState sweepPrevM = default;
+            FlightState sweepPrevT = default;
+            bool havePrevPair = world.Entities.IsAlive(missile) && world.Entities.IsAlive(target) &&
+                world.TryGetOrdnanceState(missile, out sweepPrevM, out _) &&
+                world.TryGetAirframeState(target, out sweepPrevT, out _);
+            Vec3d sweepRelPrev = havePrevPair ? Sub(sweepPrevM.PositionM, sweepPrevT.PositionM) : default;
             if (spawning && world.Entities.IsAlive(missile) && world.TryGetOrdnanceSeekerState(missile, out SarhSeekerState pre) && pre.Lost)
             {
                 spawning = false;
@@ -1484,12 +1778,32 @@ public sealed class SarhSeekerTests
                 {
                     run.MinMissDistanceM = dist;
                 }
+
+                if (havePrevPair)
+                {
+                    Vec3d relNow = Sub(mState.PositionM, tState.PositionM);
+                    double sweptCpaM = SweptSegmentDistance(sweepRelPrev, relNow);
+                    if (sweptCpaM < run.MinSweptCpaM)
+                    {
+                        run.MinSweptCpaM = sweptCpaM;
+                    }
+                }
             }
 
             if (world.TryGetOrdnanceSeekerState(missile, out SarhSeekerState ss))
             {
                 run.FinalSeekerState = ss;
                 run.LastDiagnostics = world.GetSarhSeekerDiagnosticsForTest(missile);
+                OrdnanceTrackEstimate guidanceTrack = world.GetOrdnanceTrackForTest(missile);
+                if (guidanceTrack.Valid && guidanceTrack.Kind == OrdnanceTrackKind.AngleRateOnly)
+                {
+                    run.SawAngleRateOnlyTrack = true;
+                    if (ss.Locked && guidanceTrack.ClosingSpeedMps == 0.0 && ss.ClosingSpeedMps == 0.0)
+                    {
+                        run.SawZeroClosureAngleTrack = true;
+                    }
+                }
+
                 if (ss.Locked)
                 {
                     run.SeekerEverLocked = true;
@@ -1581,6 +1895,15 @@ public sealed class SarhSeekerTests
         return run;
     }
 
+    /// <summary>Exact minimum distance from the origin to the linear swept relative segment a -> b.</summary>
+    private static double SweptSegmentDistance(Vec3d a, Vec3d b)
+    {
+        Vec3d segment = Sub(b, a);
+        double lengthSq = Dot(segment, segment);
+        double s = lengthSq > 1e-18 ? Math.Clamp(-Dot(a, segment) / lengthSq, 0.0, 1.0) : 0.0;
+        return Length(Add(a, Scale(segment, s)));
+    }
+
     [Fact]
     public void OwnShipSensorErrorSuppressesSarhSeekerLockVersusNoErrorControl()
     {
@@ -1605,9 +1928,11 @@ public sealed class SarhSeekerTests
         bool requireContinuousIllumination = true,
         double handoffRangeM = 1500.0,
         bool bindFirmTrackId = false,
-        bool midcourseDatalink = false)
+        bool midcourseDatalink = false,
+        double nominalClosingSpeedMps = 950.0,
+        bool hasWarhead = true)
     {
-        SimDefSet assets = LoadSarhCombatAssets(requireContinuousIllumination, handoffRangeM, midcourseDatalink);
+        SimDefSet assets = LoadSarhCombatAssets(requireContinuousIllumination, handoffRangeM, midcourseDatalink, nominalClosingSpeedMps);
         SimWorld world = SimWorld.CreateMultiBody(Dt, seed, 512, 8192, assets.ConfigSetHash);
         var shooterInit = new FlightState(new Vec3d(0, 0, 5000), new Vec3d(220, 0, 0), new Quatd(0, 0, 0, 1), default);
         var targetInit = new FlightState(new Vec3d(3000, 0, 5000), new Vec3d(-160, 0, 0), new Quatd(0, 0, 1, 0), default);
@@ -1659,7 +1984,7 @@ public sealed class SarhSeekerTests
                 default,
                 0.0);
             var wh = new WarheadParameters(0.2, 22.0, 0.7, 5.0, 100.0, 2.0);
-            missile = world.SpawnOrdnance(assets, "sarh-ord.simdef", "air.simdef", in mslInit, owner: shooter, warhead: in wh, hasWarhead: true, faction: 1);
+            missile = world.SpawnOrdnance(assets, "sarh-ord.simdef", "air.simdef", in mslInit, owner: shooter, warhead: in wh, hasWarhead: hasWarhead, faction: 1);
             // Pure SARH binding is an illuminator hint only (track id 0 allowed).
             // Non-continuous SARH may bind the launcher's firm track for midcourse.
             world.BindOrdnanceToLauncherTrack(missile, shooter, bindFirmTrackId ? firmTrackId : 0u);
@@ -1678,6 +2003,21 @@ public sealed class SarhSeekerTests
         Assert.True(run.SeekerEverLocked, $"Seeker never locked; final state {run.FinalSeekerState}, min miss {run.MinMissDistanceM:F1} m.");
         Assert.True(run.TargetDestroyed, $"Expected SARH missile to destroy target; steps={run.Steps}, minMiss={run.MinMissDistanceM:F1} m, firstLock={run.FirstLockStep}, firstLost={run.FirstLostStep}, locked={run.LockedSteps}, coasting={run.CoastingSteps}, lost={run.LostSteps}, searching={run.SearchingSteps}, snrLocked=[{run.MinSnrWhileLocked:F1},{run.MaxSnrWhileLocked:F1}], sinrMin={run.MinSinrWhileLocked:F1}, firstLostDiag={run.FirstLostDiagnostics}, lastDiag={run.LastDiagnostics}, firstLostState={run.FirstLostState}.");
         Assert.True((run.TargetKills & SubsystemKills.AirframeDestroyed) != 0);
+        Assert.True(run.SawAngleRateOnlyTrack, "Expected range-free AngleRateOnly guidance track.");
+        Assert.True(double.IsFinite(run.MinSweptCpaM) && run.MinSweptCpaM >= 0.0,
+            $"Expected a finite swept CPA; got {run.MinSweptCpaM:R} m.");
+        // Same launch/trajectory without a warhead: the missile flies through the
+        // closest point instead of despawning at fuze detonation, so the exact
+        // geometric swept CPA is recorded over the crossing segment.
+        (SimWorld flybyWorld, SimDefSet flybyAssets, EntityHandle flybyShooter, EntityHandle flybyTarget, EntityHandle flybyMissile, _) =
+            CreateSarhWorld(303UL, hasWarhead: false);
+        SarhWorldRun flyby = RunSarhScenario(flybyWorld, flybyAssets, flybyShooter, flybyTarget, flybyMissile, 1600, chaffLeg: string.Empty);
+        Assert.True(flyby.SeekerEverLocked, "Expected the no-warhead flyby control to acquire the same seeker track.");
+        Assert.True(double.IsFinite(flyby.MinSweptCpaM) && flyby.MinSweptCpaM >= 0.0,
+            $"Expected a finite exact swept CPA; got {flyby.MinSweptCpaM:R} m.");
+        Assert.True(flyby.MinSweptCpaM <= 22.0,
+            $"Expected the clear-LOS intercept trajectory to pass within the 22 m proximity radius; exact swept CPA={flyby.MinSweptCpaM:R} m.");
+        Console.WriteLine($"SARH_CLEAR_SWEPT_CPA_M={flyby.MinSweptCpaM:R}");
     }
 
     [Fact]
@@ -1743,15 +2083,16 @@ public sealed class SarhSeekerTests
         double noDlTime = (noDl.Tick - 1) * Dt;
         Assert.True(noDl.TryGetOrdnanceState(noDlMissile, out OrdnanceState noDlMsl, out _));
         OrdnanceTrackEstimate noDlGuidance = noDl.GetOrdnanceTrackForTest(noDlMissile);
-        Vec3d noDlPos = noDlMsl.PositionM;
-        Vec3d noDlVel = noDlMsl.VelocityMps;
-        OrdnanceTrackEstimate noDlExpected = SarhSeekerKernel.BuildEstimate(
-            in noDlSeeker, in noDlPos, in noDlVel, noDlTime);
+        _ = noDlMsl;
+        OrdnanceTrackEstimate noDlExpected = SarhSeekerKernel.BuildEstimate(in noDlSeeker, noDlTime);
         Assert.True(noDlGuidance.Valid);
-        Assert.Equal(noDlExpected.PositionM.X, noDlGuidance.PositionM.X, 9);
-        Assert.Equal(noDlExpected.PositionM.Y, noDlGuidance.PositionM.Y, 9);
-        Assert.Equal(noDlExpected.VelocityMps.X, noDlGuidance.VelocityMps.X, 9);
-        Assert.Equal(noDlExpected.VelocityMps.Y, noDlGuidance.VelocityMps.Y, 9);
+        Assert.Equal(OrdnanceTrackKind.AngleRateOnly, noDlGuidance.Kind);
+        Assert.Equal(default, noDlGuidance.PositionM);
+        Assert.Equal(default, noDlGuidance.VelocityMps);
+        Assert.Equal(default, noDlGuidance.AccelerationMps2);
+        Assert.True(Length(Sub(noDlExpected.LosDirWorld, noDlGuidance.LosDirWorld)) < 1e-9);
+        Assert.True(Length(Sub(noDlExpected.LosRateRadpsWorld, noDlGuidance.LosRateRadpsWorld)) < 1e-9);
+        Assert.Equal(noDlExpected.ClosingSpeedMps, noDlGuidance.ClosingSpeedMps, 9);
 
         // Capability present and a nonzero firm track bound: while outside
         // HandoffRangeM the guidance estimate is the launcher track estimate.
@@ -1778,6 +2119,7 @@ public sealed class SarhSeekerTests
         Assert.True(rangeBefore > 1500.0, $"Expected launch range beyond handoff, got {rangeBefore:F1} m.");
         OrdnanceTrackEstimate dlGuidanceBefore = dl.GetOrdnanceTrackForTest(dlMissile);
         Assert.True(dlGuidanceBefore.Valid);
+        Assert.Equal(OrdnanceTrackKind.Cartesian3D, dlGuidanceBefore.Kind);
         Assert.Equal(launcherBefore.PositionM.X, dlGuidanceBefore.PositionM.X, 9);
         Assert.Equal(launcherBefore.PositionM.Y, dlGuidanceBefore.PositionM.Y, 9);
         Assert.Equal(launcherBefore.VelocityMps.X, dlGuidanceBefore.VelocityMps.X, 9);
@@ -1802,16 +2144,16 @@ public sealed class SarhSeekerTests
 
             if (Length(Sub(launcherNow.PositionM, dlMsl.PositionM)) <= 1500.0)
             {
-                Vec3d ownPos = dlMsl.PositionM;
-                Vec3d ownVel = dlMsl.VelocityMps;
-                OrdnanceTrackEstimate ownExpected = SarhSeekerKernel.BuildEstimate(
-                    in dlSeeker, in ownPos, in ownVel, time);
+                OrdnanceTrackEstimate ownExpected = SarhSeekerKernel.BuildEstimate(in dlSeeker, time);
                 OrdnanceTrackEstimate guidance = dl.GetOrdnanceTrackForTest(dlMissile);
                 Assert.True(guidance.Valid);
-                Assert.Equal(ownExpected.PositionM.X, guidance.PositionM.X, 9);
-                Assert.Equal(ownExpected.PositionM.Y, guidance.PositionM.Y, 9);
-                Assert.Equal(ownExpected.VelocityMps.X, guidance.VelocityMps.X, 9);
-                Assert.Equal(ownExpected.VelocityMps.Y, guidance.VelocityMps.Y, 9);
+                Assert.Equal(OrdnanceTrackKind.AngleRateOnly, guidance.Kind);
+                Assert.Equal(default, guidance.PositionM);
+                Assert.Equal(default, guidance.VelocityMps);
+                Assert.Equal(default, guidance.AccelerationMps2);
+                Assert.True(Length(Sub(ownExpected.LosDirWorld, guidance.LosDirWorld)) < 1e-9);
+                Assert.True(Length(Sub(ownExpected.LosRateRadpsWorld, guidance.LosRateRadpsWorld)) < 1e-9);
+                Assert.Equal(ownExpected.ClosingSpeedMps, guidance.ClosingSpeedMps, 9);
                 sawOwnEstimate = true;
                 break;
             }
@@ -2192,4 +2534,5 @@ public sealed class SarhSeekerTests
             out _, out _, out SarhSeekerDiagnostics floodDiag);
         Assert.Equal(radarHostile.Emitter, floodDiag.Illuminator);
     }
+
 }

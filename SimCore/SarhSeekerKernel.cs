@@ -19,8 +19,6 @@ namespace SimCore;
 /// </summary>
 public static class SarhSeekerKernel
 {
-    public const double DefaultAssumedRangeM = 500.0;
-    private const double MinRangeM = 1.0;
     private const double MinSnrForCramerRao = 1e-3;
     private const double MinSnrLin = 1e-30;
     private const double LosAlpha = 0.65;
@@ -120,7 +118,8 @@ public static class SarhSeekerKernel
         ref Xoroshiro128Plus rng,
         out SarhSeekerState next,
         out OrdnanceTrackEstimate estimate,
-        out SarhSeekerDiagnostics diagnostics)
+        out SarhSeekerDiagnostics diagnostics,
+        double nominalClosingSpeedMps = 0.0)
     {
         ArgumentNullException.ThrowIfNull(spec);
         ArgumentNullException.ThrowIfNull(terrain);
@@ -139,6 +138,11 @@ public static class SarhSeekerKernel
             throw new ArgumentOutOfRangeException(nameof(missilePosM));
         }
 
+        if (!double.IsFinite(nominalClosingSpeedMps) || nominalClosingSpeedMps < 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(nominalClosingSpeedMps));
+        }
+
         SarhSeekerDiagnostics diag = default;
         Vec3d missileForward = Normalize(FrameRotation.Rotate(missileBodyToWorld, new Vec3d(1.0, 0.0, 0.0)));
         Vec3d receiveBoresight = ComputeReceiveBoresight(missileForward, in prior, spec.GimbalLimitRad);
@@ -149,7 +153,7 @@ public static class SarhSeekerKernel
         {
             diag = diag with { IlluminationValid = false };
             next = AdvanceMiss(in prior, spec, simTimeS, dt, clearLatch: false);
-            estimate = BuildEstimate(in next, in missilePosM, in missileVelMps, simTimeS);
+            estimate = BuildEstimate(in next, simTimeS);
             diagnostics = diag;
             return false;
         }
@@ -168,6 +172,7 @@ public static class SarhSeekerKernel
         // seeker look direction or the target LOS as a transmitter beam.
         bool rearValid = true;
         double rearPowerW = 0.0;
+        double rearRefPathRateMps = 0.0;
         if (spec.RequireRearReference)
         {
             rearValid = EvaluateRearReference(
@@ -175,10 +180,12 @@ public static class SarhSeekerKernel
                 busEmissions,
                 spec,
                 in missilePosM,
+                in missileVelMps,
                 missileForward,
                 terrain,
                 frontEndConfig,
                 chaffClouds,
+                out rearRefPathRateMps,
                 out rearPowerW,
                 out bool rearBand,
                 out bool rearHorizon,
@@ -191,12 +198,13 @@ public static class SarhSeekerKernel
                 CulledBand = diag.CulledBand || rearBand,
                 CulledHorizon = diag.CulledHorizon || rearHorizon,
                 CulledTerrain = diag.CulledTerrain || rearTerrain,
+                RearReferencePathRateMps = rearRefPathRateMps,
             };
             latched = latched with { RearReferenceValid = rearValid };
             if (!rearValid)
             {
                 next = AdvanceMiss(in latched, spec, simTimeS, dt, clearLatch: false);
-                estimate = BuildEstimate(in next, in missilePosM, in missileVelMps, simTimeS);
+                estimate = BuildEstimate(in next, simTimeS);
                 diagnostics = diag with { Detected = false };
                 return false;
             }
@@ -263,7 +271,7 @@ public static class SarhSeekerKernel
         if (!anyDetected)
         {
             next = AdvanceMiss(in latched, spec, simTimeS, dt, clearLatch: false);
-            estimate = BuildEstimate(in next, in missilePosM, in missileVelMps, simTimeS);
+            estimate = BuildEstimate(in next, simTimeS);
             diagnostics = diag;
             return false;
         }
@@ -296,20 +304,52 @@ public static class SarhSeekerKernel
             losRate = Sub(losRate, Scale(losDir, Dot(losRate, losDir)));
         }
 
-        // Range-free closing-velocity estimate for PN. The measured bistatic
-        // path rate is (v_t-v_tx).u1 + (v_t-v_msl).u2. With u1 ~= u2 for a
-        // forward engagement, the radar and missile radial components resolve
-        // the target's Leg-2 closing speed without needing range:
-        //   Vc2 ~= 0.5 * (v_msl.u2 - v_tx.u1 - pathRate).
-        double vcEstimate = 0.5 * (Dot(missileVelMps, bestReturn.LosUnitWorld) -
-            Dot(emission.VelocityMps, bestReturn.TxToTargetUnitWorld) - measuredPathRate);
-        if (!double.IsFinite(vcEstimate))
+        // Range-free closing-velocity estimate for PN, from measurable seeker
+        // observables only. measuredPathRate = -lambda * Doppler_front is the
+        // measured bistatic range rate of the target return; no ground-truth
+        // platform velocity or un-noised LOS unit vector enters this estimate.
+        double closingSpeed = 0.0;
+        if (spec.RequireRearReference)
         {
-            vcEstimate = 0.0;
+            // The receiver mixer beats the front target return against the
+            // direct rear reference. Subtracting the measured reference path
+            // rate cancels the illuminator's motion and leaves -2 * Leg-2
+            // closing speed for a forward engagement.
+            double vcEstimate = -0.5 * (measuredPathRate - rearRefPathRateMps);
+            if (!double.IsFinite(vcEstimate))
+            {
+                vcEstimate = 0.0;
+            }
+
+            vcEstimate = Math.Max(0.0, vcEstimate);
+            closingSpeed = sameTargetPrior
+                ? (ClosingSmoothing * vcEstimate) + ((1.0 - ClosingSmoothing) * prior.ClosingSpeedMps)
+                : vcEstimate;
+        }
+        else if (nominalClosingSpeedMps > 0.0)
+        {
+            // Pure angle-only seeker with no Doppler speed estimator: emit zero
+            // measured closure so StepGuided uses guidance.NominalClosingSpeedMps.
+            closingSpeed = 0.0;
+        }
+        else
+        {
+            // No rear reference and no nominal fallback: the front-dish Doppler
+            // is the only speed observable, approximating forward-engagement
+            // closure as -0.5 * measuredPathRate.
+            double vcEstimate = -0.5 * measuredPathRate;
+            if (!double.IsFinite(vcEstimate))
+            {
+                vcEstimate = 0.0;
+            }
+
+            vcEstimate = Math.Max(0.0, vcEstimate);
+            closingSpeed = sameTargetPrior
+                ? (ClosingSmoothing * vcEstimate) + ((1.0 - ClosingSmoothing) * prior.ClosingSpeedMps)
+                : vcEstimate;
         }
 
-        double closingSpeed = sameTargetPrior ? (ClosingSmoothing * vcEstimate) + ((1.0 - ClosingSmoothing) * prior.ClosingSpeedMps) : vcEstimate;
-        if (!double.IsFinite(closingSpeed))
+        if (!double.IsFinite(closingSpeed) || closingSpeed < 0.0)
         {
             closingSpeed = 0.0;
         }
@@ -325,26 +365,25 @@ public static class SarhSeekerKernel
             losDir,
             losRate,
             closingSpeed,
-            DefaultAssumedRangeM,
+            0.0,
             bestReturn.SnrLin,
             bestReturn.SinrLin,
             spec.RequireRearReference ? true : false);
-        estimate = BuildEstimate(in next, in missilePosM, in missileVelMps, simTimeS);
+        estimate = BuildEstimate(in next, simTimeS);
         diagnostics = diag;
         return true;
     }
 
     /// <summary>
-    /// Builds the synthetic PN/APN guidance estimate from the seeker's filtered
-    /// LOS and closing-speed estimate. Range is unobservable for CW/HPRF; a
-    /// nominal <see cref="DefaultAssumedRangeM"/> is used only for t_go
-    /// scheduling. The position/velocity pair reproduces the measured LOS
-    /// angular velocity and Leg-2 closing speed in <c>OrdnanceDynamics.StepGuided</c>.
+    /// Builds the range-free PN/APN guidance estimate from the seeker's filtered
+    /// LOS direction, LOS angular rate and observable closing-speed estimate.
+    /// The returned estimate is always <see cref="OrdnanceTrackKind.AngleRateOnly"/>
+    /// with zero Cartesian fields: no target range or world position/velocity is
+    /// synthesized for an unobservable CW/HPRF return. Returns default outside
+    /// the Locked and Coasting phases.
     /// </summary>
     public static OrdnanceTrackEstimate BuildEstimate(
         in SarhSeekerState state,
-        in Vec3d missilePosM,
-        in Vec3d missileVelMps,
         double simTimeS)
     {
         if (state.Phase is not (SarhSeekerPhase.Locked or SarhSeekerPhase.Coasting))
@@ -353,18 +392,21 @@ public static class SarhSeekerKernel
         }
 
         double elapsed = Math.Max(0.0, simTimeS - state.LastDetectTimeS);
-        Vec3d u = RotateLos(state.LosDirWorld, state.LosRateWorldRadps, elapsed);
-        double range = state.RangeAssumedM > 1.0 ? state.RangeAssumedM : DefaultAssumedRangeM;
-        Vec3d position = Add(missilePosM, Scale(u, range));
-        Vec3d velocity = Add(
-            Sub(missileVelMps, Scale(u, state.ClosingSpeedMps)),
-            Scale(Cross(state.LosRateWorldRadps, u), range));
-        if (!IsFinite(position) || !IsFinite(velocity))
+        Vec3d losDir = Normalize(RotateLos(state.LosDirWorld, state.LosRateWorldRadps, elapsed));
+        if (!IsFinite(losDir) || LengthSq(losDir) <= 0.5 ||
+            !IsFinite(state.LosRateWorldRadps) || !double.IsFinite(state.ClosingSpeedMps))
         {
             return default;
         }
 
-        return new OrdnanceTrackEstimate(true, position, velocity, default);
+        // Keep the LOS rate orthogonal to the (propagated) LOS direction.
+        Vec3d losRate = Sub(state.LosRateWorldRadps, Scale(losDir, Dot(state.LosRateWorldRadps, losDir)));
+        if (!IsFinite(losRate))
+        {
+            return default;
+        }
+
+        return OrdnanceTrackEstimate.FromAngleRate(losDir, losRate, state.ClosingSpeedMps);
     }
 
     /// <summary>
@@ -453,9 +495,7 @@ public static class SarhSeekerKernel
         public double SnrLin;
         public double SinrLin;
         public double DopplerMeasuredHz;
-        public Vec3d LosUnitWorld;
         public Vec3d LosUnitMeasuredWorld;
-        public Vec3d TxToTargetUnitWorld;
     }
 
     private static SarhSeekerDiagnostics EvaluateTarget(
@@ -923,9 +963,7 @@ public static class SarhSeekerKernel
             SnrLin = snrLin,
             SinrLin = sinrLin,
             DopplerMeasuredHz = dopplerMeasured,
-            LosUnitWorld = u2,
             LosUnitMeasuredWorld = measuredLos,
-            TxToTargetUnitWorld = u1,
         };
         return diag;
     }
@@ -935,15 +973,18 @@ public static class SarhSeekerKernel
         ReadOnlySpan<RfEmission> busEmissions,
         in SarhSeekerSpec spec,
         in Vec3d missilePosM,
+        in Vec3d missileVelMps,
         Vec3d missileForward,
         ITerrainService terrain,
         in FrontEndConfig frontEndConfig,
         ReadOnlySpan<ChaffCloudDescriptor> chaffClouds,
+        out double rearRefPathRateMps,
         out double receivedPowerW,
         out bool culledBand,
         out bool culledHorizon,
         out bool culledTerrain)
     {
+        rearRefPathRateMps = 0.0;
         receivedPowerW = 0.0;
         culledBand = false;
         culledHorizon = false;
@@ -1043,8 +1084,29 @@ public static class SarhSeekerKernel
 
         double thermalNoiseW = RfMath.ComputeThermalNoisePowerW(spec.Receiver.NoiseFigureLin, spec.Receiver.BandwidthHz);
         double rearSinrLin = receivedPowerW / Math.Max(1e-30, thermalNoiseW + rearJamNoiseW);
-        return double.IsFinite(receivedPowerW) && double.IsFinite(rearSinrLin) &&
+        bool valid = double.IsFinite(receivedPowerW) && double.IsFinite(rearSinrLin) &&
             receivedPowerW >= spec.Receiver.MinDetectableSignalW && rearSinrLin >= 1.0;
+        if (!valid)
+        {
+            return false;
+        }
+
+        // Physical direct-path illuminator-to-missile carrier Doppler. This is
+        // the measured rear-reference observable (deterministic, noiseless
+        // carrier Doppler) that the mixer beats against the front return:
+        //   f_d,ref = -(1/lambda) * (v_msl - v_tx) . u_{tx->msl}
+        //   rearRefPathRateMps = -lambda * f_d,ref
+        // Closing speed is derived only from the measured front-minus-rear beat
+        // rate, so the illuminator's motion cancels there.
+        double rearRefDopplerMeasuredHz = -Dot(Sub(missileVelMps, emission.VelocityMps), txToMissile) / wavelength;
+        rearRefPathRateMps = -wavelength * rearRefDopplerMeasuredHz;
+        if (!double.IsFinite(rearRefPathRateMps))
+        {
+            rearRefPathRateMps = 0.0;
+            return false;
+        }
+
+        return true;
     }
 
     private static Vec3d ComputeReceiveBoresight(in Vec3d missileForward, in SarhSeekerState prior, double gimbalLimitRad)

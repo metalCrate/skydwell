@@ -17,7 +17,7 @@ namespace SimTests;
 public sealed class ReferenceConfigTests
 {
     private const double Dt = 1.0 / 120.0;
-    private const ulong ExpectedConfigSetHash = 0xf2e7be50c99d562eUL;
+    private const ulong ExpectedConfigSetHash = 0x06f3ab1fa295bd4fUL;
     private const string AirKey = "standard-atmosphere.simdef";
     private const string TerrainKey = "flat-grass.simdef";
 
@@ -171,6 +171,7 @@ public sealed class ReferenceConfigTests
         Assert.True(seeker.RequireContinuousIllumination);
         Assert.False(seeker.RequireRearReference);
         Assert.Equal(1500.0, seeker.HandoffRangeM);
+        Assert.Equal(950.0, sarhMissile.Guidance!.NominalClosingSpeedMps);
     }
 
     [Fact]

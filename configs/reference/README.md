@@ -18,7 +18,7 @@ dotnet run --project SimCli -c Release -- verify-configs configs/
 ```
 
 At the time of writing that prints
-`atmospheres=1 terrains=1 config-set-hash=0xf2e7be50c99d562e airframes=3`
+`atmospheres=1 terrains=1 config-set-hash=0x06f3ab1fa295bd4f airframes=3`
 (the current CLI summary only prints those fields; `SimTests/ReferenceConfigTests.cs`
 asserts the complete inventory: 5 radars, 1 RWR/ESM, 1 EW pod and 2 ordnance packs).
 The sensor mount `asset:` paths are pack keys relative to `configs/`, so bake with
@@ -90,6 +90,11 @@ receive aperture toward the target-scattered return (Leg 2) through terrain,
 4/3-Earth horizon, atmosphere and unified chaff path extinction. A separate rear-reference antenna pattern can gate lock
 (`require_rear_reference`) and `require_continuous_illumination` selects pure
 SARH versus an optional launcher-track midcourse datalink with `handoff_range_m`.
+The plain non-rear-reference asset sets the illustrative
+`guidance.nominal_closing_speed_mps: 950.0`, so the passive seeker supplies a
+pure angle/angle-rate track and the guidance law uses that nominal closure
+instead of the front-dish-only Doppler speed approximation (see
+`Docs/CONTRACTS.md`, SARH seeker observable contract).
 
 As with the ARH asset, all seeker numbers are illustrative. The reference SARH
 asset is not tested against historical engagement envelopes; `SimTests/SarhSeekerTests.cs`

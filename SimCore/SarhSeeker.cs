@@ -164,6 +164,10 @@ public sealed class SarhSeekerSpec
 /// the SoA array is copied/hashed without allocation. <see cref="LosDirWorld"/>
 /// and <see cref="LosRateWorldRadps"/> are the filtered seeker-to-target LOS
 /// unit vector and inertial angular velocity at <see cref="LastDetectTimeS"/>.
+/// <see cref="ClosingSpeedMps"/> is the observable Doppler-derived closure (or
+/// zero for an angle-only seeker that uses guidance nominal closure).
+/// <see cref="RangeAssumedM"/> is a retained zero-valued snapshot field kept
+/// only for binary/snapshot layout compatibility; guidance never reads it.
 /// </summary>
 public readonly record struct SarhSeekerState(
     SarhSeekerPhase Phase,
@@ -231,4 +235,5 @@ public readonly record struct SarhSeekerDiagnostics(
     double CcmInducedAngleBiasRad,
     bool CcmRejected,
     ReasonCode CcmRejectionReason,
-    bool CcmDeceptionObserved);
+    bool CcmDeceptionObserved,
+    double RearReferencePathRateMps);
