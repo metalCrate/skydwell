@@ -42,17 +42,38 @@ public static class SpectralBands
 {
     public const int Count = 9;
 
-    public static SpectralBandMask ToMask(SpectralBand band) => (SpectralBandMask)(1 << (int)band);
+    public static SpectralBandMask ToMask(SpectralBand band)
+    {
+        Validate(band);
+        return (SpectralBandMask)(1 << (int)band);
+    }
 
-    public static bool Includes(SpectralBandMask mask, SpectralBand band) => (mask & ToMask(band)) != 0;
+    public static bool Includes(SpectralBandMask mask, SpectralBand band)
+    {
+        Validate(mask);
+        Validate(band);
+        return (mask & (SpectralBandMask)(1 << (int)band)) != 0;
+    }
 
-    public static bool IsRadiometric(SpectralBand band) => band <= SpectralBand.Lwir;
+    public static bool IsRadiometric(SpectralBand band)
+    {
+        Validate(band);
+        return band <= SpectralBand.Lwir;
+    }
 
     public static void Validate(SpectralBand band)
     {
         if ((uint)band >= Count)
         {
             throw new ArgumentOutOfRangeException(nameof(band));
+        }
+    }
+
+    public static void Validate(SpectralBandMask mask)
+    {
+        if ((mask & ~SpectralBandMask.All) != 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(mask));
         }
     }
 }

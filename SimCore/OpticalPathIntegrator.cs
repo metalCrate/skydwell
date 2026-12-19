@@ -387,6 +387,7 @@ public static class OpticalPathIntegrator
 
     private static void ValidateRequest(in OpticalPathRequest request)
     {
+        SpectralBands.Validate(request.Bands);
         if (!IsFinite(request.FromM) || !IsFinite(request.ToM))
         {
             throw new ArgumentOutOfRangeException(nameof(request), "Optical path endpoints must be finite.");
@@ -837,7 +838,6 @@ public static class OpticalPathIntegrator
 
     private static double CloudAlbedo(SpectralBand band) => band switch
     {
-        SpectralBand.Uvc => 0.02,
         SpectralBand.NearUv => 0.50,
         SpectralBand.Swir => 0.45,
         SpectralBand.MwirCont => 0.12,
@@ -854,12 +854,12 @@ public static class OpticalPathIntegrator
 
         if (band == SpectralBand.Uvc)
         {
-            return water ? 0.02 : 0.03;
+            return water ? 0.02 : 0.0;
         }
 
         if (band == SpectralBand.NearUv)
         {
-            return water ? 0.06 : materialId == SurfaceMaterialId.IceFlat ? 0.50 : 0.08;
+            return water ? 0.06 : 0.08;
         }
 
         if (band is SpectralBand.Swir or SpectralBand.Laser1064 or SpectralBand.Laser1540)
@@ -880,7 +880,7 @@ public static class OpticalPathIntegrator
 
         if (band is SpectralBand.MwirCont or SpectralBand.MwirPlume)
         {
-            return water ? 0.02 : materialId == SurfaceMaterialId.IceFlat ? 0.05 : 0.04;
+            return water ? 0.02 : 0.04;
         }
 
         return 0.0;

@@ -60,14 +60,12 @@ internal static class BallisticDynamics
             // execute the original arithmetic unchanged.
             double mu = definition.EvaluateMassFraction(state.FlightTimeS);
             double effectiveMassKg = definition.MassKg * mu;
-            double dragK = 0.0;
-            if (speed > 0.0)
-            {
-                double mach = speed / air.SpeedOfSoundMps;
-                double cd = definition.EvaluateCd(mach);
-                double area = definition.EvaluateAreaM2(state.FlightTimeS);
-                dragK = 0.5 * air.DensityKgM3 * area * cd / effectiveMassKg;
-            }
+            // Drag coefficient at M = 0 is the zero-speed limit used when thrust accelerates a
+            // flare released exactly into the local wind; never skip k just because s0 == 0.
+            double mach = speed / air.SpeedOfSoundMps;
+            double cd = definition.EvaluateCd(mach);
+            double area = definition.EvaluateAreaM2(state.FlightTimeS);
+            double dragK = 0.5 * air.DensityKgM3 * area * cd / effectiveMassKg;
 
             double thrustAccelMps2 = definition.EvaluateThrusterForceN(state.FlightTimeS) / effectiveMassKg;
             if (thrustAccelMps2 > 0.0)

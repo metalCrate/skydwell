@@ -619,6 +619,195 @@ public sealed class EoIrEnvironmentTests
         Assert.Throws<ArgumentOutOfRangeException>(() => OpticalPathIntegrator.ComputeTwoColorRatio(1.0, 1.0, 0.0));
     }
 
+    [Fact]
+    public void SpectralBandAndMaskValidationRejectsUndefinedValuesIncludingOpticalRequests()
+    {
+        Assert.Equal(SpectralBandMask.MwirPlume, SpectralBands.ToMask(SpectralBand.MwirPlume));
+        Assert.Equal(SpectralBandMask.Laser10600, SpectralBands.ToMask(SpectralBand.Laser10600));
+        Assert.True(SpectralBands.Includes(SpectralBandMask.All, SpectralBand.Laser10600));
+        Assert.False(SpectralBands.Includes(SpectralBandMask.None, SpectralBand.Uvc));
+        Assert.True(SpectralBands.IsRadiometric(SpectralBand.Lwir));
+        Assert.False(SpectralBands.IsRadiometric(SpectralBand.Laser1064));
+        SpectralBands.Validate(SpectralBandMask.None);
+        SpectralBands.Validate(SpectralBandMask.All);
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => SpectralBands.ToMask((SpectralBand)9));
+        Assert.Throws<ArgumentOutOfRangeException>(() => SpectralBands.ToMask((SpectralBand)byte.MaxValue));
+        Assert.Throws<ArgumentOutOfRangeException>(() => SpectralBands.Includes(SpectralBandMask.All, (SpectralBand)9));
+        Assert.Throws<ArgumentOutOfRangeException>(() => SpectralBands.Includes((SpectralBandMask)(1 << 9), SpectralBand.Uvc));
+        Assert.Throws<ArgumentOutOfRangeException>(() => SpectralBands.Includes((SpectralBandMask)0x8000, SpectralBand.Uvc));
+        Assert.Throws<ArgumentOutOfRangeException>(() => SpectralBands.IsRadiometric((SpectralBand)200));
+        Assert.Throws<ArgumentOutOfRangeException>(() => SpectralBands.Validate((SpectralBandMask)(1 << 9)));
+        Assert.Throws<ArgumentOutOfRangeException>(() => SpectralBands.Validate((SpectralBandMask)0xFFFF));
+
+        SimDefSet assets = LoadEnvironmentAssets();
+        var environment = new OpticalEnvironment { Atmosphere = assets.Atmospheres["air.simdef"] };
+        SpectralBandMask[] invalidMasks =
+        [
+            (SpectralBandMask)(1 << 9),
+            SpectralBandMask.MwirCont | (SpectralBandMask)(1 << 10),
+            (SpectralBandMask)0x8001,
+        ];
+        foreach (SpectralBandMask invalid in invalidMasks)
+        {
+            Assert.Throws<ArgumentOutOfRangeException>(() => OpticalPathIntegrator.Evaluate(
+                environment,
+                new OpticalPathRequest
+                {
+                    FromM = new Vec3d(0.0, 0.0, 1500.0),
+                    ToM = new Vec3d(0.0, 0.0, 500.0),
+                    Bands = invalid,
+                    Target = new RadiantPrimitive { ProjectedAreaM2 = 1.0 },
+                }));
+        }
+    }
+
+    [Fact]
+    public void ZeroTemperatureNozzleAndIntakeComponentsEvaluateDarkInsteadOfThrowing()
+    {
+        ThermalSourceProfile dark = ThermalSourceProfile.DefaultAircraft with
+        {
+            PositionM = new Vec3d(0.0, 0.0, 1000.0),
+            NozzleIdleTemperatureK = 0.0,
+            NozzleMilTemperatureK = 0.0,
+            NozzleAfterburnerTemperatureK = 0.0,
+            IntakeCompressorTemperatureK = 0.0,
+        };
+
+        // Rear hemisphere: the zero-temperature nozzle is omitted; the exhaust plume and skin remain.
+        RadiantPrimitive[] rear = Evaluate(dark, new Vec3d(0.0, -100.0, 1000.0));
+        Assert.Equal(2, rear.Length);
+        Assert.False(rear[0].IsOpaqueSolid);
+        AssertVec(new Vec3d(0.0, -7.5 - 3.0, 1000.0), rear[0].PositionM);
+        Assert.True(rear[0].GetIntensityWsr(SpectralBand.MwirPlume) > 0.0);
+        Assert.True(rear[1].IsOpaqueSolid);
+        AssertVec(new Vec3d(0.0, 0.0, 1000.0), rear[1].PositionM);
+        Assert.True(rear[1].GetIntensityWsr(SpectralBand.Lwir) > 0.0);
+
+        // Front hemisphere: the zero-temperature straight intake face is omitted too.
+        RadiantPrimitive[] front = Evaluate(dark, new Vec3d(0.0, 100.0, 1000.0));
+        Assert.Equal(2, front.Length);
+        Assert.False(front[0].IsOpaqueSolid);
+        AssertVec(new Vec3d(0.0, -7.5 - 3.0, 1000.0), front[0].PositionM);
+        Assert.True(front[1].IsOpaqueSolid);
+        AssertVec(new Vec3d(0.0, 0.0, 1000.0), front[1].PositionM);
+
+        // Lit afterburner at a zero afterburner temperature is likewise radiometrically dark.
+        ThermalSourceProfile darkAfterburner = dark with
+        {
+            AfterburnerOn = true,
+            NozzleIdleTemperatureK = 650.0,
+            NozzleMilTemperatureK = 900.0,
+        };
+        RadiantPrimitive[] abRear = Evaluate(darkAfterburner, new Vec3d(0.0, -100.0, 1000.0));
+        Assert.Equal(2, abRear.Length);
+        Assert.False(abRear[0].IsOpaqueSolid);
+        Assert.True(abRear[0].GetIntensityWsr(SpectralBand.MwirPlume) > 0.0);
+        Assert.True(abRear[1].IsOpaqueSolid);
+
+        // Negative temperatures remain rejected at the validation boundary.
+        Assert.Throws<ArgumentOutOfRangeException>(() => Evaluate(dark with { NozzleIdleTemperatureK = -1.0 }, new Vec3d(0.0, -100.0, 1000.0)));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Evaluate(dark with { IntakeCompressorTemperatureK = -1.0 }, new Vec3d(0.0, 100.0, 1000.0)));
+    }
+
+    [Fact]
+    public void SurfaceAndCloudAlbedoTablesMatchTheFrozenBandContract()
+    {
+        SimDefSet grassAssets = LoadEnvironmentAssets(terrainMaterial: "Grassland", boundsNm: 220.0);
+        SimDefSet iceAssets = LoadEnvironmentAssets(terrainMaterial: "IceFlat", boundsNm: 220.0);
+        var grassLit = new OpticalEnvironment
+        {
+            Atmosphere = grassAssets.Atmospheres["air.simdef"],
+            Terrain = grassAssets.Terrains["terrain.simdef"],
+            SunDirectionWorld = new Vec3d(0.0, 0.0, 1.0),
+            SunUvcIrradianceWm2 = 10.0,
+        };
+        var grassDarkUvc = new OpticalEnvironment
+        {
+            Atmosphere = grassAssets.Atmospheres["air.simdef"],
+            Terrain = grassAssets.Terrains["terrain.simdef"],
+            SunDirectionWorld = new Vec3d(0.0, 0.0, 1.0),
+            SunUvcIrradianceWm2 = 0.0,
+        };
+        var iceLit = new OpticalEnvironment
+        {
+            Atmosphere = iceAssets.Atmospheres["air.simdef"],
+            Terrain = iceAssets.Terrains["terrain.simdef"],
+            SunDirectionWorld = new Vec3d(0.0, 0.0, 1.0),
+            SunUvcIrradianceWm2 = 10.0,
+        };
+        var iceDarkUvc = new OpticalEnvironment
+        {
+            Atmosphere = iceAssets.Atmospheres["air.simdef"],
+            Terrain = iceAssets.Terrains["terrain.simdef"],
+            SunDirectionWorld = new Vec3d(0.0, 0.0, 1.0),
+            SunUvcIrradianceWm2 = 0.0,
+        };
+        OpticalPathRequest terrainRequest = new()
+        {
+            FromM = new Vec3d(0.0, 0.0, 1500.0),
+            ToM = new Vec3d(0.0, 0.0, 500.0),
+            Bands = SpectralBandMask.Uvc | SpectralBandMask.NearUv | SpectralBandMask.Swir | SpectralBandMask.MwirCont,
+            Target = new RadiantPrimitive { ProjectedAreaM2 = 0.5 },
+        };
+        OpticalPathResult grass = OpticalPathIntegrator.Evaluate(grassLit, terrainRequest);
+        OpticalPathResult grassNoUvcSun = OpticalPathIntegrator.Evaluate(grassDarkUvc, terrainRequest);
+        OpticalPathResult ice = OpticalPathIntegrator.Evaluate(iceLit, terrainRequest);
+        OpticalPathResult iceNoUvcSun = OpticalPathIntegrator.Evaluate(iceDarkUvc, terrainRequest);
+        Assert.Equal(BackgroundKind.Terrain, grass.Background);
+        Assert.Equal(BackgroundKind.Terrain, ice.Background);
+
+        // Land UVC albedo is exactly zero: a UVC solar irradiance cannot brighten grassland or ice.
+        Assert.Equal(grass.GetBackgroundRadianceWm2Sr(SpectralBand.Uvc), grassNoUvcSun.GetBackgroundRadianceWm2Sr(SpectralBand.Uvc), 15);
+        Assert.Equal(ice.GetBackgroundRadianceWm2Sr(SpectralBand.Uvc), iceNoUvcSun.GetBackgroundRadianceWm2Sr(SpectralBand.Uvc), 15);
+
+        // Ice shares the land NearUV (0.08) and MWIR (0.04) albedos; only its SWIR albedo (0.45) is higher.
+        Assert.Equal(grass.GetBackgroundRadianceWm2Sr(SpectralBand.NearUv), ice.GetBackgroundRadianceWm2Sr(SpectralBand.NearUv), 9);
+        Assert.Equal(grass.GetBackgroundRadianceWm2Sr(SpectralBand.MwirCont), ice.GetBackgroundRadianceWm2Sr(SpectralBand.MwirCont), 9);
+        Assert.True(ice.GetBackgroundRadianceWm2Sr(SpectralBand.Swir) > grass.GetBackgroundRadianceWm2Sr(SpectralBand.Swir) * 2.0);
+
+        // Cloud UVC albedo is zero: UVC sun cannot brighten a cloud deck, while SWIR sun does.
+        var clouds = new CloudVolumeField(4);
+        _ = clouds.Add(new Vec3d(-2000.0, -2000.0, 8000.0), new Vec3d(2000.0, 2000.0, 8200.0), 5.0e-4);
+        var cloudLit = new OpticalEnvironment
+        {
+            Atmosphere = grassAssets.Atmospheres["air.simdef"],
+            Clouds = clouds,
+            SunDirectionWorld = new Vec3d(0.0, 0.0, 1.0),
+            SunUvcIrradianceWm2 = 10.0,
+        };
+        var cloudDarkUvc = new OpticalEnvironment
+        {
+            Atmosphere = grassAssets.Atmospheres["air.simdef"],
+            Clouds = clouds,
+            SunDirectionWorld = new Vec3d(0.0, 0.0, 1.0),
+            SunUvcIrradianceWm2 = 0.0,
+        };
+        var cloudDarkSwir = new OpticalEnvironment
+        {
+            Atmosphere = grassAssets.Atmospheres["air.simdef"],
+            Clouds = clouds,
+            SunDirectionWorld = new Vec3d(0.0, 0.0, 1.0),
+            SunUvcIrradianceWm2 = 0.0,
+            SunSwirIrradianceWm2 = 0.0,
+        };
+        OpticalPathRequest cloudRequest = new()
+        {
+            FromM = new Vec3d(0.0, 0.0, 3000.0),
+            ToM = new Vec3d(0.0, 0.0, 6000.0),
+            Bands = SpectralBandMask.Uvc | SpectralBandMask.Swir,
+            Target = new RadiantPrimitive { ProjectedAreaM2 = 0.5 },
+        };
+        OpticalPathResult cloudSunlit = OpticalPathIntegrator.Evaluate(cloudLit, cloudRequest);
+        OpticalPathResult cloudNoUvcSun = OpticalPathIntegrator.Evaluate(cloudDarkUvc, cloudRequest);
+        OpticalPathResult cloudNoSwirSun = OpticalPathIntegrator.Evaluate(cloudDarkSwir, cloudRequest);
+        Assert.Equal(BackgroundKind.CloudDeck, cloudSunlit.Background);
+        Assert.Equal(cloudSunlit.GetBackgroundRadianceWm2Sr(SpectralBand.Uvc), cloudNoUvcSun.GetBackgroundRadianceWm2Sr(SpectralBand.Uvc), 15);
+        Assert.True(
+            cloudSunlit.GetBackgroundRadianceWm2Sr(SpectralBand.Swir) > cloudNoSwirSun.GetBackgroundRadianceWm2Sr(SpectralBand.Swir) + 1.0,
+            $"Cloud SWIR sunlit={cloudSunlit.GetBackgroundRadianceWm2Sr(SpectralBand.Swir)} darkSun={cloudNoSwirSun.GetBackgroundRadianceWm2Sr(SpectralBand.Swir)}");
+    }
+
     private static ThermalSourceProfile DefaultNozzleOnly() => ThermalSourceProfile.DefaultAircraft with
     {
         PlumeMwirPlumeMilWsr = 0.0,

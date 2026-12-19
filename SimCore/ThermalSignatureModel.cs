@@ -394,11 +394,11 @@ public static class ThermalSignatureModel
 
         // 1. Recessed nozzle cavity: hard theta cutoff, soft ventral body mask.
         double nozzleArea = NozzleAreaCore(in profile, in geometry);
-        if (nozzleArea > 0.0 && profile.NozzleEmissivity > 0.0)
+        double nozzleTemperatureK = profile.AfterburnerOn
+            ? profile.NozzleAfterburnerTemperatureK
+            : profile.NozzleIdleTemperatureK + ((profile.NozzleMilTemperatureK - profile.NozzleIdleTemperatureK) * throttle);
+        if (nozzleArea > 0.0 && profile.NozzleEmissivity > 0.0 && nozzleTemperatureK > 0.0)
         {
-            double nozzleTemperatureK = profile.AfterburnerOn
-                ? profile.NozzleAfterburnerTemperatureK
-                : profile.NozzleIdleTemperatureK + ((profile.NozzleMilTemperatureK - profile.NozzleIdleTemperatureK) * throttle);
             SpectralBandValues values = default;
             values[(int)SpectralBand.Swir] = GraybodyBandIntensityWsr(profile.NozzleEmissivity, nozzleArea, SpectralBand.Swir, nozzleTemperatureK);
             values[(int)SpectralBand.MwirCont] = GraybodyBandIntensityWsr(profile.NozzleEmissivity, nozzleArea, SpectralBand.MwirCont, nozzleTemperatureK);
@@ -472,7 +472,7 @@ public static class ThermalSignatureModel
 
         // 4. Straight-duct front intake compressor face (zero for S-duct/LO profiles).
         double intakeArea = IntakeAreaCore(in profile, in geometry);
-        if (intakeArea > 0.0 && profile.IntakeEmissivity > 0.0)
+        if (intakeArea > 0.0 && profile.IntakeEmissivity > 0.0 && profile.IntakeCompressorTemperatureK > 0.0)
         {
             SpectralBandValues values = default;
             values[(int)SpectralBand.MwirCont] = GraybodyBandIntensityWsr(profile.IntakeEmissivity, intakeArea, SpectralBand.MwirCont, profile.IntakeCompressorTemperatureK);

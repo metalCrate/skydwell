@@ -24,6 +24,15 @@ public sealed class FlareBallisticTests
         Assert.Equal(legacyBytes.Length + SimDef.SectionHeaderSize + FlareThermalParameters.PayloadBytes, thermalBytes.Length);
         Assert.Equal(88, FlareThermalParameters.PayloadBytes);
         Assert.Equal(11, FlareThermalParameters.PayloadDoubleCount);
+        // Golden legacy flare pack baked from the pre-Phase-4A baseline commit abc04f4 with the exact
+        // legacy YAML below (no flare_thermal block) via `SimCli bake-configs`. Comparing against
+        // this checked-in baseline—not another call to the new baker—proves the legacy bytes and
+        // their section layout (142 bytes, sections 1 and 4 only, no section 22) did not change.
+        const string legacyBaselineBase64 =
+            "U0tZREVGDQoBAAAABQABAHoAAAABAAEAAQAAAG4AAAADAAAAAAAA0D+amZmZmZmpP3sUrkfheoQ/AZqZmZmZmck/AAAAAAAAEEAAAAAAAAASQAAAAAAAAPA/AwAAAAAAAAAAAAAAMzMzMzMz4z8AAAAAAADwP2ZmZmZmZuY/AAAAAAAACEDNzMzMzMzsPw==";
+        byte[] legacyBaseline = Convert.FromBase64String(legacyBaselineBase64);
+        Assert.Equal(142, legacyBaseline.Length);
+        Assert.Equal(legacyBaseline, legacyBytes);
 
         int section = thermalBytes.Length - SimDef.SectionHeaderSize - FlareThermalParameters.PayloadBytes;
         Assert.Equal(22, BitConverter.ToUInt16(thermalBytes, section));
@@ -56,7 +65,7 @@ public sealed class FlareBallisticTests
         Assert.Equal(560.0, parameters.TotalPeakWsr, 9);
 
         Assert.Null(legacy.FlareThermal);
-        Assert.Equal(legacyBytes, ConfigBaker.Bake(ThermalFlareYaml(includeThermal: false)));
+        Assert.Equal(legacyBaseline, ConfigBaker.Bake(ThermalFlareYaml(includeThermal: false)));
         Assert.True(legacy.EvaluateActive(4.49));
         Assert.False(legacy.EvaluateActive(4.5));
         Assert.Equal(0.2, legacy.EvaluateIntensity(0.0), 12);
@@ -113,14 +122,19 @@ public sealed class FlareBallisticTests
         badFlags[section + 2] = 1;
         Assert.Throws<InvalidDataException>(() => Load(badFlags));
 
-        // Claim a 79-byte payload (one byte short) by shrinking both the section length and pack.
+        // Claim a 79-byte payload (one byte short) while keeping the pack header consistent, so the
+        // parser reaches section 22's own payload-length/version check instead of failing on pack length.
         byte[] shortPayload = valid[..^1];
         BitConverter.GetBytes(79u).CopyTo(shortPayload, section + 8);
-        Assert.Throws<InvalidDataException>(() => Load(shortPayload));
+        BitConverter.GetBytes((uint)(shortPayload.Length - SimDef.HeaderSize)).CopyTo(shortPayload, 16);
+        InvalidDataException shortError = Assert.Throws<InvalidDataException>(() => Load(shortPayload));
+        Assert.Contains("Incompatible ballistic flare thermal section", shortError.Message, StringComparison.Ordinal);
 
-        // A trailing byte breaks the pack length / section accounting.
+        // A trailing byte with a consistent header passes section 22 and breaks section accounting.
         byte[] trailing = [.. valid, 0];
-        Assert.Throws<InvalidDataException>(() => Load(trailing));
+        BitConverter.GetBytes((uint)(trailing.Length - SimDef.HeaderSize)).CopyTo(trailing, 16);
+        InvalidDataException trailingError = Assert.Throws<InvalidDataException>(() => Load(trailing));
+        Assert.Contains("Missing definition or incorrect pack section count", trailingError.Message, StringComparison.Ordinal);
 
         // Section 22 is role-local to Ballistic packs: changing the header role byte is corrupt.
         byte[] wrongRole = (byte[])valid.Clone();
@@ -334,6 +348,59 @@ public sealed class FlareBallisticTests
         Assert.True(coastState.PositionM.X < legacyState.PositionM.X);
         Assert.True(thrusterState.Active);
         Assert.Equal(thrusterDef.EvaluateIntensity(thrusterState.FlightTimeS), thrusterState.Intensity, 12);
+    }
+
+    [Fact]
+    public void ThrustingFlareFromZeroWindRelativeSpeedUsesTheExactZeroSpeedDragLimit()
+    {
+        SimDefSet set = LoadWorldAssets();
+        AtmosphereService atmosphere = set.Atmospheres["air.simdef"];
+        BallisticDefinition def = set.Ballistics["thermal.simdef"];
+        var setup = new BallisticSetup(def, atmosphere, "thermal.simdef", "air.simdef");
+        const double dt = 0.01;
+        var position = new Vec3d(0.0, 0.0, 5000.0);
+        AtmosphereSample sample = atmosphere.Sample(position, 0.0);
+        // Release exactly into the local wind: air-relative speed is zero while thrust is active.
+        var initial = new BallisticState(position, sample.WindMps, 0.0, true, 0.0);
+        double mu = def.EvaluateMassFraction(0.0);
+        double effectiveMassKg = def.MassKg * mu;
+        double area = def.EvaluateAreaM2(0.0);
+        double k = 0.5 * sample.DensityKgM3 * area * def.EvaluateCd(0.0) / effectiveMassKg;
+        double thrustAccel = def.EvaluateThrusterForceN(0.0) / effectiveMassKg;
+        double terminal = Math.Sqrt(thrustAccel / k);
+        // s(0) = 0 gives the exact limit s(dt) = s* tanh(s* k dt), strictly below undamped a_T*dt.
+        double expectedSpeed = terminal * Math.Tanh(terminal * k * dt);
+        Assert.True(k > 0.0 && expectedSpeed > 0.0);
+        Assert.True(expectedSpeed < thrustAccel * dt);
+        double windSpeed = Math.Sqrt((sample.WindMps.X * sample.WindMps.X) + (sample.WindMps.Y * sample.WindMps.Y) + (sample.WindMps.Z * sample.WindMps.Z));
+        double dirX = windSpeed > 0.0 ? sample.WindMps.X / windSpeed : 1.0;
+        double dirY = windSpeed > 0.0 ? sample.WindMps.Y / windSpeed : 0.0;
+        double dirZ = windSpeed > 0.0 ? sample.WindMps.Z / windSpeed : 0.0;
+        var expectedVelocity = new Vec3d(
+            sample.WindMps.X + (dirX * expectedSpeed),
+            sample.WindMps.Y + (dirY * expectedSpeed),
+            sample.WindMps.Z + (dirZ * expectedSpeed) - (GravityMps2 * dt));
+        var expectedPosition = new Vec3d(position.X + (expectedVelocity.X * dt), position.Y + (expectedVelocity.Y * dt), position.Z + (expectedVelocity.Z * dt));
+
+        BallisticState next = BallisticDynamics.Step(setup, in initial, 0.0, dt);
+        Assert.Equal(expectedVelocity.X, next.VelocityMps.X, 9);
+        Assert.Equal(expectedVelocity.Y, next.VelocityMps.Y, 9);
+        Assert.Equal(expectedVelocity.Z, next.VelocityMps.Z, 9);
+        Assert.Equal(expectedPosition.X, next.PositionM.X, 9);
+        Assert.Equal(expectedPosition.Y, next.PositionM.Y, 9);
+        Assert.Equal(expectedPosition.Z, next.PositionM.Z, 9);
+        Assert.True(next.Active);
+        Assert.Equal(def.EvaluateIntensity(dt), next.Intensity, 12);
+
+        // A second tick starts from a positive speed and must remain on the quadratic-drag trajectory.
+        BallisticState second = BallisticDynamics.Step(setup, in next, dt, dt);
+        double speedRel = Math.Sqrt(
+            ((next.VelocityMps.X - sample.WindMps.X) * (next.VelocityMps.X - sample.WindMps.X)) +
+            ((next.VelocityMps.Y - sample.WindMps.Y) * (next.VelocityMps.Y - sample.WindMps.Y)) +
+            ((next.VelocityMps.Z - sample.WindMps.Z) * (next.VelocityMps.Z - sample.WindMps.Z)));
+        Assert.True(speedRel > 0.0);
+        Assert.True(second.FlightTimeS > 0.02 - 1e-12);
+        Assert.True(double.IsFinite(second.VelocityMps.X) && double.IsFinite(second.VelocityMps.Y) && double.IsFinite(second.VelocityMps.Z));
     }
 
     [Fact]
