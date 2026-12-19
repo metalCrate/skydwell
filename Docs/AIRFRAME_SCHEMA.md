@@ -12,6 +12,7 @@ The keys `SimCli` accepts for `role: airframe`. [CONTRACTS.md](CONTRACTS.md) is 
 
 ## Rules
 
+- Modular composition: `aerodynamics`, `thrust_table`, `control`, `landing_gear`, and `rcs` may each be an inline mapping or a `ref:` to a standalone component YAML, with optional per-variant `override:`. See [modular YAML component composition](CONTRACTS.md#modular-yaml-component-composition) for the format, frozen types, root-jailed paths, cycle/depth limits, and `BakeDirectory` validation.
 - Unknown keys are rejected.
 - `meta` is required ([asset rules](CSHARP_MILSIM_RULES.md#9-asset-provenance-and-governance)): `schema_version` (must be 1), `status` (`draft`, `calibrated` or `locked`), `sources` and `estimates` (lists of non-empty text; either may be `[]`, except that `calibrated` and `locked` need a source). Put citations in `sources`, and name each value without a primary source in `estimates`. `SimCli` checks the block and leaves it out of the pack, so editing it changes neither the config identity nor replays.
 - The unit is part of the key. Alternatives: `_ms` for `_s`, `_deg` for `_rad`, `_nm` (nautical miles) for `_m`. Give one of each pair. `_kg`, `_kg_m2`, `_n`, `_m2`, `_pa`, `_rad_per_s`, `_per_s`, `_per_rad` and `_kg_per_s` have no alternative.

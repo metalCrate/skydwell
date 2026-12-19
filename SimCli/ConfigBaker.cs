@@ -15,11 +15,38 @@ public static class ConfigBaker
 {
     private static readonly string[] ControlModes = ["direct", "sas", "fbw"];
 
+    private static readonly string[] KnownComponentTypes =
+    [
+        "airframe_aero",
+        "engine_thrust_table",
+        "control_system",
+        "landing_gear",
+        "rcs_profile",
+        "ordnance_aero",
+        "ordnance_motor",
+        "ordnance_guidance",
+        "ordnance_seeker",
+        "ballistic_decoy",
+        "chaff_obscuration",
+        "radar_aperture",
+        "rf_waveform",
+        "rf_receiver",
+        "radar_tracker",
+        "rf_front_end",
+        "rf_ccm",
+        "ew_jammer",
+    ];
+
+    private static readonly StringComparer ComponentPathComparer =
+        OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+
     private const int MaxYamlCharacters = 1024 * 1024;
+    private const int MaxComponentDepth = 4;
 
     public static SortedDictionary<string, ReadOnlyMemory<byte>> BakeDirectory(string sourceRoot)
     {
         string root = Path.GetFullPath(sourceRoot);
+        Func<string, string> resolver = CreateFileComponentResolver(root);
         var packs = new SortedDictionary<string, ReadOnlyMemory<byte>>(StringComparer.Ordinal);
         foreach (string file in EnumerateAuthoringFiles(root))
         {
@@ -31,15 +58,27 @@ public static class ConfigBaker
             try
             {
                 using var reader = File.OpenText(file);
-                var buffer = new char[MaxYamlCharacters + 1];
-                int length = reader.ReadBlock(buffer, 0, buffer.Length);
-                if (length > MaxYamlCharacters)
+                string source = ReadBoundedYaml(reader);
+                YamlMappingNode rootNode = ParseRoot(source);
+                string relative = Path.GetRelativePath(root, file);
+                bool hasRole = HasMappingKey(rootNode, "role");
+                bool hasComponent = HasMappingKey(rootNode, "component");
+                if (hasRole == hasComponent)
                 {
-                    throw new InvalidDataException("YAML asset exceeds the supported size.");
+                    throw new InvalidDataException(hasRole
+                        ? "A YAML asset cannot contain both 'role' and 'component'."
+                        : "Each YAML asset must contain either 'role' or 'component'.");
                 }
 
-                string packPath = SimDef.NormalizePackPath(Path.ChangeExtension(Path.GetRelativePath(root, file), ".simdef"));
-                if (!packs.TryAdd(packPath, Bake(new string(buffer, 0, length))))
+                if (hasComponent)
+                {
+                    var context = new ComponentResolutionContext(resolver);
+                    context.ValidateStandaloneComponent(rootNode, SimDef.NormalizePackPath(relative));
+                    continue;
+                }
+
+                string packPath = SimDef.NormalizePackPath(Path.ChangeExtension(relative, ".simdef"));
+                if (!packs.TryAdd(packPath, BakeParsedRoot(rootNode, resolver)))
                 {
                     throw new InvalidDataException("Duplicate output pack path.");
                 }
@@ -53,23 +92,281 @@ public static class ConfigBaker
         return packs;
     }
 
-    public static byte[] Bake(string source)
+    private static string ReadBoundedYaml(TextReader reader)
     {
-        ArgumentNullException.ThrowIfNull(source);
+        var buffer = new char[MaxYamlCharacters + 1];
+        int length = reader.ReadBlock(buffer, 0, buffer.Length);
+        if (length > MaxYamlCharacters)
+        {
+            throw new InvalidDataException("YAML asset exceeds the supported size.");
+        }
+
+        return new string(buffer, 0, length);
+    }
+
+    private static YamlMappingNode ParseRoot(string source)
+    {
         if (source.Length > MaxYamlCharacters)
         {
             throw new InvalidDataException("YAML asset exceeds the supported size.");
         }
 
-        ValidateYamlStructure(source);
-        var yaml = new YamlStream();
-        yaml.Load(new StringReader(source));
-        if (yaml.Documents.Count != 1)
+        try
         {
-            throw new InvalidDataException("Each asset must contain exactly one YAML document.");
+            ValidateYamlStructure(source);
+            var yaml = new YamlStream();
+            yaml.Load(new StringReader(source));
+            if (yaml.Documents.Count != 1)
+            {
+                throw new InvalidDataException("Each asset must contain exactly one YAML document.");
+            }
+
+            return yaml.Documents[0].RootNode as YamlMappingNode
+                ?? throw new InvalidDataException("Expected a mapping.");
+        }
+        catch (YamlException error)
+        {
+            throw new InvalidDataException($"Invalid YAML: {error.Message}", error);
+        }
+    }
+
+    private static Func<string, string> CreateFileComponentResolver(string root)
+    {
+        string fullRoot = Path.GetFullPath(root);
+        return normalizedPath =>
+        {
+            try
+            {
+                string normalized = SimDef.NormalizePackPath(normalizedPath);
+                if (!string.Equals(normalized, normalizedPath, StringComparison.Ordinal))
+                {
+                    throw new InvalidDataException("A component reference must already be normalized.");
+                }
+
+                string[] parts = normalized.Split('/');
+                string current = fullRoot;
+                for (int index = 0; index < parts.Length; index++)
+                {
+                    current = Path.Combine(current, parts[index]);
+                    string full = Path.GetFullPath(current);
+                    string relative = Path.GetRelativePath(fullRoot, full);
+                    if (relative == "." || Path.IsPathRooted(relative) || relative == ".." ||
+                        relative.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal) ||
+                        relative.StartsWith($"..{Path.AltDirectorySeparatorChar}", StringComparison.Ordinal))
+                    {
+                        throw new InvalidDataException($"Component reference '{normalized}' escapes the authoring root.");
+                    }
+
+                    FileAttributes attributes = File.GetAttributes(full);
+                    if ((attributes & FileAttributes.ReparsePoint) != 0)
+                    {
+                        throw new InvalidDataException($"Component reference '{normalized}' must not traverse links.");
+                    }
+
+                    bool directory = (attributes & FileAttributes.Directory) != 0;
+                    if ((index < parts.Length - 1 && !directory) || (index == parts.Length - 1 && directory))
+                    {
+                        throw new InvalidDataException($"Component reference '{normalized}' is not a regular file under the authoring root.");
+                    }
+
+                    current = full;
+                }
+
+                using var reader = File.OpenText(current);
+                string source = ReadBoundedYaml(reader);
+                ValidateYamlStructure(source);
+                return source;
+            }
+            catch (InvalidDataException)
+            {
+                throw;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or YamlException)
+            {
+                throw new InvalidDataException($"Unable to load component '{normalizedPath}': {error.Message}", error);
+            }
+        };
+    }
+
+    private static List<KeyValuePair<string, YamlNode>> GetMappingEntries(YamlMappingNode mapping)
+    {
+        var entries = new List<KeyValuePair<string, YamlNode>>();
+        foreach (var pair in mapping.Children)
+        {
+            if (pair.Key is not YamlScalarNode { Value: string key })
+            {
+                throw new InvalidDataException("Expected scalar mapping keys.");
+            }
+
+            entries.Add(new KeyValuePair<string, YamlNode>(key, pair.Value));
         }
 
-        var fields = new Fields(yaml.Documents[0].RootNode);
+        return entries;
+    }
+
+    private static bool HasMappingKey(YamlMappingNode mapping, string name)
+    {
+        foreach (YamlNode keyNode in mapping.Children.Keys)
+        {
+            if (keyNode is YamlScalarNode { Value: string key } &&
+                string.Equals(key, name, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool TryGetMappingScalar(YamlMappingNode mapping, string name, out string value)
+    {
+        foreach (var pair in mapping.Children)
+        {
+            if (pair.Key is YamlScalarNode { Value: string key } &&
+                string.Equals(key, name, StringComparison.Ordinal))
+            {
+                if (pair.Value is YamlScalarNode { Value: string text })
+                {
+                    value = text;
+                    return true;
+                }
+
+                value = string.Empty;
+                return false;
+            }
+        }
+
+        value = string.Empty;
+        return false;
+    }
+
+    private static bool IsKnownComponentType(string type) => Array.IndexOf(KnownComponentTypes, type) >= 0;
+
+    private static string? ExpectedComponentType(string ownerKind, string fieldKey) => (ownerKind, fieldKey) switch
+    {
+        ("airframe", "aerodynamics") => "airframe_aero",
+        ("airframe", "thrust_table") => "engine_thrust_table",
+        ("airframe", "control") => "control_system",
+        ("airframe", "landing_gear") => "landing_gear",
+        ("airframe", "rcs") => "rcs_profile",
+        ("ordnance", "aero") => "ordnance_aero",
+        ("ordnance", "motor") => "ordnance_motor",
+        ("ordnance", "guidance") => "ordnance_guidance",
+        ("ordnance", "seeker") => "ordnance_seeker",
+        ("ordnance", "rcs") => "rcs_profile",
+        ("ballistic", "rcs") => "rcs_profile",
+        ("ballistic", "decoy") => "ballistic_decoy",
+        ("ballistic", "chaff_obscuration") => "chaff_obscuration",
+        ("radar", "aperture") => "radar_aperture",
+        ("radar", "waveform") => "rf_waveform",
+        ("radar", "receiver") => "rf_receiver",
+        ("radar", "tracker") => "radar_tracker",
+        ("radar", "front_end") => "rf_front_end",
+        ("radar", "ccm") => "rf_ccm",
+        ("rwr", "receiver") => "rf_receiver",
+        ("rwr", "front_end") => "rf_front_end",
+        ("ew_pod", "receiver") => "rf_receiver",
+        ("ew_pod", "waveform") => "rf_waveform",
+        ("ew_pod", "jammer") => "ew_jammer",
+        ("ew_pod", "front_end") => "rf_front_end",
+        ("ordnance_seeker", "receiver") => "rf_receiver",
+        ("ordnance_seeker", "front_end") => "rf_front_end",
+        ("ordnance_seeker", "ccm") => "rf_ccm",
+        _ => null,
+    };
+
+    private static ComponentDocument ReadComponentDocument(YamlMappingNode rootNode)
+    {
+        bool hasRole = HasMappingKey(rootNode, "role");
+        bool hasComponent = HasMappingKey(rootNode, "component");
+        if (hasRole == hasComponent)
+        {
+            throw new InvalidDataException(hasRole
+                ? "A YAML asset cannot contain both 'role' and 'component'."
+                : "Each YAML asset must contain either 'role' or 'component'.");
+        }
+
+        if (hasRole)
+        {
+            throw new InvalidDataException("Expected a standalone component YAML file.");
+        }
+
+        string? componentType = null;
+        YamlNode? specNode = null;
+        foreach (var entry in GetMappingEntries(rootNode))
+        {
+            switch (entry.Key)
+            {
+                case "component":
+                    componentType = entry.Value is YamlScalarNode { Value: string type } ? type : null;
+                    break;
+                case "spec":
+                    specNode = entry.Value;
+                    break;
+                default:
+                    throw new InvalidDataException($"Unknown root key '{entry.Key}' in a component YAML file.");
+            }
+        }
+
+        if (string.IsNullOrEmpty(componentType) || !IsKnownComponentType(componentType))
+        {
+            throw new InvalidDataException($"Unknown component type '{componentType}'.");
+        }
+
+        if (specNode is not YamlMappingNode spec)
+        {
+            throw new InvalidDataException("A component YAML file requires a non-null 'spec' mapping.");
+        }
+
+        return new ComponentDocument(componentType, spec);
+    }
+
+    public static byte[] Bake(string source)
+    {
+        return BakeCore(source, null);
+    }
+
+    public static byte[] Bake(string source, string sourceRoot)
+    {
+        ArgumentNullException.ThrowIfNull(sourceRoot);
+        string root = Path.GetFullPath(sourceRoot);
+        return BakeCore(source, CreateFileComponentResolver(root));
+    }
+
+    public static byte[] Bake(string source, Func<string, string>? componentResolver)
+    {
+        return BakeCore(source, componentResolver);
+    }
+
+    private static byte[] BakeCore(string source, Func<string, string>? resolver)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        return BakeParsedRoot(ParseRoot(source), resolver);
+    }
+
+    private static byte[] BakeParsedRoot(YamlMappingNode rootNode, Func<string, string>? resolver)
+    {
+        bool hasRole = HasMappingKey(rootNode, "role");
+        bool hasComponent = HasMappingKey(rootNode, "component");
+        if (hasRole == hasComponent)
+        {
+            throw new InvalidDataException(hasRole
+                ? "A YAML asset cannot contain both 'role' and 'component'."
+                : "Each YAML asset must contain either 'role' or 'component'.");
+        }
+
+        if (hasComponent)
+        {
+            throw new InvalidDataException("A standalone component YAML cannot be baked as a .simdef pack.");
+        }
+
+        if (!TryGetMappingScalar(rootNode, "role", out string roleName))
+        {
+            throw new InvalidDataException("Expected scalar 'role'.");
+        }
+
+        var context = new ComponentResolutionContext(resolver);
+        var fields = new Fields(context.TransformOwnerMapping(rootNode, roleName));
         string role = fields.Text("role");
         using var pack = new MemoryStream();
         using var encoding = new BinaryWriter(pack);
@@ -696,6 +993,40 @@ public static class ConfigBaker
                     depth--;
                     break;
             }
+        }
+
+        var yaml = new YamlStream();
+        yaml.Load(new StringReader(source));
+        foreach (YamlDocument document in yaml.Documents)
+        {
+            ValidateYamlMappingKeys(document.RootNode);
+        }
+    }
+
+    private static void ValidateYamlMappingKeys(YamlNode node)
+    {
+        switch (node)
+        {
+            case YamlMappingNode mapping:
+                var keys = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var pair in mapping.Children)
+                {
+                    if (pair.Key is not YamlScalarNode { Value: string key } || key == "<<" || !keys.Add(key))
+                    {
+                        throw new InvalidDataException("YAML mappings require unique scalar keys and no merge keys.");
+                    }
+
+                    ValidateYamlMappingKeys(pair.Value);
+                }
+
+                break;
+            case YamlSequenceNode sequence:
+                foreach (YamlNode child in sequence.Children)
+                {
+                    ValidateYamlMappingKeys(child);
+                }
+
+                break;
         }
     }
 
@@ -2311,6 +2642,384 @@ public static class ConfigBaker
 
         return (int)number;
     }
+
+    private sealed class ComponentDocument
+    {
+        public ComponentDocument(string componentType, YamlMappingNode spec)
+        {
+            ComponentType = componentType;
+            Spec = spec;
+        }
+
+        public string ComponentType { get; }
+
+        public YamlMappingNode Spec { get; }
+    }
+
+    private sealed class ComponentResolutionContext
+    {
+        private readonly Func<string, string>? resolver;
+        private readonly Dictionary<string, ComponentDocument> cache = new(ComponentPathComparer);
+        private readonly List<string> active = [];
+
+        public ComponentResolutionContext(Func<string, string>? resolver)
+        {
+            this.resolver = resolver;
+        }
+
+        public void ValidateStandaloneComponent(YamlMappingNode rootNode, string normalizedPath)
+        {
+            ComponentDocument document = ReadComponentDocument(rootNode);
+            active.Add(normalizedPath);
+            try
+            {
+                _ = TransformOwnerMapping(document.Spec, document.ComponentType);
+            }
+            finally
+            {
+                active.RemoveAt(active.Count - 1);
+            }
+        }
+
+        public YamlMappingNode TransformOwnerMapping(YamlMappingNode ownerMapping, string ownerKind)
+        {
+            var result = new YamlMappingNode();
+            foreach (var entry in GetMappingEntries(ownerMapping))
+            {
+                string key = entry.Key;
+                YamlNode value = entry.Value;
+                if (key == "ref")
+                {
+                    throw new InvalidDataException("'ref' is only permitted inside an allowed component field.");
+                }
+
+                string? expectedType = ExpectedComponentType(ownerKind, key);
+                YamlNode resolved;
+                if (expectedType is not null)
+                {
+                    if (value is YamlMappingNode fieldMapping && HasMappingKey(fieldMapping, "ref"))
+                    {
+                        resolved = ResolveReference(ownerKind, key, fieldMapping);
+                    }
+                    else if (expectedType == "ordnance_seeker" && value is YamlMappingNode inlineSeeker)
+                    {
+                        resolved = TransformOwnerMapping(inlineSeeker, "ordnance_seeker");
+                    }
+                    else
+                    {
+                        ThrowOnActiveReferenceCycle(value);
+                        RejectNestedReferences(value);
+                        resolved = CloneNode(value);
+                    }
+                }
+                else
+                {
+                    ThrowOnActiveReferenceCycle(value);
+                    RejectNestedReferences(value);
+                    resolved = CloneNode(value);
+                }
+
+                result.Add(new YamlScalarNode(key), resolved);
+            }
+
+            return result;
+        }
+
+        private void ThrowOnActiveReferenceCycle(YamlNode node)
+        {
+            switch (node)
+            {
+                case YamlMappingNode mapping:
+                    foreach (var pair in mapping.Children)
+                    {
+                        if (pair.Key is YamlScalarNode { Value: string key })
+                        {
+                            if (key == "ref" && pair.Value is YamlScalarNode { Value: string raw } &&
+                                IsValidatedComponentPath(raw, out string normalized) &&
+                                active.Any(path => ComponentPathComparer.Equals(path, normalized)))
+                            {
+                                throw new InvalidDataException($"Circular component reference '{normalized}'.");
+                            }
+
+                            ThrowOnActiveReferenceCycle(pair.Value);
+                        }
+                    }
+
+                    break;
+                case YamlSequenceNode sequence:
+                    foreach (YamlNode child in sequence.Children)
+                    {
+                        ThrowOnActiveReferenceCycle(child);
+                    }
+
+                    break;
+            }
+        }
+
+        private static bool IsValidatedComponentPath(string raw, out string normalized)
+        {
+            normalized = string.Empty;
+            if (string.IsNullOrEmpty(raw) ||
+                !(raw.EndsWith(".yaml", StringComparison.Ordinal) || raw.EndsWith(".yml", StringComparison.Ordinal)))
+            {
+                return false;
+            }
+
+            try
+            {
+                normalized = SimDef.NormalizePackPath(raw);
+                return true;
+            }
+            catch (Exception error) when (error is ArgumentException or InvalidDataException)
+            {
+                return false;
+            }
+        }
+
+        private YamlMappingNode ResolveReference(string ownerKind, string fieldKey, YamlMappingNode referenceNode)
+        {
+            if (resolver is null)
+            {
+                throw new InvalidDataException("Component references require a source root or component resolver.");
+            }
+
+            string expectedType = ExpectedComponentType(ownerKind, fieldKey)
+                ?? throw new InvalidDataException($"Field '{fieldKey}' on '{ownerKind}' does not accept component references.");
+            string rawRef = ReadReferenceNode(referenceNode, out YamlMappingNode? overrideMapping);
+            string normalized = NormalizeComponentReference(rawRef);
+            if (active.Any(path => ComponentPathComparer.Equals(path, normalized)))
+            {
+                throw new InvalidDataException($"Circular component reference '{normalized}'.");
+            }
+
+            if (active.Count >= MaxComponentDepth)
+            {
+                throw new InvalidDataException($"Component nesting exceeds the maximum depth of {MaxComponentDepth}.");
+            }
+
+            ComponentDocument document = LoadComponent(normalized);
+            if (!string.Equals(document.ComponentType, expectedType, StringComparison.Ordinal))
+            {
+                throw new InvalidDataException(
+                    $"Component '{normalized}' has type '{document.ComponentType}', expected '{expectedType}'.");
+            }
+
+            YamlMappingNode merged = CloneMapping(document.Spec);
+            if (overrideMapping is not null)
+            {
+                MergeMappings(merged, overrideMapping);
+            }
+
+            active.Add(normalized);
+            try
+            {
+                return TransformOwnerMapping(merged, document.ComponentType);
+            }
+            finally
+            {
+                active.RemoveAt(active.Count - 1);
+            }
+        }
+
+        private ComponentDocument LoadComponent(string normalizedPath)
+        {
+            if (cache.TryGetValue(normalizedPath, out ComponentDocument? cached))
+            {
+                return cached;
+            }
+
+            if (resolver is null)
+            {
+                throw new InvalidDataException("Component references require a source root or component resolver.");
+            }
+
+            string? source;
+            try
+            {
+                source = resolver(normalizedPath);
+            }
+            catch (InvalidDataException)
+            {
+                throw;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or YamlException)
+            {
+                throw new InvalidDataException($"Unable to load component '{normalizedPath}': {error.Message}", error);
+            }
+
+            if (source is null)
+            {
+                throw new InvalidDataException($"Component resolver returned no source for '{normalizedPath}'.");
+            }
+
+            ComponentDocument document = ReadComponentDocument(ParseRoot(source));
+            cache.Add(normalizedPath, document);
+            return document;
+        }
+    }
+
+    private static string ReadReferenceNode(YamlMappingNode referenceNode, out YamlMappingNode? overrideMapping)
+    {
+        string? rawRef = null;
+        overrideMapping = null;
+        foreach (var pair in referenceNode.Children)
+        {
+            if (pair.Key is not YamlScalarNode { Value: string key })
+            {
+                throw new InvalidDataException("Expected scalar mapping keys.");
+            }
+
+            if (key == "ref")
+            {
+                if (pair.Value is not YamlScalarNode { Value: string text } || string.IsNullOrEmpty(text))
+                {
+                    throw new InvalidDataException("Component 'ref' must be a non-empty scalar path.");
+                }
+
+                rawRef = text;
+            }
+            else if (key == "override")
+            {
+                if (pair.Value is not YamlMappingNode mapping)
+                {
+                    throw new InvalidDataException("Component 'override' must be a non-null mapping.");
+                }
+
+                overrideMapping = mapping;
+            }
+            else
+            {
+                throw new InvalidDataException("A component reference permits only 'ref' and optional 'override'.");
+            }
+        }
+
+        return rawRef ?? throw new InvalidDataException("Missing key 'ref'.");
+    }
+
+    private static string NormalizeComponentReference(string raw)
+    {
+        if (string.IsNullOrEmpty(raw) ||
+            !(raw.EndsWith(".yaml", StringComparison.Ordinal) || raw.EndsWith(".yml", StringComparison.Ordinal)))
+        {
+            throw new InvalidDataException("A component reference must be a non-empty relative .yaml or .yml path.");
+        }
+
+        try
+        {
+            return SimDef.NormalizePackPath(raw);
+        }
+        catch (ArgumentException error)
+        {
+            throw new InvalidDataException("A component reference must be a non-empty relative file path.", error);
+        }
+    }
+
+    private static void RejectNestedReferences(YamlNode node)
+    {
+        switch (node)
+        {
+            case YamlMappingNode mapping:
+                foreach (var pair in mapping.Children)
+                {
+                    if (pair.Key is not YamlScalarNode { Value: string key })
+                    {
+                        throw new InvalidDataException("Expected scalar mapping keys.");
+                    }
+
+                    if (key == "ref")
+                    {
+                        throw new InvalidDataException("Component references are not permitted at this field.");
+                    }
+
+                    RejectNestedReferences(pair.Value);
+                }
+
+                break;
+            case YamlSequenceNode sequence:
+                foreach (YamlNode child in sequence.Children)
+                {
+                    RejectNestedReferences(child);
+                }
+
+                break;
+        }
+    }
+
+    private static YamlNode CloneNode(YamlNode node) => node switch
+    {
+        YamlMappingNode mapping => CloneMapping(mapping),
+        YamlSequenceNode sequence => CloneSequence(sequence),
+        YamlScalarNode scalar => new YamlScalarNode(scalar.Value ?? string.Empty),
+        _ => throw new InvalidDataException("Unsupported YAML node."),
+    };
+
+    private static YamlMappingNode CloneMapping(YamlMappingNode mapping)
+    {
+        var clone = new YamlMappingNode();
+        foreach (var pair in mapping.Children)
+        {
+            clone.Add(CloneNode(pair.Key), CloneNode(pair.Value));
+        }
+
+        return clone;
+    }
+
+    private static YamlSequenceNode CloneSequence(YamlSequenceNode sequence)
+    {
+        var clone = new YamlSequenceNode();
+        foreach (YamlNode child in sequence.Children)
+        {
+            clone.Add(CloneNode(child));
+        }
+
+        return clone;
+    }
+
+    private static void MergeMappings(YamlMappingNode target, YamlMappingNode overrides)
+    {
+        foreach (var entry in GetMappingEntries(overrides))
+        {
+            bool found = false;
+            YamlNode? existing = null;
+            foreach (var pair in target.Children)
+            {
+                if (pair.Key is YamlScalarNode { Value: string key } && key == entry.Key)
+                {
+                    found = true;
+                    existing = pair.Value;
+                    break;
+                }
+            }
+
+            if (!found)
+            {
+                target.Add(new YamlScalarNode(entry.Key), CloneNode(entry.Value));
+                continue;
+            }
+
+            if (existing is YamlMappingNode || entry.Value is YamlMappingNode)
+            {
+                if (existing is not YamlMappingNode targetMapping || entry.Value is not YamlMappingNode overrideMapping)
+                {
+                    throw new InvalidDataException(
+                        $"Cannot override YAML {YamlKind(existing!)} with {YamlKind(entry.Value)} at '{entry.Key}'.");
+                }
+
+                MergeMappings(targetMapping, overrideMapping);
+            }
+            else
+            {
+                target.Children[new YamlScalarNode(entry.Key)] = CloneNode(entry.Value);
+            }
+        }
+    }
+
+    private static string YamlKind(YamlNode node) => node switch
+    {
+        YamlMappingNode => "mapping",
+        YamlSequenceNode => "sequence",
+        _ => "scalar",
+    };
 
     private sealed class Fields
     {

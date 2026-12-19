@@ -414,6 +414,73 @@ The run configuration provides the complete, nonempty list of relative pack path
 
 The baker ticket implements `SimCli verify-configs` over the authoring set. It must report schema and unit errors, reject unsupported role/schema combinations and invalid cross-references, and verify deterministic pack bytes and config identity after baking and reading back the complete set.
 
+## Modular YAML component composition
+
+`ConfigBaker` resolves reusable YAML components at bake time and writes the same flat, self-contained `.simdef` bytes as the equivalent inline asset. The binary format and `SimCore` runtime do not know about component files: a compiled pack has no component paths, and composing an asset changes neither its schema nor its byte layout. Existing packs under `configs/` remain inline. Sensors and EW pods that runtime scenarios swap through `sensor_mounts` remain standalone `role: radar`, `role: rwr`, and `role: ew_pod` packs; a component is a section body embedded into one of those packs, not a pack role.
+
+A standalone component YAML has exactly two root keys, `component` and `spec`, and no `role`. `component` is one of the frozen types below and `spec` is the non-null mapping normally written inline under the owner's field key. A root with both `role` and `component`, with neither, or with any other component root key is rejected with `InvalidDataException`. Component files are validated as strict YAML (one document; no anchors, aliases, merge keys, explicit tags, or duplicate keys).
+
+```yaml
+component: ordnance_motor
+spec:
+  stages:
+    - delay_s: 0.0
+      burn_time_s: 4.0
+      propellant_mass_kg: 38.0
+      sea_level_thrust_n: 11000.0
+      vacuum_thrust_n: 12500.0
+```
+
+An allowlisted field accepts either its normal inline mapping or a reference mapping. The only permitted sibling of `ref` is optional `override`, whose value must be a non-null YAML mapping. Any other sibling, including another section key, is rejected.
+
+```yaml
+guidance:
+  ref: components/guidance/cold-war-sarh-guidance.yaml
+  override:
+    pn_gain: 4.5
+```
+
+The frozen `(ownerKind, fieldKey) -> expectedComponentType` allowlist is closed. A `ref` on an unmapped field or nested key is rejected, as is a component whose `component` header does not equal the expected type. The owner kinds are the asset role for root fields and `component: ordnance_seeker` for the three nested sensor fields.
+
+| Owner | Field key | Expected `component:` |
+| --- | --- | --- |
+| `role: airframe` | `aerodynamics` | `airframe_aero` |
+| `role: airframe` | `thrust_table` | `engine_thrust_table` |
+| `role: airframe` | `control` | `control_system` |
+| `role: airframe` | `landing_gear` | `landing_gear` |
+| `role: airframe` | `rcs` | `rcs_profile` |
+| `role: ordnance` | `aero` | `ordnance_aero` |
+| `role: ordnance` | `motor` | `ordnance_motor` |
+| `role: ordnance` | `guidance` | `ordnance_guidance` |
+| `role: ordnance` | `seeker` | `ordnance_seeker` |
+| `role: ordnance` | `rcs` | `rcs_profile` |
+| `role: ballistic` | `rcs` | `rcs_profile` |
+| `role: ballistic` | `decoy` | `ballistic_decoy` |
+| `role: ballistic` | `chaff_obscuration` | `chaff_obscuration` |
+| `role: radar` | `aperture` | `radar_aperture` |
+| `role: radar` | `waveform` | `rf_waveform` |
+| `role: radar` | `receiver` | `rf_receiver` |
+| `role: radar` | `tracker` | `radar_tracker` |
+| `role: radar` | `front_end` | `rf_front_end` |
+| `role: radar` | `ccm` | `rf_ccm` |
+| `role: rwr` | `receiver` | `rf_receiver` |
+| `role: rwr` | `front_end` | `rf_front_end` |
+| `role: ew_pod` | `receiver` | `rf_receiver` |
+| `role: ew_pod` | `waveform` | `rf_waveform` |
+| `role: ew_pod` | `jammer` | `ew_jammer` |
+| `role: ew_pod` | `front_end` | `rf_front_end` |
+| `component: ordnance_seeker` (nested) | `receiver` | `rf_receiver` |
+| `component: ordnance_seeker` (nested) | `front_end` | `rf_front_end` |
+| `component: ordnance_seeker` (nested) | `ccm` | `rf_ccm` |
+
+`ref` must be a non-empty string ending in `.yaml` or `.yml`. Normalize it with `SimDef.NormalizePackPath`, which rejects absolute paths, drive letters, `..`, dot components, leading or trailing dots and spaces, and invalid or control characters. `ConfigBaker.Bake(source, sourceRoot)` creates a root-jailed file resolver: it combines the normalized relative path with `sourceRoot`, verifies that the full candidate remains inside the root, rejects every reparse point (symlink or junction) in the path, and rejects a missing or non-regular file with `InvalidDataException`. The resolver enforces `MaxYamlCharacters` (1,048,576 characters) and strict YAML structure on every component file. `ConfigBaker.Bake(source, componentResolver)` receives the same validated normalized relative path and returns component source text without touching disk; this overload is for in-memory tests and embedding tools. The single-argument inline `Bake(source)` has no resolver: encountering `ref` throws `InvalidDataException` with "Component references require a source root or component resolver."
+
+Resolve each reference by cloning the cached component `spec` AST, never mutating the cached tree, then recursively merging any `override` onto the clone. Mapping plus mapping merges keys recursively. A scalar or sequence override replaces a non-mapping base value for that key; replacing a mapping with a non-mapping value, or a non-mapping with a mapping, throws `InvalidDataException`. Nested unresolved references remain in the clone and are resolved after merging, so an override can compose with or add an allowlisted nested reference. The merged mapping is then consumed by the normal `Fields`, `Fields.Finish()`, and `SimDef.Load(...)` validation, so unknown keys and invalid values in either the component or the override fail exactly as inline YAML does. Different assets or variants referencing one component path never share mutable nodes.
+
+Track active normalized component paths in a stack. Re-encountering an active path throws `InvalidDataException` for a circular reference (`A -> B -> A` or self-reference). Nesting more than four component references deep (the root asset is depth zero, its direct reference depth one) also throws `InvalidDataException`. Cycles and depth are checked before loading the referenced body, so a cycle cannot be hidden by a type mismatch.
+
+`ConfigBaker.BakeDirectory(sourceRoot)` passes the root-jailed resolver when baking every `role:` asset. For every YAML file whose root has `component:` and no `role:`, it validates strict YAML structure, that `component` is a frozen allowlist type, that `spec` is a mapping, and that all allowed nested references resolve with valid headers and structure. It does not emit a `.simdef` pack for a component file. An unreferenced malformed or dangling component therefore still makes `BakeDirectory`, `VerifyDirectory`, `PublishDirectory`, and `verify-configs` fail immediately with `InvalidDataException`.
+
 ## Airframe provenance
 
 An airframe YAML asset requires a `meta` mapping with exactly `schema_version` (1), `status` (`draft`, `calibrated` or `locked`), `sources` and `estimates`. The last two are sequences of non-blank strings; `calibrated` and `locked` require at least one source. The baker validates the block and does not encode it. Packs, `ConfigSetHash`, replay state and `SimCore` carry no provenance. Atmosphere and terrain assets do not take `meta` yet.

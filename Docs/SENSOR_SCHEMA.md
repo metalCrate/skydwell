@@ -2,6 +2,8 @@
 
 Standalone sensor and EW pod assets (`role: radar`, `role: rwr`, `role: ew_pod`) bake to `.simdef` packs via `SimCli` (`ConfigBaker`) and are mounted onto platforms (`airframe`, `ordnance`, `ballistic`) via `sensor_mounts`. Unknown keys, YAML anchors/tags, invalid enums, and out-of-range parameters are rejected at bake time.
 
+Modular composition: radar `aperture`, `waveform`, `receiver`, `tracker`, `front_end`, and `ccm`; RWR `receiver` and `front_end`; and EW-pod `receiver`, `waveform`, `jammer`, and `front_end` may be inline mappings or `ref:` references to standalone component YAMLs, optionally with `override:`. These remain first-class `role:` packs for `sensor_mounts`; referenced files are bake-time components and never become packs themselves. Nested `ordnance_seeker` components may also reference `receiver`, `front_end`, and `ccm`. See [modular YAML component composition](CONTRACTS.md#modular-yaml-component-composition) for format, frozen types, root-jailed paths, merge semantics, cycle/depth limits, and `BakeDirectory` validation.
+
 ## `role: radar`
 
 Requires `aperture`, `waveform`, `receiver` (`role: two_way_radar`), and `tracker`:

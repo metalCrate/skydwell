@@ -11,6 +11,8 @@ sources:
 
 An ordnance YAML asset (`role: ordnance`) defines a 6-DOF axisymmetric rigid body (missile, rocket, or unguided bomb) baked to production role ID `4`, section `1`, payload schema `1` (unguided) or payload schema `2` (when `guidance:` is present).
 
+Modular composition: on `role: ordnance`, `aero`, `motor`, `guidance`, `seeker`, and `rcs` may each be inline or a `ref:` to a standalone component YAML with optional `override:`. A seeker component may in turn reference `receiver`, `front_end`, and `ccm` components. On `role: ballistic`, `rcs`, `decoy`, and `chaff_obscuration` accept the same syntax. See [modular YAML component composition](CONTRACTS.md#modular-yaml-component-composition) for the component format, frozen allowlist, root-jailed path rules, override merge, cycle/depth limits, and `BakeDirectory` validation. The assembled pack is byte-identical to the inline asset.
+
 ## Required fields
 
 ```yaml
