@@ -2333,9 +2333,10 @@ public sealed class DircmTests
                 Assert.Equal(baselineDiagnostics with { JamIrradianceWm2 = unmodulated.Diagnostics[i].JamIrradianceWm2 }, unmodulated.Diagnostics[i]);
             }
 
-            // ---- Zero-irradiance beam: even a Valid, reticle-frequency, ModulatedAtReticle arc-lamp beam with no
-            // energy in any band (the zero-power limit; DircmSpec rejects PowerW <= 0 at the source) cannot move
-            // the seeker: the state and every diagnostic field are identical to lamp off.
+            // ---- Zero emitted power: even a cued-victim Valid, reticle-frequency, ModulatedAtReticle arc-lamp
+            // record with an apparently strong pre-baked OnDomeIrradianceWm2 cannot move the seeker when its
+            // physical emitted PowerW is zero. This is the zero-power limit (DircmSpec rejects PowerW <= 0 at
+            // the source); it also proves the receiver no longer trusts the cued-victim diagnostic field.
             IrRun zeroPower = RunIrScenario(
                 seeker,
                 target,
@@ -2345,14 +2346,16 @@ public sealed class DircmTests
                 FacingMissile,
                 cue,
                 Ticks,
-                beamMap: (_, beam) => beam with { OnDomeIrradianceWm2 = default });
+                beamMap: (_, beam) => beam with { PowerW = 0.0 });
             for (int i = 0; i < Ticks; i++)
             {
                 DircmBeam beam = zeroPower.Beams[i];
                 Assert.True(beam.Valid);
+                Assert.True(beam.Emitting);
+                Assert.Equal(0.0, beam.PowerW);
                 Assert.True(beam.ModulatedAtReticle);
                 Assert.Equal(spin, beam.ModulationFrequencyHz);
-                AssertAllBandsZero(beam.OnDomeIrradianceWm2);
+                Assert.True(BandValue(beam.OnDomeIrradianceWm2, seekerBand) > 5.0);
                 Assert.Equal(0.0, zeroPower.Diagnostics[i].JamIrradianceWm2);
                 Assert.Equal(0.0, zeroPower.Diagnostics[i].LampPullIrradianceWm2);
                 Assert.False(zeroPower.Diagnostics[i].Dazzled);
@@ -2719,8 +2722,22 @@ public sealed class DircmTests
             Assert.Equal(0.0, clearControl.LampDiagnostics[0].CloudOpticalDepth);
             Assert.True(clearControl.LampDiagnostics[0].InFieldOfRegard);
             Assert.True(clearControl.LampDiagnostics[0].PathEvaluated);
-            AssertClose(clearBandIrradiance, clearControl.Diagnostics[0].JamIrradianceWm2, 1e-12);
-            AssertClose(clearBandIrradiance, clearControl.Diagnostics[0].LampPullIrradianceWm2, 1e-12);
+            // The cued-victim beam diagnostic was baked with the cue's dome cosine 1.0, while the actual
+            // seeker sees the slightly offset turret off its body +X dome axis. The receiver link therefore
+            // applies the true geometry and path independently of that pre-baked number.
+            Assert.True(DircmKernel.EvaluateReceiverLink(
+                clearControl.Beams[0],
+                new Vec3d(0.0, 0.0, IrAltitudeM),
+                new Quatd(0.0, 0.0, 0.0, 1.0),
+                in clear,
+                out DircmReceiverLink receiverLink));
+            double receiverBandIrradiance = BandValue(receiverLink.OnDomeIrradianceWm2, seekerBand);
+            Assert.True(receiverBandIrradiance > 5.0);
+            Assert.InRange(receiverLink.DomeCosineAlpha, 0.999, 1.0);
+            Assert.True(receiverLink.DomeTransmissionLin < 1.0);
+            Assert.True(clearBandIrradiance > receiverBandIrradiance, "Cued-victim diagnostic assumes dome cosine 1.0 at the offset turret geometry.");
+            AssertClose(receiverBandIrradiance, clearControl.Diagnostics[0].JamIrradianceWm2, 1e-12);
+            AssertClose(receiverBandIrradiance, clearControl.Diagnostics[0].LampPullIrradianceWm2, 1e-12);
             Assert.True(clearControl.Diagnostics[0].LampPullIrradianceWm2 > 5.0);
             Assert.NotEqual(baseline.States[0], clearControl.States[0]);
             Assert.True(clearControl.States[0].Phase == IrSeekerPhase.Locked);

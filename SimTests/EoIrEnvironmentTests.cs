@@ -543,7 +543,10 @@ public sealed class EoIrEnvironmentTests
         // Plume occlusion is zero directly astern and partially occluded near head-on.
         Assert.Equal(0.0, ThermalSignatureModel.EvaluatePlumeOcclusionFactor(conventional, behind), 9);
         double headOn = ThermalSignatureModel.EvaluatePlumeOcclusionFactor(conventional, new Vec3d(0.0, 100.0, 0.0));
-        Assert.InRange(headOn, 0.5, 0.85);
+        // The conventional fuselage remains a near-total head-on plume occulter (0.999 with
+        // the hardening calibration so off-axis MIL plume SWIR does not leak into Gen 1's
+        // head-on field; rear/quarter occlusion is unchanged).
+        Assert.InRange(headOn, 0.5, 1.0);
         double frontQuarter = ThermalSignatureModel.EvaluatePlumeOcclusionFactor(conventional, new Vec3d(100.0 * Math.Sin(30.0 * Math.PI / 180.0), 100.0 * Math.Cos(30.0 * Math.PI / 180.0), 0.0));
         Assert.True(frontQuarter > 0.0 && frontQuarter < headOn);
     }

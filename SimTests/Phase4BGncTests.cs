@@ -137,6 +137,11 @@ public sealed class Phase4BGncTests
         SimWorld withVertical = SimWorld.CreateOrdnance(Dt, 77, 4, 8, assets, "ord.simdef", "air.simdef", in initial);
         SimWorld withoutVertical = SimWorld.CreateOrdnance(Dt, 77, 4, 8, assets, "ord.simdef", "air.simdef", in initial);
         withoutVertical.SetOrdnanceNavJammedMask(NavSensorMask.VerticalReference);
+        // Two controls replayed from the same initial state and track sequence: neverJammed keeps
+        // gravity compensation active throughout, while stillJammed repeats the one-tick jam below
+        // and is never released. Both are compared against withVertical after its unjam.
+        SimWorld neverJammed = SimWorld.CreateOrdnance(Dt, 77, 4, 8, assets, "ord.simdef", "air.simdef", in initial);
+        SimWorld stillJammed = SimWorld.CreateOrdnance(Dt, 77, 4, 8, assets, "ord.simdef", "air.simdef", in initial);
         Assert.Equal(NavSensorMask.RollRateDamper | NavSensorMask.VerticalReference, withVertical.OrdnanceGuidanceState.ActiveNavSensors);
         Assert.Equal(NavSensorMask.RollRateDamper, withoutVertical.OrdnanceGuidanceState.ActiveNavSensors);
         Assert.Equal((ushort)NavSensorMask.VerticalReference, withoutVertical.OrdnanceGuidanceState.JammedMask);
@@ -150,8 +155,12 @@ public sealed class Phase4BGncTests
             track = track with { LosRateRadpsWorld = rate };
             withVertical.SetOrdnanceTrack(track);
             withoutVertical.SetOrdnanceTrack(track);
+            neverJammed.SetOrdnanceTrack(track);
+            stillJammed.SetOrdnanceTrack(track);
             SimWorld.AdvanceSteps(ref withVertical, default, 1, Dt);
             SimWorld.AdvanceSteps(ref withoutVertical, default, 1, Dt);
+            SimWorld.AdvanceSteps(ref neverJammed, default, 1, Dt);
+            SimWorld.AdvanceSteps(ref stillJammed, default, 1, Dt);
             if (i == 0)
             {
                 OrdnanceGuidanceState g = withVertical.OrdnanceGuidanceState;
@@ -180,15 +189,105 @@ public sealed class Phase4BGncTests
         Assert.Equal(NavSensorMask.RollRateDamper, withoutVertical.OrdnanceGuidanceState.ActiveNavSensors);
         Assert.Equal(NavSensorMask.RollRateDamper | NavSensorMask.VerticalReference, withVertical.OrdnanceGuidanceState.ActiveNavSensors);
 
-        // Unjamming restores active bits immediately and gravity compensation resumes.
+        // Unjamming restores active bits immediately and gravity compensation resumes. The
+        // absolute vertical velocity is dominated by the PN turn: even the never-jammed baseline
+        // keeps accelerating downward (~0.2 m/s per tick here), so zAfterRelease is expected to be
+        // below zAfterJam and zBefore. Recovery is therefore asserted against the never-jammed
+        // twin at the same ticks, plus the still-jammed counterfactual that keeps diverging.
         double zBefore = withVertical.OrdnanceState.VelocityMps.Z;
+        Assert.Equal(zBefore, neverJammed.OrdnanceState.VelocityMps.Z);
+        Assert.Equal(zBefore, stillJammed.OrdnanceState.VelocityMps.Z);
+
+        // Jam the vertical reference for exactly one tick: withVertical and stillJammed both lose
+        // gravity compensation, while neverJammed keeps it. The jammed guidance command/fin leave
+        // the baseline and the vertical velocity response differs materially from the twin.
         withVertical.SetOrdnanceNavJammedMask(NavSensorMask.VerticalReference);
+        stillJammed.SetOrdnanceNavJammedMask(NavSensorMask.VerticalReference);
         SimWorld.AdvanceSteps(ref withVertical, default, 1, Dt);
+        SimWorld.AdvanceSteps(ref stillJammed, default, 1, Dt);
+        SimWorld.AdvanceSteps(ref neverJammed, default, 1, Dt);
         double zAfterJam = withVertical.OrdnanceState.VelocityMps.Z;
+        double zStillJammedAfterJamTick = stillJammed.OrdnanceState.VelocityMps.Z;
+        double zTwinAfterJamTick = neverJammed.OrdnanceState.VelocityMps.Z;
+        Assert.Equal(zAfterJam, zStillJammedAfterJamTick);
+        double jamOffset = zAfterJam - zTwinAfterJamTick;
+        double jamTickDelta = zAfterJam - zBefore;
+        double baselineJamTickDelta = zTwinAfterJamTick - zBefore;
+        double jamCommandOffset = withVertical.OrdnanceGuidanceState.CmdRatePitchRadps -
+            neverJammed.OrdnanceGuidanceState.CmdRatePitchRadps;
+        double jamFinOffset = withVertical.OrdnanceGuidanceState.FinPitchRad -
+            neverJammed.OrdnanceGuidanceState.FinPitchRad;
+        Assert.True(jamCommandOffset > 0.1,
+            $"Jamming the vertical reference should remove the gravity-compensation bias from the pitch command; offset={jamCommandOffset} rad/s.");
+        Assert.True(jamFinOffset > 0.005,
+            $"Jammed and never-jammed fin deflections should differ; offset={jamFinOffset} rad.");
+        Assert.True(jamOffset > 0.005,
+            $"The jammed tick should measurably perturb vertical velocity versus the never-jammed twin; offset={jamOffset} m/s.");
+        Assert.True(Math.Abs(jamTickDelta - baselineJamTickDelta) > 0.005,
+            $"Jammed per-tick vertical velocity change should differ from the baseline increment; jam={jamTickDelta}, baseline={baselineJamTickDelta}.");
+
+        // Unjam and advance one tick. Active bits return immediately and the gravity-compensated
+        // response rejoins the never-jammed baseline: the pitch command and fin deflection return
+        // to within ~1e-3 of the twin, the per-tick vertical velocity change returns to the
+        // baseline increment, and the velocity offset shrinks toward zero.
         withVertical.SetOrdnanceNavJammedMask(NavSensorMask.None);
         Assert.Equal(NavSensorMask.RollRateDamper | NavSensorMask.VerticalReference, withVertical.OrdnanceGuidanceState.ActiveNavSensors);
         SimWorld.AdvanceSteps(ref withVertical, default, 1, Dt);
+        SimWorld.AdvanceSteps(ref neverJammed, default, 1, Dt);
+        SimWorld.AdvanceSteps(ref stillJammed, default, 1, Dt);
         double zAfterRelease = withVertical.OrdnanceState.VelocityMps.Z;
+        double zTwinAfterRelease = neverJammed.OrdnanceState.VelocityMps.Z;
+        double zStillJammedAfterRelease = stillJammed.OrdnanceState.VelocityMps.Z;
+        double releaseOffset = zAfterRelease - zTwinAfterRelease;
+        double stillJammedOffset = zStillJammedAfterRelease - zTwinAfterRelease;
+        double releaseTickDelta = zAfterRelease - zAfterJam;
+        double baselineReleaseTickDelta = zTwinAfterRelease - zTwinAfterJamTick;
+        double releaseCommandOffset = withVertical.OrdnanceGuidanceState.CmdRatePitchRadps -
+            neverJammed.OrdnanceGuidanceState.CmdRatePitchRadps;
+        double releaseFinOffset = withVertical.OrdnanceGuidanceState.FinPitchRad -
+            neverJammed.OrdnanceGuidanceState.FinPitchRad;
+        Assert.True(zAfterRelease < zAfterJam && zAfterJam < zBefore,
+            $"The PN turn should continue driving z downward across the jam/release ticks (not a literal bend back above zBefore); before={zBefore}, afterJam={zAfterJam}, afterRelease={zAfterRelease}.");
+        Assert.True(Math.Abs(releaseCommandOffset) < Math.Abs(jamCommandOffset) / 50.0,
+            $"After release the pitch command should return to the never-jammed baseline; offset={releaseCommandOffset} rad/s versus jam offset {jamCommandOffset} rad/s.");
+        Assert.True(Math.Abs(releaseFinOffset) < Math.Abs(jamFinOffset) / 5.0,
+            $"After release the fin deflection should return to the never-jammed baseline; offset={releaseFinOffset} rad versus jam offset {jamFinOffset} rad.");
+        Assert.True(Math.Abs(releaseTickDelta - baselineReleaseTickDelta) < Math.Abs(jamTickDelta - baselineJamTickDelta) / 4.0,
+            $"After release the per-tick vertical velocity change should rejoin the baseline increment; release delta={releaseTickDelta}, baseline increment={baselineReleaseTickDelta}, jam deviation={jamTickDelta - baselineJamTickDelta}.");
+        Assert.True(Math.Abs(releaseOffset) < Math.Abs(jamOffset),
+            $"The released trajectory should move closer to the never-jammed velocity than the jammed tick; release offset={releaseOffset}, jam offset={jamOffset}.");
+        Assert.True(Math.Abs(stillJammedOffset) > Math.Abs(jamOffset),
+            $"Staying jammed should diverge further from the never-jammed twin; offset at jam tick={jamOffset}, after another tick={stillJammedOffset}.");
+        Assert.True(Math.Abs(stillJammedOffset) > Math.Abs(releaseOffset) * 1.5,
+            $"Releasing the jam should stay much closer to baseline than staying jammed; released offset={releaseOffset}, still-jammed offset={stillJammedOffset}.");
+
+        // Four further ticks: the released velocity offset shrinks monotonically toward the
+        // never-jammed baseline (the PN-driven downward trend is shared), while the still-jammed
+        // counterfactual keeps moving away.
+        double previousOffsetMagnitude = Math.Abs(releaseOffset);
+        for (int post = 1; post <= 4; post++)
+        {
+            SimWorld.AdvanceSteps(ref withVertical, default, 1, Dt);
+            SimWorld.AdvanceSteps(ref neverJammed, default, 1, Dt);
+            SimWorld.AdvanceSteps(ref stillJammed, default, 1, Dt);
+            double offset = withVertical.OrdnanceState.VelocityMps.Z - neverJammed.OrdnanceState.VelocityMps.Z;
+            double offsetMagnitude = Math.Abs(offset);
+            Assert.True(offsetMagnitude < previousOffsetMagnitude,
+                $"Post-release tick {post}: velocity offset from the never-jammed twin should keep shrinking; previous={previousOffsetMagnitude}, current={offsetMagnitude} m/s.");
+            Assert.True(offsetMagnitude < Math.Abs(jamOffset),
+                $"Post-release tick {post}: velocity offset should stay below the jam-tick offset; offset={offsetMagnitude}, jamOffset={Math.Abs(jamOffset)} m/s.");
+            previousOffsetMagnitude = offsetMagnitude;
+        }
+
+        double recoveredOffset = withVertical.OrdnanceState.VelocityMps.Z - neverJammed.OrdnanceState.VelocityMps.Z;
+        double stillJammedPostOffset = stillJammed.OrdnanceState.VelocityMps.Z - neverJammed.OrdnanceState.VelocityMps.Z;
+        Assert.True(Math.Abs(recoveredOffset) < 0.0005,
+            $"Four ticks after release the vertical velocity should be back within 0.5 mm/s of the never-jammed baseline; offset={recoveredOffset} m/s.");
+        Assert.True(Math.Abs(recoveredOffset) < Math.Abs(jamOffset) / 10.0,
+            $"Four ticks after release the residual offset should be less than a tenth of the jam-tick deviation; residual={recoveredOffset}, jamOffset={jamOffset} m/s.");
+        Assert.True(Math.Abs(stillJammedPostOffset) > Math.Abs(recoveredOffset) * 20.0,
+            $"The still-jammed counterfactual should remain far below the never-jammed baseline; still-jammed offset={stillJammedPostOffset}, released offset={recoveredOffset} m/s.");
+        Assert.Equal(NavSensorMask.RollRateDamper | NavSensorMask.VerticalReference, withVertical.OrdnanceGuidanceState.ActiveNavSensors);
 
         // Isolate the tick-level gravity compensation with two fresh worlds: identical
         // initial state and track, one with the vertical reference installed and one jammed.
@@ -202,7 +301,7 @@ public sealed class Phase4BGncTests
         double gravityDelta = freshRef.OrdnanceState.VelocityMps.Z - freshJam.OrdnanceState.VelocityMps.Z;
         Assert.True(gravityDelta > 0.05,
             $"Expected one tick of gravity compensation (~g*dt=0.0817 m/s) with an active vertical reference, got {gravityDelta} m/s.");
-        Assert.True(double.IsFinite(zAfterJam) && double.IsFinite(withVertical.OrdnanceState.VelocityMps.Z));
+        Assert.True(double.IsFinite(zAfterJam) && double.IsFinite(zAfterRelease) && double.IsFinite(recoveredOffset));
         Assert.True(withVertical.OrdnanceGuidanceState.AnalogLosRateFilterInitialized);
         Assert.Throws<ArgumentOutOfRangeException>(() => withVertical.SetOrdnanceNavJammedMask((NavSensorMask)(1 << 9)));
     }
@@ -312,14 +411,21 @@ public sealed class Phase4BGncTests
         world.SetOrdnanceTrack(nominal);
         SimWorld.AdvanceSteps(ref world, default, 2, Dt);
         Assert.True(world.OrdnanceGuidanceState.GuidanceInitialized);
+        Assert.True(world.OrdnanceGuidanceState.HobsLatched,
+            "A 500 m/s effective closure must clear the PN handoff closure gate.");
 
         // MeasuredDoppler with zero measured closure still falls back to the nominal speed.
         world.SetOrdnanceTrack(OrdnanceTrackEstimate.FromAngleRate(unit, rate, 0.0, ClosingSpeedSource.MeasuredDoppler));
         SimWorld.AdvanceSteps(ref world, default, 1, Dt);
+        Assert.Equal(ClosingSpeedSource.MeasuredDoppler, world.OrdnanceTrack.ClosingSpeedSource);
+        Assert.True(world.OrdnanceGuidanceState.CmdRatePitchRadps > 0.0,
+            "MeasuredDoppler with zero measured closure should fall back to the 500 m/s nominal PN command.");
         // None is the legacy default provenance and uses measured closure with nominal fallback.
         world.SetOrdnanceTrack(OrdnanceTrackEstimate.FromAngleRate(unit, rate, 350.0));
         Assert.Equal(ClosingSpeedSource.None, world.OrdnanceTrack.ClosingSpeedSource);
         SimWorld.AdvanceSteps(ref world, default, 1, Dt);
+        Assert.True(world.OrdnanceGuidanceState.CmdRatePitchRadps > 0.0,
+            "Legacy None provenance with 350 m/s measured closure should still produce a PN pitch command.");
 
         // NominalConstant ignores a positive measured value: with nominal = 0 the track is unusable for PN.
         SimDefSet zeroNominal = LoadAssets("""
@@ -333,6 +439,19 @@ public sealed class Phase4BGncTests
         // Measured closure is accepted with zero nominal when provenance is MeasuredDoppler.
         zeroWorld.SetOrdnanceTrack(OrdnanceTrackEstimate.FromAngleRate(unit, rate, 350.0, ClosingSpeedSource.MeasuredDoppler));
         SimWorld.AdvanceSteps(ref zeroWorld, default, 1, Dt);
+        Assert.True(zeroWorld.OrdnanceGuidanceState.GuidanceInitialized);
+        Assert.Equal(ClosingSpeedSource.MeasuredDoppler, zeroWorld.OrdnanceTrack.ClosingSpeedSource);
+        Assert.Equal(350.0, zeroWorld.OrdnanceTrack.ClosingSpeedMps);
+        // With no positive nominal fallback the effective closure is the measured 350 m/s, which
+        // is below the PN handoff closure gate at this speed: guidance stays in the pre-handoff
+        // acquisition turn (cmd = -AoaKp * thetaObs with AoaKp = 5) instead of running PN.
+        double thetaObs = Math.Acos(unit.X);
+        Assert.False(zeroWorld.OrdnanceGuidanceState.HobsLatched,
+            "Measured 350 m/s closure must not latch PN handoff at ~500 m/s speed.");
+        Assert.Equal(-5.0 * thetaObs, zeroWorld.OrdnanceGuidanceState.CmdRatePitchRadps, 9);
+        Assert.True(zeroWorld.OrdnanceGuidanceState.FinPitchRad < 0.0);
+        Assert.True(zeroWorld.OrdnanceState.VelocityMps.Z < initial.VelocityMps.Z - 0.1,
+            "The accepted measured-closure track must produce a real vertical velocity change, not a rejected/no-op guidance tick.");
         Assert.Throws<ArgumentOutOfRangeException>(() => zeroWorld.SetOrdnanceTrack(
             OrdnanceTrackEstimate.FromAngleRate(unit, rate, 0.0, ClosingSpeedSource.MeasuredDoppler)));
         Assert.Throws<ArgumentOutOfRangeException>(() => zeroWorld.SetOrdnanceTrack(
@@ -344,6 +463,119 @@ public sealed class Phase4BGncTests
         OrdnanceTrackEstimate reserved = OrdnanceTrackEstimate.FromAngleRate(unit, rate, 0.0, ClosingSpeedSource.InsOrOpticalExpansion);
         world.SetOrdnanceTrack(reserved);
         SimWorld.AdvanceSteps(ref world, default, 1, Dt);
+        Assert.True(world.OrdnanceGuidanceState.CmdRatePitchRadps > 0.0,
+            "Reserved InsOrOpticalExpansion provenance with zero measured closure should use the 500 m/s nominal fallback.");
+
+        // --- Fresh cold-start comparison: identical physical track, different closure provenance. ---
+        // Both worlds start from the same initial state and receive the same LOS direction/rate;
+        // only the closing speed source differs. NominalConstant selects the configured 500 m/s
+        // (ignoring measured 350), while MeasuredDoppler selects the measured 350 m/s.
+        SimWorld nominalCold = SimWorld.CreateOrdnance(Dt, 5, 4, 8, analogAssets, "ord.simdef", "air.simdef", in initial);
+        SimWorld measuredCold = SimWorld.CreateOrdnance(Dt, 5, 4, 8, analogAssets, "ord.simdef", "air.simdef", in initial);
+        nominalCold.SetOrdnanceTrack(OrdnanceTrackEstimate.FromAngleRate(unit, rate, 350.0, ClosingSpeedSource.NominalConstant));
+        measuredCold.SetOrdnanceTrack(OrdnanceTrackEstimate.FromAngleRate(unit, rate, 350.0, ClosingSpeedSource.MeasuredDoppler));
+        SimWorld.AdvanceSteps(ref nominalCold, default, 1, Dt);
+        SimWorld.AdvanceSteps(ref measuredCold, default, 1, Dt);
+        OrdnanceGuidanceState nominalColdGuidance = nominalCold.OrdnanceGuidanceState;
+        OrdnanceGuidanceState measuredColdGuidance = measuredCold.OrdnanceGuidanceState;
+        double nominalColdDvz = nominalCold.OrdnanceState.VelocityMps.Z - initial.VelocityMps.Z;
+        double measuredColdDvz = measuredCold.OrdnanceState.VelocityMps.Z - initial.VelocityMps.Z;
+        double nominalColdDvx = nominalCold.OrdnanceState.VelocityMps.X - initial.VelocityMps.X;
+        double measuredColdDvx = measuredCold.OrdnanceState.VelocityMps.X - initial.VelocityMps.X;
+
+        // The 500 m/s effective closure clears the PN handoff latch (speed * cos(min(handoff
+        // cone, max AoA)) ~= 450 m/s at 500 m/s), so NominalConstant runs PN immediately with a
+        // positive pitch command. Effective 350 m/s fails that gate, so MeasuredDoppler remains in
+        // the pre-handoff acquisition turn: command = -AoaKp * thetaObs (negative, magnitude ~1.42).
+        Assert.True(nominalColdGuidance.HobsLatched,
+            "NominalConstant must use the configured 500 m/s closure, which clears the PN handoff gate.");
+        Assert.False(measuredColdGuidance.HobsLatched,
+            "MeasuredDoppler(350 m/s) must use the measured closure, which fails the PN handoff gate at ~500 m/s speed.");
+        Assert.True(nominalColdGuidance.CmdRatePitchRadps > 0.5,
+            $"NominalConstant PN pitch command should be positive and substantial; got {nominalColdGuidance.CmdRatePitchRadps} rad/s.");
+        Assert.True(nominalColdGuidance.FinPitchRad > 0.0);
+        Assert.Equal(-5.0 * thetaObs, measuredColdGuidance.CmdRatePitchRadps, 9);
+        Assert.True(measuredColdGuidance.FinPitchRad < 0.0);
+        Assert.True(nominalColdGuidance.CmdRatePitchRadps - measuredColdGuidance.CmdRatePitchRadps > 1.5,
+            $"The two provenance tracks must produce materially different pitch commands; nominal={nominalColdGuidance.CmdRatePitchRadps}, measured={measuredColdGuidance.CmdRatePitchRadps} rad/s.");
+        Assert.True(nominalColdDvz < 0.0 && measuredColdDvz < 0.0);
+        Assert.True(measuredColdDvz < nominalColdDvz - 0.05,
+            $"The measured-closure track must produce a different first-tick vertical velocity delta; nominal dvz={nominalColdDvz}, measured dvz={measuredColdDvz} m/s.");
+        Assert.True(Math.Abs(nominalColdDvx - measuredColdDvx) > 1.0e-4,
+            $"The measured-closure track must also differ in axial velocity delta; nominal dvx={nominalColdDvx}, measured dvx={measuredColdDvx} m/s.");
+
+        // Attribution control 1: a constant-nominal configuration of 350 m/s reproduces the
+        // MeasuredDoppler(350) trajectory exactly. The difference therefore comes from the
+        // selected closure value, not from the provenance label or numerical noise.
+        SimDefSet nominal350Assets = LoadAssets("""
+              guidance_computer: analog_rate_loop
+              closing_speed_source: nominal_constant
+              nominal_closing_speed_mps: 350.0
+            """, terminalHz: 0.0);
+        SimWorld nominal350Cold = SimWorld.CreateOrdnance(Dt, 5, 4, 8, nominal350Assets, "ord.simdef", "air.simdef", in initial);
+        nominal350Cold.SetOrdnanceTrack(OrdnanceTrackEstimate.FromAngleRate(unit, rate, 350.0, ClosingSpeedSource.NominalConstant));
+        SimWorld.AdvanceSteps(ref nominal350Cold, default, 1, Dt);
+        Assert.Equal(measuredCold.OrdnanceState.VelocityMps, nominal350Cold.OrdnanceState.VelocityMps);
+        Assert.Equal(measuredColdGuidance.CmdRatePitchRadps, nominal350Cold.OrdnanceGuidanceState.CmdRatePitchRadps);
+        Assert.Equal(measuredColdGuidance.FinPitchRad, nominal350Cold.OrdnanceGuidanceState.FinPitchRad);
+        Assert.Equal(measuredColdGuidance.HobsLatched, nominal350Cold.OrdnanceGuidanceState.HobsLatched);
+
+        // Attribution control 2: under NominalConstant the measured 350 m/s is ignored, so the
+        // cold trajectory matches a zero-measured-closure track under the same 500 m/s nominal.
+        SimWorld nominalIgnoredMeasured = SimWorld.CreateOrdnance(Dt, 5, 4, 8, analogAssets, "ord.simdef", "air.simdef", in initial);
+        nominalIgnoredMeasured.SetOrdnanceTrack(OrdnanceTrackEstimate.FromAngleRate(unit, rate, 0.0, ClosingSpeedSource.NominalConstant));
+        SimWorld.AdvanceSteps(ref nominalIgnoredMeasured, default, 1, Dt);
+        Assert.Equal(nominalCold.OrdnanceState.VelocityMps, nominalIgnoredMeasured.OrdnanceState.VelocityMps);
+        Assert.Equal(nominalColdGuidance.CmdRatePitchRadps, nominalIgnoredMeasured.OrdnanceGuidanceState.CmdRatePitchRadps);
+
+        // Attribution control 3: MeasuredDoppler with zero measured closure falls back to the
+        // configured 500 m/s nominal and therefore reproduces the NominalConstant PN trajectory.
+        SimWorld measuredFallbackCold = SimWorld.CreateOrdnance(Dt, 5, 4, 8, analogAssets, "ord.simdef", "air.simdef", in initial);
+        measuredFallbackCold.SetOrdnanceTrack(OrdnanceTrackEstimate.FromAngleRate(unit, rate, 0.0, ClosingSpeedSource.MeasuredDoppler));
+        SimWorld.AdvanceSteps(ref measuredFallbackCold, default, 1, Dt);
+        Assert.Equal(nominalCold.OrdnanceState.VelocityMps, measuredFallbackCold.OrdnanceState.VelocityMps);
+        Assert.Equal(nominalColdGuidance.CmdRatePitchRadps, measuredFallbackCold.OrdnanceGuidanceState.CmdRatePitchRadps);
+
+        // --- Latched PN-vs-PN comparison. ---
+        // Warm both worlds with the same MeasuredDoppler(500 m/s) track so the PN handoff latch is
+        // already engaged and both states are identical, then present NominalConstant(measured=350)
+        // versus MeasuredDoppler(350) at the same geometry. Both tracks stay latched and run PN;
+        // the only difference is effective closure (500 vs 350 m/s), so the PN acceleration command
+        // and the resulting vertical velocity delta must scale accordingly.
+        SimWorld nominalPn = SimWorld.CreateOrdnance(Dt, 5, 4, 8, analogAssets, "ord.simdef", "air.simdef", in initial);
+        SimWorld measuredPn = SimWorld.CreateOrdnance(Dt, 5, 4, 8, analogAssets, "ord.simdef", "air.simdef", in initial);
+        OrdnanceTrackEstimate warmTrack = OrdnanceTrackEstimate.FromAngleRate(unit, rate, 500.0, ClosingSpeedSource.MeasuredDoppler);
+        nominalPn.SetOrdnanceTrack(warmTrack);
+        measuredPn.SetOrdnanceTrack(warmTrack);
+        SimWorld.AdvanceSteps(ref nominalPn, default, 1, Dt);
+        SimWorld.AdvanceSteps(ref measuredPn, default, 1, Dt);
+        Assert.Equal(nominalPn.OrdnanceState.VelocityMps, measuredPn.OrdnanceState.VelocityMps);
+        Assert.True(nominalPn.OrdnanceGuidanceState.HobsLatched);
+        double zWarm = nominalPn.OrdnanceState.VelocityMps.Z;
+        nominalPn.SetOrdnanceTrack(OrdnanceTrackEstimate.FromAngleRate(unit, rate, 350.0, ClosingSpeedSource.NominalConstant));
+        measuredPn.SetOrdnanceTrack(OrdnanceTrackEstimate.FromAngleRate(unit, rate, 350.0, ClosingSpeedSource.MeasuredDoppler));
+        SimWorld.AdvanceSteps(ref nominalPn, default, 1, Dt);
+        SimWorld.AdvanceSteps(ref measuredPn, default, 1, Dt);
+        Assert.True(nominalPn.OrdnanceGuidanceState.HobsLatched);
+        Assert.True(measuredPn.OrdnanceGuidanceState.HobsLatched);
+        double nominalPnCmd = nominalPn.OrdnanceGuidanceState.CmdRatePitchRadps;
+        double measuredPnCmd = measuredPn.OrdnanceGuidanceState.CmdRatePitchRadps;
+        Assert.True(nominalPnCmd > 0.0 && measuredPnCmd > 0.0,
+            $"Both latched PN tracks should issue positive pitch commands; nominal={nominalPnCmd}, measured={measuredPnCmd} rad/s.");
+        Assert.True(nominalPnCmd - measuredPnCmd > 0.1,
+            $"500 m/s PN closure must command materially more pitch acceleration than 350 m/s; nominal={nominalPnCmd}, measured={measuredPnCmd} rad/s.");
+        Assert.True(nominalPnCmd > measuredPnCmd * 1.25,
+            $"The PN command ratio should reflect the 500/350 closing-speed ratio; nominal={nominalPnCmd}, measured={measuredPnCmd} rad/s.");
+        double nominalPnFin = nominalPn.OrdnanceGuidanceState.FinPitchRad;
+        double measuredPnFin = measuredPn.OrdnanceGuidanceState.FinPitchRad;
+        Assert.True(nominalPnFin - measuredPnFin > 0.005,
+            $"The higher PN command must also drive a larger fin deflection; nominal={nominalPnFin}, measured={measuredPnFin} rad.");
+        double nominalPnTickDz = nominalPn.OrdnanceState.VelocityMps.Z - zWarm;
+        double measuredPnTickDz = measuredPn.OrdnanceState.VelocityMps.Z - zWarm;
+        Assert.True(measuredPnTickDz < nominalPnTickDz - 0.005,
+            $"The 350 m/s measured-closure track must end the PN tick with a more negative vertical velocity delta; nominal dz={nominalPnTickDz}, measured dz={measuredPnTickDz} m/s.");
+        Assert.True(measuredPn.OrdnanceState.VelocityMps.Z < nominalPn.OrdnanceState.VelocityMps.Z - 0.005,
+            $"The resulting vertical velocity must differ by more than 5 mm/s; nominal z={nominalPn.OrdnanceState.VelocityMps.Z}, measured z={measuredPn.OrdnanceState.VelocityMps.Z} m/s.");
     }
 
     private static OrdnanceNavigationSuite ParseSuite(string text) => text switch
