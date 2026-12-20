@@ -912,7 +912,8 @@ public static class SimDef
                 if (flags != 1 || (version != 1 &&
                     (role != SimDefRole.Airframe || version is not (2 or 3 or 4 or 5 or 6 or 7 or 8 or 9 or 10)) &&
                     (role != SimDefRole.Ordnance || version != 2) &&
-                    (role != SimDefRole.Dircm || version != 2)))
+                    (role != SimDefRole.Dircm || version != 2) &&
+                    (role != SimDefRole.Maws || version != 2)))
                 {
                     throw new InvalidDataException("Incompatible definition section.");
                 }

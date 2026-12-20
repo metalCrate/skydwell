@@ -211,12 +211,23 @@ public static class LwrKernel
         ArgumentNullException.ThrowIfNull(spec);
         spec.Validate();
 
+        ArgumentNullException.ThrowIfNull(environment);
+
+        if (!IsFiniteUnitQuat(receiverBodyToWorld))
+        {
+            throw new ArgumentOutOfRangeException(nameof(receiverBodyToWorld), "LWR receiver attitude must be a finite unit quaternion.");
+        }
+
+        if (!double.IsFinite(prior.LastEvaluateTimeS) || prior.LastEvaluateTimeS < 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(prior), "LWR LastEvaluateTimeS must be finite and nonnegative.");
+        }
+
         if (!IsFiniteVec3(receiverPosM) || !double.IsFinite(simTimeS))
         {
             throw new ArgumentOutOfRangeException(nameof(receiverPosM), "LWR receiver position and simTimeS must be finite.");
         }
 
-        _ = prior;
         nextState = new LwrState { LastEvaluateTimeS = simTimeS };
 
         int evaluated = 0;
@@ -394,6 +405,15 @@ public static class LwrKernel
                     continue;
                 }
 
+                if (clamped)
+                {
+                    // Back the scatter point off the occluder boundary into the clear segment.
+                    // Probing the exact terrain/horizon/cloud hit point self-occludes on
+                    // PlanarTerrainService (clearance <= TangencyToleranceM), yielding zero
+                    // transmittance for the origin -> scatter and scatter -> receiver paths.
+                    tScatter = Math.Max(1e-3, tScatter - 1e-2);
+                }
+
                 Vec3d scatterPoint = Add(beam.OriginM, Scale(beamDir, tScatter));
                 double missAtScatterM = Norm(Sub(receiverPosM, scatterPoint));
 
@@ -432,7 +452,12 @@ public static class LwrKernel
 
                 double tau1 = pathToScatter.GetTransmittanceLin(beam.Band);
                 double tau2 = scatterToRx.GetTransmittanceLin(beam.Band);
-                double betaAer = ComputeLocalAerosolExtinctionPerM(beam.Band, scatterPoint.Z, in environment);
+                // Local aerosol extinction follows geometric altitude above mean sea level,
+                // consistent with OpticalPathIntegrator's slant-column model (not raw ENU Z).
+                double scatterAltitudeM = environment.Atmosphere is not null
+                    ? environment.Atmosphere.GeometricAltitudeM(scatterPoint)
+                    : scatterPoint.Z;
+                double betaAer = ComputeLocalAerosolExtinctionPerM(beam.Band, scatterAltitudeM, in environment);
                 double scatterDenom = Math.Max(1.0, 4.0 * Math.PI * missAtScatterM * missAtScatterM);
                 irradianceWm2 = (beam.PeakPowerW * betaAer * spec.AerosolScatterGain * tau1 * tau2) / scatterDenom;
                 isScatter = true;
@@ -551,6 +576,17 @@ public static class LwrKernel
 
     private static bool IsFiniteVec3(Vec3d v) =>
         double.IsFinite(v.X) && double.IsFinite(v.Y) && double.IsFinite(v.Z);
+
+    private static bool IsFiniteUnitQuat(Quatd q)
+    {
+        if (!double.IsFinite(q.X) || !double.IsFinite(q.Y) || !double.IsFinite(q.Z) || !double.IsFinite(q.W))
+        {
+            return false;
+        }
+
+        double normSq = (q.X * q.X) + (q.Y * q.Y) + (q.Z * q.Z) + (q.W * q.W);
+        return Math.Abs(normSq - 1.0) <= 1e-6;
+    }
 
     private static double Dot(Vec3d a, Vec3d b) => (a.X * b.X) + (a.Y * b.Y) + (a.Z * b.Z);
     private static Vec3d Add(Vec3d a, Vec3d b) => new(a.X + b.X, a.Y + b.Y, a.Z + b.Z);

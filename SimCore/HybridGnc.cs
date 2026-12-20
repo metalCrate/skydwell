@@ -128,6 +128,14 @@ public readonly record struct GuidanceChannelSample
     public Mat3x3 PositionCovM2 { get; init; }
     public Vec3d LosDirWorld { get; init; }
     public double LosRateRadps { get; init; }
+
+    /// <summary>
+    /// World-frame LOS-rate vector for angle-only steering. Carried alongside the scalar
+    /// magnitude so a surviving bearing-only channel ([1]/[2]) can steer PN without the
+    /// primary track's <see cref="OrdnanceTrackEstimate.LosRateRadpsWorld"/>.
+    /// </summary>
+    public Vec3d LosRateRadpsWorld { get; init; }
+
     public double AngleVarRad2 { get; init; }
     public double TimeToGoS { get; init; }
     public double TimestampS { get; init; }
@@ -197,6 +205,8 @@ public readonly record struct HybridGncEstimate
     public Mat3x3 FusedPositionCovM2 { get; init; }
     public Vec3d LosDirWorld { get; init; }
     public double LosRateRadps { get; init; }
+    /// <summary>World-frame LOS-rate vector of the winning <see cref="ActiveSourceSlot"/> channel.</summary>
+    public Vec3d LosRateRadpsWorld { get; init; }
     public double TimeToGoS { get; init; }
     public int ActiveSourceSlot { get; init; }
     public int FusedChannelCount { get; init; }
@@ -284,6 +294,7 @@ public static class HybridGncKernel
         int bestAngleSlot = -1;
         Vec3d bestLos = default;
         double bestLosRate = 0.0;
+        Vec3d bestLosRateWorld = default;
         double bestAngleVar = double.PositiveInfinity;
         double tGoS = 0.0;
         double auxTgoCandidate = 0.0;
@@ -339,6 +350,7 @@ public static class HybridGncKernel
                 bestAngleSlot = i;
                 bestLos = ch.LosDirWorld;
                 bestLosRate = ch.LosRateRadps;
+                bestLosRateWorld = IsFiniteVec3(ch.LosRateRadpsWorld) ? ch.LosRateRadpsWorld : default;
             }
 
             if (!ch.HasRange || !IsFiniteVec3(ch.TargetPositionEstM))
@@ -421,6 +433,7 @@ public static class HybridGncKernel
             FusedPositionCovM2 = hasRangePrior ? fusedCov : Mat3x3.Zero,
             LosDirWorld = bestLos,
             LosRateRadps = bestLosRate,
+            LosRateRadpsWorld = bestLosRateWorld,
             TimeToGoS = tGoS,
             ActiveSourceSlot = bestAngleSlot,
             FusedChannelCount = fusedCount,
@@ -471,6 +484,9 @@ public static class HybridGncKernel
             writer.Write(ch.LosDirWorld.Y);
             writer.Write(ch.LosDirWorld.Z);
             writer.Write(ch.LosRateRadps);
+            writer.Write(ch.LosRateRadpsWorld.X);
+            writer.Write(ch.LosRateRadpsWorld.Y);
+            writer.Write(ch.LosRateRadpsWorld.Z);
             writer.Write(ch.AngleVarRad2);
             writer.Write(ch.TimeToGoS);
             writer.Write(ch.TimestampS);

@@ -190,6 +190,7 @@ internal static class OrdnanceDynamics
                         PositionCovM2 = Mat3x3.Diagonal(rangeVarM2),
                         LosDirWorld = seekerLosDir,
                         LosRateRadps = losRateMag,
+                        LosRateRadpsWorld = IsFinite(track.LosRateRadpsWorld) ? track.LosRateRadpsWorld : default,
                         AngleVarRad2 = 1e-5,
                         TimeToGoS = track.EstimatedTimeToGoS,
                         TimestampS = simTimeS,
@@ -203,6 +204,7 @@ internal static class OrdnanceDynamics
                         HasRange = false,
                         LosDirWorld = seekerLosDir,
                         LosRateRadps = losRateMag,
+                        LosRateRadpsWorld = IsFinite(track.LosRateRadpsWorld) ? track.LosRateRadpsWorld : default,
                         AngleVarRad2 = 1e-5,
                         TimeToGoS = track.EstimatedTimeToGoS,
                         TimestampS = simTimeS,
@@ -520,12 +522,15 @@ internal static class OrdnanceDynamics
                             : (closingSpeed > 0.0 ? closingSpeed : guidance.NominalClosingSpeedMps);
                         if (pnClosingSpeed <= 0.0)
                         {
-                            if (angleRateOnly)
+                            if (angleRateOnly && track.Valid)
                             {
                                 throw new InvalidOperationException(
                                     "Angle-only PN guidance requires a positive measured or nominal closing speed.");
                             }
 
+                            // Bearing-only fallback from a surviving channel ([1]/[2]) has no
+                            // primary track closure and may have no nominal closure configured.
+                            // Coast with zero command instead of throwing on the missing gain.
                             cmdRatePitch = 0;
                             cmdRateYaw = 0;
                             hasAccelerationCommand = false;
@@ -534,7 +539,9 @@ internal static class OrdnanceDynamics
                         else
                         {
                             Vec3d omegaLos = angleRateOnly
-                                ? (analogRateLoop && filterInitialized ? filteredLosRate : track.LosRateRadpsWorld)
+                                ? (analogRateLoop && filterInitialized
+                                    ? filteredLosRate
+                                    : (hasHybridTrack ? hybrid.LosRateRadpsWorld : track.LosRateRadpsWorld))
                                 : Scale(Cross(los, relVel), 1.0 / (range * range));
                             Vec3d accelPn = Scale(Cross(omegaLos, losDir), guidance.PnGain * pnClosingSpeed);
                             accelCmdWorld = !hasVerticalReference

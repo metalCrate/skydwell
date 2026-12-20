@@ -33,6 +33,18 @@ public sealed class MawsSpec
     public double ElevationMaxRad { get; init; } = Math.PI / 4.0;
 
     /// <summary>
+    /// Body-frame FRD azimuth minimum in radians (atan2(Y, X), positive right). Defaults to
+    /// -pi (full 360-degree azimuth coverage) so legacy YAML/binary packs remain valid.
+    /// </summary>
+    public double AzimuthMinRad { get; init; } = -Math.PI;
+
+    /// <summary>
+    /// Body-frame FRD azimuth maximum in radians. Defaults to +pi (full 360-degree azimuth
+    /// coverage); tighter bounds model aperture/airframe blind sectors.
+    /// </summary>
+    public double AzimuthMaxRad { get; init; } = Math.PI;
+
+    /// <summary>
     /// Override minimum in-band irradiance / contrast (W/m^2) for UV-C or IR detection.
     /// Zero selects the calibrated kind-specific default: <see cref="DefaultUvcDetectionThresholdWm2"/>
     /// for <see cref="MawsKind.UvcSolarBlind"/> or <see cref="DefaultIrDetectionThresholdWm2"/> for
@@ -83,6 +95,12 @@ public sealed class MawsSpec
             !(ElevationMinRad < ElevationMaxRad))
         {
             throw new ArgumentOutOfRangeException(nameof(ElevationMinRad), "Invalid MAWS elevation FOR bounds.");
+        }
+
+        if (!double.IsFinite(AzimuthMinRad) || !double.IsFinite(AzimuthMaxRad) ||
+            AzimuthMinRad < -Math.PI || AzimuthMaxRad > Math.PI || !(AzimuthMinRad < AzimuthMaxRad))
+        {
+            throw new ArgumentOutOfRangeException(nameof(AzimuthMinRad), "Invalid MAWS azimuth FOR bounds.");
         }
 
         if (!double.IsFinite(DetectionThresholdWm2) || DetectionThresholdWm2 < 0.0)
@@ -211,6 +229,18 @@ public static class MawsKernel
         ArgumentNullException.ThrowIfNull(spec);
         spec.Validate();
 
+        ArgumentNullException.ThrowIfNull(environment);
+
+        if (!IsFiniteUnitQuat(sensorBodyToWorld))
+        {
+            throw new ArgumentOutOfRangeException(nameof(sensorBodyToWorld), "MAWS sensor attitude must be a finite unit quaternion.");
+        }
+
+        if (!double.IsFinite(prior.FrameAccumulatorS) || prior.FrameAccumulatorS < 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(prior), "MAWS FrameAccumulatorS must be finite and nonnegative.");
+        }
+
         if (!IsFiniteVec3(sensorPosM) || !double.IsFinite(simTimeS) || !double.IsFinite(dt) || dt < 0.0)
         {
             throw new ArgumentOutOfRangeException(nameof(dt), "MAWS sensor position, simTimeS, and dt must be finite (dt >= 0).");
@@ -260,7 +290,10 @@ public static class MawsKernel
             sunUnitWorld.Z > 0.0)
         {
             double sunTau = OpticalPathIntegrator.ComputeSunTransmittance(SpectralBand.MwirCont, sensorPosM, in environment);
-            sunActive = double.IsFinite(sunTau) && sunTau > 0.01;
+            // Any physically transmitted solar flux (including moderate haze with
+            // sunTau ~0.005) must keep the solar-disk exclusion active; a 0.01 floor
+            // let a 60 W/m^2 solar-disk primitive into the CBII classifier.
+            sunActive = double.IsFinite(sunTau) && sunTau > 0.0;
         }
 
         // Per-slot best match arrays prevent same-frame multi-primitive slot collisions.
@@ -315,8 +348,10 @@ public static class MawsKernel
             Vec3d losBody = FrameRotation.Rotate(worldToBody, losWorld);
             double horiz = Math.Sqrt((losBody.X * losBody.X) + (losBody.Y * losBody.Y));
             // Body FRD: +X forward, +Y right, +Z down => positive elevation UP is -Z.
+            double az = Math.Atan2(losBody.Y, losBody.X);
             double el = Math.Atan2(-losBody.Z, horiz);
-            if (el < spec.ElevationMinRad || el > spec.ElevationMaxRad)
+            if (az < spec.AzimuthMinRad || az > spec.AzimuthMaxRad ||
+                el < spec.ElevationMinRad || el > spec.ElevationMaxRad)
             {
                 rejFor++;
                 continue;
@@ -627,6 +662,17 @@ public static class MawsKernel
 
     private static bool IsFiniteVec3(Vec3d v) =>
         double.IsFinite(v.X) && double.IsFinite(v.Y) && double.IsFinite(v.Z);
+
+    private static bool IsFiniteUnitQuat(Quatd q)
+    {
+        if (!double.IsFinite(q.X) || !double.IsFinite(q.Y) || !double.IsFinite(q.Z) || !double.IsFinite(q.W))
+        {
+            return false;
+        }
+
+        double normSq = (q.X * q.X) + (q.Y * q.Y) + (q.Z * q.Z) + (q.W * q.W);
+        return Math.Abs(normSq - 1.0) <= 1e-6;
+    }
 
     private static double Dot(Vec3d a, Vec3d b) => (a.X * b.X) + (a.Y * b.Y) + (a.Z * b.Z);
     private static Vec3d Sub(Vec3d a, Vec3d b) => new(a.X - b.X, a.Y - b.Y, a.Z - b.Z);

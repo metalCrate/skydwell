@@ -514,13 +514,23 @@ public static class IrstPersistence
 public static class MawsPersistence
 {
     public const int DoubleCount = 10;
+
+    /// <summary>Legacy schema-1 payload: header (4 bytes) plus ten little-endian doubles.</summary>
     public const int PayloadBytes = 4 + (DoubleCount * sizeof(double));
 
-    public static void Write(BinaryWriter writer, MawsSpec spec)
+    /// <summary>Schema-2 payload: schema-1 layout followed by AzimuthMinRad and AzimuthMaxRad (two doubles).</summary>
+    public const int Schema2PayloadBytes = PayloadBytes + (2 * sizeof(double));
+
+    /// <summary>
+    /// Writes the MAWS payload and returns the schema version used. Default full-azimuth specs
+    /// remain byte-identical schema 1; any non-default azimuth/airframe mask writes schema 2.
+    /// </summary>
+    public static ushort Write(BinaryWriter writer, MawsSpec spec)
     {
         ArgumentNullException.ThrowIfNull(writer);
         ArgumentNullException.ThrowIfNull(spec);
         spec.Validate();
+        bool extendedAzimuth = spec.AzimuthMinRad != -Math.PI || spec.AzimuthMaxRad != Math.PI;
         writer.Write((byte)spec.Kind);
         writer.Write((byte)spec.MaxThreatSlots);
         writer.Write((byte)spec.ConfirmHitsK);
@@ -535,11 +545,19 @@ public static class MawsPersistence
         writer.Write(spec.DropTimeoutS);
         writer.Write(spec.AssociationGateRad);
         writer.Write(spec.SolarExclusionHalfAngleRad);
+        if (extendedAzimuth)
+        {
+            writer.Write(spec.AzimuthMinRad);
+            writer.Write(spec.AzimuthMaxRad);
+            return 2;
+        }
+
+        return 1;
     }
 
     public static MawsSpec Read(ReadOnlySpan<byte> payload, ushort schema)
     {
-        if (schema != 1 || payload.Length != PayloadBytes)
+        if (schema is not (1 or 2) || payload.Length != (schema == 1 ? PayloadBytes : Schema2PayloadBytes))
         {
             throw new InvalidDataException("Incompatible MAWS definition payload.");
         }
@@ -561,6 +579,8 @@ public static class MawsPersistence
             DropTimeoutS = NextDouble(payload, ref offset),
             AssociationGateRad = NextDouble(payload, ref offset),
             SolarExclusionHalfAngleRad = NextDouble(payload, ref offset),
+            AzimuthMinRad = schema == 2 ? NextDouble(payload, ref offset) : -Math.PI,
+            AzimuthMaxRad = schema == 2 ? NextDouble(payload, ref offset) : Math.PI,
         };
         try
         {

@@ -219,6 +219,23 @@ public static class IrstKernel
         ArgumentNullException.ThrowIfNull(spec);
         spec.Validate();
 
+        ArgumentNullException.ThrowIfNull(environment);
+
+        if (!IsFiniteUnitQuat(sensorBodyToWorld))
+        {
+            throw new ArgumentOutOfRangeException(nameof(sensorBodyToWorld), "IRST sensor attitude must be a finite unit quaternion.");
+        }
+
+        if (!double.IsFinite(prior.FrameAccumulatorS) || prior.FrameAccumulatorS < 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(prior), "IRST FrameAccumulatorS must be finite and nonnegative.");
+        }
+
+        if (!double.IsFinite(prior.LrfCooldownRemainingS) || prior.LrfCooldownRemainingS < 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(prior), "IRST LrfCooldownRemainingS must be finite and nonnegative.");
+        }
+
         if (!IsFiniteVec3(sensorPosM) || !double.IsFinite(simTimeS) || !double.IsFinite(dt) || dt < 0.0)
         {
             throw new ArgumentOutOfRangeException(nameof(dt), "IRST sensor position, simTimeS, and dt must be finite (dt >= 0).");
@@ -426,9 +443,9 @@ public static class IrstKernel
             double measuredAz = Math.Clamp(bestAz + azNoise, -Math.PI, Math.PI);
             double measuredEl = Math.Clamp(bestEl + elNoise, -Math.PI * 0.5, Math.PI * 0.5);
 
-            // LRF requires STT mode (or explicit valid cue) and finite cooldown.
+            // LRF fires strictly in dedicated Single-Target Track (STT) mode with finite cooldown.
             bool lrfAllowed = spec.HasLrf && command.FireLrf &&
-                (command.Mode == IrstMode.Stt || hasCue) &&
+                command.Mode == IrstMode.Stt &&
                 nextState.LrfCooldownRemainingS <= 0.0;
 
             if (lrfAllowed)
@@ -459,7 +476,7 @@ public static class IrstKernel
                 if (environment.Terrain is not null)
                 {
                     Vec3d rayEnd = Add(sensorPosM, Scale(lrfDir, maxRayM));
-                    TerrainRayHit hit = environment.Terrain.RaycastLos(sensorPosM, rayEnd);
+                    TerrainRayHit hit = environment.Terrain.RaycastLos(sensorPosM, rayEnd, HorizonModel.OpticalGeometric);
                     if (hit.Occluded && double.IsFinite(hit.HitDistanceM) && hit.HitDistanceM > 0.0)
                     {
                         terrainHitM = hit.HitDistanceM;
@@ -483,10 +500,15 @@ public static class IrstKernel
                 double firstOccM = Math.Min(terrainHitM, cloudHitM);
                 if (double.IsFinite(firstOccM) && firstOccM < bestRangeM && firstOccM <= spec.LrfMaxRangeM)
                 {
+                    // A terrain hit lies exactly on the surface (clearance 0); evaluating the
+                    // optical path to that exact point self-occludes on PlanarTerrainService
+                    // (TangencyToleranceM = 1e-9 -> TransmittanceLin = 0). Probe inside the
+                    // clear segment just before the hit instead.
+                    double probeM = terrainHitM <= cloudHitM ? Math.Max(1e-3, firstOccM - 1e-2) : firstOccM;
                     OpticalPathResult occPath = OpticalPathIntegrator.Evaluate(in environment, new OpticalPathRequest
                     {
                         FromM = sensorPosM,
-                        ToM = Add(sensorPosM, Scale(lrfDir, firstOccM)),
+                        ToM = Add(sensorPosM, Scale(lrfDir, probeM)),
                         Bands = SpectralBands.ToMask(spec.LrfBand),
                     });
                     double tau = occPath.GetTransmittanceLin(spec.LrfBand);
@@ -554,7 +576,7 @@ public static class IrstKernel
                 SnrLin = bestEffMag / spec.SensitivityThresholdWm2,
             };
         }
-        else if (spec.HasLrf && command.FireLrf && enforceCueGate &&
+        else if (spec.HasLrf && command.FireLrf && command.Mode == IrstMode.Stt && enforceCueGate &&
                  nextState.LrfCooldownRemainingS <= 0.0 &&
                  IsInBodyFor(spec, worldToBody, cueUnitWorld))
         {
@@ -577,7 +599,7 @@ public static class IrstKernel
             double terrainHitM = double.PositiveInfinity;
             if (environment.Terrain is not null)
             {
-                TerrainRayHit hit = environment.Terrain.RaycastLos(sensorPosM, Add(sensorPosM, Scale(cueUnitWorld, maxRayM)));
+                TerrainRayHit hit = environment.Terrain.RaycastLos(sensorPosM, Add(sensorPosM, Scale(cueUnitWorld, maxRayM)), HorizonModel.OpticalGeometric);
                 if (hit.Occluded && double.IsFinite(hit.HitDistanceM) && hit.HitDistanceM > 0.0)
                 {
                     terrainHitM = hit.HitDistanceM;
@@ -599,10 +621,13 @@ public static class IrstKernel
             double firstOccM = Math.Min(terrainHitM, cloudHitM);
             if (double.IsFinite(firstOccM) && firstOccM <= spec.LrfMaxRangeM)
             {
+                // Probe inside the clear segment before a terrain hit so the optical path
+                // does not self-occlude on PlanarTerrainService's tangency tolerance.
+                double probeM = terrainHitM <= cloudHitM ? Math.Max(1e-3, firstOccM - 1e-2) : firstOccM;
                 OpticalPathResult occPath = OpticalPathIntegrator.Evaluate(in environment, new OpticalPathRequest
                 {
                     FromM = sensorPosM,
-                    ToM = Add(sensorPosM, Scale(cueUnitWorld, firstOccM)),
+                    ToM = Add(sensorPosM, Scale(cueUnitWorld, probeM)),
                     Bands = SpectralBands.ToMask(spec.LrfBand),
                 });
                 double tau = occPath.GetTransmittanceLin(spec.LrfBand);
@@ -748,6 +773,17 @@ public static class IrstKernel
 
     private static bool IsFiniteVec3(Vec3d v) =>
         double.IsFinite(v.X) && double.IsFinite(v.Y) && double.IsFinite(v.Z);
+
+    private static bool IsFiniteUnitQuat(Quatd q)
+    {
+        if (!double.IsFinite(q.X) || !double.IsFinite(q.Y) || !double.IsFinite(q.Z) || !double.IsFinite(q.W))
+        {
+            return false;
+        }
+
+        double normSq = (q.X * q.X) + (q.Y * q.Y) + (q.Z * q.Z) + (q.W * q.W);
+        return Math.Abs(normSq - 1.0) <= 1e-6;
+    }
 
     private static Vec3d Cross(Vec3d a, Vec3d b) => new(
         (a.Y * b.Z) - (a.Z * b.Y),

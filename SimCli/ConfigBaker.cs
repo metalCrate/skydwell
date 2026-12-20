@@ -526,8 +526,7 @@ public static class ConfigBaker
                 schema = 1;
                 break;
             case "maws":
-                MawsPersistence.Write(encoding, ReadMaws(fields));
-                schema = 1;
+                schema = MawsPersistence.Write(encoding, ReadMaws(fields));
                 break;
             case "lwr":
                 LwrPersistence.Write(encoding, ReadLwr(fields));
@@ -3363,6 +3362,8 @@ public static class ConfigBaker
             MaxThreatSlots = fields.OptionalInt32("max_threat_slots", 6),
             ElevationMinRad = fields.OptionalNumber("elevation_min_rad") ?? (-Math.PI / 4.0),
             ElevationMaxRad = fields.OptionalNumber("elevation_max_rad") ?? (Math.PI / 4.0),
+            AzimuthMinRad = fields.OptionalNumber("azimuth_min_rad") ?? -Math.PI,
+            AzimuthMaxRad = fields.OptionalNumber("azimuth_max_rad") ?? Math.PI,
             DetectionThresholdWm2 = fields.OptionalNumber("detection_threshold_wm2") ?? 0.0,
             LookDownClutterFactor = fields.OptionalNumber("look_down_clutter_factor") ?? 0.45,
             CbiiMaxLosRateRadps = fields.OptionalNumber("cbii_max_los_rate_radps") ?? 0.015,
