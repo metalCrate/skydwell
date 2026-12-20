@@ -60,3 +60,20 @@ where it lives; implement it only under its own slice with its own verification.
     illumination capability/waveform compatibility (including optional simultaneous track + CWI
     emission) so non-illuminator STT radars cannot guide SARH missiles and RWRs can distinguish
     STT lock from active CW/PDI missile-launch illumination.
+12. **DIRCM AR(1) pointing jitter not propagated to causal per-receiver links**
+    (`SimCore/DircmKernel.cs:829-885, 1077, 1274-1292`, `SimCore/IrSeekerKernel.cs:253`).
+    `DircmKernel.Evaluate` applies AR(1) pointing jitter (`DircmSpec.JitterSigmaRad`) to the
+    cued-victim diagnostic `OnDomeIrradianceWm2`, while `beam.DirectionWorld` carries the
+    unjittered slewed turret aim per `Docs/CONTRACTS.md:1812`. As a result,
+    `DircmKernel.EvaluateReceiverLink` evaluates off-axis pointing against unjittered aim and
+    live world receivers do not experience pointing jitter. Propagating jitter onto
+    `beam.DirectionWorld` (or carrying jittered aim on `DircmBeam`) is deferred to a follow-up
+    slice.
+13. **Gen 2 IRCCM brightness step-ratio `dt`-sensitivity and pre-tick `dircmCues` hashing**
+    (`SimCore/IrSeekerKernel.cs:840-848`, `SimCore/SimWorld.EoIr.cs:482-508`).
+    `IrccmBrightnessMinStepRatio = 0.15` separates smooth closure (`~dt / tau`) from flare
+    ignition cleanly at `dt = 1/120 s`–`0.01 s` (`tau = 0.10 s`), but at coarser steps
+    (`dt >= 0.015 s`, e.g., `1/60 s`) `dt / tau >= 0.15` and smooth-closure false-coast
+    suppression weakens. Additionally, `WriteDircmStateHash` hashes `dircmStates` and
+    `dircmBeams` but omits pending `dircmCues` set via `SetDircmCue` before the next tick
+    (though `CopyMultiBodyTo` copies `dircmCues`).

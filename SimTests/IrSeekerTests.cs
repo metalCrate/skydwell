@@ -2120,7 +2120,7 @@ public sealed class IrSeekerTests
         // 178-180 deg. At the MIL sweep's 150-179 deg geometry the afterburning target is viewed at
         // 30 deg or more off the nose and its nozzle + plume present 1600-9300 W/sr of MWIR, so the
         // calibrated 246 W/sr MTV flare is radiometrically negligible and even IRCCM-off is only
-        // captured 12/100 (IRCCM-on 21/100): there is no seduction to prevent and the counterfactual
+        // captured 12/100 (IRCCM-on 10/100): there is no seduction to prevent and the counterfactual
         // is not meaningful. Near head-on the afterburner is largely hidden behind the fuselage: the
         // target presents ~406-672 W/sr MWIR against the same 246 W/sr flare, so IRCCM-off is seduced
         // (98/100 captured) and the abruptness-guarded brightness trigger + narrow-gate coast saves
