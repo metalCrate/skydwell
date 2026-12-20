@@ -90,9 +90,9 @@ public sealed class MawsSpec
             throw new ArgumentOutOfRangeException(nameof(DetectionThresholdWm2), "DetectionThresholdWm2 must be finite and nonnegative (0 uses the calibrated kind default).");
         }
 
-        if (!double.IsFinite(LookDownClutterFactor) || LookDownClutterFactor <= 0.0 || LookDownClutterFactor > 1.0)
+        if (!double.IsFinite(LookDownClutterFactor) || LookDownClutterFactor < 0.3 - 1e-12 || LookDownClutterFactor > 0.6 + 1e-12)
         {
-            throw new ArgumentOutOfRangeException(nameof(LookDownClutterFactor), "LookDownClutterFactor must be in (0, 1].");
+            throw new ArgumentOutOfRangeException(nameof(LookDownClutterFactor), "LookDownClutterFactor must be in the documented 0.3-0.6 band.");
         }
 
         if (!double.IsFinite(CbiiMaxLosRateRadps) || CbiiMaxLosRateRadps <= 0.0)
@@ -125,9 +125,13 @@ public sealed class MawsSpec
             throw new ArgumentOutOfRangeException(nameof(AssociationGateRad), "AssociationGateRad must be finite and positive.");
         }
 
-        if (!double.IsFinite(SolarExclusionHalfAngleRad) || SolarExclusionHalfAngleRad < 0.0 || SolarExclusionHalfAngleRad > 0.5)
+        double minSolarRad = 3.0 * Math.PI / 180.0;
+        double maxSolarRad = 5.0 * Math.PI / 180.0;
+        if (!double.IsFinite(SolarExclusionHalfAngleRad) ||
+            SolarExclusionHalfAngleRad < minSolarRad - 1e-12 ||
+            SolarExclusionHalfAngleRad > maxSolarRad + 1e-12)
         {
-            throw new ArgumentOutOfRangeException(nameof(SolarExclusionHalfAngleRad), "SolarExclusionHalfAngleRad must be in [0, 0.5].");
+            throw new ArgumentOutOfRangeException(nameof(SolarExclusionHalfAngleRad), "SolarExclusionHalfAngleRad must be in the documented 3-5 degree band.");
         }
     }
 
@@ -391,11 +395,36 @@ public static class MawsKernel
                     slotBestLos[matchIdx] = losWorld;
                 }
             }
-            else if (pendingCount < MaxPendingNew)
+            else
             {
-                pendingLos[pendingCount] = losWorld;
-                pendingIrr[pendingCount] = irradiance;
-                pendingCount++;
+                // First-frame multi-primitive target: cluster unmatched primitives against
+                // pending detections already collected this frame using the same association
+                // gate, so one new target consumes exactly one slot/CueToken.
+                int pendingMatch = -1;
+                for (int p = 0; p < pendingCount; p++)
+                {
+                    double pendingAngle = Math.Acos(Math.Clamp(Dot(pendingLos[p], losWorld), -1.0, 1.0));
+                    if (pendingAngle <= spec.AssociationGateRad)
+                    {
+                        pendingMatch = p;
+                        break;
+                    }
+                }
+
+                if (pendingMatch >= 0)
+                {
+                    if (irradiance > pendingIrr[pendingMatch])
+                    {
+                        pendingLos[pendingMatch] = losWorld;
+                        pendingIrr[pendingMatch] = irradiance;
+                    }
+                }
+                else if (pendingCount < MaxPendingNew)
+                {
+                    pendingLos[pendingCount] = losWorld;
+                    pendingIrr[pendingCount] = irradiance;
+                    pendingCount++;
+                }
             }
         }
 

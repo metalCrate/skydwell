@@ -337,6 +337,157 @@ public sealed class Phase4D1PlatformEoIrAndHybridGncTests
         }
 
         Assert.Equal(1, activeSlots);
+
+        // First-frame multi-primitive target: a fresh state seeing two close primitives in the
+        // SAME frame must cluster them into one pending detection/slot (previous fix only
+        // covered primitives matching an already-seeded slot).
+        MawsState freshState = MawsKernel.InitializeState();
+        RadiantPrimitive[] firstFrameClose =
+        {
+            MakePrimitive(new Vec3d(0.0, 5000.0, 5000.0), SpectralBand.MwirCont, 30.0),
+            MakePrimitive(new Vec3d(5.0, 5010.0, 5000.0), SpectralBand.MwirCont, 48.0),
+        };
+        MawsKernel.Evaluate(spec, in freshState, firstFrameClose, in env, sensorPos, LevelNorth, 0.4, 0.4, out freshState, out _);
+        int freshActiveSlots = 0;
+        for (int s = 0; s < spec.MaxThreatSlots; s++)
+        {
+            if (freshState.Slots[s].Active)
+            {
+                freshActiveSlots++;
+            }
+        }
+
+        Assert.Equal(1, freshActiveSlots);
+        Assert.Equal(2u, freshState.NextCueToken); // one threat = one slot/CueToken on first frame too
+        Assert.Equal(1, freshState.Slots[0].WindowCount);
+        Assert.True(freshState.Slots[0].LastIrradianceWm2 > 30.0 / (5000.0 * 5000.0), "Clustered first-frame pending slot should keep the stronger primitive return.");
+    }
+
+    [Fact]
+    public void HybridGncConsumesFusedAuxiliaryTimeToGoAndIgnoresTgoOnlyLos()
+    {
+        SimDefSet assets = BuildAssets(("aam.simdef", DigitalHybridMissileYaml()));
+        OrdnanceDefinition def = assets.Ordnances["aam.simdef"];
+        IAtmosphereService atmo = assets.Atmospheres["air.simdef"];
+        var setup = new OrdnanceSetup(def, atmo, "aam.simdef", "air.simdef");
+        NavSensorMask installed = def.Guidance!.InstalledNavSensors;
+        var st = new OrdnanceState(new Vec3d(0.0, 0.0, 5000.0), new Vec3d(0.0, 250.0, 0.0), LevelNorth, default, 0.0);
+        var target = new Vec3d(0.0, 3000.0, 5000.0);
+        var baseGuidance = new OrdnanceGuidanceState(
+            FinPitchRad: 0.0, FinYawRad: 0.0, TvcPitchRad: 0.0, TvcYawRad: 0.0,
+            GuidanceElapsedS: 0.015, CmdRatePitchRadps: 0.0, CmdRateYawRadps: 0.0,
+            GuidanceInitialized: true, HobsLatched: true, ActiveNavSensors: installed);
+
+        // 1) t_go-only auxiliary slot must never win ActiveSourceSlot or zero the LOS.
+        GuidanceChannelBank tgoOnlyBank = default;
+        tgoOnlyBank[(int)GuidanceChannelSlot.AuxiliaryOpticalExpansion] = new GuidanceChannelSample
+        {
+            Valid = true,
+            TimeToGoS = 1.0,
+        };
+        HybridGncEstimate tgoOnlyEst = HybridGncKernel.FuseChannels(in tgoOnlyBank);
+        Assert.False(tgoOnlyEst.Valid);
+        Assert.NotEqual((int)GuidanceChannelSlot.AuxiliaryOpticalExpansion, tgoOnlyEst.ActiveSourceSlot);
+
+        GuidanceChannelBank withLosBank = default;
+        withLosBank[(int)GuidanceChannelSlot.SecondarySeeker] = new GuidanceChannelSample
+        {
+            Valid = true,
+            HasRange = false,
+            LosDirWorld = new Vec3d(0.15, 0.988686, 0.0),
+            LosRateRadps = 0.01,
+            AngleVarRad2 = 2e-4,
+        };
+        withLosBank[(int)GuidanceChannelSlot.AuxiliaryOpticalExpansion] = new GuidanceChannelSample
+        {
+            Valid = true,
+            TimeToGoS = 1.0,
+        };
+        HybridGncEstimate withLosEst = HybridGncKernel.FuseChannels(in withLosBank);
+        Assert.True(withLosEst.Valid);
+        Assert.Equal((int)GuidanceChannelSlot.SecondarySeeker, withLosEst.ActiveSourceSlot);
+        Assert.True(Norm(withLosEst.LosDirWorld) > 0.99);
+        Assert.Equal(1.0, withLosEst.TimeToGoS);
+
+        // 2) Primary invalid + secondary/datalink fallback + caller-owned auxiliary t_go:
+        //    StepGuided must preserve slot [3], consume fused t_go, and update on TerminalHz
+        //    cadence (t_go = 1.0 s < 2 s => 80 Hz) at elapsed 0.025 s instead of skipping as 25 Hz.
+        GuidanceChannelBank fallbackBank = default;
+        fallbackBank[(int)GuidanceChannelSlot.SecondarySeeker] = new GuidanceChannelSample
+        {
+            Valid = true,
+            HasRange = true,
+            TargetPositionEstM = new Vec3d(400.0, 2600.0, 5000.0),
+            PositionVarM2 = 900.0,
+            PositionCovM2 = Mat3x3.Diagonal(900.0),
+            LosDirWorld = new Vec3d(0.15, 0.988686, 0.0),
+            AngleVarRad2 = 1e-4,
+        };
+        fallbackBank[(int)GuidanceChannelSlot.MidcourseDatalink] = new GuidanceChannelSample
+        {
+            Valid = true,
+            HasRange = true,
+            TargetPositionEstM = new Vec3d(500.0, 2400.0, 5000.0),
+            PositionVarM2 = 1600.0,
+            PositionCovM2 = Mat3x3.Diagonal(1600.0),
+            LosDirWorld = new Vec3d(0.18, 0.98, 0.0),
+            AngleVarRad2 = 1e-5,
+            TimeToGoS = 1.0,
+        };
+        fallbackBank[(int)GuidanceChannelSlot.AuxiliaryOpticalExpansion] = new GuidanceChannelSample
+        {
+            Valid = true,
+            TimeToGoS = 1.0,
+        };
+        OrdnanceNavState nav = OrdnanceNavState.CreateDefault(installed);
+        nav.JammedMask = NavSensorMask.None;
+        var invalidTrack = default(OrdnanceTrackEstimate);
+        OrdnanceGuidanceState gsTerminal = baseGuidance;
+        OrdnanceDynamics.StepGuided(setup, in st, in gsTerminal, in invalidTrack, 0.01, 0.01, ref nav, ref fallbackBank, out gsTerminal);
+        Assert.True(fallbackBank[(int)GuidanceChannelSlot.AuxiliaryOpticalExpansion].Valid, "Caller-owned auxiliary t_go must survive primary lock loss.");
+        HybridGncEstimate lateEst = HybridGncKernel.FuseChannels(in fallbackBank);
+        Assert.Equal(1.0, lateEst.TimeToGoS);
+        Assert.Equal(2, lateEst.ActiveSourceSlot);
+        Assert.True(Math.Abs(gsTerminal.CmdRateYawRadps) + Math.Abs(gsTerminal.CmdRatePitchRadps) > 1e-4, "TerminalHz cadence should have updated commands from fused t_go=1.0 s.");
+
+        // Same bank but auxiliary t_go = 10 s (> 2 s => MidcourseHz 25 Hz): elapsed 0.025 s
+        // must skip the update, leaving the prior commands untouched.
+        GuidanceChannelBank slowBank = fallbackBank;
+        slowBank[(int)GuidanceChannelSlot.AuxiliaryOpticalExpansion] = new GuidanceChannelSample
+        {
+            Valid = true,
+            TimeToGoS = 10.0,
+        };
+        OrdnanceNavState navSlow = OrdnanceNavState.CreateDefault(installed);
+        navSlow.JammedMask = NavSensorMask.None;
+        OrdnanceGuidanceState gsMidcourse = baseGuidance;
+        OrdnanceDynamics.StepGuided(setup, in st, in gsMidcourse, in invalidTrack, 0.01, 0.01, ref navSlow, ref slowBank, out gsMidcourse);
+        Assert.Equal(0.0, gsMidcourse.CmdRateYawRadps);
+        Assert.Equal(0.0, gsMidcourse.CmdRatePitchRadps);
+        Assert.True(gsMidcourse.GuidanceElapsedS > 0.02, "MidcourseHz 25 Hz should not update at 0.025 s elapsed.");
+        Console.WriteLine($"PHASE4D1_GATES HYBRID_TGO tgo1.0Yaw={gsTerminal.CmdRateYawRadps:F5} elapsed={gsTerminal.GuidanceElapsedS:F5}; tgo10Yaw={gsMidcourse.CmdRateYawRadps:F5} elapsed={gsMidcourse.GuidanceElapsedS:F5}");
+
+        // 3) Closing-speed fallback recomputes tGo: geometric closure from track velocity is
+        //    zero, so track.ClosingSpeedMps=500 at range ~500 m yields tGo~1 s (<2 s => TerminalHz)
+        //    and an update at elapsed 0.025 s. Before the fix tGo stayed +infinity (MidcourseHz).
+        var shortState = new OrdnanceState(new Vec3d(0.0, 0.0, 5000.0), new Vec3d(0.0, 250.0, 0.0), LevelNorth, default, 0.0);
+        var shortTrack = new OrdnanceTrackEstimate(
+            true,
+            new Vec3d(150.0, 480.0, 5000.0),
+            new Vec3d(50.0, 250.0, 0.0), // lateral relative velocity => geometric closing speed <= 0
+            default,
+            OrdnanceTrackKind.Cartesian3D,
+            default,
+            default,
+            500.0);
+        GuidanceChannelBank shortBank = default;
+        OrdnanceNavState navShort = OrdnanceNavState.CreateDefault(installed);
+        navShort.JammedMask = NavSensorMask.None;
+        OrdnanceGuidanceState gsShort = baseGuidance;
+        OrdnanceDynamics.StepGuided(setup, in shortState, in gsShort, in shortTrack, 0.01, 0.01, ref navShort, ref shortBank, out gsShort);
+        Assert.True(Math.Abs(gsShort.CmdRateYawRadps) + Math.Abs(gsShort.CmdRatePitchRadps) > 1e-4, "Recomputed tGo from track.ClosingSpeedMps should select TerminalHz and update at 0.025 s.");
+        Assert.True(gsShort.GuidanceElapsedS < 0.02, "TerminalHz update should consume elapsed time.");
+        Console.WriteLine($"PHASE4D1_GATES HYBRID_TGO_FALLBACK yaw={gsShort.CmdRateYawRadps:F5} elapsed={gsShort.GuidanceElapsedS:F5}");
     }
 
     [Fact]
@@ -637,6 +788,18 @@ public sealed class Phase4D1PlatformEoIrAndHybridGncTests
             Assert.Throws<InvalidDataException>(() => ConfigBaker.VerifyDirectory(tempDir));
             File.Delete(badIrstPath);
 
+            // Malformed role: lwr pack with radiometric bands must be rejected (laser lines only).
+            string badLwrPath = Path.Combine(tempDir, "bad_lwr.yaml");
+            File.WriteAllText(badLwrPath, "role: lwr\nspectral_bands: [mwir_cont]\n");
+            Assert.Throws<InvalidDataException>(() => ConfigBaker.VerifyDirectory(tempDir));
+            File.Delete(badLwrPath);
+
+            // Malformed role: maws look-down factor outside the documented 0.3-0.6 band.
+            string badMawsPath = Path.Combine(tempDir, "bad_maws.yaml");
+            File.WriteAllText(badMawsPath, "role: maws\nlook_down_clutter_factor: 0.9\n");
+            Assert.Throws<InvalidDataException>(() => ConfigBaker.VerifyDirectory(tempDir));
+            File.Delete(badMawsPath);
+
             // Dangling mount: airframe referencing a missing irst.simdef must fail VerifyMountList.
             string danglingPath = Path.Combine(tempDir, "dangling.yaml");
             File.WriteAllText(danglingPath, """
@@ -673,13 +836,23 @@ public sealed class Phase4D1PlatformEoIrAndHybridGncTests
         Assert.Throws<ArgumentOutOfRangeException>(() => new IrstSpec { SpectralBandMask = SpectralBandMask.Laser1064 }.Validate());
         Assert.Throws<ArgumentOutOfRangeException>(() => new MawsSpec { MaxThreatSlots = 3 }.Validate());
         Assert.Throws<ArgumentOutOfRangeException>(() => new MawsSpec { MaxThreatSlots = 9 }.Validate());
+        Assert.Throws<ArgumentOutOfRangeException>(() => new MawsSpec { LookDownClutterFactor = 0.2 }.Validate());
+        Assert.Throws<ArgumentOutOfRangeException>(() => new MawsSpec { LookDownClutterFactor = 0.7 }.Validate());
+        Assert.Throws<ArgumentOutOfRangeException>(() => new MawsSpec { SolarExclusionHalfAngleRad = 2.0 * Math.PI / 180.0 }.Validate());
+        Assert.Throws<ArgumentOutOfRangeException>(() => new MawsSpec { SolarExclusionHalfAngleRad = 6.0 * Math.PI / 180.0 }.Validate());
+        Assert.Throws<ArgumentOutOfRangeException>(() => new LwrSpec { SpectralBandMask = SpectralBandMask.MwirCont }.Validate());
+        Assert.Throws<ArgumentOutOfRangeException>(() => new LwrSpec { SpectralBandMask = SpectralBandMask.MwirCont | SpectralBandMask.Laser1064 }.Validate());
+        Assert.Throws<ArgumentOutOfRangeException>(() => new LwrSpec { SpectralBandMask = SpectralBandMask.Uvc }.Validate());
+        Assert.Throws<ArgumentOutOfRangeException>(() => new LwrSpec { SpectralBandMask = SpectralBandMask.None }.Validate());
 
         // Boundary and default values remain valid.
         new IrstSpec().Validate();
         new IrstSpec { SearchFramePeriodS = 1.5, SttRateHz = 10.0 }.Validate();
         new IrstSpec { SearchFramePeriodS = 4.0, SttRateHz = 30.0 }.Validate();
-        new MawsSpec { MaxThreatSlots = 4 }.Validate();
-        new MawsSpec { MaxThreatSlots = 8 }.Validate();
+        new MawsSpec { MaxThreatSlots = 4, LookDownClutterFactor = 0.3, SolarExclusionHalfAngleRad = 3.0 * Math.PI / 180.0 }.Validate();
+        new MawsSpec { MaxThreatSlots = 8, LookDownClutterFactor = 0.6, SolarExclusionHalfAngleRad = 5.0 * Math.PI / 180.0 }.Validate();
+        new LwrSpec { SpectralBandMask = SpectralBandMask.Laser1064 | SpectralBandMask.Laser1540 }.Validate();
+        new LwrSpec { SpectralBandMask = SpectralBandMask.AllLasers }.Validate();
     }
 
     [Fact]

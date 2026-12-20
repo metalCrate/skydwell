@@ -294,7 +294,18 @@ public static class HybridGncKernel
                 tGoS = ch.TimeToGoS;
             }
 
+            // A t_go-only auxiliary sample has a valid TimeToGoS but a zero/negligible
+            // LosDirWorld. Never let it enter LOS selection or win ActiveSourceSlot; only
+            // samples carrying a real LOS direction are LOS candidates.
             if (!IsFiniteVec3(ch.LosDirWorld) || !double.IsFinite(ch.LosRateRadps))
+            {
+                continue;
+            }
+
+            double losNormSq = (ch.LosDirWorld.X * ch.LosDirWorld.X) +
+                (ch.LosDirWorld.Y * ch.LosDirWorld.Y) +
+                (ch.LosDirWorld.Z * ch.LosDirWorld.Z);
+            if (!(losNormSq > 1e-12))
             {
                 continue;
             }

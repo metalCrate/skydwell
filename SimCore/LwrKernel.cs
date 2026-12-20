@@ -67,6 +67,11 @@ public sealed class LwrSpec
             throw new ArgumentOutOfRangeException(nameof(SpectralBandMask), "LWR SpectralBandMask must be nonzero.");
         }
 
+        if ((SpectralBandMask & ~SpectralBandMask.AllLasers) != 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(SpectralBandMask), "LWR SpectralBandMask may contain only laser lines (Laser1064, Laser1540, Laser10600).");
+        }
+
         if (QuadrantCount != 4 && QuadrantCount != 6)
         {
             throw new ArgumentOutOfRangeException(nameof(QuadrantCount), QuadrantCount, "LWR QuadrantCount must be 4 or 6.");

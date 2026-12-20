@@ -218,17 +218,15 @@ internal static class OrdnanceDynamics
                         TimestampS = simTimeS,
                     };
                 }
-                else
-                {
-                    channelBank[(int)GuidanceChannelSlot.AuxiliaryOpticalExpansion] = default;
-                }
+                // Otherwise leave the auxiliary slot untouched: it is caller-owned (e.g. an
+                // optical-expansion t_go supplied through SetGuidanceChannelSample) and must
+                // survive primary lock loss and secondary/datalink-only fallback.
             }
             else
             {
                 // Primary seeker broke lock: clear the stale primary observable so fusion
                 // seamlessly falls back to surviving secondary seeker / datalink channels.
                 channelBank[(int)GuidanceChannelSlot.PrimarySeeker] = default;
-                channelBank[(int)GuidanceChannelSlot.AuxiliaryOpticalExpansion] = default;
             }
 
             hybrid = HybridGncKernel.FuseChannels(in channelBank);
@@ -306,7 +304,16 @@ internal static class OrdnanceDynamics
                     else if (track.Valid && track.ClosingSpeedMps > 0.0)
                     {
                         closingSpeed = track.ClosingSpeedMps;
+                        tGo = range / closingSpeed;
                     }
+                }
+
+                // Fused auxiliary optical-expansion t_go (slot [3]) is consumed whenever
+                // valid: it drives terminal-vs-midcourse update cadence and is the fallback
+                // when geometric/track closure is unavailable (e.g. secondary/datalink only).
+                if (double.IsFinite(hybrid.TimeToGoS) && hybrid.TimeToGoS > 0.0)
+                {
+                    tGo = hybrid.TimeToGoS;
                 }
             }
             else
@@ -317,6 +324,10 @@ internal static class OrdnanceDynamics
                 angleRateOnly = true;
                 losDir = Length(hybrid.LosDirWorld) > 1e-9 ? hybrid.LosDirWorld : track.LosDirWorld;
                 closingSpeed = track.Valid ? track.ClosingSpeedMps : 0.0;
+                if (double.IsFinite(hybrid.TimeToGoS) && hybrid.TimeToGoS > 0.0)
+                {
+                    tGo = hybrid.TimeToGoS;
+                }
             }
         }
         else if (track.Valid)
