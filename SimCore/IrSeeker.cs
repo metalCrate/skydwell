@@ -652,6 +652,11 @@ public sealed record IrSeekerSpec
 
         if (Kind == IrSeekerKind.Gen4Iir || HasNonDefaultIirFields)
         {
+            if (Kind != IrSeekerKind.Gen4Iir)
+            {
+                throw new ArgumentOutOfRangeException(nameof(IirCapabilityFlags), "Gen 4 IIR capability flags and numeric knobs are only valid for Gen4Iir.");
+            }
+
             if ((IirCapabilityFlags & ~SimCore.IirCapabilityFlags.DefinedMask) != 0)
             {
                 throw new ArgumentOutOfRangeException(nameof(IirCapabilityFlags), "Undefined Gen 4 IIR capability flag bits.");

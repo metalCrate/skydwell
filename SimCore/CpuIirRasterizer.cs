@@ -495,7 +495,7 @@ public sealed class CpuIirRasterizer : IIirRasterizer
         // function of the CCL point blobs, so doing it unconditionally keeps the 8-slot store current.
         if (multiBlob)
         {
-            UpdatePointTracks(ref tracks, frameDt, out int updatedTargetTrack, preferExistingTarget: wasTracking && wasLocked && state.LastDiameterPx < ResolvedDiameterPx);
+            UpdatePointTracks(ref tracks, frameDt, out int updatedTargetTrack, priorTargetTrackIndex: state.TargetTrackIndex, preferExistingTarget: wasTracking && wasLocked && state.LastDiameterPx < ResolvedDiameterPx);
             if (wasTracking && wasLocked && state.LastDiameterPx < ResolvedDiameterPx && updatedTargetTrack >= 0)
             {
                 targetTrackIndex = updatedTargetTrack;
@@ -809,14 +809,15 @@ public sealed class CpuIirRasterizer : IIirRasterizer
             Vec3d newGimbal;
             bool gimbalLimitFlag;
             bool slewSatFlag;
-            if (wasTracking)
-            {
-                newGimbal = SlewGimbalBody(gateBody, centroidBody, spec.MaxSlewRateRadps * dt, spec.GimbalLimitRad, out gimbalLimitFlag, out slewSatFlag);
-            }
-            else
-            {
-                newGimbal = SlewGimbalBody(gateBody, centroidBody, spec.MaxSlewRateRadps * dt, spec.GimbalLimitRad, out gimbalLimitFlag, out slewSatFlag);
-            }
+            // The pre-frame tracking slew already consumed part of this tick's single rate budget.
+            // Spend only the remainder on the measurement recenter so the total gimbal motion
+            // from priorGimbal to newGimbal never exceeds MaxSlewRateRadps * dt.
+            double maxSlewStep = spec.MaxSlewRateRadps * dt;
+            double preSlewUsed = wasTracking ? Math.Min(maxSlewStep, AngleBetween(priorGimbal, gateBody)) : 0.0;
+            double residualSlewStep = Math.Max(0.0, maxSlewStep - preSlewUsed);
+            newGimbal = SlewGimbalBody(gateBody, centroidBody, residualSlewStep, spec.GimbalLimitRad, out gimbalLimitFlag, out slewSatFlag);
+            gimbalLimitFlag |= preSlewAtLimit;
+            slewSatFlag |= preSlewSaturated;
 
             double errPx = Math.Sqrt(((select.U - predU) * (select.U - predU)) + ((select.V - predV) * (select.V - predV)));
             double pixelVelU = 0.0;
@@ -1092,13 +1093,24 @@ public sealed class CpuIirRasterizer : IIirRasterizer
             return lost;
         }
 
+        // Live INS propagation on rendered coast frames: advance the held inertial LOS and its
+        // angular rate by the frame interval and slave the gimbal/correlation gate to it.
+        Vec3d rate = ClampRate(state.LosRateWorldRadps, spec.MaxLosRateRadps);
+        Vec3d propagatedLos = NormalizeOrZero(RotateAboutAxis(state.LosDirWorld, rate, dt));
+        if (IsZero(propagatedLos))
+        {
+            propagatedLos = state.LosDirWorld;
+        }
+
         Gen4IirState next = state with
         {
             Phase = IrSeekerPhase.Coasting,
             InertialCoastActive = true,
             CoastElapsedS = elapsed,
             GimbalDirBody = gateBody,
-            TrackCentroidDirBody = NormalizeOrZero(Rotate(qInv, state.LosDirWorld)),
+            LosDirWorld = propagatedLos,
+            LosRateWorldRadps = rate,
+            TrackCentroidDirBody = NormalizeOrZero(Rotate(qInv, propagatedLos)),
             GimbalSlavingActive = true,
             GimbalAtLimit = atLimit,
             SlewSaturated = slewSaturated,
@@ -2024,7 +2036,9 @@ public sealed class CpuIirRasterizer : IIirRasterizer
             double eMwir = CleanNonNegative(link.OnDomeIrradianceWm2[(int)SpectralBand.MwirCont]) +
                 CleanNonNegative(link.OnDomeIrradianceWm2[(int)SpectralBand.MwirPlume]);
             double eSwir = dualBand ? CleanNonNegative(link.OnDomeIrradianceWm2[(int)SpectralBand.Swir]) : 0.0;
-            double mainPeak = dualBand ? eMwir + eSwir : eMwir;
+            // The main frame is MWIR-only: MwirCont + MwirPlume. A dual-band SWIR halo is stamped
+            // only into the separate spectral frame and never enters main saturation/AGC/CCL.
+            double mainPeak = eMwir;
             if (!(mainPeak > 0.0) && !(eSwir > 0.0))
             {
                 continue;
@@ -2098,8 +2112,8 @@ public sealed class CpuIirRasterizer : IIirRasterizer
             eSwir = CleanNonNegative(environment.SunSwirIrradianceWm2) * tauSwir;
         }
 
-        double mainPeak = dualBand ? eMwir + eSwir : eMwir;
-        if (!(mainPeak > 0.0))
+        double mainPeak = eMwir;
+        if (!(mainPeak > 0.0) && !(dualBand && eSwir > 0.0))
         {
             return;
         }
@@ -2112,13 +2126,17 @@ public sealed class CpuIirRasterizer : IIirRasterizer
             return;
         }
 
-        AddRadialGlare(_radBuf, srcU, srcV, mainPeak, spec.VeilingGlareRadiusPx, spec.VeilingGlareExponent);
+        if (mainPeak > 0.0)
+        {
+            AddRadialGlare(_radBuf, srcU, srcV, mainPeak, spec.VeilingGlareRadiusPx, spec.VeilingGlareExponent);
+        }
+
         if (dualBand && eSwir > 0.0)
         {
             AddRadialGlare(_spectralBuf, srcU, srcV, eSwir, spec.VeilingGlareRadiusPx, spec.VeilingGlareExponent);
         }
 
-        if (mainPeak > _sunGlarePeakWm2)
+        if (mainPeak > 0.0 && mainPeak > _sunGlarePeakWm2)
         {
             _sunGlarePeakWm2 = mainPeak;
         }
@@ -2712,7 +2730,7 @@ public sealed class CpuIirRasterizer : IIirRasterizer
         return (float)(((1.0 - fx) * (1.0 - fy) * v00) + (fx * (1.0 - fy) * v10) + ((1.0 - fx) * fy * v01) + (fx * fy * v11));
     }
 
-    private void UpdatePointTracks(ref IirBlobTrackSlots tracks, double frameDt, out int targetTrack, bool preferExistingTarget)
+    private void UpdatePointTracks(ref IirBlobTrackSlots tracks, double frameDt, out int targetTrack, int priorTargetTrackIndex, bool preferExistingTarget)
     {
         IirBlobTrack[] nextTracks = _activeTracks;
         for (int i = 0; i < MaxPointTracks; i++)
@@ -2827,6 +2845,13 @@ public sealed class CpuIirRasterizer : IIirRasterizer
                 uint youngestAge = uint.MaxValue;
                 for (int t = 0; t < MaxPointTracks; t++)
                 {
+                    // Never evict a slot that matched a blob this frame: that would orphan the
+                    // displaced blob's _blobTrackSlot mapping and alias it onto the new blob.
+                    if (_trackBlob[t] >= 0)
+                    {
+                        continue;
+                    }
+
                     IirBlobTrack candidate = nextTracks[t];
                     if (candidate.MissedFrames > worstMiss || (candidate.MissedFrames == worstMiss && candidate.AgeFrames < youngestAge))
                     {
@@ -2868,23 +2893,18 @@ public sealed class CpuIirRasterizer : IIirRasterizer
         }
 
         targetTrack = -1;
-        if (preferExistingTarget && _blobCount > 0)
+        if (preferExistingTarget && priorTargetTrackIndex >= 0 && priorTargetTrackIndex < MaxPointTracks)
         {
-            // Track selection is resolved by the caller from the persistent target slot; here we
-            // simply report the oldest matched track, which is the most persistent point blob.
-            uint bestAge = 0;
-            for (int t = 0; t < MaxPointTracks; t++)
+            IirBlobTrack existing = tracks[priorTargetTrackIndex];
+            if (existing.Valid && existing.MissedFrames == 0 && _trackBlob[priorTargetTrackIndex] >= 0)
             {
-                IirBlobTrack candidate = tracks[t];
-                if (candidate.Valid && candidate.MissedFrames == 0 && candidate.AgeFrames > bestAge)
-                {
-                    bestAge = candidate.AgeFrames;
-                    targetTrack = t;
-                }
+                targetTrack = priorTargetTrackIndex;
             }
         }
-        else
+
+        if (targetTrack < 0)
         {
+            // Acquisition or lost target: choose the oldest currently matched point blob.
             uint bestAge = 0;
             for (int t = 0; t < MaxPointTracks; t++)
             {

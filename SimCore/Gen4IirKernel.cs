@@ -340,8 +340,15 @@ public static class Gen4IirKernel
             throw new InvalidOperationException("Gen 4 IIR state must be in ImagingFpa mode.");
         }
 
+        double expectedCoastRemaining = s.Phase == IrSeekerPhase.Coasting ? Math.Max(0.0, CpuIirRasterizer.MaxInertialCoastS - s.CoastElapsedS) : 0.0;
         if (s.TickCount != state.TickCount || s.LockTimeS != state.LockTimeS || s.TrackSnr != state.TrackSnr ||
-            s.CoastTriggerCount != state.CoastTriggerCount || s.SimTimeS != state.SimTimeS || s.LastDtS != state.LastDtS)
+            s.CoastTriggerCount != state.CoastTriggerCount || s.SimTimeS != state.SimTimeS || s.LastDtS != state.LastDtS ||
+            s.Phase != state.Phase || !SameVec(s.GimbalDirBody, state.GimbalDirBody) || !SameVec(s.LosDirWorld, state.LosDirWorld) ||
+            !SameVec(s.LosRateWorldRadps, state.LosRateWorldRadps) || !SameVec(s.TrackCentroidDirBody, state.TrackCentroidDirBody) ||
+            !SameVec(s.LastCentroidErrorRd, state.LastCentroidErrorRd) || s.CoastElapsedS != state.CoastElapsedS ||
+            state.CoastRemainingS != expectedCoastRemaining || state.TrackIrradianceWm2 != s.LastFluxMagnitude ||
+            state.TrackInstantIrradianceWm2 != s.LastFluxMagnitude || !IsZero(state.CoastRateMemoryWorldRadps) ||
+            !IsZero(state.CoastAnchorLosDirWorld) || state.PostCoastHoldS != 0.0)
         {
             throw new InvalidOperationException("Gen 4 IIR common state mirror disagrees with its extension state.");
         }
@@ -487,6 +494,8 @@ public static class Gen4IirKernel
     private static double NormSq(Vec3d v) => (v.X * v.X) + (v.Y * v.Y) + (v.Z * v.Z);
 
     private static bool IsZero(Vec3d v) => NormSq(v) < 1e-24;
+
+    private static bool SameVec(Vec3d a, Vec3d b) => a.X == b.X && a.Y == b.Y && a.Z == b.Z;
 
     private static double AngleFromBoresight(Vec3d v)
     {

@@ -395,12 +395,9 @@ public static class IirSeekerPersistence
 
     private static double NextDouble(ReadOnlySpan<byte> payload, ref int offset)
     {
-        if (offset + sizeof(double) > payload.Length)
-        {
-            throw new InvalidDataException("Truncated IIR seeker section.");
-        }
-
-        double value = BitConverter.ToDouble(payload.Slice(offset, sizeof(double)));
+        // The payload length is validated once at entry (exactly 60 bytes), so every offset below
+        // is in range; decode explicitly little-endian for architecture independence.
+        double value = BinaryPrimitives.ReadDoubleLittleEndian(payload.Slice(offset, sizeof(double)));
         offset += sizeof(double);
         return value;
     }
