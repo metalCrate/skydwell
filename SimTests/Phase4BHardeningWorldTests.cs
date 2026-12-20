@@ -147,6 +147,46 @@ public sealed class Phase4BHardeningWorldTests
     }
 
     [Fact]
+    public void SolarRayEndpointRejectsMissingAtmosphereAndMatchesTransmittanceGeometry()
+    {
+        var noAtmosphere = new OpticalEnvironment { Atmosphere = null! };
+        ArgumentException endpointError = Assert.Throws<ArgumentException>(() =>
+            OpticalPathIntegrator.ComputeSolarRayEndpoint(new Vec3d(0, 0, 5000), in noAtmosphere, out _));
+        Assert.Contains("Atmosphere", endpointError.Message, StringComparison.Ordinal);
+        ArgumentException transmittanceError = Assert.Throws<ArgumentException>(() =>
+            OpticalPathIntegrator.ComputeSunTransmittance(SpectralBand.MwirCont, new Vec3d(0, 0, 5000), in noAtmosphere));
+        Assert.Contains("Atmosphere", transmittanceError.Message, StringComparison.Ordinal);
+
+        string tempDir = Path.Combine(Path.GetTempPath(), $"skydwell-harden-solar-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            File.WriteAllBytes(Path.Combine(tempDir, "air.simdef"), ConfigBaker.Bake(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "FlightFixtures", "air.yaml"))));
+            SimDefSet assets = SimDef.LoadDirectory(tempDir, ["air.simdef"]);
+            var sunDir = new Vec3d(1.0, 0.0, 0.08);
+            double sunNorm = Math.Sqrt((sunDir.X * sunDir.X) + (sunDir.Z * sunDir.Z));
+            sunDir = new Vec3d(sunDir.X / sunNorm, 0.0, sunDir.Z / sunNorm);
+            var env = new OpticalEnvironment { Atmosphere = assets.Atmospheres["air.simdef"], SunDirectionWorld = sunDir };
+            var observer = new Vec3d(1000.0, 2000.0, 5000.0);
+            Vec3d endpoint = OpticalPathIntegrator.ComputeSolarRayEndpoint(observer, in env, out double pathM);
+            double expectedPath = Math.Clamp((30000.0 - Math.Max(0.0, env.Atmosphere.GeometricAltitudeM(observer))) / sunDir.Z, 1000.0, 600000.0);
+            Assert.InRange(Math.Abs(pathM - expectedPath), 0.0, 1e-9 * expectedPath);
+            Assert.InRange(Math.Abs(endpoint.X - (observer.X + (sunDir.X * expectedPath))), 0.0, 1e-9 * expectedPath);
+            Assert.InRange(Math.Abs(endpoint.Y - (observer.Y + (sunDir.Y * expectedPath))), 0.0, 1e-9);
+            Assert.InRange(Math.Abs(endpoint.Z - (observer.Z + (sunDir.Z * expectedPath))), 0.0, 1e-9 * expectedPath);
+
+            var nightEnv = new OpticalEnvironment { Atmosphere = assets.Atmospheres["air.simdef"], SunDirectionWorld = new Vec3d(1.0, 0.0, -0.1) };
+            Vec3d nightEndpoint = OpticalPathIntegrator.ComputeSolarRayEndpoint(observer, in nightEnv, out double nightPathM);
+            Assert.Equal(0.0, nightPathM);
+            Assert.Equal(observer, nightEndpoint);
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
     public void FullPowerDircmLaserDazzlesOnlyTheSeekerItActuallyIlluminates()
     {
         string tempDir = Path.Combine(Path.GetTempPath(), $"skydwell-harden-dircm-{Guid.NewGuid():N}");

@@ -419,13 +419,9 @@ public sealed class Phase4BEoIrAssetTests
         Assert.Equal((byte)0, pack[offset + 2]);
         Assert.Equal((byte)0, pack[offset + 3]);
         // Authored legacy field_of_view_rad 0.033 is narrower than the Gen 3 kind IFOV default
-        // (0.035), so the baker normalizes IFOV to the legacy scan gate and persists the
-        // non-default instantaneous IFOV in the optional section-26 detector extension.
-        int detectorOffset = FindSectionPayloadOffset(pack, 26);
-        Assert.True(detectorOffset > 0, "Normalized non-default IFOV should emit section 26.");
-        Assert.Equal((uint)IrSeekerDetectorPersistence.PayloadBytes, BinaryPrimitives.ReadUInt32LittleEndian(pack.AsSpan(detectorOffset - 4, 4)));
-        Assert.Equal(8, IrSeekerDetectorPersistence.PayloadBytes);
-        Assert.Equal(0.033, BitConverter.ToDouble(pack.AsSpan(detectorOffset, sizeof(double))));
+        // (0.035). No new key is authored, so the pack stays byte-identical to the legacy section-24
+        // format (no section 26); loading reconstructs IFOV = min(kind default, persisted scan FOV).
+        Assert.Equal(-1, FindSectionPayloadOffset(pack, 26));
 
         SimDefSet assets = SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>> { ["missile.simdef"] = pack });
         IrSeekerSpec spec = assets.Ordnances["missile.simdef"].IrSeeker!;
@@ -517,22 +513,41 @@ public sealed class Phase4BEoIrAssetTests
             "  kind: gen2_rosette", "  kind: gen2_rosette\n  ifov_rad: 0.007"));
         Assert.Equal(-1, FindSectionPayloadOffset(explicitDefault, 26));
 
-        // Legacy section-24-only compatibility: an old pack authored before the scan/IFOV split has
-        // only section 24 with its single field_of_view_rad. Simulate that by stripping section 26
-        // from a .033 rad pack. It loads with field_of_view_rad as the scan gate and the IFOV
-        // clamped to that legacy gate when the gate is narrower than the kind default.
+        // Legacy section-24-only compatibility: an asset authoring only the pre-existing narrow
+        // field_of_view_rad (0.033 rad on Gen 3) emits no section 26 and loads with that value as
+        // the scan gate and IFOV clamped to the legacy gate because it is narrower than 0.035.
         string narrowGen3 = BuildIrMissileYaml("gen3_two_color").Replace(
             "  kind: gen3_two_color",
-            "  kind: gen3_two_color\n  field_of_view_rad: 0.033\n  ifov_rad: 0.033");
+            "  kind: gen3_two_color\n  field_of_view_rad: 0.033");
         byte[] narrowPack = ConfigBaker.Bake(narrowGen3);
-        Assert.True(FindSectionPayloadOffset(narrowPack, 26) > 0);
-        byte[] legacy24Only = StripTrailingSection(narrowPack, 26);
-        Assert.Equal(-1, FindSectionPayloadOffset(legacy24Only, 26));
-        Assert.True(FindSectionPayloadOffset(legacy24Only, 24) > 0);
-        SimDefSet legacyAsset = SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>> { ["legacy.simdef"] = legacy24Only });
+        Assert.Equal(-1, FindSectionPayloadOffset(narrowPack, 26));
+        Assert.True(FindSectionPayloadOffset(narrowPack, 24) > 0);
+        Assert.Equal(narrowPack, ConfigBaker.Bake(narrowGen3));
+        SimDefSet legacyAsset = SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>> { ["legacy.simdef"] = narrowPack });
         IrSeekerSpec legacySpec = legacyAsset.Ordnances["legacy.simdef"].IrSeeker!;
         Assert.Equal(0.033, legacySpec.FieldOfViewRad);
         Assert.Equal(0.033, legacySpec.IfovRad);
+
+        // An explicit IFOV that merely repeats the legacy reconstruction is also not persisted:
+        // section 24 alone already loads the same effective 0.033 rad value.
+        byte[] redundantIfovPack = ConfigBaker.Bake(BuildIrMissileYaml("gen3_two_color").Replace(
+            "  kind: gen3_two_color",
+            "  kind: gen3_two_color\n  field_of_view_rad: 0.033\n  ifov_rad: 0.033"));
+        Assert.Equal(-1, FindSectionPayloadOffset(redundantIfovPack, 26));
+        Assert.Equal(narrowPack, redundantIfovPack);
+
+        // A genuinely different explicit IFOV on the same narrow scan FOV is persisted in
+        // section 26 (0.032 rad differs from the 0.033 rad legacy reconstruction).
+        byte[] narrowOverridePack = ConfigBaker.Bake(BuildIrMissileYaml("gen3_two_color").Replace(
+            "  kind: gen3_two_color",
+            "  kind: gen3_two_color\n  field_of_view_rad: 0.033\n  ifov_rad: 0.032"));
+        int narrowOverride26 = FindSectionPayloadOffset(narrowOverridePack, 26);
+        Assert.True(narrowOverride26 > 0);
+        Assert.Equal(0.032, BitConverter.ToDouble(narrowOverridePack.AsSpan(narrowOverride26, sizeof(double))));
+        IrSeekerSpec narrowOverrideSpec = SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>> { ["override.simdef"] = narrowOverridePack })
+            .Ordnances["override.simdef"].IrSeeker!;
+        Assert.Equal(0.033, narrowOverrideSpec.FieldOfViewRad);
+        Assert.Equal(0.032, narrowOverrideSpec.IfovRad);
 
         // A section-24-only legacy Gen 2 pack (no detector extension) keeps the kind default IFOV.
         byte[] legacyGen2 = ConfigBaker.Bake(BuildIrMissileYaml("gen2_rosette"));
@@ -623,9 +638,15 @@ public sealed class Phase4BEoIrAssetTests
 
             SimWorld world = Create(out EntityHandle target, out EntityHandle platform, out EntityHandle missile);
             SimWorld twin = Create(out _, out _, out _);
-            // Warm both worlds past the first-tick lazy optical-environment construction.
+            // Warm both measured worlds past the first-tick lazy optical-environment construction.
             SimWorld.AdvanceSteps(ref world, default, 12, Dt);
             SimWorld.AdvanceSteps(ref twin, default, 12, Dt);
+            // Also drive a throwaway third world long enough to push the per-tick sensor, guidance,
+            // atmosphere and hash helpers past tiered-JIT promotion thresholds. Without this, the
+            // first measured run after a fresh build occasionally attributed a one-off 2.8-3.6 KB
+            // runtime/JIT allocation to the measuring thread; the measured worlds stay at tick 12.
+            SimWorld jitWarm = Create(out _, out _, out _);
+            SimWorld.AdvanceSteps(ref jitWarm, default, 600, Dt);
             byte[] warmWorld = new byte[32];
             byte[] warmTwin = new byte[32];
             SimWorld.ComputeStateHash(in world, warmWorld);
@@ -1726,23 +1747,6 @@ public sealed class Phase4BEoIrAssetTests
     }
 
     /// <summary>Removes a trailing optional section from a baked pack and repairs the pack header.</summary>
-    private static byte[] StripTrailingSection(byte[] pack, ushort sectionId)
-    {
-        int payloadOffset = FindSectionPayloadOffset(pack, sectionId);
-        Assert.True(payloadOffset > 0, $"Section {sectionId} must exist to strip it.");
-        int sectionStart = payloadOffset - SimDef.SectionHeaderSize;
-        int payloadLength = checked((int)BinaryPrimitives.ReadUInt32LittleEndian(pack.AsSpan(payloadOffset - 4, 4)));
-        Assert.Equal(pack.Length, sectionStart + SimDef.SectionHeaderSize + payloadLength);
-        byte[] stripped = pack[..sectionStart];
-        ushort sectionCount = BinaryPrimitives.ReadUInt16LittleEndian(stripped.AsSpan(14, 2));
-        Assert.True(sectionCount > 0);
-        BinaryPrimitives.WriteUInt16LittleEndian(stripped.AsSpan(14, 2), (ushort)(sectionCount - 1));
-        uint payloadBytes = BinaryPrimitives.ReadUInt32LittleEndian(stripped.AsSpan(16, 4));
-        Assert.Equal((uint)(pack.Length - SimDef.HeaderSize), payloadBytes);
-        BinaryPrimitives.WriteUInt32LittleEndian(stripped.AsSpan(16, 4), payloadBytes - SimDef.SectionHeaderSize - (uint)payloadLength);
-        return stripped;
-    }
-
     private static int FindSectionPayloadOffset(byte[] pack, ushort sectionId)
     {
         int offset = SimDef.HeaderSize;

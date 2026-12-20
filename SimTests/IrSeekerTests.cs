@@ -521,6 +521,20 @@ public sealed class IrSeekerTests
         Assert.True(tracked.LockTimeS > 0.0);
         IrSeekerKernel.ValidateState(in tracked, in g2);
 
+        // A well-formed coasting state keeps the last Locked tick's baseline and raw
+        // instantaneous energies; both must stay strictly positive until ResetTrack clears them.
+        IrSeekerState coasting = tracked with
+        {
+            Phase = IrSeekerPhase.Coasting,
+            CoastRemainingS = 0.4,
+            CoastElapsedS = 0.01,
+            CoastAnchorLosDirWorld = tracked.LosDirWorld,
+            CoastRateMemoryWorldRadps = new Vec3d(0.01, 0.0, 0.0),
+            PostCoastHoldS = 0.0,
+        };
+        Assert.True(coasting.TrackIrradianceWm2 > 0.0 && coasting.TrackInstantIrradianceWm2 > 0.0);
+        IrSeekerKernel.ValidateState(in coasting, in g2);
+
         var bad = new List<(string Name, IrSeekerState State)>
         {
             ("NaN gimbal", tracked with { GimbalDirBody = new Vec3d(double.NaN, 0.0, 0.0) }),
@@ -543,6 +557,10 @@ public sealed class IrSeekerTests
             ("centroid error outside domain", tracked with { LastCentroidErrorRd = new Vec3d(3.0, 0.0, 0.0) }),
             ("Searching carrying track memory", tracked with { Phase = IrSeekerPhase.Searching }),
             ("Coasting with zero remaining", tracked with { Phase = IrSeekerPhase.Coasting }),
+            ("Coasting with zero baseline energy", coasting with { TrackIrradianceWm2 = 0.0 }),
+            ("Coasting with zero raw instantaneous energy", coasting with { TrackInstantIrradianceWm2 = 0.0 }),
+            ("Coasting with NaN raw instantaneous energy", coasting with { TrackInstantIrradianceWm2 = double.NaN }),
+            ("Coasting with negative raw instantaneous energy", coasting with { TrackInstantIrradianceWm2 = -1.0 }),
             ("Coasting carrying post-coast hold", tracked with { Phase = IrSeekerPhase.Coasting, CoastRemainingS = 0.4, PostCoastHoldS = 0.1, CoastAnchorLosDirWorld = tracked.LosDirWorld, CoastRateMemoryWorldRadps = new Vec3d(0.01, 0.0, 0.0) }),
             ("undefined mode", tracked with { Mode = (IrSeekerMode)99 }),
         };

@@ -302,6 +302,11 @@ public static class OpticalPathIntegrator
         in OpticalEnvironment environment)
     {
         ArgumentNullException.ThrowIfNull(environment);
+        if (environment.Atmosphere is null)
+        {
+            throw new ArgumentException("OpticalEnvironment.Atmosphere is required.", nameof(environment));
+        }
+
         ValidateEnvironment(environment);
         SpectralBands.Validate(band);
         if (!IsFinite(observerPositionM))
@@ -315,7 +320,7 @@ public static class OpticalPathIntegrator
             return 0.0;
         }
 
-        double hObserverM = Math.Max(0.0, environment.Atmosphere!.GeometricAltitudeM(observerPositionM));
+        double hObserverM = Math.Max(0.0, environment.Atmosphere.GeometricAltitudeM(observerPositionM));
         if (hObserverM >= SunPathTopAltitudeM)
         {
             return 1.0;
@@ -375,6 +380,11 @@ public static class OpticalPathIntegrator
         out double pathM)
     {
         ArgumentNullException.ThrowIfNull(environment);
+        if (environment.Atmosphere is null)
+        {
+            throw new ArgumentException("OpticalEnvironment.Atmosphere is required.", nameof(environment));
+        }
+
         ValidateEnvironment(environment);
         if (!IsFinite(observerPositionM))
         {
@@ -382,7 +392,7 @@ public static class OpticalPathIntegrator
         }
 
         Vec3d sunDir = NormalizeOrDefault(environment.SunDirectionWorld, new Vec3d(0.0, 0.0, 1.0));
-        double hObserverM = Math.Max(0.0, environment.Atmosphere!.GeometricAltitudeM(observerPositionM));
+        double hObserverM = Math.Max(0.0, environment.Atmosphere.GeometricAltitudeM(observerPositionM));
         if (!(sunDir.Z > 0.0) || hObserverM >= SunPathTopAltitudeM)
         {
             pathM = 0.0;

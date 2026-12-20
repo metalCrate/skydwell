@@ -1065,11 +1065,18 @@ public static class ConfigBaker
         if (role == "ordnance" && irSeekerSpec is { } detectorSpec)
         {
             IrSeekerSpec detectorDefaults = IrSeekerSpec.Default(detectorSpec.Kind, detectorSpec.PreferredMode);
-            if (detectorSpec.IfovRad != detectorDefaults.IfovRad)
+            // A legacy section-24 pack authored before the scan/IFOV split reconstructs its
+            // instantaneous IFOV as min(kind default, persisted scan FOV); IrSeekerPersistence.Read
+            // applies that fallback. Emit section 26 only when the effective IFOV genuinely differs
+            // from that reconstruction, so assets authoring only the legacy field_of_view_rad key
+            // (including narrow-FOV Gen 3 assets at 0.033 rad) stay byte-identical.
+            double reconstructedIfovRad = Math.Min(detectorDefaults.IfovRad, detectorSpec.FieldOfViewRad);
+            if (detectorSpec.IfovRad != reconstructedIfovRad)
             {
                 // Optional hardening section 26 (flags=0, version=1, 8 bytes): instantaneous
-                // detector IFOV override. Omitted when it equals the generation default, so
-                // legacy section-24 packs and all unmodified reference configs stay byte-identical.
+                // detector IFOV override. Omitted whenever section 24 alone reconstructs the
+                // same effective IFOV, so legacy section-24 packs, narrow legacy FOV authoring
+                // and all unmodified reference configs stay byte-identical.
                 pack.Position = pack.Length;
                 encoding.Write((ushort)26);
                 encoding.Write((ushort)0);

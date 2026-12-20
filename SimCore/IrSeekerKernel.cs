@@ -1392,6 +1392,16 @@ public static class IrSeekerKernel
                 throw new InvalidOperationException("Coasting IR seeker state must not carry a post-coast hold.");
             }
 
+            // Coasting keeps the last tracked baseline and raw instantaneous energies from the
+            // Locked tick that entered the coast (they are not updated while coasting and are
+            // cleared by ResetTrack on loss/reacquisition failure). Both must therefore be
+            // present and strictly positive, just as in Locked; stale or zeroed track-energy
+            // memory on a coasting state is an inconsistent combination.
+            if (!(state.TrackIrradianceWm2 > 0.0) || !(state.TrackInstantIrradianceWm2 > 0.0))
+            {
+                throw new InvalidOperationException("Coasting IR seeker state must carry the last tracked baseline and instantaneous energies.");
+            }
+
             if (state.CoastRemainingS > Math.Max(spec.IrccmCoastMaxS, spec.IrccmCoastDurationS) + 1e-9)
             {
                 throw new InvalidOperationException("Coasting IR seeker state has an out-of-range remaining coast time.");
