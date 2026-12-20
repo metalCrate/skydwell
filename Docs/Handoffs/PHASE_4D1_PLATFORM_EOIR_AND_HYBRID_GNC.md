@@ -10,7 +10,8 @@ Status: current
 - Round-2 independent review `review-1360-ff3ad42ba9974efd8de6c0b6f4da84a1`, run `ff3ad42ba9974efd8de6c0b6f4da84a1`, outcome `1361`: **`changes_requested`**, 5 findings (3 Medium, 2 Low). Report: [review-1360](../Handoffs/review-1360-ff3ad42ba9974efd8de6c0b6f4da84a1.md).
 - Round-2 fix commit `d3725708054fda3676ef4d296d4ec727233209c0`: resolved all 5 round-2 findings and extended tests.
 - Round-3 independent review `review-1364-c26257cb90e94236aa9132f58ad3d3e1`, run `c26257cb90e94236aa9132f58ad3d3e1`, outcome `1365`: **`changes_requested`**, 5 findings (3 Medium, 2 Low). Report: [review-1364](../Handoffs/review-1364-c26257cb90e94236aa9132f58ad3d3e1.md).
-- Round-3 fix commit (this commit, child of `d372570`): resolves all 5 round-3 findings and extends tests. No push.
+- Round-3 fix commit `42209de72db404b0a486356862a368abe906554a`: resolved all 5 round-3 findings and extended tests.
+- Final independent review `review-1368-8402cf1244a144daa793cdaf6b80c16f`, run `8402cf1244a144daa793cdaf6b80c16f`, outcome `1369`: **`approved`**, zero findings, scope `continue` within the authorized Phase 4D-1 objective. Report: [review-1368](../Handoffs/review-1368-8402cf1244a144daa793cdaf6b80c16f.md). This final docs-only commit commits that approved report and updates this handoff; reviewed code SHA is `42209de72db404b0a486356862a368abe906554a`. No push.
 
 ## Response to review run `54e0c81d`
 
@@ -78,6 +79,7 @@ All values below are printed by `Phase4D1PlatformEoIrAndHybridGncTests` (`PHASE4
 - `dotnet build -c Release -p:SimInvariants=true --no-incremental` + runner — `0 Warning(s)`, `0 Error(s)`; `total=989 passed=985 failed=0 skipped=4`.
 - Normal Release rebuild after invariant run — succeeded, `0 Warning(s)`, `0 Error(s)`.
 - `dotnet run --project SimCli -c Release --no-build -- verify-configs configs/` — `atmospheres=1 terrains=1 config-set-hash=0x0e611e8b752f5590 airframes=3`; `configs/` is untouched.
+- Independent Moldarium review `1368` (`run 8402cf1244a144daa793cdaf6b80c16f`, `outcome 1369`) — **`approved`**, zero findings, all five round-3 findings verified resolved and adjacent Phase 4D-1 paths checked for cumulative consistency. Review report [review-1368](../Handoffs/review-1368-8402cf1244a144daa793cdaf6b80c16f.md).
 
 ## Deliberate limits
 
