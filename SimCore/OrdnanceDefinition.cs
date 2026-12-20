@@ -658,9 +658,9 @@ public sealed class OrdnanceDefinition
             throw new ArgumentException("A passive SARH seeker requires guidance.", nameof(seeker));
         }
 
-        if (IrSeeker is not null)
+        if (IrSeeker is not null && Guidance.GuidanceComputerKind == GuidanceComputerKind.AnalogRateLoop)
         {
-            throw new ArgumentException("An ordnance cannot carry both a SARH and an IR seeker.", nameof(seeker));
+            throw new ArgumentException("An AnalogRateLoop ordnance cannot carry both a SARH and an IR seeker.", nameof(seeker));
         }
 
         var copy = (OrdnanceDefinition)MemberwiseClone();
@@ -677,9 +677,9 @@ public sealed class OrdnanceDefinition
             throw new ArgumentException("An infrared seeker requires guidance.", nameof(seeker));
         }
 
-        if (SarhSeeker is not null)
+        if (SarhSeeker is not null && Guidance.GuidanceComputerKind == GuidanceComputerKind.AnalogRateLoop)
         {
-            throw new ArgumentException("An ordnance cannot carry both a SARH and an IR seeker.", nameof(seeker));
+            throw new ArgumentException("An AnalogRateLoop ordnance cannot carry both a SARH and an IR seeker.", nameof(seeker));
         }
 
         seeker.Validate();

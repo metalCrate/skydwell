@@ -415,6 +415,9 @@ public static class ConfigBaker
             "rwr" => (ushort)SimDefRole.Rwr,
             "ew_pod" => (ushort)SimDefRole.EwPod,
             "dircm" => (ushort)SimDefRole.Dircm,
+            "irst" => (ushort)SimDefRole.Irst,
+            "maws" => (ushort)SimDefRole.Maws,
+            "lwr" => (ushort)SimDefRole.Lwr,
             _ => throw new InvalidDataException($"Unsupported asset role '{role}'.")
         });
         encoding.Write((ushort)1);
@@ -511,7 +514,23 @@ public static class ConfigBaker
                 break;
             case "dircm":
                 dircmSpec = ReadDircm(fields);
-                WriteDircm(encoding, dircmSpec);
+                bool writeFineTrack = dircmSpec.HasFineTrackCamera ||
+                    dircmSpec.FineTrackFovRad != 0.035 ||
+                    dircmSpec.FineTrackMaxRangeM != 8000.0 ||
+                    dircmSpec.FineTrackMinIrradianceWm2 != 1e-10;
+                WriteDircm(encoding, dircmSpec, writeFineTrack);
+                schema = writeFineTrack ? (ushort)2 : (ushort)1;
+                break;
+            case "irst":
+                IrstPersistence.Write(encoding, ReadIrst(fields));
+                schema = 1;
+                break;
+            case "maws":
+                MawsPersistence.Write(encoding, ReadMaws(fields));
+                schema = 1;
+                break;
+            case "lwr":
+                LwrPersistence.Write(encoding, ReadLwr(fields));
                 schema = 1;
                 break;
         }
@@ -1113,7 +1132,7 @@ public static class ConfigBaker
         }
 
         byte[] result = pack.ToArray();
-        if (role is "airframe" or "ordnance" or "ballistic" or "radar" or "rwr" or "ew_pod" or "dircm" || gear is not null)
+        if (role is "airframe" or "ordnance" or "ballistic" or "radar" or "rwr" or "ew_pod" or "dircm" or "irst" or "maws" or "lwr" || gear is not null)
         {
             SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>> { [$"{role}.simdef"] = result });
         }
@@ -1539,9 +1558,9 @@ public static class ConfigBaker
                 throw new InvalidDataException("An ordnance 'ir_seeker' block requires a 'guidance' block.");
             }
 
-            if (seekerSpec is not null)
+            if (seekerSpec is not null && guidance.GuidanceComputerKind == GuidanceComputerKind.AnalogRateLoop)
             {
-                throw new InvalidDataException("An ordnance cannot declare both 'seeker' (SARH) and 'ir_seeker' blocks.");
+                throw new InvalidDataException("An AnalogRateLoop ordnance cannot declare both 'seeker' (SARH) and 'ir_seeker' blocks.");
             }
 
             irSeekerOut = parsed;
@@ -3033,6 +3052,10 @@ public static class ConfigBaker
         double modulationFrequencyHz = fields.OptionalNumber("modulation_frequency_hz") ??
             (kind == DircmKind.ArcLamp ? 275.0 : 0.0);
         double modulationPhaseOffsetRad = fields.OptionalNumber("modulation_phase_offset_rad") ?? Math.PI;
+        bool hasFineTrackCamera = fields.OptionalBoolean("has_fine_track_camera") ?? false;
+        double fineTrackFovRad = fields.OptionalNumber("fine_track_fov_rad") ?? 0.035;
+        double fineTrackMaxRangeM = fields.OptionalNumber("fine_track_max_range_m") ?? 8000.0;
+        double fineTrackMinIrradianceWm2 = fields.OptionalNumber("fine_track_min_irradiance_wm2") ?? 1e-10;
         fields.Finish();
         var spec = new DircmSpec
         {
@@ -3049,6 +3072,10 @@ public static class ConfigBaker
             ElevationMaxRad = elevationMaxRad,
             ModulationFrequencyHz = modulationFrequencyHz,
             ModulationPhaseOffsetRad = modulationPhaseOffsetRad,
+            HasFineTrackCamera = hasFineTrackCamera,
+            FineTrackFovRad = fineTrackFovRad,
+            FineTrackMaxRangeM = fineTrackMaxRangeM,
+            FineTrackMinIrradianceWm2 = fineTrackMinIrradianceWm2,
         };
         try
         {
@@ -3236,7 +3263,7 @@ public static class ConfigBaker
         return flags;
     }
 
-    private static void WriteDircm(BinaryWriter encoding, DircmSpec spec)
+    private static void WriteDircm(BinaryWriter encoding, DircmSpec spec, bool writeFineTrack)
     {
         encoding.Write((byte)spec.Kind);
         encoding.Write((ushort)spec.EmissionBands);
@@ -3252,6 +3279,139 @@ public static class ConfigBaker
         encoding.Write(spec.ElevationMaxRad);
         encoding.Write(spec.ModulationFrequencyHz);
         encoding.Write(spec.ModulationPhaseOffsetRad);
+        if (writeFineTrack)
+        {
+            encoding.Write((byte)(spec.HasFineTrackCamera ? 1 : 0));
+            encoding.Write(spec.FineTrackFovRad);
+            encoding.Write(spec.FineTrackMaxRangeM);
+            encoding.Write(spec.FineTrackMinIrradianceWm2);
+        }
+    }
+
+    private static SpectralBand ParseSingleSpectralBand(string text) => text switch
+    {
+        "uvc" => SpectralBand.Uvc,
+        "near_uv" => SpectralBand.NearUv,
+        "swir" => SpectralBand.Swir,
+        "mwir_cont" => SpectralBand.MwirCont,
+        "mwir_plume" => SpectralBand.MwirPlume,
+        "lwir" => SpectralBand.Lwir,
+        "laser_1064" => SpectralBand.Laser1064,
+        "laser_1540" => SpectralBand.Laser1540,
+        "laser_10600" => SpectralBand.Laser10600,
+        _ => throw new InvalidDataException($"Unknown spectral band name '{text}'."),
+    };
+
+    private static IrstSpec ReadIrst(Fields fields)
+    {
+        YamlSequenceNode? bandSequence = fields.OptionalSequence("spectral_bands");
+        SpectralBandMask mask = bandSequence is null
+            ? SpectralBandMask.MwirCont | SpectralBandMask.MwirPlume | SpectralBandMask.Lwir
+            : ParseSpectralBandMask(bandSequence);
+        string? lrfBandText = fields.OptionalText("lrf_band");
+        var spec = new IrstSpec
+        {
+            SpectralBandMask = mask,
+            AzimuthMinRad = fields.OptionalNumber("azimuth_min_rad") ?? (-Math.PI / 3.0),
+            AzimuthMaxRad = fields.OptionalNumber("azimuth_max_rad") ?? (Math.PI / 3.0),
+            ElevationMinRad = fields.OptionalNumber("elevation_min_rad") ?? (-Math.PI / 12.0),
+            ElevationMaxRad = fields.OptionalNumber("elevation_max_rad") ?? (Math.PI / 3.0),
+            SolarExclusionHalfAngleRad = fields.OptionalNumber("solar_exclusion_half_angle_rad") ?? (4.0 * Math.PI / 180.0),
+            SolarExclusionMinTransmittance = fields.OptionalNumber("solar_exclusion_min_transmittance") ?? 0.01,
+            SearchFramePeriodS = fields.OptionalNumber("search_frame_period_s") ?? 2.0,
+            SttRateHz = fields.OptionalNumber("stt_rate_hz") ?? 20.0,
+            SttCueGateHalfAngleRad = fields.OptionalNumber("stt_cue_gate_half_angle_rad") ?? 0.06,
+            SensitivityThresholdWm2 = fields.OptionalNumber("sensitivity_threshold_wm2") ?? 1e-10,
+            LookDownClutterFactor = fields.OptionalNumber("look_down_clutter_factor") ?? 0.45,
+            SearchAngleNoiseRad = fields.OptionalNumber("search_angle_noise_rad") ?? 0.0005,
+            SttAngleNoiseRad = fields.OptionalNumber("stt_angle_noise_rad") ?? 0.0002,
+            HasLrf = fields.OptionalBoolean("has_lrf") ?? false,
+            LrfBand = lrfBandText is null ? SpectralBand.Laser1540 : ParseSingleSpectralBand(lrfBandText),
+            LrfPeakPowerW = fields.OptionalNumber("lrf_peak_power_w") ?? 100000.0,
+            LrfDivergenceRad = fields.OptionalNumber("lrf_divergence_rad") ?? 0.001,
+            LrfPointingJitterRad = fields.OptionalNumber("lrf_pointing_jitter_rad") ?? 0.0002,
+            LrfCooldownS = fields.OptionalNumber("lrf_cooldown_s") ?? 0.5,
+            LrfMaxRangeM = fields.OptionalNumber("lrf_max_range_m") ?? 20000.0,
+            LrfMinReturnIrradianceWm2 = fields.OptionalNumber("lrf_min_return_irradiance_wm2") ?? 1e-9,
+        };
+        fields.Finish();
+        try
+        {
+            spec.Validate();
+        }
+        catch (ArgumentException error)
+        {
+            throw new InvalidDataException("Invalid IRST definition values.", error);
+        }
+
+        return spec;
+    }
+
+    private static MawsSpec ReadMaws(Fields fields)
+    {
+        string kindText = fields.OptionalText("kind") ?? "uvc_solar_blind";
+        MawsKind kind = kindText switch
+        {
+            "uvc_solar_blind" => MawsKind.UvcSolarBlind,
+            "ir_staring" => MawsKind.IrStaring,
+            _ => throw new InvalidDataException($"Unknown maws.kind '{kindText}'; expected uvc_solar_blind or ir_staring."),
+        };
+        var spec = new MawsSpec
+        {
+            Kind = kind,
+            MaxThreatSlots = checked((int)(fields.OptionalNumber("max_threat_slots") ?? 6)),
+            ElevationMinRad = fields.OptionalNumber("elevation_min_rad") ?? (-Math.PI / 4.0),
+            ElevationMaxRad = fields.OptionalNumber("elevation_max_rad") ?? (Math.PI / 4.0),
+            DetectionThresholdWm2 = fields.OptionalNumber("detection_threshold_wm2") ?? 1e-10,
+            LookDownClutterFactor = fields.OptionalNumber("look_down_clutter_factor") ?? 0.45,
+            CbiiMaxLosRateRadps = fields.OptionalNumber("cbii_max_los_rate_radps") ?? 0.015,
+            CbiiMinGrowthRatePerS = fields.OptionalNumber("cbii_min_growth_rate_per_s") ?? 0.05,
+            ConfirmHitsK = checked((int)(fields.OptionalNumber("confirm_hits_k") ?? 3)),
+            ConfirmWindowN = checked((int)(fields.OptionalNumber("confirm_window_n") ?? 5)),
+            FramePeriodS = fields.OptionalNumber("frame_period_s") ?? 0.3,
+            DropTimeoutS = fields.OptionalNumber("drop_timeout_s") ?? 0.65,
+            AssociationGateRad = fields.OptionalNumber("association_gate_rad") ?? 0.08,
+            SolarExclusionHalfAngleRad = fields.OptionalNumber("solar_exclusion_half_angle_rad") ?? (3.0 * Math.PI / 180.0),
+        };
+        fields.Finish();
+        try
+        {
+            spec.Validate();
+        }
+        catch (ArgumentException error)
+        {
+            throw new InvalidDataException("Invalid MAWS definition values.", error);
+        }
+
+        return spec;
+    }
+
+    private static LwrSpec ReadLwr(Fields fields)
+    {
+        YamlSequenceNode? bandSequence = fields.OptionalSequence("spectral_bands");
+        SpectralBandMask mask = bandSequence is null
+            ? SpectralBandMask.Laser1064 | SpectralBandMask.Laser1540
+            : ParseSpectralBandMask(bandSequence);
+        var spec = new LwrSpec
+        {
+            SpectralBandMask = mask,
+            QuadrantCount = checked((int)(fields.OptionalNumber("quadrant_count") ?? 4)),
+            ElevationHalfAngleRad = fields.OptionalNumber("elevation_half_angle_rad") ?? (Math.PI / 3.0),
+            SensitivityThresholdWm2 = fields.OptionalNumber("sensitivity_threshold_wm2") ?? 1e-6,
+            MainlobeAngleMultiplier = fields.OptionalNumber("mainlobe_angle_multiplier") ?? 1.5,
+            AerosolScatterGain = fields.OptionalNumber("aerosol_scatter_gain") ?? 0.05,
+        };
+        fields.Finish();
+        try
+        {
+            spec.Validate();
+        }
+        catch (ArgumentException error)
+        {
+            throw new InvalidDataException("Invalid LWR definition values.", error);
+        }
+
+        return spec;
     }
 
     private static SpectralBandMask ParseSpectralBandMask(YamlSequenceNode seq)

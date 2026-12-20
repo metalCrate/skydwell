@@ -541,7 +541,48 @@ public static class ThermalSignatureModel
     {
         if (profile.RocketMotorThrustN <= 0.0)
         {
-            return default;
+            // Post-burnout aerodynamic stagnation skin heating for coasting supersonic missiles
+            // (zero UV-C emission; ~14-37 W/sr MWIR at Mach 2.5-4.0 depending on airframe scale).
+            // Requires authored body geometry so legacy plume-only profiles stay zero at burnout.
+            bool hasBodyGeometry = profile.SkinPlanformAreaM2 > 0.0 ||
+                (profile.LengthM > 0.0 && profile.FuselageRadiusM > 0.0);
+            if (!hasBodyGeometry || profile.Mach <= 0.5)
+            {
+                return default;
+            }
+
+            double recovery = profile.SkinRecoveryFactor > 0.0 ? profile.SkinRecoveryFactor : 0.88;
+            double emissivity = profile.SkinEmissivity > 0.0 ? profile.SkinEmissivity : 0.85;
+            double skinTempK = ComputeSkinTemperatureK(profile.AmbientTemperatureK, profile.Mach, recovery);
+            double effectiveArea = profile.SkinPlanformAreaM2 > 0.0
+                ? profile.SkinPlanformAreaM2 * 0.25
+                : Math.Max(0.03, profile.LengthM * profile.FuselageRadiusM * 0.22);
+            if (!(effectiveArea > 0.0) || !(skinTempK > 0.0))
+            {
+                return default;
+            }
+
+            SpectralBandValues skinValues = default;
+            skinValues[(int)SpectralBand.Uvc] = 0.0;
+            skinValues[(int)SpectralBand.NearUv] = 0.0;
+            skinValues[(int)SpectralBand.Swir] = GraybodyBandIntensityWsr(emissivity, effectiveArea, SpectralBand.Swir, skinTempK);
+            skinValues[(int)SpectralBand.MwirCont] = GraybodyBandIntensityWsr(emissivity, effectiveArea, SpectralBand.MwirCont, skinTempK);
+            skinValues[(int)SpectralBand.MwirPlume] = 0.0;
+            skinValues[(int)SpectralBand.Lwir] = GraybodyBandIntensityWsr(emissivity, effectiveArea, SpectralBand.Lwir, skinTempK);
+            if (BandSum(in skinValues, 0, 6) <= 0.0)
+            {
+                return default;
+            }
+
+            return new RadiantPrimitive
+            {
+                PositionM = profile.PositionM,
+                VelocityMps = profile.VelocityMps,
+                ProjectedAreaM2 = effectiveArea,
+                RadiusM = Math.Max(0.08, profile.FuselageRadiusM),
+                IsOpaqueSolid = true,
+                IntensitiesWsr = skinValues,
+            };
         }
 
         double thrustRatio = Math.Clamp(profile.RocketMotorThrustN / profile.RocketMotorReferenceThrustN, 0.0, 1.0);

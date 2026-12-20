@@ -669,3 +669,9 @@ Both `role: ordnance` and `role: ballistic` accept optional `rcs` (`nose_m2`, `b
 
 - Existing required fields, motor block, existing `guidance:` keys/defaults, `seeker:` (SARH), `chaff_obscuration:`, `flare_thermal:`, `rcs`, `sensor_mounts` layout (section 5) and payload schema `2` for guided ordnance are unchanged; `thermal_source:` and `ir_seeker:` are inline-only mappings (no new `ref:` component types).
 - `configs/` is not changed for the 4B baseline; no reference IR/DIRCM/thermal asset is added under `configs/`, so `config-set-hash=0x0e611e8b752f5590` stays unchanged. Tests use in-memory/fixture YAML outside `configs/`.
+
+## Phase 4D-1 additions (`DigitalHybridGnc` multi-input, dual-mode, coasting skin heating)
+
+- **Dual-mode seekers.** `GuidanceComputerKind.DigitalHybridGnc` allows authoring both `seeker:` (SARH) and `ir_seeker:` on the same ordnance asset; `GuidanceComputerKind.AnalogRateLoop` continues to reject dual-mode seekers, `sensor_mounts`, and `seeker.midcourse_datalink: true`.
+- **Own-ship nav vs. target observables.** `OrdnanceNavState` tracks own-ship `ImuIns` free-running bias drift under `NavSensorMask.Gnss` jamming (`SetOrdnanceNavJammedMask` is a Phase 4D-1 test harness hook pending causal RF GNSS jamming). `GuidanceChannelBank` holds 4 target-observable slots fused via 3×3 Joseph-form EKF covariance updates (`HasValidRangePrior` anti-hallucination guard; slot `[3]` carries auxiliary optical-expansion `t_go`).
+- **Coasting ordnance skin heating.** When `RocketMotorThrustN <= 0` and `Mach > 0.5`, rocket-motor thermal profiles with authored body geometry (`SkinPlanformAreaM2 > 0` or `LengthM > 0 && FuselageRadiusM > 0`) emit aerodynamic stagnation skin heating (MWIR/SWIR/LWIR, strictly zero UV-C) so `IrStaring` MAWS and `DircmSpec.HasFineTrackCamera` can track coasting missiles post-burnout. Legacy plume-only profiles without body geometry remain zero at zero thrust.

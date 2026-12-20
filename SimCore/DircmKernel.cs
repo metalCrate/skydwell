@@ -60,6 +60,18 @@ public sealed class DircmSpec
     /// <summary>Lamp modulation phase offset delta_phi_jam in radians (passed through to <see cref="DircmBeam.ModulationPhaseOffsetRad"/> for both kinds).</summary>
     public double ModulationPhaseOffsetRad { get; init; } = Math.PI;
 
+    /// <summary>Optional narrow-FOV MWIR fine-track pointer/tracker camera (e.g., AN/AAQ-24 / ATIRCM). Default false for backward compatibility.</summary>
+    public bool HasFineTrackCamera { get; init; }
+
+    /// <summary>Half-angle FOV in radians of the fine-track MWIR camera when <see cref="HasFineTrackCamera"/> is true.</summary>
+    public double FineTrackFovRad { get; init; } = 0.035;
+
+    /// <summary>Maximum fine-track handoff retention range in metres against coasting MWIR skin signatures.</summary>
+    public double FineTrackMaxRangeM { get; init; } = 8000.0;
+
+    /// <summary>Minimum MWIR on-camera irradiance (W/m^2) required to maintain post-burnout fine track.</summary>
+    public double FineTrackMinIrradianceWm2 { get; init; } = 1e-10;
+
     /// <summary>
     /// Validates every authored value. Throws <see cref="ArgumentOutOfRangeException"/> for
     /// non-finite or out-of-domain numbers, zero or undefined/laser-line emission flags, an
@@ -138,6 +150,21 @@ public sealed class DircmSpec
         if (!double.IsFinite(ModulationPhaseOffsetRad))
         {
             throw new ArgumentOutOfRangeException(nameof(ModulationPhaseOffsetRad), ModulationPhaseOffsetRad, "ModulationPhaseOffsetRad must be finite.");
+        }
+
+        if (!double.IsFinite(FineTrackFovRad) || FineTrackFovRad <= 0.0 || FineTrackFovRad > Math.PI * 0.5)
+        {
+            throw new ArgumentOutOfRangeException(nameof(FineTrackFovRad), FineTrackFovRad, "FineTrackFovRad must be finite and in (0, pi/2].");
+        }
+
+        if (!double.IsFinite(FineTrackMaxRangeM) || FineTrackMaxRangeM <= 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(FineTrackMaxRangeM), FineTrackMaxRangeM, "FineTrackMaxRangeM must be finite and positive.");
+        }
+
+        if (!double.IsFinite(FineTrackMinIrradianceWm2) || FineTrackMinIrradianceWm2 <= 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(FineTrackMinIrradianceWm2), FineTrackMinIrradianceWm2, "FineTrackMinIrradianceWm2 must be finite and positive.");
         }
     }
 }

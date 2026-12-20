@@ -20,6 +20,9 @@ public enum SimDefRole : ushort
     Rwr = 8,
     EwPod = 9,
     Dircm = 10,
+    Irst = 11,
+    Maws = 12,
+    Lwr = 13,
 }
 
 public sealed class SimDefSet
@@ -29,7 +32,10 @@ public sealed class SimDefSet
         Dictionary<string, OrdnanceDefinition> ordnances, Dictionary<string, BallisticDefinition> ballistics,
         Dictionary<string, DlzTable> dlzTables, Dictionary<string, RadarDefinition> radars,
         Dictionary<string, RwrDefinition> rwrs, Dictionary<string, EwPodDefinition> ewPods,
-        Dictionary<string, DircmSpec> dircms, ulong configSetHash)
+        Dictionary<string, DircmSpec> dircms, ulong configSetHash,
+        Dictionary<string, IrstSpec>? irsts = null,
+        Dictionary<string, MawsSpec>? mawsSystems = null,
+        Dictionary<string, LwrSpec>? lwrs = null)
     {
         Atmospheres = new ReadOnlyDictionary<string, AtmosphereService>(atmospheres);
         Terrains = new ReadOnlyDictionary<string, PlanarTerrainService>(terrains);
@@ -41,6 +47,9 @@ public sealed class SimDefSet
         Rwrs = new ReadOnlyDictionary<string, RwrDefinition>(rwrs);
         EwPods = new ReadOnlyDictionary<string, EwPodDefinition>(ewPods);
         Dircms = new ReadOnlyDictionary<string, DircmSpec>(dircms);
+        Irsts = new ReadOnlyDictionary<string, IrstSpec>(irsts ?? new Dictionary<string, IrstSpec>(StringComparer.Ordinal));
+        MawsSystems = new ReadOnlyDictionary<string, MawsSpec>(mawsSystems ?? new Dictionary<string, MawsSpec>(StringComparer.Ordinal));
+        Lwrs = new ReadOnlyDictionary<string, LwrSpec>(lwrs ?? new Dictionary<string, LwrSpec>(StringComparer.Ordinal));
         ConfigSetHash = configSetHash;
     }
 
@@ -54,6 +63,9 @@ public sealed class SimDefSet
     public IReadOnlyDictionary<string, RwrDefinition> Rwrs { get; }
     public IReadOnlyDictionary<string, EwPodDefinition> EwPods { get; }
     public IReadOnlyDictionary<string, DircmSpec> Dircms { get; }
+    public IReadOnlyDictionary<string, IrstSpec> Irsts { get; }
+    public IReadOnlyDictionary<string, MawsSpec> MawsSystems { get; }
+    public IReadOnlyDictionary<string, LwrSpec> Lwrs { get; }
     public ulong ConfigSetHash { get; }
 
     public void VerifySensorMounts()
@@ -86,8 +98,9 @@ public sealed class SimDefSet
                 SensorMountKind.Rwr => Rwrs.ContainsKey(target),
                 SensorMountKind.EwPod => EwPods.ContainsKey(target),
                 SensorMountKind.Dircm => Dircms.ContainsKey(target),
-                // Reserved for Phase 4D passive IRST/MAWS/LWR assets: accepted as inert mounts.
-                SensorMountKind.Irst or SensorMountKind.Maws or SensorMountKind.Lwr => true,
+                SensorMountKind.Irst => Irsts.ContainsKey(target),
+                SensorMountKind.Maws => MawsSystems.ContainsKey(target),
+                SensorMountKind.Lwr => Lwrs.ContainsKey(target),
                 _ => false,
             };
             if (!found)
@@ -251,6 +264,9 @@ public static class SimDef
         var rwrs = new Dictionary<string, RwrDefinition>(StringComparer.Ordinal);
         var ewPods = new Dictionary<string, EwPodDefinition>(StringComparer.Ordinal);
         var dircms = new Dictionary<string, DircmSpec>(StringComparer.Ordinal);
+        var irsts = new Dictionary<string, IrstSpec>(StringComparer.Ordinal);
+        var mawsSystems = new Dictionary<string, MawsSpec>(StringComparer.Ordinal);
+        var lwrs = new Dictionary<string, LwrSpec>(StringComparer.Ordinal);
         foreach (var pack in ordered)
         {
             ReadOnlySpan<byte> payload = DefinitionPayload(pack.Value.Span, out SimDefRole role, out ushort schema,
@@ -748,6 +764,15 @@ public static class SimDef
                     case SimDefRole.Dircm:
                         dircms.Add(pack.Key, ReadDircm(payload, schema));
                         break;
+                    case SimDefRole.Irst:
+                        irsts.Add(pack.Key, IrstPersistence.Read(payload, schema));
+                        break;
+                    case SimDefRole.Maws:
+                        mawsSystems.Add(pack.Key, MawsPersistence.Read(payload, schema));
+                        break;
+                    case SimDefRole.Lwr:
+                        lwrs.Add(pack.Key, LwrPersistence.Read(payload, schema));
+                        break;
                     default:
                         throw new InvalidDataException("Unsupported production pack role.");
                 }
@@ -763,7 +788,7 @@ public static class SimDef
             BinaryPrimitives.ReadUInt64BigEndian(digest.AsSpan(8)) ^
             BinaryPrimitives.ReadUInt64BigEndian(digest.AsSpan(16)) ^
             BinaryPrimitives.ReadUInt64BigEndian(digest.AsSpan(24));
-        return new SimDefSet(atmospheres, terrains, airframes, ordnances, ballistics, dlzTables, radars, rwrs, ewPods, dircms, folded);
+        return new SimDefSet(atmospheres, terrains, airframes, ordnances, ballistics, dlzTables, radars, rwrs, ewPods, dircms, folded, irsts, mawsSystems, lwrs);
     }
 
     public static byte[] ComputeConfigSetDigest(IReadOnlyDictionary<string, ReadOnlyMemory<byte>> packs) => Hash(Order(packs));
@@ -854,7 +879,7 @@ public static class SimDef
         role = (SimDefRole)BinaryPrimitives.ReadUInt16LittleEndian(pack[12..]);
         if (role is not (SimDefRole.Atmosphere or SimDefRole.Terrain or SimDefRole.Airframe or SimDefRole.Ordnance or
             SimDefRole.Ballistic or SimDefRole.Dlz or SimDefRole.Radar or SimDefRole.Rwr or SimDefRole.EwPod or
-            SimDefRole.Dircm))
+            SimDefRole.Dircm or SimDefRole.Irst or SimDefRole.Maws or SimDefRole.Lwr))
         {
             throw new InvalidDataException("Unsupported production pack role.");
         }
@@ -886,7 +911,8 @@ public static class SimDef
             {
                 if (flags != 1 || (version != 1 &&
                     (role != SimDefRole.Airframe || version is not (2 or 3 or 4 or 5 or 6 or 7 or 8 or 9 or 10)) &&
-                    (role != SimDefRole.Ordnance || version != 2)))
+                    (role != SimDefRole.Ordnance || version != 2) &&
+                    (role != SimDefRole.Dircm || version != 2)))
                 {
                     throw new InvalidDataException("Incompatible definition section.");
                 }
@@ -1465,7 +1491,12 @@ public static class SimDef
 
     private static DircmSpec ReadDircm(ReadOnlySpan<byte> payload, ushort schema)
     {
-        if (schema != 1 || payload.Length != 4 + (11 * sizeof(double)))
+        const int baseBytes = 4 + (11 * sizeof(double));
+        const int fineTrackBytes = 1 + (3 * sizeof(double));
+        bool hasFineTrackSchema = schema == 2;
+        if ((schema != 1 && schema != 2) ||
+            (schema == 1 && payload.Length != baseBytes) ||
+            (schema == 2 && payload.Length != baseBytes + fineTrackBytes))
         {
             throw new InvalidDataException("Incompatible DIRCM definition payload.");
         }
@@ -1490,6 +1521,24 @@ public static class SimDef
         double modulationFrequencyHz = ReadDouble(ref doubles);
         double modulationPhaseOffsetRad = ReadDouble(ref doubles);
 
+        bool hasFineTrack = false;
+        double fineTrackFovRad = 0.035;
+        double fineTrackMaxRangeM = 8000.0;
+        double fineTrackMinIrradianceWm2 = 1e-10;
+        if (hasFineTrackSchema)
+        {
+            if (doubles[0] > 1)
+            {
+                throw new InvalidDataException("Invalid DIRCM fine-track camera flag.");
+            }
+
+            hasFineTrack = doubles[0] == 1;
+            doubles = doubles[1..];
+            fineTrackFovRad = ReadDouble(ref doubles);
+            fineTrackMaxRangeM = ReadDouble(ref doubles);
+            fineTrackMinIrradianceWm2 = ReadDouble(ref doubles);
+        }
+
         var spec = new DircmSpec
         {
             Kind = (DircmKind)rawKind,
@@ -1505,6 +1554,10 @@ public static class SimDef
             ElevationMaxRad = elevationMaxRad,
             ModulationFrequencyHz = modulationFrequencyHz,
             ModulationPhaseOffsetRad = modulationPhaseOffsetRad,
+            HasFineTrackCamera = hasFineTrack,
+            FineTrackFovRad = fineTrackFovRad,
+            FineTrackMaxRangeM = fineTrackMaxRangeM,
+            FineTrackMinIrradianceWm2 = fineTrackMinIrradianceWm2,
         };
         try
         {

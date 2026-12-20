@@ -23,6 +23,27 @@ public sealed partial class SimWorld
     private OpticalEnvironment?[]? irEnvironments;
     private CpuIirRasterizer? iirRasterizer;
 
+    // Phase 4D-1 platform EO/IR & shared laser bus pools (preallocated, 0 B hot-path).
+    private IrstSpec?[]? irstSpecs;
+    private SensorMountSpec[]? irstMounts;
+    private IrstState[]? irstStates;
+    private IrstCommand[]? irstCommands;
+    private IrstDiagnostics[]? irstDiagnostics;
+    private MawsSpec?[]? mawsSpecs;
+    private SensorMountSpec[]? mawsMounts;
+    private MawsState[]? mawsStates;
+    private MawsDiagnostics[]? mawsDiagnostics;
+    private LwrSpec?[]? lwrSpecs;
+    private SensorMountSpec[]? lwrMounts;
+    private LwrState[]? lwrStates;
+    private LwrDiagnostics[]? lwrDiagnostics;
+    private LaserEmission[]? laserBus;
+    private int laserBusCount;
+    public int LaserBusCount => laserBusCount;
+    private bool[]? dircmMawsCued;
+    private OrdnanceNavState[]? ordnanceNavStates;
+    private GuidanceChannelBank[]? ordnanceChannelBanks;
+
     private void AllocateEoIrPools(int entityCapacity)
     {
         eoIrPrimitiveScratch = new RadiantPrimitive[(entityCapacity * 5) + 8];
@@ -30,6 +51,232 @@ public sealed partial class SimWorld
         dircmEnvironments = new OpticalEnvironment?[entityCapacity];
         irEnvironments = new OpticalEnvironment?[entityCapacity];
         iirRasterizer = new CpuIirRasterizer();
+        irstSpecs = new IrstSpec?[entityCapacity];
+        irstMounts = new SensorMountSpec[entityCapacity];
+        irstStates = new IrstState[entityCapacity];
+        irstCommands = new IrstCommand[entityCapacity];
+        irstDiagnostics = new IrstDiagnostics[entityCapacity];
+        mawsSpecs = new MawsSpec?[entityCapacity];
+        mawsMounts = new SensorMountSpec[entityCapacity];
+        mawsStates = new MawsState[entityCapacity];
+        mawsDiagnostics = new MawsDiagnostics[entityCapacity];
+        lwrSpecs = new LwrSpec?[entityCapacity];
+        lwrMounts = new SensorMountSpec[entityCapacity];
+        lwrStates = new LwrState[entityCapacity];
+        lwrDiagnostics = new LwrDiagnostics[entityCapacity];
+        laserBus = new LaserEmission[Math.Max(16, entityCapacity * 2)];
+        laserBusCount = 0;
+        dircmMawsCued = new bool[entityCapacity];
+        ordnanceNavStates = new OrdnanceNavState[entityCapacity];
+        ordnanceChannelBanks = new GuidanceChannelBank[entityCapacity];
+    }
+
+    private ulong IrstSeedForSlot(uint idx) => ((ulong)(idx + 1) * 0x51A7D0E14B29C3UL) ^ ConfigSetHash;
+
+    private static void ResolveEoIr4D1Mounts(
+        SimDefSet assets,
+        System.Collections.Generic.IReadOnlyList<SensorMountSpec> mounts,
+        out IrstSpec? irst,
+        out SensorMountSpec irstMount,
+        out MawsSpec? maws,
+        out SensorMountSpec mawsMount,
+        out LwrSpec? lwr,
+        out SensorMountSpec lwrMount)
+    {
+        irst = null;
+        irstMount = default;
+        maws = null;
+        mawsMount = default;
+        lwr = null;
+        lwrMount = default;
+        for (int i = 0; i < mounts.Count; i++)
+        {
+            SensorMountSpec m = mounts[i];
+            if (m.Kind is not (SensorMountKind.Irst or SensorMountKind.Maws or SensorMountKind.Lwr))
+            {
+                continue;
+            }
+
+            string path = SimDef.NormalizePackPath(m.AssetPath);
+            switch (m.Kind)
+            {
+                case SensorMountKind.Irst:
+                    if (irst is not null)
+                    {
+                        throw new ArgumentException("Duplicate IRST mount on single entity.", nameof(mounts));
+                    }
+
+                    if (!assets.Irsts.TryGetValue(path, out IrstSpec? irstDef))
+                    {
+                        throw new ArgumentException("Mounted IRST asset not found in SimDefSet.", nameof(assets));
+                    }
+
+                    irst = irstDef;
+                    irstMount = m;
+                    break;
+                case SensorMountKind.Maws:
+                    if (maws is not null)
+                    {
+                        throw new ArgumentException("Duplicate MAWS mount on single entity.", nameof(mounts));
+                    }
+
+                    if (!assets.MawsSystems.TryGetValue(path, out MawsSpec? mawsDef))
+                    {
+                        throw new ArgumentException("Mounted MAWS asset not found in SimDefSet.", nameof(assets));
+                    }
+
+                    maws = mawsDef;
+                    mawsMount = m;
+                    break;
+                case SensorMountKind.Lwr:
+                    if (lwr is not null)
+                    {
+                        throw new ArgumentException("Duplicate LWR mount on single entity.", nameof(mounts));
+                    }
+
+                    if (!assets.Lwrs.TryGetValue(path, out LwrSpec? lwrDef))
+                    {
+                        throw new ArgumentException("Mounted LWR asset not found in SimDefSet.", nameof(assets));
+                    }
+
+                    lwr = lwrDef;
+                    lwrMount = m;
+                    break;
+            }
+        }
+    }
+
+    private void InitializeEoIr4D1Slots(
+        uint idx,
+        SimDefSet assets,
+        System.Collections.Generic.IReadOnlyList<SensorMountSpec> mounts)
+    {
+        ResolveEoIr4D1Mounts(assets, mounts, out IrstSpec? irst, out SensorMountSpec irstMount,
+            out MawsSpec? maws, out SensorMountSpec mawsMount, out LwrSpec? lwr, out SensorMountSpec lwrMount);
+        irstSpecs![idx] = irst;
+        irstMounts![idx] = irstMount;
+        irstStates![idx] = irst is null ? default : IrstKernel.InitializeState(IrstSeedForSlot(idx));
+        irstCommands![idx] = default;
+        irstDiagnostics![idx] = default;
+        mawsSpecs![idx] = maws;
+        mawsMounts![idx] = mawsMount;
+        mawsStates![idx] = maws is null ? default : MawsKernel.InitializeState();
+        mawsDiagnostics![idx] = default;
+        lwrSpecs![idx] = lwr;
+        lwrMounts![idx] = lwrMount;
+        lwrStates![idx] = lwr is null ? default : LwrKernel.InitializeState();
+        lwrDiagnostics![idx] = default;
+        dircmMawsCued![idx] = false;
+    }
+
+    public void SetIrstCommand(EntityHandle handle, in IrstCommand command)
+    {
+        EnsureMultiBody();
+        if (!Entities.IsAlive(handle) || irstSpecs![handle.Index] is null)
+        {
+            throw new ArgumentException("Handle does not reference a live platform with an IRST mount.", nameof(handle));
+        }
+
+        irstCommands![handle.Index] = command;
+    }
+
+    public bool TryGetIrstState(EntityHandle handle, out IrstState stateOut, out IrstDiagnostics diagnosticsOut)
+    {
+        if (isMultiBody && Entities.IsAlive(handle) && irstSpecs![handle.Index] is not null)
+        {
+            stateOut = irstStates![handle.Index];
+            diagnosticsOut = irstDiagnostics![handle.Index];
+            return true;
+        }
+
+        stateOut = default;
+        diagnosticsOut = default;
+        return false;
+    }
+
+    public bool TryGetMawsState(EntityHandle handle, out MawsState stateOut, out MawsDiagnostics diagnosticsOut)
+    {
+        if (isMultiBody && Entities.IsAlive(handle) && mawsSpecs![handle.Index] is not null)
+        {
+            stateOut = mawsStates![handle.Index];
+            diagnosticsOut = mawsDiagnostics![handle.Index];
+            return true;
+        }
+
+        stateOut = default;
+        diagnosticsOut = default;
+        return false;
+    }
+
+    public bool TryGetLwrState(EntityHandle handle, out LwrState stateOut, out LwrDiagnostics diagnosticsOut)
+    {
+        if (isMultiBody && Entities.IsAlive(handle) && lwrSpecs![handle.Index] is not null)
+        {
+            stateOut = lwrStates![handle.Index];
+            diagnosticsOut = lwrDiagnostics![handle.Index];
+            return true;
+        }
+
+        stateOut = default;
+        diagnosticsOut = default;
+        return false;
+    }
+
+    public ReadOnlySpan<LaserEmission> GetActiveLaserEmissions() =>
+        laserBus is null ? ReadOnlySpan<LaserEmission>.Empty : laserBus.AsSpan(0, laserBusCount);
+
+    public void SetGuidanceChannelSample(EntityHandle handle, GuidanceChannelSlot slot, in GuidanceChannelSample sample)
+    {
+        EnsureMultiBody();
+        if (!Entities.IsAlive(handle) || slotKind![handle.Index] != SimEntityKind.Ordnance)
+        {
+            throw new ArgumentException("Handle does not reference a live ordnance entity.", nameof(handle));
+        }
+
+        if ((uint)slot >= 4)
+        {
+            throw new ArgumentOutOfRangeException(nameof(slot));
+        }
+
+        ordnanceChannelBanks![handle.Index][(int)slot] = sample;
+    }
+
+    public bool TryGetGuidanceChannelBank(EntityHandle handle, out GuidanceChannelBank bankOut)
+    {
+        if (isMultiBody && Entities.IsAlive(handle) && slotKind![handle.Index] == SimEntityKind.Ordnance &&
+            ordnanceChannelBanks is not null)
+        {
+            bankOut = ordnanceChannelBanks[handle.Index];
+            return true;
+        }
+
+        bankOut = default;
+        return false;
+    }
+
+    public bool TryGetHybridGncEstimate(EntityHandle handle, out HybridGncEstimate estimateOut)
+    {
+        if (TryGetGuidanceChannelBank(handle, out GuidanceChannelBank bank))
+        {
+            estimateOut = HybridGncKernel.FuseChannels(in bank);
+            return true;
+        }
+
+        estimateOut = default;
+        return false;
+    }
+
+    public bool TryGetOrdnanceNavState(EntityHandle handle, out OrdnanceNavState navStateOut)
+    {
+        if (isMultiBody && Entities.IsAlive(handle) && slotKind![handle.Index] == SimEntityKind.Ordnance &&
+            ordnanceNavStates is not null)
+        {
+            navStateOut = ordnanceNavStates[handle.Index];
+            return true;
+        }
+
+        navStateOut = default;
+        return false;
     }
 
     private ulong IirSeedForSlot(uint idx) => ((ulong)(idx + 1) * 0xD1B54A32D192ED03UL) ^ ConfigSetHash;
@@ -218,6 +465,99 @@ public sealed partial class SimWorld
     private void UpdateDircmAndIrSeekers(double simTimeS)
     {
         int capacity = Entities.Generations.Length;
+        laserBusCount = 0;
+
+        // 1. Platform IRST (+ optional co-aligned LRF -> shared LaserEmission bus).
+        for (int i = 0; i < capacity; i++)
+        {
+            if (!Entities.Occupied[i] || pendingDespawn![i] || irstSpecs![i] is not { } irstSpec)
+            {
+                continue;
+            }
+
+            if (slotKind![i] == SimEntityKind.Airframe &&
+                (airframeKills![i] & SubsystemKills.AirframeDestroyed) != 0)
+            {
+                irstDiagnostics![i] = default;
+                continue;
+            }
+
+            if (!TryGetSlotKinematics(i, out Vec3d platformPos, out _, out Quatd platformToWorld))
+            {
+                continue;
+            }
+
+            ComputeSensorPose(platformPos, platformToWorld, in irstMounts![i], out Vec3d sensorPos, out Quatd sensorToWorld);
+            OpticalEnvironment env = irEnvironments![i] ??= BuildOpticalEnvironment(i, sensorPos);
+            int primCount = BuildRadiantScene(i, sensorPos, simTimeS, in env);
+            IrstKernel.Evaluate(
+                irstSpec,
+                in irstStates![i],
+                in irstCommands![i],
+                eoIrPrimitiveScratch!.AsSpan(0, primCount),
+                in env,
+                sensorPos,
+                sensorToWorld,
+                simTimeS,
+                Dt,
+                out IrstState nextIrst,
+                out _,
+                out LaserEmission lrfBeam,
+                out IrstDiagnostics irstDiag);
+            irstStates![i] = nextIrst;
+            irstDiagnostics![i] = irstDiag;
+            if (lrfBeam.Emitting && laserBusCount < laserBus!.Length)
+            {
+                laserBus[laserBusCount++] = lrfBeam;
+            }
+        }
+
+        // 2. Platform MAWS + causal MAWS -> DIRCM cueing (with optional fine-track camera handoff).
+        for (int i = 0; i < capacity; i++)
+        {
+            if (!Entities.Occupied[i] || pendingDespawn![i] || mawsSpecs![i] is not { } mawsSpec)
+            {
+                continue;
+            }
+
+            if (slotKind![i] == SimEntityKind.Airframe &&
+                (airframeKills![i] & SubsystemKills.AirframeDestroyed) != 0)
+            {
+                mawsDiagnostics![i] = default;
+                continue;
+            }
+
+            if (!TryGetSlotKinematics(i, out Vec3d platformPos, out _, out Quatd platformToWorld))
+            {
+                continue;
+            }
+
+            ComputeSensorPose(platformPos, platformToWorld, in mawsMounts![i], out Vec3d sensorPos, out Quatd sensorToWorld);
+            OpticalEnvironment env = irEnvironments![i] ??= BuildOpticalEnvironment(i, sensorPos);
+            int primCount = BuildRadiantScene(i, sensorPos, simTimeS, in env);
+            ReadOnlySpan<RadiantPrimitive> prims = eoIrPrimitiveScratch!.AsSpan(0, primCount);
+            MawsKernel.Evaluate(
+                mawsSpec,
+                in mawsStates![i],
+                prims,
+                in env,
+                sensorPos,
+                sensorToWorld,
+                simTimeS,
+                Dt,
+                out MawsState nextMaws,
+                out MawsDiagnostics mawsDiag);
+            mawsStates![i] = nextMaws;
+            mawsDiagnostics![i] = mawsDiag;
+
+            // Causal MAWS -> DIRCM cueing when platform mounts both (never peeks at missile handle).
+            if (dircmSpecs![i] is { } dSpec)
+            {
+                UpdateDircmCueFromMaws(i, dSpec, in nextMaws, prims, in env, platformPos, platformToWorld);
+            }
+        }
+
+        // 3. DIRCM turrets (emitting Laser DIRCM beams also enter the shared LaserEmission bus).
         for (int i = 0; i < capacity; i++)
         {
             if (!Entities.Occupied[i] || pendingDespawn![i] || dircmSpecs![i] is not { } spec)
@@ -257,6 +597,69 @@ public sealed partial class SimWorld
             dircmStates![i] = nextState;
             dircmBeams![i] = beam;
             dircmDiagnostics![i] = diagnostics;
+            if (beam.Emitting && beam.Kind == DircmKind.Laser && laserBusCount < laserBus!.Length)
+            {
+                laserBus[laserBusCount++] = new LaserEmission
+                {
+                    Emitting = true,
+                    OriginM = beam.OriginM,
+                    DirectionWorld = beam.DirectionWorld,
+                    Band = SpectralBand.MwirCont,
+                    PeakPowerW = beam.PowerW,
+                    DivergenceRad = beam.DivergenceRad,
+                    PrfHz = 1000.0, // high-PRF/CW BeamRiderOrDircm
+                    PulseWidthS = 0.001,
+                };
+            }
+        }
+
+        // 4. Platform LWRs consuming the shared physical LaserEmission bus.
+        ReadOnlySpan<LaserEmission> activeLasers = laserBus!.AsSpan(0, laserBusCount);
+        for (int i = 0; i < capacity; i++)
+        {
+            if (!Entities.Occupied[i] || pendingDespawn![i] || lwrSpecs![i] is not { } lwrSpec)
+            {
+                continue;
+            }
+
+            if (slotKind![i] == SimEntityKind.Airframe &&
+                (airframeKills![i] & SubsystemKills.AirframeDestroyed) != 0)
+            {
+                lwrDiagnostics![i] = default;
+                continue;
+            }
+
+            if (!TryGetSlotKinematics(i, out Vec3d platformPos, out _, out Quatd platformToWorld))
+            {
+                continue;
+            }
+
+            ComputeSensorPose(platformPos, platformToWorld, in lwrMounts![i], out Vec3d sensorPos, out Quatd sensorToWorld);
+            OpticalEnvironment env = dircmEnvironments![i] ??= BuildOpticalEnvironment(i, sensorPos);
+            LwrKernel.Evaluate(
+                lwrSpec,
+                in lwrStates![i],
+                activeLasers,
+                in env,
+                sensorPos,
+                sensorToWorld,
+                simTimeS,
+                out LwrState nextLwr,
+                out LwrDiagnostics lwrDiag);
+            lwrStates![i] = nextLwr;
+            lwrDiagnostics![i] = lwrDiag;
+        }
+
+        // 5. Guided ordnance own-ship navigation drift (ImuIns free-running under Gnss jamming).
+        for (int w = 0; w < capacity; w++)
+        {
+            if (!Entities.Occupied[w] || pendingDespawn![w] || slotKind![w] != SimEntityKind.Ordnance ||
+                ordnanceSetups![w].Definition.Guidance is null)
+            {
+                continue;
+            }
+
+            HybridGncKernel.StepNavState(ref ordnanceNavStates![w], Dt);
         }
 
         for (int w = 0; w < capacity; w++)
@@ -392,15 +795,15 @@ public sealed partial class SimWorld
                         OrdnanceState os = ordnanceStates![t];
                         AtmosphereSample air = setup.Atmosphere.Sample(os.PositionM, simTimeS);
                         double pressure = air.DensityKgM3 * GasConstantAirJPerKgK * air.TemperatureK;
-                        double thrust = setup.Definition.EvaluateThrustN(os.FlightTimeS, pressure);
-                        if (!(thrust > 0.0))
+                        double thrust = Math.Max(0.0, setup.Definition.EvaluateThrustN(os.FlightTimeS, pressure));
+                        double speed = Math.Sqrt((os.VelocityMps.X * os.VelocityMps.X) +
+                            (os.VelocityMps.Y * os.VelocityMps.Y) + (os.VelocityMps.Z * os.VelocityMps.Z));
+                        double mach = air.SpeedOfSoundMps > 1e-9 ? speed / air.SpeedOfSoundMps : 0.0;
+                        if (!(thrust > 0.0) && mach <= 0.5)
                         {
                             break;
                         }
 
-                        double speed = Math.Sqrt((os.VelocityMps.X * os.VelocityMps.X) +
-                            (os.VelocityMps.Y * os.VelocityMps.Y) + (os.VelocityMps.Z * os.VelocityMps.Z));
-                        double mach = air.SpeedOfSoundMps > 1e-9 ? speed / air.SpeedOfSoundMps : 0.0;
                         Vec3d forward = FrameRotation.Rotate(os.BodyToWorld, new Vec3d(1.0, 0.0, 0.0));
                         double halfLength = setup.Definition.ReferenceLengthM * 0.5;
                         profiles[profileCount++] = template with
@@ -414,7 +817,7 @@ public sealed partial class SimWorld
                             AmbientTemperatureK = air.TemperatureK,
                             AmbientPressurePa = pressure,
                             Mach = mach,
-                            ThrottleLin = 1.0,
+                            ThrottleLin = thrust > 0.0 ? 1.0 : 0.0,
                             RocketMotorThrustN = thrust,
                         };
                         break;
@@ -564,5 +967,249 @@ public sealed partial class SimWorld
             }
         }
     }
+
+    private void CheckEoIr4D1Invariants(int i)
+    {
+        if (irstSpecs![i] is not null)
+        {
+            IrstState s = irstStates![i];
+            if (!double.IsFinite(s.FrameAccumulatorS) || s.FrameAccumulatorS < 0.0 ||
+                !double.IsFinite(s.LrfCooldownRemainingS) || s.LrfCooldownRemainingS < 0.0 ||
+                !double.IsFinite(s.LastDetection.RangeM) || !double.IsFinite(s.LastDetection.AzRad) ||
+                !double.IsFinite(s.LastDetection.ElRad))
+            {
+                throw new InvalidOperationException("Invalid SoA IRST state.");
+            }
+        }
+
+        if (mawsSpecs![i] is not null)
+        {
+            MawsState m = mawsStates![i];
+            if (!double.IsFinite(m.FrameAccumulatorS) || m.FrameAccumulatorS < 0.0)
+            {
+                throw new InvalidOperationException("Invalid SoA MAWS state.");
+            }
+        }
+
+        if (lwrSpecs![i] is not null)
+        {
+            LwrState l = lwrStates![i];
+            if (l.ActiveCount < 0 || l.ActiveCount > LwrSpec.MaxWarnings || !double.IsFinite(l.LastEvaluateTimeS))
+            {
+                throw new InvalidOperationException("Invalid SoA LWR state.");
+            }
+        }
+
+        if (slotKind![i] == SimEntityKind.Ordnance && ordnanceNavStates is not null)
+        {
+            OrdnanceNavState nav = ordnanceNavStates[i];
+            RequireFiniteVec3(nav.InsDriftPositionM, "Nonfinite SoA ordnance INS drift position.");
+            RequireFiniteVec3(nav.InsDriftVelocityMps, "Nonfinite SoA ordnance INS drift velocity.");
+        }
+    }
 #endif
+
+    private void UpdateDircmCueFromMaws(
+        int slot,
+        DircmSpec dSpec,
+        in MawsState maws,
+        ReadOnlySpan<RadiantPrimitive> primitives,
+        in OpticalEnvironment env,
+        Vec3d platformPos,
+        Quatd platformToWorld)
+    {
+        DircmState currentDircm = dircmStates![slot];
+        MawsSpec mSpec = mawsSpecs![slot]!;
+
+        // 1. If already engaged via MAWS, check whether the active CueToken is still confirmed.
+        if (currentDircm.Engaged && dircmMawsCued![slot])
+        {
+            uint activeToken = currentDircm.ActiveCueToken;
+            for (int s = 0; s < mSpec.MaxThreatSlots; s++)
+            {
+                MawsThreatSlot ts = maws.Slots[s];
+                if (ts.Active && ts.Confirmed && ts.CueToken == activeToken)
+                {
+                    dircmCues![slot] = new DircmCue
+                    {
+                        Valid = true,
+                        DirectionWorld = ts.LosDirWorld,
+                        RangeM = 4000.0,
+                        VictimPassband = SpectralBandMask.None,
+                        DomeCosineAlpha = 1.0,
+                        CueToken = ts.CueToken,
+                    };
+                    return;
+                }
+            }
+
+            // Active MAWS slot disappeared (e.g., post-handoff rocket motor burnout on UV-C MAWS).
+            if (dSpec.HasFineTrackCamera)
+            {
+                ComputeSensorPose(platformPos, platformToWorld, in dircmMounts![slot], out Vec3d turretPos, out _);
+                double cosFov = Math.Cos(dSpec.FineTrackFovRad);
+                Vec3d refDir = currentDircm.CueDirectionWorld;
+                double bestIrr = 0.0;
+                Vec3d bestDir = default;
+                double bestRange = 0.0;
+                for (int p = 0; p < primitives.Length; p++)
+                {
+                    RadiantPrimitive prim = primitives[p];
+                    double mwir = prim.GetIntensityWsr(SpectralBand.MwirCont) + prim.GetIntensityWsr(SpectralBand.MwirPlume);
+                    if (!(mwir > 0.0))
+                    {
+                        continue;
+                    }
+
+                    Vec3d delta = new(prim.PositionM.X - turretPos.X, prim.PositionM.Y - turretPos.Y, prim.PositionM.Z - turretPos.Z);
+                    double r = Math.Sqrt((delta.X * delta.X) + (delta.Y * delta.Y) + (delta.Z * delta.Z));
+                    if (!(r > 1.0) || r > dSpec.FineTrackMaxRangeM)
+                    {
+                        continue;
+                    }
+
+                    Vec3d dir = new(delta.X / r, delta.Y / r, delta.Z / r);
+                    double dot = (dir.X * refDir.X) + (dir.Y * refDir.Y) + (dir.Z * refDir.Z);
+                    if (dot < cosFov)
+                    {
+                        continue;
+                    }
+
+                    OpticalPathResult path = OpticalPathIntegrator.Evaluate(in env, new OpticalPathRequest
+                    {
+                        FromM = turretPos,
+                        ToM = prim.PositionM,
+                        Bands = SpectralBandMask.MwirCont | SpectralBandMask.MwirPlume,
+                        Target = prim,
+                    });
+                    if (path.Occluded)
+                    {
+                        continue;
+                    }
+
+                    double irr = ((prim.GetIntensityWsr(SpectralBand.MwirCont) * path.GetTransmittanceLin(SpectralBand.MwirCont)) +
+                        (prim.GetIntensityWsr(SpectralBand.MwirPlume) * path.GetTransmittanceLin(SpectralBand.MwirPlume))) / (r * r);
+                    if (irr >= dSpec.FineTrackMinIrradianceWm2 && irr > bestIrr)
+                    {
+                        bestIrr = irr;
+                        bestDir = dir;
+                        bestRange = r;
+                    }
+                }
+
+                if (bestIrr > 0.0)
+                {
+                    dircmCues![slot] = new DircmCue
+                    {
+                        Valid = true,
+                        DirectionWorld = bestDir,
+                        RangeM = bestRange,
+                        VictimPassband = SpectralBandMask.None,
+                        DomeCosineAlpha = 1.0,
+                        CueToken = activeToken,
+                    };
+                    return;
+                }
+            }
+
+            // Release engagement (pre-burnout cue vanished, no fine-track camera, or below SNR).
+            dircmCues![slot] = default;
+            dircmMawsCued[slot] = false;
+            return;
+        }
+
+        // 2. If turret is idle, acquire the first confirmed MAWS slot (1-target-per-turret).
+        if (!currentDircm.Engaged)
+        {
+            for (int s = 0; s < mSpec.MaxThreatSlots; s++)
+            {
+                MawsThreatSlot ts = maws.Slots[s];
+                if (ts.Active && ts.Confirmed)
+                {
+                    dircmMawsCued![slot] = true;
+                    dircmCues![slot] = new DircmCue
+                    {
+                        Valid = true,
+                        DirectionWorld = ts.LosDirWorld,
+                        RangeM = 4000.0,
+                        VictimPassband = SpectralBandMask.None,
+                        DomeCosineAlpha = 1.0,
+                        CueToken = ts.CueToken,
+                    };
+                    return;
+                }
+            }
+        }
+    }
+
+    private void CopyEoIr4D1To(SimWorld destination)
+    {
+        irstSpecs!.CopyTo(destination.irstSpecs!, 0);
+        irstMounts!.CopyTo(destination.irstMounts!, 0);
+        irstStates!.CopyTo(destination.irstStates!, 0);
+        irstCommands!.CopyTo(destination.irstCommands!, 0);
+        irstDiagnostics!.CopyTo(destination.irstDiagnostics!, 0);
+        mawsSpecs!.CopyTo(destination.mawsSpecs!, 0);
+        mawsMounts!.CopyTo(destination.mawsMounts!, 0);
+        mawsStates!.CopyTo(destination.mawsStates!, 0);
+        mawsDiagnostics!.CopyTo(destination.mawsDiagnostics!, 0);
+        lwrSpecs!.CopyTo(destination.lwrSpecs!, 0);
+        lwrMounts!.CopyTo(destination.lwrMounts!, 0);
+        lwrStates!.CopyTo(destination.lwrStates!, 0);
+        lwrDiagnostics!.CopyTo(destination.lwrDiagnostics!, 0);
+        laserBus!.CopyTo(destination.laserBus!, 0);
+        destination.laserBusCount = laserBusCount;
+        dircmMawsCued!.CopyTo(destination.dircmMawsCued!, 0);
+        ordnanceNavStates!.CopyTo(destination.ordnanceNavStates!, 0);
+        ordnanceChannelBanks!.CopyTo(destination.ordnanceChannelBanks!, 0);
+    }
+
+    private void ClearEoIr4D1Slot(uint idx)
+    {
+        irstSpecs![idx] = null;
+        irstMounts![idx] = default;
+        irstStates![idx] = default;
+        irstCommands![idx] = default;
+        irstDiagnostics![idx] = default;
+        mawsSpecs![idx] = null;
+        mawsMounts![idx] = default;
+        mawsStates![idx] = default;
+        mawsDiagnostics![idx] = default;
+        lwrSpecs![idx] = null;
+        lwrMounts![idx] = default;
+        lwrStates![idx] = default;
+        lwrDiagnostics![idx] = default;
+        dircmMawsCued![idx] = false;
+        ordnanceNavStates![idx] = default;
+        ordnanceChannelBanks![idx] = default;
+    }
+
+    private static void WriteEoIr4D1StateHash(in SimWorld world, int i, BinaryWriter writer)
+    {
+        if (world.irstSpecs![i] is not null)
+        {
+            IrstKernel.WriteStateHash(in world.irstStates![i], writer);
+        }
+
+        if (world.mawsSpecs![i] is not null)
+        {
+            MawsKernel.WriteStateHash(in world.mawsStates![i], writer);
+        }
+
+        if (world.lwrSpecs![i] is not null)
+        {
+            LwrKernel.WriteStateHash(in world.lwrStates![i], writer);
+        }
+
+        if (world.dircmSpecs![i] is not null)
+        {
+            writer.Write(world.dircmMawsCued![i]);
+        }
+
+        if (world.slotKind![i] == SimEntityKind.Ordnance)
+        {
+            HybridGncKernel.WriteNavStateHash(in world.ordnanceNavStates![i], writer);
+            HybridGncKernel.WriteChannelBankHash(in world.ordnanceChannelBanks![i], writer);
+        }
+    }
 }

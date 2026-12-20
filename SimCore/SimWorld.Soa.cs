@@ -201,6 +201,7 @@ public sealed partial class SimWorld
         slotEwPods![idx] = ewPod;
         slotEwPodMounts![idx] = ewMount;
         InitializeDircmSlot(idx, dircm, dircmMount);
+        InitializeEoIr4D1Slots(idx, assets, airframe.SensorMounts);
         return handle;
     }
 
@@ -277,9 +278,11 @@ public sealed partial class SimWorld
             {
                 ActiveNavSensors = spawnGuidance.InstalledNavSensors,
             };
+            ordnanceNavStates![idx] = OrdnanceNavState.CreateDefault(spawnGuidance.InstalledNavSensors);
         }
 
         InitializeDircmSlot(idx, dircm, dircmMount);
+        InitializeEoIr4D1Slots(idx, assets, ordnanceDef.SensorMounts);
         return handle;
     }
 
@@ -336,6 +339,7 @@ public sealed partial class SimWorld
         slotEwPods![idx] = ewPod;
         slotEwPodMounts![idx] = ewMount;
         InitializeDircmSlot(idx, dircm, dircmMount);
+        InitializeEoIr4D1Slots(idx, assets, balDef.SensorMounts);
         return handle;
     }
 
@@ -671,6 +675,7 @@ public sealed partial class SimWorld
             JammedMask = (ushort)jammedMask,
             ActiveNavSensors = guidance.InstalledNavSensors & ~jammedMask,
         };
+        ordnanceNavStates![handle.Index].JammedMask = jammedMask;
     }
 
     public bool TryGetAirframeState(EntityHandle handle, out FlightState flightState, out SubsystemKills kills)
@@ -1113,6 +1118,7 @@ public sealed partial class SimWorld
 
             CheckRfInvariants(i);
             CheckDircmInvariants(i);
+            CheckEoIr4D1Invariants(i);
         }
 
         CheckTrackArenaInvariants();
@@ -1167,6 +1173,7 @@ public sealed partial class SimWorld
         pendingReplays!.CopyTo(destination.pendingReplays!, 0);
         destination.pendingReplayCount = pendingReplayCount;
 
+        CopyEoIr4D1To(destination);
         CopyRfTo(destination);
     }
 
@@ -1347,6 +1354,7 @@ public sealed partial class SimWorld
 
             WriteRfHash(in world, i, writer);
             WriteDircmStateHash(in world, i, writer);
+            WriteEoIr4D1StateHash(in world, i, writer);
         }
 
         // Track arena free-block layout is part of the allocation state: first-fit placement
@@ -1397,6 +1405,7 @@ public sealed partial class SimWorld
         dircmCues![idx] = default;
         dircmEnvironments![idx] = null;
         irEnvironments![idx] = null;
+        ClearEoIr4D1Slot(idx);
 
         ClearRfSlot(idx);
     }

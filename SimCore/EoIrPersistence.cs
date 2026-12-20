@@ -411,3 +411,230 @@ public static class IirSeekerPersistence
         return value;
     }
 }
+
+/// <summary>Binary persistence for standalone <c>role: irst</c> packs (<see cref="SimDefRole.Irst"/> = 11).</summary>
+public static class IrstPersistence
+{
+    public const int DoubleCount = 19;
+    public const int PayloadBytes = 4 + (DoubleCount * sizeof(double));
+
+    public static void Write(BinaryWriter writer, IrstSpec spec)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        ArgumentNullException.ThrowIfNull(spec);
+        spec.Validate();
+        writer.Write((ushort)spec.SpectralBandMask);
+        writer.Write((byte)(spec.HasLrf ? 1 : 0));
+        writer.Write((byte)spec.LrfBand);
+        writer.Write(spec.AzimuthMinRad);
+        writer.Write(spec.AzimuthMaxRad);
+        writer.Write(spec.ElevationMinRad);
+        writer.Write(spec.ElevationMaxRad);
+        writer.Write(spec.SolarExclusionHalfAngleRad);
+        writer.Write(spec.SolarExclusionMinTransmittance);
+        writer.Write(spec.SearchFramePeriodS);
+        writer.Write(spec.SttRateHz);
+        writer.Write(spec.SttCueGateHalfAngleRad);
+        writer.Write(spec.SensitivityThresholdWm2);
+        writer.Write(spec.LookDownClutterFactor);
+        writer.Write(spec.SearchAngleNoiseRad);
+        writer.Write(spec.SttAngleNoiseRad);
+        writer.Write(spec.LrfPeakPowerW);
+        writer.Write(spec.LrfDivergenceRad);
+        writer.Write(spec.LrfPointingJitterRad);
+        writer.Write(spec.LrfCooldownS);
+        writer.Write(spec.LrfMaxRangeM);
+        writer.Write(spec.LrfMinReturnIrradianceWm2);
+    }
+
+    public static IrstSpec Read(ReadOnlySpan<byte> payload, ushort schema)
+    {
+        if (schema != 1 || payload.Length != PayloadBytes)
+        {
+            throw new InvalidDataException("Incompatible IRST definition payload.");
+        }
+
+        ushort rawMask = BinaryPrimitives.ReadUInt16LittleEndian(payload);
+        byte rawHasLrf = payload[2];
+        byte rawLrfBand = payload[3];
+        if (rawHasLrf > 1 || rawLrfBand >= SpectralBands.Count)
+        {
+            throw new InvalidDataException("Invalid IRST flags or LRF band.");
+        }
+
+        int offset = 4;
+        var spec = new IrstSpec
+        {
+            SpectralBandMask = (SpectralBandMask)rawMask,
+            HasLrf = rawHasLrf == 1,
+            LrfBand = (SpectralBand)rawLrfBand,
+            AzimuthMinRad = NextDouble(payload, ref offset),
+            AzimuthMaxRad = NextDouble(payload, ref offset),
+            ElevationMinRad = NextDouble(payload, ref offset),
+            ElevationMaxRad = NextDouble(payload, ref offset),
+            SolarExclusionHalfAngleRad = NextDouble(payload, ref offset),
+            SolarExclusionMinTransmittance = NextDouble(payload, ref offset),
+            SearchFramePeriodS = NextDouble(payload, ref offset),
+            SttRateHz = NextDouble(payload, ref offset),
+            SttCueGateHalfAngleRad = NextDouble(payload, ref offset),
+            SensitivityThresholdWm2 = NextDouble(payload, ref offset),
+            LookDownClutterFactor = NextDouble(payload, ref offset),
+            SearchAngleNoiseRad = NextDouble(payload, ref offset),
+            SttAngleNoiseRad = NextDouble(payload, ref offset),
+            LrfPeakPowerW = NextDouble(payload, ref offset),
+            LrfDivergenceRad = NextDouble(payload, ref offset),
+            LrfPointingJitterRad = NextDouble(payload, ref offset),
+            LrfCooldownS = NextDouble(payload, ref offset),
+            LrfMaxRangeM = NextDouble(payload, ref offset),
+            LrfMinReturnIrradianceWm2 = NextDouble(payload, ref offset),
+        };
+        try
+        {
+            spec.Validate();
+        }
+        catch (ArgumentException error)
+        {
+            throw new InvalidDataException("Invalid IRST definition values.", error);
+        }
+
+        return spec;
+    }
+
+    private static double NextDouble(ReadOnlySpan<byte> payload, ref int offset)
+    {
+        double value = BinaryPrimitives.ReadDoubleLittleEndian(payload.Slice(offset, sizeof(double)));
+        offset += sizeof(double);
+        return value;
+    }
+}
+
+/// <summary>Binary persistence for standalone <c>role: maws</c> packs (<see cref="SimDefRole.Maws"/> = 12).</summary>
+public static class MawsPersistence
+{
+    public const int DoubleCount = 10;
+    public const int PayloadBytes = 4 + (DoubleCount * sizeof(double));
+
+    public static void Write(BinaryWriter writer, MawsSpec spec)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        ArgumentNullException.ThrowIfNull(spec);
+        spec.Validate();
+        writer.Write((byte)spec.Kind);
+        writer.Write((byte)spec.MaxThreatSlots);
+        writer.Write((byte)spec.ConfirmHitsK);
+        writer.Write((byte)spec.ConfirmWindowN);
+        writer.Write(spec.ElevationMinRad);
+        writer.Write(spec.ElevationMaxRad);
+        writer.Write(spec.DetectionThresholdWm2);
+        writer.Write(spec.LookDownClutterFactor);
+        writer.Write(spec.CbiiMaxLosRateRadps);
+        writer.Write(spec.CbiiMinGrowthRatePerS);
+        writer.Write(spec.FramePeriodS);
+        writer.Write(spec.DropTimeoutS);
+        writer.Write(spec.AssociationGateRad);
+        writer.Write(spec.SolarExclusionHalfAngleRad);
+    }
+
+    public static MawsSpec Read(ReadOnlySpan<byte> payload, ushort schema)
+    {
+        if (schema != 1 || payload.Length != PayloadBytes)
+        {
+            throw new InvalidDataException("Incompatible MAWS definition payload.");
+        }
+
+        int offset = 4;
+        var spec = new MawsSpec
+        {
+            Kind = (MawsKind)payload[0],
+            MaxThreatSlots = payload[1],
+            ConfirmHitsK = payload[2],
+            ConfirmWindowN = payload[3],
+            ElevationMinRad = NextDouble(payload, ref offset),
+            ElevationMaxRad = NextDouble(payload, ref offset),
+            DetectionThresholdWm2 = NextDouble(payload, ref offset),
+            LookDownClutterFactor = NextDouble(payload, ref offset),
+            CbiiMaxLosRateRadps = NextDouble(payload, ref offset),
+            CbiiMinGrowthRatePerS = NextDouble(payload, ref offset),
+            FramePeriodS = NextDouble(payload, ref offset),
+            DropTimeoutS = NextDouble(payload, ref offset),
+            AssociationGateRad = NextDouble(payload, ref offset),
+            SolarExclusionHalfAngleRad = NextDouble(payload, ref offset),
+        };
+        try
+        {
+            spec.Validate();
+        }
+        catch (ArgumentException error)
+        {
+            throw new InvalidDataException("Invalid MAWS definition values.", error);
+        }
+
+        return spec;
+    }
+
+    private static double NextDouble(ReadOnlySpan<byte> payload, ref int offset)
+    {
+        double value = BinaryPrimitives.ReadDoubleLittleEndian(payload.Slice(offset, sizeof(double)));
+        offset += sizeof(double);
+        return value;
+    }
+}
+
+/// <summary>Binary persistence for standalone <c>role: lwr</c> packs (<see cref="SimDefRole.Lwr"/> = 13).</summary>
+public static class LwrPersistence
+{
+    public const int DoubleCount = 4;
+    public const int PayloadBytes = 4 + (DoubleCount * sizeof(double));
+
+    public static void Write(BinaryWriter writer, LwrSpec spec)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        ArgumentNullException.ThrowIfNull(spec);
+        spec.Validate();
+        writer.Write((ushort)spec.SpectralBandMask);
+        writer.Write((byte)spec.QuadrantCount);
+        writer.Write((byte)0);
+        writer.Write(spec.ElevationHalfAngleRad);
+        writer.Write(spec.SensitivityThresholdWm2);
+        writer.Write(spec.MainlobeAngleMultiplier);
+        writer.Write(spec.AerosolScatterGain);
+    }
+
+    public static LwrSpec Read(ReadOnlySpan<byte> payload, ushort schema)
+    {
+        if (schema != 1 || payload.Length != PayloadBytes || payload[3] != 0)
+        {
+            throw new InvalidDataException("Incompatible LWR definition payload.");
+        }
+
+        ushort rawMask = BinaryPrimitives.ReadUInt16LittleEndian(payload);
+        byte rawQuads = payload[2];
+        int offset = 4;
+        var spec = new LwrSpec
+        {
+            SpectralBandMask = (SpectralBandMask)rawMask,
+            QuadrantCount = rawQuads,
+            ElevationHalfAngleRad = NextDouble(payload, ref offset),
+            SensitivityThresholdWm2 = NextDouble(payload, ref offset),
+            MainlobeAngleMultiplier = NextDouble(payload, ref offset),
+            AerosolScatterGain = NextDouble(payload, ref offset),
+        };
+        try
+        {
+            spec.Validate();
+        }
+        catch (ArgumentException error)
+        {
+            throw new InvalidDataException("Invalid LWR definition values.", error);
+        }
+
+        return spec;
+    }
+
+    private static double NextDouble(ReadOnlySpan<byte> payload, ref int offset)
+    {
+        double value = BinaryPrimitives.ReadDoubleLittleEndian(payload.Slice(offset, sizeof(double)));
+        offset += sizeof(double);
+        return value;
+    }
+}
