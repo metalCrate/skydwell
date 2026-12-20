@@ -1,12 +1,12 @@
 # Phase 4D-1 hardening handoff — optical terrain endpoints, LRF mode gate, LWR scatter clearance, MAWS haze/azimuth masking and hybrid-GNC bearing-only fallback
 
-Status: complete for the hardening changes, regression coverage and gates recorded below. The independent review of the hardening commit has been requested; its request/run/outcome IDs, verdict and approved report are recorded in the final approved-report commit (see Independent review trail).
+Status: complete. All hardening changes, regression coverage and gates below were verified on commit `443487f238b5d277a8b53187107e7f5df144b42c`. The independent Moldarium review of that commit is **APPROVED** with zero findings (request `1387`, run `bf110f4945424487974ae1c3230a0df6`, outcome `1388`); the approved report is committed in [review-1387-bf110f4945424487974ae1c3230a0df6.md](review-1387-bf110f4945424487974ae1c3230a0df6.md) and the final docs-only record commit after `443487f` records it in this handoff.
 
 ## Identity and scope
 
 - Objective: `phase-4d1-hardening` (registered at Moldarium event `1376`, approved by the user at event `1377`; criteria `c1_optical_terrain_lrf_lwr_fix`, `c2_hybrid_gnc_and_maws_fixes`, `c3_causal_dircm_and_fusion_tests`, `c4_missing_exit_gate_and_terrain_tests`, `c5_docs_gates_and_review`).
 - Base: `main@d6c7998` (`Record approved Phase 4D-1 review 1368 and final handoff`). The original delivery and its approval (`1368`/`1369`) are preserved in [PHASE_4D1_PLATFORM_EOIR_AND_HYBRID_GNC.md](PHASE_4D1_PLATFORM_EOIR_AND_HYBRID_GNC.md); that approval predates and does not cover this hardening pass.
-- Hardening commit: code/test/docs commit immediately following `d6c7998` on main (SHA recorded in the final approved-report commit). Independent review: requested for that commit; review request/run/outcome IDs and verdict are recorded in the final approved-report commit and in the committed report under `Docs/Handoffs/`.
+- Hardening commit: `443487f238b5d277a8b53187107e7f5df144b42c` (`Harden Phase 4D-1 optical terrain endpoints, LRF mode gate, MAWS haze/azimuth and hybrid bearing-only fallback`), the code/test/docs commit immediately following `d6c7998` on `main`. Independent review: Moldarium request `1387`, run `bf110f4945424487974ae1c3230a0df6`, outcome `1388`, verdict **`approved`**, findings `[]`; report committed at [review-1387-bf110f4945424487974ae1c3230a0df6.md](review-1387-bf110f4945424487974ae1c3230a0df6.md). This handoff and that report are recorded in the final docs-only commit after `443487f`.
 - Scope: targeted production hardening of the Phase 4D-1 IRST/LRF, LWR, MAWS and multi-input `DigitalHybridGnc` contracts, plus the missing exit-gate and regression tests those fixes require. No feature scope beyond the approved `phase-4d1-hardening` objective.
 - Production files changed: `SimCore/IrstKernel.cs`, `SimCore/LwrKernel.cs`, `SimCore/MawsKernel.cs`, `SimCore/HybridGnc.cs`, `SimCore/OrdnanceDynamics.cs`, `SimCore/EoIrPersistence.cs` (`MawsPersistence` only), `SimCli/ConfigBaker.cs` (`ReadMaws` and MAWS schema write only), and `SimCore/SimDef.cs` (definition-section version gate for MAWS schema `2`, see fix 9). Tests: `SimTests/Phase4D1PlatformEoIrAndHybridGncTests.cs` only.
 - Compatibility: `configs/` is untouched and the expected `config-set-hash` remains `0x0e611e8b752f5590`. IRST and LWR payload layouts are unchanged. The only binary schema change is optional MAWS schema `2`, emitted only when non-default azimuth bounds are authored; legacy MAWS schema `1` packs stay byte-identical. No new binary section id is introduced. The hybrid channel-bank hash layout gains three `double`s per slot (`LosRateRadpsWorld` XYZ), which changes hashes for any bank that populates the new vector.
@@ -101,6 +101,7 @@ Pre-existing gate lines re-printed unchanged by the same run: IRST modeled range
 
 All gates below were executed by the lead on the final working tree, after the temporary scratch tests were removed. A temporary six-test `LeadScratch4D1Tests.cs` used during development was deleted before these runs and is not part of the deliverable; its earlier `total=1007 / passed=1003` Release run also included those six scratch facts, which is why it must not be cited as the deliverable Release total.
 
+- **Reviewed commit:** `443487f238b5d277a8b53187107e7f5df144b42c` (working tree clean at commit time; all gates ran on that tree before the docs-only report commit).
 - **Release build:** `dotnet build -c Release` — Build succeeded, `0 Warning(s)`, `0 Error(s)`.
 - **Formatting:** `dotnet format --verify-no-changes --no-restore` — exit `0`.
 - **Release runner** (`Skydwell.XunitRunner.dll SimTests.dll`): `RESULT total=1001 passed=997 failed=0 skipped=4`. Owned class `Phase4D1PlatformEoIrAndHybridGncTests`: **34 total, 34 passed, 0 failed, 0 skipped** (16 pre-existing + 18 new tests; 3 pre-existing tests tightened).
@@ -111,7 +112,12 @@ All gates below were executed by the lead on the final working tree, after the t
 
 ## Independent review trail
 
-Independent review: requested for the hardening commit; review request/run/outcome IDs, reviewed commit SHA, verdict and any findings are recorded in the final approved-report commit and in the committed report under `Docs/Handoffs/`. This handoff revision asserts no review verdict of its own; the original delivery approval (`1368`/`1369`, reviewed code `42209de7`) does not cover the hardening commit. The exact IDs and approved report are added in the final docs-only commit after the review outcome is known.
+- **Reviewer:** Moldarium independent Pi review (`openrouter/deepseek/deepseek-v4.1-flash-1214`, low thinking), automated; no commands or write tools, so it inspected the supplied diff and docs rather than executing gates (author-executed gate evidence is in Verification status above).
+- **Reviewed commit:** `443487f238b5d277a8b53187107e7f5df144b42c`.
+- **Request:** `1387` (batch `1386`, criterion `c5_docs_gates_and_review`, objective `phase-4d1-hardening`).
+- **Run:** `bf110f4945424487974ae1c3230a0df6`; **outcome:** `1388`; **verdict:** `approved`; **findings:** none (`[]`); duration `83.4 s`; report sha256 `c392ea553f64445639c92959e3ed30c0228ff1b2d2ad3af7cf1cfbf0be2d9952`.
+- **Report:** [review-1387-bf110f4945424487974ae1c3230a0df6.md](review-1387-bf110f4945424487974ae1c3230a0df6.md). The reviewer judged the diff within approved scope, found no concrete technical defect requiring changes, and noted that committing the approved report and final handoff update was the remaining c5 stop condition (done in the docs-only record commit after `443487f`).
+- **Earlier rounds of this hardening pass:** none; request `1387` was approved on its first review. The original delivery approval (`1368`/`1369`, reviewed code `42209de7`) predates and does not cover the hardening commit.
 
 ## Deliberate limits
 
