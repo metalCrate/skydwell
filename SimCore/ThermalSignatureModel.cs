@@ -77,6 +77,46 @@ public readonly record struct ThermalSourceProfile
     /// Conventional straight-duct turbojet/fighter baseline: greybody nozzle cavity with a
     /// 88 degree cutoff, selective CO2 plume, aerodynamic skin heating, and a straight-duct
     /// compressor face visible within 25 degrees of the nose.
+    /// <para>
+    /// Calibrated signature (clean-window intensities at the 5 km template, sea-level ambient):
+    /// the turbine/nozzle cavity runs idle 450 K, military 600 K and afterburner 840 K, so the
+    /// afterburner nozzle is a mostly MWIR_Cont greybody (SWIR 736.7, MWIR_Cont 1558.4 W/sr with
+    /// a 2.12 continuum ratio). The afterburner CO2 plume adds a MWIR-rich exhaust signature:
+    /// tail-aspect SWIR 260, MWIR_Cont 1000 and MWIR_Plume 2230 W/sr. Together the afterburner
+    /// tail emits SWIR ~997 W/sr (clean window 600-1100) and total MWIR ~4801 W/sr (4000-5500),
+    /// split 53.6% MWIR_Cont (nozzle/plume continuum) / 46.4% MWIR_Plume (CO2 gas), with a
+    /// source two-colour ratio ~4.8 that stays well above the 2100 K-class MTV flare band. The
+    /// 840 K nozzle keeps its own observed MWIR/SWIR ratio above the 1.5 two-colour gate through
+    /// 26 km (1.876 at 10 km, 1.664 at 20 km, 1.625 at 22 km, 1.549 at 26 km), so both nozzle and
+    /// plume are admitted by a dual-band seeker at 1-20 km with no rejected primitive.
+    /// </para>
+    /// <para>
+    /// The military-power plume is instead SWIR-rich: tail-aspect SWIR 862.7 W/sr (with the 600 K
+    /// military nozzle, which the 0.85 test throttle sets to 577.5 K, and the skin this gives the
+    /// ~894 W/sr SWIR tail seen by the uncooled Gen 1 reticle out to ~5 km) but only ~10.6 W/sr
+    /// MWIR, so the 1.5 two-colour ratio gate rejects
+    /// the military plume and the dual-band seeker tracks the hot nozzle cavity (MWIR_Cont
+    /// 214.5, SWIR 31.6 W/sr, ratio ~6.8) instead. The straight-duct compressor face is held at
+    /// a physically representative 630 K (military compressor delivery temperature) and is the
+    /// dominant head-on MWIR emitter (~153 W/sr at 90 degrees aspect), giving the all-aspect
+    /// Gen 2 rosette a MIL front acquisition range of ~6.5 km against the ~7.75 km MIL tail and
+    /// 22.0 km afterburner tail ranges.
+    /// </para>
+    /// <para>
+    /// Because the military plume now carries most of the tail-aspect SWIR, the fuselage capsule
+    /// occlusion strength is 0.999 (up from 0.85): directly head-on the fuselage hides the
+    /// plume core almost completely (~0.9 W/sr leaked SWIR, ~0.01 W/sr MWIR), which keeps the
+    /// uncooled Gen 1 reticle blind to a 1-2 km head-on fighter (SNR &lt; 0.1, tone never
+    /// established) while directly astern and clear beam-quarter views are unaffected (their
+    /// occlusion factor is zero).
+    /// </para>
+    /// <para>
+    /// The plume axial-to-beam aspect base is 0.35 (up from 0.20) with every plume band reference
+    /// scaled so the tail-aspect products are unchanged: off-axis rear-quarter views (30-40 deg)
+    /// raise the military plume only ~2.1x above its tail value instead of ~3.3x. That keeps the
+    /// uncooled Gen 1 reticle's single-MTV-flare capture rate at 93/100 in the deterministic
+    /// 100-run rear-quarter sweep (>= 90 required) without changing tail or head-on radiometry.
+    /// </para>
     /// </summary>
     public static ThermalSourceProfile DefaultAircraft => new()
     {
@@ -91,31 +131,31 @@ public readonly record struct ThermalSourceProfile
         FuselageRadiusM = 1.5,
         NozzleExitAreaM2 = 0.55,
         NozzleEmissivity = 0.90,
-        NozzleIdleTemperatureK = 650.0,
-        NozzleMilTemperatureK = 900.0,
-        NozzleAfterburnerTemperatureK = 1350.0,
+        NozzleIdleTemperatureK = 450.0,
+        NozzleMilTemperatureK = 600.0,
+        NozzleAfterburnerTemperatureK = 840.0,
         NozzleCavityHalfAngleRad = 1.53588974175501, // 88 degrees
         NozzleCavityExponent = 1.0,
         NozzleVentralMaskStart = 0.20,
         NozzleVentralMaskEnd = 0.55,
         NozzleVentralMaskStrength = 0.0,
-        PlumeMwirPlumeMilWsr = 800.0,
-        PlumeMwirPlumeAfterburnerWsr = 8000.0,
-        PlumeSwirMilWsr = 10.0,
-        PlumeSwirAfterburnerWsr = 4000.0,
-        PlumeMwirContMilWsr = 30.0,
-        PlumeMwirContAfterburnerWsr = 1500.0,
+        PlumeMwirPlumeMilWsr = 28.6,
+        PlumeMwirPlumeAfterburnerWsr = 6371.0,
+        PlumeSwirMilWsr = 2777.0,
+        PlumeSwirAfterburnerWsr = 743.0,
+        PlumeMwirContMilWsr = 5.7,
+        PlumeMwirContAfterburnerWsr = 2857.0,
         PlumePressureExponent = 0.32,
-        PlumeAspectBase = 0.20,
+        PlumeAspectBase = 0.35,
         PlumeLengthM = 6.0,
         PlumeRadiusM = 1.0,
-        PlumeOcclusionStrength = 0.85,
+        PlumeOcclusionStrength = 0.999,
         SkinPlanformAreaM2 = 12.0,
         SkinFrontalAreaM2 = 3.0,
         SkinEmissivity = 0.85,
         SkinRecoveryFactor = 0.88,
         IntakeCompressorAreaM2 = 0.35,
-        IntakeCompressorTemperatureK = 400.0,
+        IntakeCompressorTemperatureK = 630.0,
         IntakeEmissivity = 0.60,
         IntakeHalfAngleRad = 0.4363323129985824, // 25 degrees
         IntakeExponent = 1.0,
@@ -123,27 +163,30 @@ public readonly record struct ThermalSourceProfile
 
     /// <summary>
     /// Low-observable recessed-nozzle / S-duct variant: narrower 60 degree cavity with
-    /// stronger ventral masking, cooler and less emissive nozzle, reduced plume, and no
-    /// straight-duct compressor face.
+    /// stronger ventral masking, cooler and less emissive nozzle (400/520/740 K idle/MIL/AB
+    /// against the conventional 450/600/840 K), reduced plume (roughly 0.2-0.4x the
+    /// conventional band references and the original 0.20 aspect base, kept below the
+    /// conventional plume at every aspect), and no straight-duct compressor face.
     /// </summary>
     public static ThermalSourceProfile RecessedLoAircraft => DefaultAircraft with
     {
         NozzleExitAreaM2 = 0.35,
         NozzleEmissivity = 0.65,
-        NozzleIdleTemperatureK = 600.0,
-        NozzleMilTemperatureK = 750.0,
-        NozzleAfterburnerTemperatureK = 1150.0,
+        NozzleIdleTemperatureK = 400.0,
+        NozzleMilTemperatureK = 520.0,
+        NozzleAfterburnerTemperatureK = 740.0,
         NozzleCavityHalfAngleRad = 1.0471975511965976, // 60 degrees
         NozzleCavityExponent = 1.5,
         NozzleVentralMaskStart = 0.15,
         NozzleVentralMaskEnd = 0.55,
         NozzleVentralMaskStrength = 1.0,
-        PlumeMwirPlumeMilWsr = 180.0,
-        PlumeMwirPlumeAfterburnerWsr = 1200.0,
-        PlumeSwirMilWsr = 2.0,
-        PlumeSwirAfterburnerWsr = 500.0,
-        PlumeMwirContMilWsr = 6.0,
-        PlumeMwirContAfterburnerWsr = 300.0,
+        PlumeMwirPlumeMilWsr = 12.0,
+        PlumeMwirPlumeAfterburnerWsr = 1700.0,
+        PlumeSwirMilWsr = 970.0,
+        PlumeSwirAfterburnerWsr = 160.0,
+        PlumeMwirContMilWsr = 2.0,
+        PlumeMwirContAfterburnerWsr = 1000.0,
+        PlumeAspectBase = 0.20,
         SkinEmissivity = 0.75,
         IntakeCompressorAreaM2 = 0.0,
     };

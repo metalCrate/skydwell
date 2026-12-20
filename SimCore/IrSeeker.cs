@@ -76,7 +76,11 @@ public sealed record IrSeekerSpec
 
     // ------------------------------------------------------------------ detector / cryogenics
 
-    /// <summary>Read-noise equivalent irradiance of the cooled (or inherently uncooled Gen 1) detector, W/m^2. Defaults: Gen 1 5e-8, Gen 2/3 1e-10.</summary>
+    /// <summary>
+    /// Read-noise equivalent irradiance of the cooled (or inherently uncooled Gen 1) detector, W/m^2.
+    /// Defaults: Gen 1 5e-8 (uncooled PbS), Gen 2 5e-8 (cooled InSb read-noise floor; with the 0.007 rad
+    /// instantaneous FOV the BLIP term dominates the total in-band noise at clear-sky night), Gen 3 1e-10.
+    /// </summary>
     public double NoiseEquivalentIrradianceWm2 { get; init; } = 5.0e-8;
 
     /// <summary>Degraded NEI after cryo-coolant exhaustion, W/m^2. Defaults: Gen 1 5e-8 (unused), Gen 2/3 2e-5.</summary>
@@ -94,7 +98,12 @@ public sealed record IrSeekerSpec
     /// </summary>
     public double SwirBlipNoiseCoefficientWm2 { get; init; } = 8.0e-7;
 
-    /// <summary>MWIR (MWIR_Cont + MWIR_Plume) band BLIP shot-noise coefficient, W/m^2. Default 8e-11.</summary>
+    /// <summary>
+    /// MWIR (MWIR_Cont + MWIR_Plume) band BLIP shot-noise coefficient, W/m^2. Defaults: Gen 1/Gen 3
+    /// 8e-11, Gen 2 4.2e-9. The Gen 2 value is calibrated together with the 0.007 rad instantaneous
+    /// FOV and 5e-8 read-noise floor so the night acquisition range is sky-background limited:
+    /// MIL front ~6.5 km, MIL tail ~7.75 km, afterburner tail 22.0 km (fails at 22.25 km).
+    /// </summary>
     public double MwirBlipNoiseCoefficientWm2 { get; init; } = 8.0e-11;
 
     /// <summary>Near-UV band BLIP shot-noise coefficient, W/m^2. Default 2e-13.</summary>
@@ -105,8 +114,33 @@ public sealed record IrSeekerSpec
 
     // ------------------------------------------------------------------ optics / gimbal
 
-    /// <summary>Half-angle radius of the seeker instantaneous field of view, rad. Defaults: Gen 1 0.05 (2.86 deg), Gen 2/3 0.035 (2.0 deg).</summary>
+    /// <summary>
+    /// Half-angle radius of the seeker scan/tracking field of view (the acquisition gate, reticle
+    /// normalisation and gimbal tracking-loss bound), rad. Legacy name retained because it is the
+    /// persisted/YAML field; <see cref="ScanFovRad"/> is the preferred descriptive alias.
+    /// Defaults: Gen 1 0.05 (2.86 deg), Gen 2/3 0.035 (2.0 deg).
+    /// </summary>
     public double FieldOfViewRad { get; init; } = 0.05;
+
+    /// <summary>
+    /// Init alias of <see cref="FieldOfViewRad"/>: the half-angle scan/tracking field of view
+    /// (acquisition gate, reticle radius normalisation, gimbal/centroid tracking-loss bound,
+    /// narrow-gate clamp and lamp-pull FOV test), rad. It is the same value as the legacy
+    /// <see cref="FieldOfViewRad"/> property.
+    /// </summary>
+    public double ScanFovRad
+    {
+        get => FieldOfViewRad;
+        init => FieldOfViewRad = value;
+    }
+
+    /// <summary>
+    /// Half-angle radius of the seeker instantaneous field of view (the single detector pixel /
+    /// dwell solid angle used for optical-path background and BLIP irradiance), rad. This is
+    /// separate from the scan/tracking gate <see cref="ScanFovRad"/>; it must be positive and not
+    /// exceed the scan FOV. Defaults: bare spec and Gen 1 0.05, Gen 2 0.007, Gen 3 0.035.
+    /// </summary>
+    public double IfovRad { get; init; } = 0.05;
 
     /// <summary>Mechanical gimbal deflection limit measured from body FRD +X, rad. Defaults: Gen 1 0.45 (25.8 deg), Gen 2 0.9 (51.6 deg), Gen 3 1.0472 (60 deg).</summary>
     public double GimbalLimitRad { get; init; } = 0.45;
@@ -123,11 +157,25 @@ public sealed record IrSeekerSpec
 
     // ------------------------------------------------------------------ thresholds
 
-    /// <summary>Minimum SNR for acquisition (Searching/Lost -> Locked), default 2.0.</summary>
+    /// <summary>Minimum SNR for acquisition (Searching/Lost -> Locked). Defaults: Gen 1/Gen 3 2.0, Gen 2 5.5.</summary>
     public double AcquisitionSnrThreshold { get; init; } = 2.0;
 
-    /// <summary>Minimum SNR for holding a lock; below this the lock is lost. Default 1.4 (must not exceed acquisition threshold).</summary>
+    /// <summary>
+    /// Minimum SNR for holding a lock; below this the lock is lost. Defaults: Gen 1/Gen 3 1.4,
+    /// Gen 2 2.75 (must not exceed acquisition threshold). Also exposed as the init alias
+    /// <see cref="TrackDropSnrThreshold"/>.
+    /// </summary>
     public double TrackSnrThreshold { get; init; } = 1.4;
+
+    /// <summary>
+    /// Init alias of <see cref="TrackSnrThreshold"/>: the minimum SNR for holding a track (the
+    /// track-drop threshold). It is the same value as the canonical <see cref="TrackSnrThreshold"/>.
+    /// </summary>
+    public double TrackDropSnrThreshold
+    {
+        get => TrackSnrThreshold;
+        init => TrackSnrThreshold = value;
+    }
 
     /// <summary>Magnitude cap applied to the emitted LOS rate, rad/s. Default 5.0.</summary>
     public double MaxLosRateRadps { get; init; } = 5.0;
@@ -149,10 +197,41 @@ public sealed record IrSeekerSpec
 
     // ------------------------------------------------------------------ IRCCM (Gen 2 / Gen 3 rosette fallback)
 
-    /// <summary>Brightness-jump trigger eta: coast when the current in-gate energy exceeds eta times the tracked reference baseline, <c>E_gate(t) &gt; eta * E_track(t^-)</c>. The baseline is an EMA of prior tracked in-gate energy (see <see cref="IrccmBrightnessBaselineTauS"/>). Default 1.5 (150% of the baseline; 1.5-3.0 band).</summary>
+    /// <summary>
+    /// Brightness-jump trigger eta: coast when the current in-gate energy exceeds eta times the tracked
+    /// reference baseline, <c>E_gate(t) &gt; eta * E_track(t^-)</c>. The baseline is an EMA of prior
+    /// tracked in-gate energy (see <see cref="IrccmBrightnessBaselineTauS"/>). Defaults: Gen 1 and Gen 3
+    /// 1.5 (150% of baseline); Gen 2 1.2. The Gen 2 value is calibrated against the hardened thermal
+    /// signatures and the continuum-dominated MTV flare: the brightest flare ignition raises the
+    /// in-gate energy by only ~1.4-1.5x over a near-head-on MIL target, so eta = 1.5 coasts too late
+    /// (after the flare has already pulled the tracked centroid/rate memory), whereas eta = 1.2 trips
+    /// on the earliest 20% rise while the rate memory is still the clean pre-ignition aircraft LOS rate.
+    /// </summary>
     public double IrccmBrightnessJumpEta { get; init; } = 1.5;
-    /// <summary>Time constant of the tracked-energy reference baseline EMA used by the brightness-jump trigger, s. Default 0.5.</summary>
+    /// <summary>
+    /// Time constant of the tracked-energy reference baseline EMA used by the brightness-jump trigger, s.
+    /// Defaults: Gen 1 and Gen 3 0.5 s; Gen 2 0.10 s. A fast baseline is needed because a closing
+    /// afterburner target raises the received 1/R^2 energy on a second-scale ramp, while an MTV flare
+    /// ignition has a 0.08 s rise. The baseline alone is not sufficient at high closure acceleration
+    /// (the steady EMA lag ratio is ~1 + tau * dlnE/dt), so the brightness-jump trigger also requires
+    /// the abruptness guard <see cref="IrccmBrightnessMinStepRatio"/>: the raw one-tick step excess
+    /// must be a large enough fraction of the EMA-lag excess.
+    /// </summary>
     public double IrccmBrightnessBaselineTauS { get; init; } = 0.5;
+
+    /// <summary>
+    /// Abruptness guard for the brightness-jump trigger: in addition to
+    /// <c>E_gate(t) &gt; eta * E_track(t^-)</c>, the raw one-tick step excess must be a large enough
+    /// fraction of the EMA-lag excess, <c>(E_gate/E_raw(t^-) - 1) &gt; ratio * (E_gate/E_track(t^-) - 1)</c>,
+    /// where <c>E_raw(t^-)</c> is the unsmoothed tracked energy of the previous tick
+    /// (state field <see cref="IrSeekerState.TrackInstantIrradianceWm2"/>). A smooth closure ramp is a
+    /// steady exponential growth: the EMA ratio rises far above eta while each raw one-tick step is only
+    /// a few percent, so the excess ratio stays near dt/tau (~0.09 for Gen 2). A flare ignition raises the
+    /// energy abruptly, so its raw step excess is 40% or more of the EMA-lag excess at the trigger tick.
+    /// Default 0.15 for every generation; only Gen 2 and the Gen 3 rosette fallback evaluate IRCCM.
+    /// A value of 0 disables the guard; values above 1 are invalid.
+    /// </summary>
+    public double IrccmBrightnessMinStepRatio { get; init; } = 0.15;
 
     /// <summary>Centroid-jump trigger theta_step, rad: coast when the measured in-gate centroid error moves by more than this in one tick. Default 0.5 deg (0.0087266 rad).</summary>
     public double IrccmCentroidStepRad { get; init; } = 0.008726646259971648;
@@ -218,6 +297,7 @@ public sealed record IrSeekerSpec
                     UncooledNoiseEquivalentIrradianceWm2 = 5.0e-8,
                     CoolantDurationS = 0.0,
                     FieldOfViewRad = 0.05,
+                    IfovRad = 0.05,
                     GimbalLimitRad = 0.45,
                     MaxSlewRateRadps = 1.0471975511965976,
                     ReticleGainRadpsPerUnit = 1.5,
@@ -229,6 +309,7 @@ public sealed record IrSeekerSpec
                     LinearZoneRadius = 0.45,
                     IrccmBrightnessJumpEta = 1.5,
                     IrccmBrightnessBaselineTauS = 0.5,
+                    IrccmBrightnessMinStepRatio = 0.15,
                     IrccmCentroidStepRad = 0.008726646259971648,
                     IrccmCoastMinS = 0.4,
                     IrccmCoastMaxS = 1.2,
@@ -254,21 +335,23 @@ public sealed record IrSeekerSpec
                 {
                     Kind = IrSeekerKind.Gen2Rosette,
                     PreferredMode = preferredMode,
-                    NoiseEquivalentIrradianceWm2 = 1.0e-10,
+                    NoiseEquivalentIrradianceWm2 = 5.0e-8,
                     UncooledNoiseEquivalentIrradianceWm2 = 2.0e-5,
                     CoolantDurationS = 60.0,
                     FieldOfViewRad = 0.035,
+                    IfovRad = 0.007,
                     GimbalLimitRad = 0.9,
                     MaxSlewRateRadps = 1.0471975511965976,
                     ReticleGainRadpsPerUnit = 1.4,
-                    AcquisitionSnrThreshold = 2.0,
-                    TrackSnrThreshold = 1.4,
+                    AcquisitionSnrThreshold = 5.5,
+                    TrackSnrThreshold = 2.75,
                     MaxLosRateRadps = 5.0,
                     ReticleSpinHz = 275.0,
                     DeadZoneRadius = 0.0,
                     LinearZoneRadius = 1.0,
-                    IrccmBrightnessJumpEta = 1.5,
-                    IrccmBrightnessBaselineTauS = 0.5,
+                    IrccmBrightnessJumpEta = 1.2,
+                    IrccmBrightnessBaselineTauS = 0.10,
+                    IrccmBrightnessMinStepRatio = 0.15,
                     IrccmCentroidStepRad = 0.008726646259971648,
                     IrccmCoastMinS = 0.4,
                     IrccmCoastMaxS = 1.2,
@@ -285,7 +368,7 @@ public sealed record IrSeekerSpec
                     SunDazzleThresholdWm2 = 1.0e-3,
                     LaserDazzleThresholdWm2 = 1.0e-3,
                     SwirBlipNoiseCoefficientWm2 = 8.0e-7,
-                    MwirBlipNoiseCoefficientWm2 = 8.0e-11,
+                    MwirBlipNoiseCoefficientWm2 = 4.2e-9,
                     NearUvBlipNoiseCoefficientWm2 = 2.0e-13,
                 };
 
@@ -298,6 +381,7 @@ public sealed record IrSeekerSpec
                     UncooledNoiseEquivalentIrradianceWm2 = 2.0e-5,
                     CoolantDurationS = 60.0,
                     FieldOfViewRad = 0.035,
+                    IfovRad = 0.035,
                     GimbalLimitRad = 1.0471975511965976,
                     MaxSlewRateRadps = 1.3089969389957472,
                     ReticleGainRadpsPerUnit = 1.6,
@@ -309,6 +393,7 @@ public sealed record IrSeekerSpec
                     LinearZoneRadius = 1.0,
                     IrccmBrightnessJumpEta = 1.5,
                     IrccmBrightnessBaselineTauS = 0.5,
+                    IrccmBrightnessMinStepRatio = 0.15,
                     IrccmCentroidStepRad = 0.008726646259971648,
                     IrccmCoastMinS = 0.4,
                     IrccmCoastMaxS = 1.2,
@@ -395,6 +480,11 @@ public sealed record IrSeekerSpec
             throw new ArgumentOutOfRangeException(nameof(FieldOfViewRad), "FieldOfViewRad must be in (0, 0.5] rad.");
         }
 
+        if (!Positive(IfovRad) || IfovRad > FieldOfViewRad)
+        {
+            throw new ArgumentOutOfRangeException(nameof(IfovRad), "IfovRad must be finite, positive and not exceed the scan/tracking FOV.");
+        }
+
         if (!(GimbalLimitRad > 0.0 && GimbalLimitRad <= 1.5))
         {
             throw new ArgumentOutOfRangeException(nameof(GimbalLimitRad), "GimbalLimitRad must be in (0, 1.5] rad.");
@@ -437,6 +527,11 @@ public sealed record IrSeekerSpec
         if (!(IrccmBrightnessBaselineTauS > 0.0 && IrccmBrightnessBaselineTauS <= 10.0))
         {
             throw new ArgumentOutOfRangeException(nameof(IrccmBrightnessBaselineTauS), "IrccmBrightnessBaselineTauS must be in (0, 10] s.");
+        }
+
+        if (!(IrccmBrightnessMinStepRatio >= 0.0 && IrccmBrightnessMinStepRatio <= 1.0))
+        {
+            throw new ArgumentOutOfRangeException(nameof(IrccmBrightnessMinStepRatio), "IrccmBrightnessMinStepRatio must be in [0, 1].");
         }
 
         if (!Positive(IrccmCentroidStepRad) || IrccmCentroidStepRad > 0.5)
@@ -564,8 +659,11 @@ public readonly record struct IrSeekerState
     /// </summary>
     public double PostCoastHoldS { get; init; }
 
-    /// <summary>Tracked reference energy baseline E_track(t^-), W/m^2: an EMA (time constant IrccmBrightnessBaselineTauS) of the tracked in-gate in-band irradiance. The brightness-jump trigger fires when the current in-gate energy exceeds IrccmBrightnessJumpEta times this baseline. Reset to the measured energy on acquisition/reacquisition.</summary>
+    /// <summary>Tracked reference energy baseline E_track(t^-), W/m^2: an EMA (time constant IrccmBrightnessBaselineTauS) of the tracked in-gate in-band irradiance. The brightness-jump trigger fires when the current in-gate energy exceeds IrccmBrightnessJumpEta times this baseline AND the raw-step excess relative to <see cref="TrackInstantIrradianceWm2"/> exceeds IrccmBrightnessMinStepRatio times this EMA-lag excess. Reset to the measured energy on acquisition/reacquisition.</summary>
     public double TrackIrradianceWm2 { get; init; }
+
+    /// <summary>Raw tracked in-gate in-band irradiance E_track_raw(t^-) measured on the previous tracked tick, W/m^2 (not EMA-smoothed). Used by the brightness-jump abruptness guard: the raw one-tick step excess relative to this value must exceed IrccmBrightnessMinStepRatio times the EMA-lag excess. Reset to the measured energy on acquisition/reacquisition.</summary>
+    public double TrackInstantIrradianceWm2 { get; init; }
 
     /// <summary>In-gate SNR measured on the last tracked tick.</summary>
     public double TrackSnr { get; init; }

@@ -250,6 +250,16 @@ public static class IrSeekerPersistence
             SunDazzleThresholdWm2 = NextDouble(payload, ref offset),
             LaserDazzleThresholdWm2 = NextDouble(payload, ref offset),
         };
+        // Legacy section-24-only packs predate the scan-FOV / instantaneous-IFOV split and
+        // used the single persisted field_of_view_rad for both roles. Keep those packs
+        // loadable: the legacy value is the scan gate, and the IFOV defaults to the kind's
+        // calibrated value unless the legacy gate was authored narrower than that default.
+        // An optional section 26 is applied by SimDef.Load afterwards and overrides this.
+        if (spec.IfovRad > spec.FieldOfViewRad)
+        {
+            spec = spec with { IfovRad = spec.FieldOfViewRad };
+        }
+
         try
         {
             spec.Validate();
@@ -272,5 +282,44 @@ public static class IrSeekerPersistence
         double value = BitConverter.ToDouble(payload.Slice(offset, sizeof(double)));
         offset += sizeof(double);
         return value;
+    }
+}
+
+/// <summary>
+/// Binary persistence for the optional Phase 4B hardening <c>ir_seeker.ifov_rad</c> detector
+/// extension (role-local ordnance section 26): one little-endian f64 instantaneous detector
+/// IFOV in radians. The optional section is emitted only when the authored IFOV differs from
+/// the generation default, so legacy section-24-only packs remain byte-compatible and load
+/// with the generation default (<see cref="IrSeekerSpec.IfovRad"/>).
+/// </summary>
+public static class IrSeekerDetectorPersistence
+{
+    public const int PayloadBytes = sizeof(double);
+
+    public static void Write(BinaryWriter writer, double ifovRad)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        if (!double.IsFinite(ifovRad) || ifovRad <= 0.0 || ifovRad > 0.5)
+        {
+            throw new ArgumentOutOfRangeException(nameof(ifovRad), "Instantaneous IFOV must be finite and in (0, 0.5] rad.");
+        }
+
+        writer.Write(ifovRad);
+    }
+
+    public static double Read(ReadOnlySpan<byte> payload)
+    {
+        if (payload.Length != PayloadBytes)
+        {
+            throw new InvalidDataException("Incompatible IR seeker detector section length.");
+        }
+
+        double ifovRad = BitConverter.ToDouble(payload);
+        if (!double.IsFinite(ifovRad) || ifovRad <= 0.0 || ifovRad > 0.5)
+        {
+            throw new InvalidDataException("Invalid IR seeker instantaneous IFOV.");
+        }
+
+        return ifovRad;
     }
 }

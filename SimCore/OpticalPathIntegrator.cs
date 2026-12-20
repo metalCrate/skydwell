@@ -321,13 +321,8 @@ public static class OpticalPathIntegrator
             return 1.0;
         }
 
-        double pathM = (SunPathTopAltitudeM - hObserverM) / sunDir.Z;
-        pathM = Math.Clamp(pathM, 1_000.0, 600_000.0);
+        Vec3d solarRayEndM = ComputeSolarRayEndpoint(observerPositionM, in environment, out double pathM);
         double hTopM = Math.Min(SunPathTopAltitudeM, hObserverM + (pathM * sunDir.Z));
-        var solarRayEndM = new Vec3d(
-            observerPositionM.X + (sunDir.X * pathM),
-            observerPositionM.Y + (sunDir.Y * pathM),
-            observerPositionM.Z + (sunDir.Z * pathM));
 
         if (environment.Terrain is not null)
         {
@@ -361,6 +356,44 @@ public static class OpticalPathIntegrator
         }
 
         return tau > 1.0 ? 1.0 : tau;
+    }
+
+    /// <summary>
+    /// World-space endpoint of the direct solar ray used by
+    /// <see cref="ComputeSunTransmittance"/>: the observer position advanced along the unit
+    /// sun direction to the top of the modelled solar path (30 km geometric altitude, with
+    /// the same slant-path clamp as the transmittance helper). <paramref name="pathM"/> is
+    /// the returned geometric ray length in metres. When the sun is at/below the horizon or
+    /// the observer is already at/above the path top, the observer position is returned with
+    /// <paramref name="pathM"/> = 0. A solar-disk primitive placed at this endpoint traverses
+    /// the full cloud, terrain and clear-air solar path when evaluated through
+    /// <see cref="Evaluate"/>.
+    /// </summary>
+    public static Vec3d ComputeSolarRayEndpoint(
+        Vec3d observerPositionM,
+        in OpticalEnvironment environment,
+        out double pathM)
+    {
+        ArgumentNullException.ThrowIfNull(environment);
+        ValidateEnvironment(environment);
+        if (!IsFinite(observerPositionM))
+        {
+            throw new ArgumentOutOfRangeException(nameof(observerPositionM), "Observer position must be finite.");
+        }
+
+        Vec3d sunDir = NormalizeOrDefault(environment.SunDirectionWorld, new Vec3d(0.0, 0.0, 1.0));
+        double hObserverM = Math.Max(0.0, environment.Atmosphere!.GeometricAltitudeM(observerPositionM));
+        if (!(sunDir.Z > 0.0) || hObserverM >= SunPathTopAltitudeM)
+        {
+            pathM = 0.0;
+            return new Vec3d(observerPositionM.X, observerPositionM.Y, observerPositionM.Z);
+        }
+
+        pathM = Math.Clamp((SunPathTopAltitudeM - hObserverM) / sunDir.Z, 1_000.0, 600_000.0);
+        return new Vec3d(
+            observerPositionM.X + (sunDir.X * pathM),
+            observerPositionM.Y + (sunDir.Y * pathM),
+            observerPositionM.Z + (sunDir.Z * pathM));
     }
 
     /// <summary>

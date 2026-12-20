@@ -407,6 +407,7 @@ public sealed partial class SimWorld
         rfTerrainPath = key;
         rfTerrainIsDefault = false;
         rfCustomTerrainDigest = 0UL;
+        RefreshEoIrEnvironments();
     }
 
     public void SetMultiBodyTerrain(ITerrainService terrain)
@@ -425,6 +426,7 @@ public sealed partial class SimWorld
         rfTerrainPath = null;
         rfTerrainIsDefault = false;
         rfCustomTerrainDigest = digest;
+        RefreshEoIrEnvironments();
     }
 
     public void SetRadarCommand(EntityHandle handle, in RadarCommand command)

@@ -13,7 +13,6 @@ namespace SimCore;
 public sealed partial class SimWorld
 {
     private const double SunAngularRadiusRad = 0.00465;
-    private const double SolarPrimitiveDistanceM = 5000.0;
     private const double GasConstantAirJPerKgK = 287.05287;
 
     private CloudVolumeField? eoIrCloudField;
@@ -184,12 +183,15 @@ public sealed partial class SimWorld
     private OpticalEnvironment BuildOpticalEnvironment(int slot, Vec3d positionM)
     {
         IAtmosphereService? atmosphere = null;
-        ITerrainService? terrain = null;
+        // Every EO/IR receiver and emitter uses the world-configured optical terrain
+        // (SetMultiBodyTerrain / default planar ground), not only airframes. Ordnance IR
+        // seekers and pod-mounted DIRCM turrets are otherwise blind to ridges that already
+        // occlude the RF world.
+        ITerrainService? terrain = rfTerrain;
         if (slotKind![slot] == SimEntityKind.Airframe)
         {
             FlightSetup setup = airframeSetups![slot]!;
             atmosphere = setup.Atmosphere;
-            terrain = setup.Terrain;
         }
         else if (slotKind[slot] == SimEntityKind.Ordnance)
         {
@@ -435,12 +437,21 @@ public sealed partial class SimWorld
             primitiveCount += written;
         }
 
-        // Solar disk as a physical opaque broadband emitter attenuated by the optical path.
-        // Below the horizon no disk is emitted; night NearUV darkness then falls out of the
-        // optical environment and the seeker's own sun/background test.
-        if (eoIrSunDirectionWorld.Z > 0.0 && primitiveCount < primitives.Length)
+        // Solar disk as a physical opaque broadband emitter attenuated by the full optical
+        // path. It is placed at the top of the same solar ray used by
+        // OpticalPathIntegrator.ComputeSunTransmittance (not at a fixed 5 km stand-off), so
+        // cloud decks above the receiver, terrain and clear-air slant extinction all affect
+        // the primitive consistently with the solar transmittance helper. Below the horizon
+        // no disk is emitted; night NearUV darkness then falls out of the optical environment
+        // and the seeker's own sun/background test.
+        if (eoIrSunDirectionWorld.Z > 0.0 && primitiveCount < primitives.Length && environment.Atmosphere is not null)
         {
-            double distance = SolarPrimitiveDistanceM;
+            Vec3d solarEndpointM = OpticalPathIntegrator.ComputeSolarRayEndpoint(receiverPosM, in environment, out double distance);
+            if (!(distance > 0.0))
+            {
+                return primitiveCount;
+            }
+
             double omega = Math.PI * SunAngularRadiusRad * SunAngularRadiusRad;
             double area = omega * distance * distance;
             double intensityScale = distance * distance;
@@ -453,10 +464,7 @@ public sealed partial class SimWorld
             values[(int)SpectralBand.Lwir] = environment.SunLwirIrradianceWm2 * intensityScale;
             primitives[primitiveCount++] = new RadiantPrimitive
             {
-                PositionM = new Vec3d(
-                    receiverPosM.X + (eoIrSunDirectionWorld.X * distance),
-                    receiverPosM.Y + (eoIrSunDirectionWorld.Y * distance),
-                    receiverPosM.Z + (eoIrSunDirectionWorld.Z * distance)),
+                PositionM = solarEndpointM,
                 VelocityMps = default,
                 ProjectedAreaM2 = area,
                 RadiusM = distance * SunAngularRadiusRad,
@@ -481,7 +489,11 @@ public sealed partial class SimWorld
         DircmKernel.WriteStateHash(in world.dircmStates![i], writer);
         DircmBeam beam = world.dircmBeams![i];
         writer.Write(beam.Valid);
+        writer.Write(beam.Emitting);
         writer.Write((byte)beam.Kind);
+        writer.Write((ushort)beam.EmissionBands);
+        writer.Write(beam.PowerW);
+        writer.Write(beam.DivergenceRad);
         WriteVector(writer, beam.OriginM);
         WriteVector(writer, beam.DirectionWorld);
         writer.Write(beam.RangeM);
@@ -509,9 +521,22 @@ public sealed partial class SimWorld
         RequireFiniteVec3(beam.OriginM, "Nonfinite SoA DIRCM beam origin.");
         RequireFiniteVec3(beam.DirectionWorld, "Nonfinite SoA DIRCM beam direction.");
         if (!double.IsFinite(beam.RangeM) || beam.RangeM < 0.0 ||
-            !double.IsFinite(beam.ModulationFrequencyHz) || !double.IsFinite(beam.ModulationPhaseOffsetRad))
+            !double.IsFinite(beam.ModulationFrequencyHz) || !double.IsFinite(beam.ModulationPhaseOffsetRad) ||
+            !double.IsFinite(beam.PowerW) || beam.PowerW < 0.0 ||
+            !double.IsFinite(beam.DivergenceRad) || beam.DivergenceRad < 0.0 ||
+            (beam.EmissionBands & ~SpectralBandMask.AllRadiometric) != 0)
         {
             throw new InvalidOperationException("Invalid SoA DIRCM beam scalar.");
+        }
+
+        if (beam.Emitting && (!(beam.PowerW > 0.0) || !(beam.DivergenceRad > 0.0) || beam.EmissionBands == SpectralBandMask.None))
+        {
+            throw new InvalidOperationException("Emitting DIRCM beam must carry finite positive power, divergence and radiometric bands.");
+        }
+
+        if (beam.Valid && !beam.Emitting)
+        {
+            throw new InvalidOperationException("A cued-victim delivered DIRCM beam must be emitting.");
         }
 
         for (int band = 0; band < SpectralBands.Count; band++)

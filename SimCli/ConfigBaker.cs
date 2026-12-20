@@ -1062,8 +1062,30 @@ public static class ConfigBaker
             encoding.Write(checked((uint)pack.Length) - SimDef.HeaderSize);
         }
 
+        if (role == "ordnance" && irSeekerSpec is { } detectorSpec)
+        {
+            IrSeekerSpec detectorDefaults = IrSeekerSpec.Default(detectorSpec.Kind, detectorSpec.PreferredMode);
+            if (detectorSpec.IfovRad != detectorDefaults.IfovRad)
+            {
+                // Optional hardening section 26 (flags=0, version=1, 8 bytes): instantaneous
+                // detector IFOV override. Omitted when it equals the generation default, so
+                // legacy section-24 packs and all unmodified reference configs stay byte-identical.
+                pack.Position = pack.Length;
+                encoding.Write((ushort)26);
+                encoding.Write((ushort)0);
+                encoding.Write((ushort)1);
+                encoding.Write((ushort)0);
+                encoding.Write((uint)IrSeekerDetectorPersistence.PayloadBytes);
+                IrSeekerDetectorPersistence.Write(encoding, detectorSpec.IfovRad);
+                sectionCount++;
+                pack.Position = 14;
+                encoding.Write(sectionCount);
+                encoding.Write(checked((uint)pack.Length) - SimDef.HeaderSize);
+            }
+        }
+
         byte[] result = pack.ToArray();
-        if (role is "airframe" or "ordnance" or "ballistic" or "radar" or "rwr" or "ew_pod" || gear is not null)
+        if (role is "airframe" or "ordnance" or "ballistic" or "radar" or "rwr" or "ew_pod" or "dircm" || gear is not null)
         {
             SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>> { [$"{role}.simdef"] = result });
         }
@@ -3042,6 +3064,22 @@ public static class ConfigBaker
         }
 
         IrSeekerSpec d = IrSeekerSpec.Default(kind, preferredMode);
+        double? legacyFovRad = fields.OptionalNumber("field_of_view_rad");
+        double? scanFovRad = fields.OptionalNumber("scan_fov_rad");
+        if (legacyFovRad is not null && scanFovRad is not null)
+        {
+            throw new InvalidDataException("Specify only one of ir_seeker.field_of_view_rad (legacy alias) and ir_seeker.scan_fov_rad.");
+        }
+
+        double? authoredScanFovRad = scanFovRad ?? legacyFovRad;
+        double? ifovRad = fields.OptionalNumber("ifov_rad");
+        double? trackSnrRad = fields.OptionalNumber("track_snr_threshold");
+        double? trackDropSnrRad = fields.OptionalNumber("track_drop_snr_threshold");
+        if (trackSnrRad is not null && trackDropSnrRad is not null)
+        {
+            throw new InvalidDataException("Specify only one of ir_seeker.track_snr_threshold (legacy name) and ir_seeker.track_drop_snr_threshold.");
+        }
+
         IrSeekerSpec spec = d with
         {
             NoiseEquivalentIrradianceWm2 = fields.OptionalNumber("noise_equivalent_irradiance_wm2") ?? d.NoiseEquivalentIrradianceWm2,
@@ -3051,12 +3089,13 @@ public static class ConfigBaker
             MwirBlipNoiseCoefficientWm2 = fields.OptionalNumber("mwir_blip_noise_coefficient_wm2") ?? d.MwirBlipNoiseCoefficientWm2,
             NearUvBlipNoiseCoefficientWm2 = fields.OptionalNumber("near_uv_blip_noise_coefficient_wm2") ?? d.NearUvBlipNoiseCoefficientWm2,
             NearUvNoiseEquivalentIrradianceWm2 = fields.OptionalNumber("near_uv_noise_equivalent_irradiance_wm2") ?? d.NearUvNoiseEquivalentIrradianceWm2,
-            FieldOfViewRad = fields.OptionalNumber("field_of_view_rad") ?? d.FieldOfViewRad,
+            FieldOfViewRad = authoredScanFovRad ?? d.FieldOfViewRad,
+            IfovRad = ifovRad ?? ((authoredScanFovRad is double authoredScan && authoredScan < d.IfovRad) ? authoredScan : d.IfovRad),
             GimbalLimitRad = fields.OptionalNumber("gimbal_limit_rad") ?? d.GimbalLimitRad,
             MaxSlewRateRadps = fields.OptionalNumber("max_slew_rate_radps") ?? d.MaxSlewRateRadps,
             ReticleGainRadpsPerUnit = fields.OptionalNumber("reticle_gain_radps_per_unit") ?? d.ReticleGainRadpsPerUnit,
             AcquisitionSnrThreshold = fields.OptionalNumber("acquisition_snr_threshold") ?? d.AcquisitionSnrThreshold,
-            TrackSnrThreshold = fields.OptionalNumber("track_snr_threshold") ?? d.TrackSnrThreshold,
+            TrackSnrThreshold = trackSnrRad ?? trackDropSnrRad ?? d.TrackSnrThreshold,
             MaxLosRateRadps = fields.OptionalNumber("max_los_rate_radps") ?? d.MaxLosRateRadps,
             ReticleSpinHz = fields.OptionalNumber("reticle_spin_hz") ?? d.ReticleSpinHz,
             DeadZoneRadius = fields.OptionalNumber("dead_zone_radius") ?? d.DeadZoneRadius,

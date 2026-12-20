@@ -154,9 +154,11 @@ public static class IrSeekerKernel
         }
 
         // During a coast and during the short post-coast settling hold the seeker only accepts energy
-        // inside the narrowed dwell gate; full-IFOV tracking resumes after the hold, by which time a
+        // inside the narrowed dwell gate; full scan-FOV tracking resumes after the hold, by which time a
         // flare that separated from the target has drifted out of the instantaneous field of view.
-        double gateRad = (wasCoasting || settling) ? Math.Min(spec.IrccmNarrowGateRad, spec.FieldOfViewRad) : spec.FieldOfViewRad;
+        // The gate is the scan/tracking FOV (ScanFovRad); the detector pixel solid angle (IfovRad) only
+        // enters the optical path's background/BLIP irradiance.
+        double gateRad = (wasCoasting || settling) ? Math.Min(spec.IrccmNarrowGateRad, spec.ScanFovRad) : spec.ScanFovRad;
         Vec3d rightB;
         Vec3d downB;
         BuildGimbalBasis(gateBody, out rightB, out downB);
@@ -168,7 +170,7 @@ public static class IrSeekerKernel
             (spec.PreferredMode == IrSeekerMode.TwoColorNearUv || baseMode == IrSeekerMode.TwoColorNearUv);
         if (nearUvVariant)
         {
-            double nearUvBackgroundWm2 = EvaluateNearUvBackground(environment, sensorPositionM, gateWorld, spec.FieldOfViewRad);
+            double nearUvBackgroundWm2 = EvaluateNearUvBackground(environment, sensorPositionM, gateWorld, spec.IfovRad);
             bool daytime = nearUvBackgroundWm2 > spec.NearUvDaylightThresholdWm2;
             mode = daytime ? IrSeekerMode.TwoColorNearUv : IrSeekerMode.RosetteFallback;
         }
@@ -236,12 +238,24 @@ public static class IrSeekerKernel
         for (int j = 0; j < dircmBeams.Length; j++)
         {
             DircmBeam beam = dircmBeams[j];
-            if (!beam.Valid)
+            if (!beam.Emitting)
             {
                 continue;
             }
 
-            SpectralBandValues values = beam.OnDomeIrradianceWm2;
+            // The beam record's OnDomeIrradianceWm2 is pre-baked for the cued victim and is
+            // never used here. Evaluate the physical emitter at THIS seeker's actual position
+            // and body-fixed front dome: divergence cone around the actual aim, 1/R^2 range
+            // coupling at the real receiver range, cos^1.5(alpha) front-hemisphere dome
+            // transmission, and the terrain/cloud/horizon optical path from beam origin to
+            // receiver. An unrelated seeker outside the aimed cone or behind an occluder gets
+            // an all-zero link even when the turret is at full power and cued on another missile.
+            if (!DircmKernel.EvaluateReceiverLink(in beam, sensorPositionM, q, in environment, out DircmReceiverLink link))
+            {
+                continue;
+            }
+
+            SpectralBandValues values = link.OnDomeIrradianceWm2;
             double bSwir = CleanNonNegative(values[(int)SpectralBand.Swir]) +
                 CleanNonNegative(values[(int)SpectralBand.Laser1064]) +
                 CleanNonNegative(values[(int)SpectralBand.Laser1540]);
@@ -310,7 +324,7 @@ public static class IrSeekerKernel
                         double jf = Dot(appBody, gateBody);
                         double jSin = Math.Sqrt((jr * jr) + (jd * jd));
                         double jTheta = Math.Atan2(jSin, jf);
-                        if (jTheta <= spec.FieldOfViewRad + 1e-12)
+                        if (jTheta <= spec.ScanFovRad + 1e-12)
                         {
                             double phiJ = jSin > 1e-12 ? Math.Atan2(jd, jr) : 0.0;
                             double deltaPhi = beam.ModulationPhaseOffsetRad + (TwoPi * (freq - spec.ReticleSpinHz) * simTimeS);
@@ -419,7 +433,7 @@ public static class IrSeekerKernel
                     ToM = pr.PositionM,
                     Bands = bands,
                     Target = pr,
-                    IfovRad = spec.FieldOfViewRad,
+                    IfovRad = spec.IfovRad,
                 };
                 result = OpticalPathIntegrator.Evaluate(in environment, in sunRequest);
                 pathEvaluated = true;
@@ -447,7 +461,7 @@ public static class IrSeekerKernel
 
             double cosPhi = sinTheta > 1e-12 ? rcomp / sinTheta : 0.0;
             double sinPhi = sinTheta > 1e-12 ? dcomp / sinTheta : 1.0;
-            double rNorm = theta / spec.FieldOfViewRad;
+            double rNorm = theta / spec.ScanFovRad;
             if (rNorm > 1.0)
             {
                 rNorm = 1.0;
@@ -466,7 +480,7 @@ public static class IrSeekerKernel
                     ToM = pr.PositionM,
                     Bands = bands,
                     Target = pr,
-                    IfovRad = spec.FieldOfViewRad,
+                    IfovRad = spec.IfovRad,
                 };
                 result = OpticalPathIntegrator.Evaluate(in environment, in request);
             }
@@ -818,10 +832,17 @@ public static class IrSeekerKernel
                 if (irccmActive)
                 {
                     // Brightness jump: current in-gate energy exceeds eta times the tracked reference
-                    // baseline (an EMA of prior tracked energy, so a physical flare ignition that ramps
-                    // over tens of milliseconds still registers as a jump before the baseline adapts).
+                    // baseline (an EMA of prior tracked energy) AND the raw one-tick step excess is a
+                    // large enough fraction of that EMA-lag excess. The EMA gate catches a flare ignition
+                    // that ramps over tens of milliseconds; the abruptness guard rejects smooth
+                    // range-closure ramps, where the EMA ratio can exceed eta at high closure rates while
+                    // each raw one-tick step is only a few percent (raw excess / EMA excess ~ dt/tau).
                     double baselineE = p.TrackIrradianceWm2;
-                    if (baselineE > 0.0 && sumTrack > spec.IrccmBrightnessJumpEta * baselineE)
+                    double previousInstantE = p.TrackInstantIrradianceWm2;
+                    double emaExcess = sumTrack - baselineE;
+                    double rawExcess = sumTrack - previousInstantE;
+                    bool abruptStep = !(previousInstantE > 0.0) || spec.IrccmBrightnessMinStepRatio <= 0.0 || rawExcess * baselineE > spec.IrccmBrightnessMinStepRatio * emaExcess * previousInstantE;
+                    if (baselineE > 0.0 && sumTrack > spec.IrccmBrightnessJumpEta * baselineE && abruptStep)
                     {
                         brightJump = true;
                     }
@@ -864,7 +885,7 @@ public static class IrSeekerKernel
                     gimbalAtLimitFlag = coastClamped;
                     double remaining = duration - dt;
                     double elapsed = 0.0;
-                    bool diverged = AngleBetween(freeWorld, actualWorld) > spec.FieldOfViewRad;
+                    bool diverged = AngleBetween(freeWorld, actualWorld) > spec.ScanFovRad;
                     if (diverged || remaining <= 0.0)
                     {
                         ns = ResetTrack(ns) with
@@ -899,7 +920,7 @@ public static class IrSeekerKernel
                     gimbalAtLimitFlag = atLimit;
                     slewSaturatedFlag = saturated;
                     Vec3d newBoresightWorld = NormalizeOrZero(Rotate(q, newGimbalBody));
-                    bool centroidOut = IsZero(newBoresightWorld) || AngleBetween(centroidWorld, newBoresightWorld) > spec.FieldOfViewRad;
+                    bool centroidOut = IsZero(newBoresightWorld) || AngleBetween(centroidWorld, newBoresightWorld) > spec.ScanFovRad;
                     if (centroidOut)
                     {
                         // Gimbal stop or slew saturation let the tracked centroid exit the IFOV: clean break.
@@ -941,6 +962,7 @@ public static class IrSeekerKernel
                             CoastElapsedS = 0.0,
                             PostCoastHoldS = p.PostCoastHoldS > 0.0 ? Math.Max(0.0, p.PostCoastHoldS - dt) : 0.0,
                             TrackIrradianceWm2 = updatedBaseline,
+                            TrackInstantIrradianceWm2 = sumTrack,
                             TrackSnr = snr,
                             LockTimeS = p.LockTimeS + dt,
                         };
@@ -962,7 +984,7 @@ public static class IrSeekerKernel
             }
 
             gimbalAtLimitFlag = coastClamped;
-            bool diverged = AngleBetween(freeWorld, actualWorld) > spec.FieldOfViewRad;
+            bool diverged = AngleBetween(freeWorld, actualWorld) > spec.ScanFovRad;
             double elapsed = p.CoastElapsedS + dt;
             double remaining = p.CoastRemainingS - dt;
             double decay = Math.Exp(-spec.IrccmCoastRateDecayPerS * elapsed);
@@ -1012,7 +1034,7 @@ public static class IrSeekerKernel
                     gimbalAtLimitFlag = reAtLimit;
                     slewSaturatedFlag = reSaturated;
                     Vec3d newBoresightWorld = NormalizeOrZero(Rotate(q, newGimbalBody));
-                    reacquiredOk = !IsZero(newBoresightWorld) && AngleBetween(centroidWorld, newBoresightWorld) <= spec.FieldOfViewRad;
+                    reacquiredOk = !IsZero(newBoresightWorld) && AngleBetween(centroidWorld, newBoresightWorld) <= spec.ScanFovRad;
                 }
 
                 if (reacquired && reacquiredOk)
@@ -1031,6 +1053,7 @@ public static class IrSeekerKernel
                         CoastElapsedS = 0.0,
                         PostCoastHoldS = spec.IrccmCoastMinS,
                         TrackIrradianceWm2 = sumTrack,
+                        TrackInstantIrradianceWm2 = sumTrack,
                         TrackSnr = snr,
                         LockTimeS = p.LockTimeS + dt,
                     };
@@ -1057,7 +1080,7 @@ public static class IrSeekerKernel
                 gimbalAtLimitFlag = atLimit;
                 slewSaturatedFlag = saturated;
                 Vec3d newBoresightWorld = NormalizeOrZero(Rotate(q, newGimbalBody));
-                bool centroidOut = IsZero(newBoresightWorld) || AngleBetween(centroidWorld, newBoresightWorld) > spec.FieldOfViewRad;
+                bool centroidOut = IsZero(newBoresightWorld) || AngleBetween(centroidWorld, newBoresightWorld) > spec.ScanFovRad;
                 if (centroidOut)
                 {
                     ns = ResetTrack(ns) with
@@ -1082,6 +1105,7 @@ public static class IrSeekerKernel
                         CoastElapsedS = 0.0,
                         PostCoastHoldS = 0.0,
                         TrackIrradianceWm2 = sumTrack,
+                        TrackInstantIrradianceWm2 = sumTrack,
                         TrackSnr = snr,
                         LockTimeS = dt,
                     };
@@ -1159,6 +1183,7 @@ public static class IrSeekerKernel
         writer.Write(state.CoastElapsedS);
         writer.Write(state.PostCoastHoldS);
         writer.Write(state.TrackIrradianceWm2);
+        writer.Write(state.TrackInstantIrradianceWm2);
         writer.Write(state.TrackSnr);
         writer.Write(state.LockTimeS);
         writer.Write(state.SimTimeS);
@@ -1211,6 +1236,7 @@ public static class IrSeekerKernel
             !IsFinite(state.CoastRateMemoryWorldRadps) || !IsFinite(state.CoastAnchorLosDirWorld) ||
             !double.IsFinite(state.CoolantRemainingS) || !double.IsFinite(state.CoastRemainingS) ||
             !double.IsFinite(state.CoastElapsedS) || !double.IsFinite(state.PostCoastHoldS) || !double.IsFinite(state.TrackIrradianceWm2) ||
+            !double.IsFinite(state.TrackInstantIrradianceWm2) ||
             !double.IsFinite(state.TrackSnr) || !double.IsFinite(state.LockTimeS) ||
             !double.IsFinite(state.SimTimeS) || !double.IsFinite(state.LastDtS))
         {
@@ -1218,7 +1244,7 @@ public static class IrSeekerKernel
         }
 
         if (state.CoolantRemainingS < 0.0 || state.CoastRemainingS < 0.0 || state.CoastElapsedS < 0.0 ||
-            state.PostCoastHoldS < 0.0 || state.TrackIrradianceWm2 < 0.0 || state.TrackSnr < 0.0 || state.LockTimeS < 0.0 ||
+            state.PostCoastHoldS < 0.0 || state.TrackIrradianceWm2 < 0.0 || state.TrackInstantIrradianceWm2 < 0.0 || state.TrackSnr < 0.0 || state.LockTimeS < 0.0 ||
             state.SimTimeS < 0.0 || state.LastDtS < 0.0 || state.CoastTriggerCount != 0 && state.TickCount == 0)
         {
             throw new InvalidOperationException("IR seeker state contains a negative scalar or a counter inconsistent with its tick count.");
@@ -1236,7 +1262,7 @@ public static class IrSeekerKernel
             if (!IsZero(state.LosDirWorld) || !IsZero(state.LosRateWorldRadps) || !IsZero(state.TrackCentroidDirBody) ||
                 !IsZero(state.LastCentroidErrorRd) || !IsZero(state.CoastRateMemoryWorldRadps) ||
                 !IsZero(state.CoastAnchorLosDirWorld) || state.CoolantRemainingS != 0.0 || state.CoolantExhausted ||
-                state.CoastRemainingS != 0.0 || state.CoastElapsedS != 0.0 || state.PostCoastHoldS != 0.0 || state.TrackIrradianceWm2 != 0.0 ||
+                state.CoastRemainingS != 0.0 || state.CoastElapsedS != 0.0 || state.PostCoastHoldS != 0.0 || state.TrackIrradianceWm2 != 0.0 || state.TrackInstantIrradianceWm2 != 0.0 ||
                 state.TrackSnr != 0.0 || state.LockTimeS != 0.0 || state.LastDtS != 0.0)
             {
                 throw new InvalidOperationException("Default pre-first-tick IR seeker state must have zero track, memory and coolant fields.");
@@ -1305,7 +1331,7 @@ public static class IrSeekerKernel
             if (!IsZero(state.LosDirWorld) || !IsZero(state.LosRateWorldRadps) || !IsZero(state.TrackCentroidDirBody) ||
                 !IsZero(state.LastCentroidErrorRd) || !IsZero(state.CoastRateMemoryWorldRadps) ||
                 !IsZero(state.CoastAnchorLosDirWorld) || state.CoastRemainingS != 0.0 || state.CoastElapsedS != 0.0 ||
-                state.PostCoastHoldS != 0.0 || state.TrackIrradianceWm2 != 0.0 || state.TrackSnr != 0.0 || state.LockTimeS != 0.0)
+                state.PostCoastHoldS != 0.0 || state.TrackIrradianceWm2 != 0.0 || state.TrackInstantIrradianceWm2 != 0.0 || state.TrackSnr != 0.0 || state.LockTimeS != 0.0)
             {
                 throw new InvalidOperationException("Searching/Lost IR seeker state must not carry track or coast memory.");
             }
@@ -1337,9 +1363,9 @@ public static class IrSeekerKernel
                 throw new InvalidOperationException("Locked IR seeker state must not carry coast memory.");
             }
 
-            if (!(state.TrackIrradianceWm2 > 0.0) || state.TrackSnr + 1e-9 < spec.TrackSnrThreshold)
+            if (!(state.TrackIrradianceWm2 > 0.0) || !(state.TrackInstantIrradianceWm2 > 0.0) || state.TrackSnr + 1e-9 < spec.TrackSnrThreshold)
             {
-                throw new InvalidOperationException("Locked IR seeker state must carry a tracked signal at or above TrackSnrThreshold.");
+                throw new InvalidOperationException("Locked IR seeker state must carry tracked baseline and instantaneous energies and a signal at or above TrackSnrThreshold.");
             }
 
             if (state.PostCoastHoldS > spec.IrccmCoastMinS + 1e-9)
@@ -1348,7 +1374,7 @@ public static class IrSeekerKernel
             }
 
             double centroidOffset = AngleBetween(state.TrackCentroidDirBody, state.GimbalDirBody);
-            if (centroidOffset > spec.FieldOfViewRad + 1e-6)
+            if (centroidOffset > spec.ScanFovRad + 1e-6)
             {
                 throw new InvalidOperationException("Locked IR seeker centroid lies outside the IFOV of its gimbal boresight.");
             }
@@ -1422,6 +1448,7 @@ public static class IrSeekerKernel
             CoastElapsedS = 0.0,
             PostCoastHoldS = 0.0,
             TrackIrradianceWm2 = 0.0,
+            TrackInstantIrradianceWm2 = 0.0,
             TrackSnr = 0.0,
             LockTimeS = 0.0,
         };

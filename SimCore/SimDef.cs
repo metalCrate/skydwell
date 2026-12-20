@@ -265,7 +265,7 @@ public static class SimDef
                 out ReadOnlySpan<byte> finHingeSection, out ReadOnlySpan<byte> radarTrackerSection,
                 out ReadOnlySpan<byte> radarModeProfilesSection, out ReadOnlySpan<byte> ballisticThermalSection,
                 out ReadOnlySpan<byte> gncExtensionSection, out ReadOnlySpan<byte> irSeekerSection,
-                out ReadOnlySpan<byte> thermalSourceSection);
+                out ReadOnlySpan<byte> thermalSourceSection, out ReadOnlySpan<byte> irSeekerDetectorSection);
             try
             {
                 switch (role)
@@ -391,6 +391,17 @@ public static class SimDef
                         if (!irSeekerSection.IsEmpty)
                         {
                             ordnance = ordnance.WithIrSeeker(ReadIrSeeker(irSeekerSection));
+                        }
+
+                        if (!irSeekerDetectorSection.IsEmpty)
+                        {
+                            if (ordnance.IrSeeker is null)
+                            {
+                                throw new InvalidDataException("IR seeker detector section requires an IR seeker definition.");
+                            }
+
+                            double ifovRad = IrSeekerDetectorPersistence.Read(irSeekerDetectorSection);
+                            ordnance = ordnance.WithIrSeeker(ordnance.IrSeeker with { IfovRad = ifovRad });
                         }
 
                         if (!seekerCcmSection.IsEmpty)
@@ -783,7 +794,7 @@ public static class SimDef
         out ReadOnlySpan<byte> finHingeSection, out ReadOnlySpan<byte> radarTrackerSection,
         out ReadOnlySpan<byte> radarModeProfilesSection, out ReadOnlySpan<byte> ballisticThermalSection,
         out ReadOnlySpan<byte> gncExtensionSection, out ReadOnlySpan<byte> irSeekerSection,
-        out ReadOnlySpan<byte> thermalSourceSection)
+        out ReadOnlySpan<byte> thermalSourceSection, out ReadOnlySpan<byte> irSeekerDetectorSection)
     {
         gear = default;
         groundEffect = default;
@@ -809,6 +820,7 @@ public static class SimDef
         gncExtensionSection = default;
         irSeekerSection = default;
         thermalSourceSection = default;
+        irSeekerDetectorSection = default;
         if (pack.Length < HeaderSize || pack.Length > MaxPackBytes || !pack[..8].SequenceEqual(Magic) ||
             BinaryPrimitives.ReadUInt16LittleEndian(pack[8..]) != 1 ||
             BinaryPrimitives.ReadUInt32LittleEndian(pack[16..]) != pack.Length - HeaderSize)
@@ -1159,6 +1171,23 @@ public static class SimDef
                 }
 
                 thermalSourceSection = payload;
+            }
+            else if (id == 26)
+            {
+                // Optional role-local ordnance section 26 (flags=0, version=1, 8 bytes): the
+                // instantaneous detector IFOV override for an authored IR seeker. Legacy
+                // section-24-only packs omit it and load the generation default.
+                if (role != SimDefRole.Ordnance)
+                {
+                    throw new InvalidDataException("IR seeker detector section is only valid for ordnance packs.");
+                }
+
+                if (flags != 0 || version != 1 || payload.Length != IrSeekerDetectorPersistence.PayloadBytes)
+                {
+                    throw new InvalidDataException("Incompatible IR seeker detector section.");
+                }
+
+                irSeekerDetectorSection = payload;
             }
             else if (flags == 1)
             {

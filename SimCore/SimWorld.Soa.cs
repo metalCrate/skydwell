@@ -1184,6 +1184,13 @@ public sealed partial class SimWorld
         {
             writer.Write(world.rfCustomTerrainDigest);
         }
+
+        // EO/IR world configuration changes the blind scene and every optical link, so both
+        // the sun direction and a deterministic digest of the cloud field are part of the
+        // multi-body state hash (including the empty-cloud sentinel).
+        WriteVector(writer, world.eoIrSunDirectionWorld);
+        writer.Write(world.eoIrCloudField is not null);
+        writer.Write(world.eoIrCloudField?.ComputeStateDigest() ?? 0UL);
         writer.Write(world.pendingEventCount);
         writer.Write(world.pendingReplayCount);
         int capacity = world.Entities.Generations.Length;

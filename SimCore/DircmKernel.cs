@@ -223,15 +223,34 @@ public readonly record struct DircmState
 }
 
 /// <summary>
-/// Physical beam delivered by one turret on one tick. Consumers (IR seekers) must gate on
-/// <see cref="Valid"/>: an invalid beam carries zero irradiance in every band even though
-/// <see cref="OriginM"/> and <see cref="DirectionWorld"/> still describe the actual turret
-/// aim and <see cref="RangeM"/> the stored cue range.
+/// Physical beam state of one turret on one tick. <see cref="Emitting"/>, <see cref="Kind"/>,
+/// <see cref="OriginM"/>, <see cref="DirectionWorld"/>, <see cref="EmissionBands"/>,
+/// <see cref="PowerW"/> and <see cref="DivergenceRad"/> describe the real emitted beam, while
+/// <see cref="Valid"/> and <see cref="OnDomeIrradianceWm2"/> are a pre-baked diagnostic for the
+/// single cued victim only. A seeker or any other receiver must evaluate its own geometry with
+/// <see cref="DircmKernel.EvaluateReceiverLink"/> and must never consume
+/// <see cref="OnDomeIrradianceWm2"/> as its own irradiance: that field is baked for the cued
+/// victim's range, dome aspect and passband. A beam can be <see cref="Emitting"/> while
+/// <see cref="Valid"/> is false (for example when the cue lies outside the field of regard,
+/// the authored bands do not overlap the victim passband, or the cued victim's path is
+/// blocked), and a receiver other than the cued victim can still be physically illuminated.
 /// </summary>
 public readonly record struct DircmBeam
 {
-    /// <summary>True only when the full physical chain delivered finite positive in-band irradiance on the dome.</summary>
+    /// <summary>
+    /// Cued-victim diagnostic: true only when the full chain for the cued victim delivered
+    /// finite positive in-band irradiance on the cued victim's dome. It is not a physical
+    /// emission flag; physical receivers gate on <see cref="Emitting"/> through
+    /// <see cref="DircmKernel.EvaluateReceiverLink"/>.
+    /// </summary>
     public bool Valid { get; init; }
+
+    /// <summary>
+    /// True iff the turret is engaged and emitting its physical beam this tick, independent of
+    /// whether the cued victim's passband, aim or optical-path chain delivers any energy.
+    /// False when disengaged/released and for a default beam.
+    /// </summary>
+    public bool Emitting { get; init; }
 
     public DircmKind Kind { get; init; }
 
@@ -244,8 +263,24 @@ public readonly record struct DircmBeam
     /// <summary>Stored cue range from the turret to the threat in metres; 0 when disengaged.</summary>
     public double RangeM { get; init; }
 
-    /// <summary>Per-band on-dome irradiance after tau_b, AR(1) jitter + aim error, and T_dome. Bands outside the delivered emission/passband overlap are exactly 0.0.</summary>
+    /// <summary>
+    /// Cued-victim diagnostic only: per-band irradiance pre-baked on the cued victim's dome
+    /// from the cue range, the cue dome cosine, the authored emission bands intersected with
+    /// the victim passband, aim/jitter error and the cued path. Bands outside that overlap are
+    /// exactly 0.0. It is not the irradiance at any other receiver (nor at the cued victim's
+    /// dome when its passband excluded an authored band) and must NOT be used by IR seekers;
+    /// call <see cref="DircmKernel.EvaluateReceiverLink"/> per receiver instead.
+    /// </summary>
     public SpectralBandValues OnDomeIrradianceWm2 { get; init; }
+
+    /// <summary>Authored emitter bands (always radiometric, never narrowed to the cued victim passband). <see cref="PowerW"/> is split equally across these bands.</summary>
+    public SpectralBandMask EmissionBands { get; init; }
+
+    /// <summary>Authored total emitted power in watts, split equally across the bands in <see cref="EmissionBands"/>.</summary>
+    public double PowerW { get; init; }
+
+    /// <summary>Authored full beam divergence theta_div in radians, used for the Gaussian pointing profile exp(-2 * offAxis^2 / theta_div^2) and the spot area (pi/4) * (range * theta_div)^2.</summary>
+    public double DivergenceRad { get; init; }
 
     /// <summary>True only for an arc lamp with a positive modulation frequency; always false for a laser.</summary>
     public bool ModulatedAtReticle { get; init; }
@@ -255,6 +290,81 @@ public readonly record struct DircmBeam
 
     /// <summary>Lamp modulation phase offset delta_phi_jam in radians, passed through from the spec.</summary>
     public double ModulationPhaseOffsetRad { get; init; }
+}
+
+/// <summary>
+/// Result of one physical, causal per-receiver DIRCM link evaluation from an emitted
+/// <see cref="DircmBeam"/> to one receiver dome, produced by
+/// <see cref="DircmKernel.EvaluateReceiverLink"/>. Every numeric field is finite; fields for
+/// stages that were not reached stay 0/false (see each field). <see cref="OnDomeIrradianceWm2"/>
+/// is the irradiance actually delivered to this receiver, derived only from the beam's
+/// physical fields and this receiver's geometry/path; it is never copied from the beam's
+/// pre-baked cued-victim value.
+/// </summary>
+public readonly record struct DircmReceiverLink
+{
+    /// <summary>True when the beam was emitting and physically valid; false only for a non-emitting or physically invalid beam (in which case the whole link is default/zero).</summary>
+    public bool Emitting { get; init; }
+
+    /// <summary>True iff the path is unblocked and at least one band delivers finite positive irradiance on this receiver's dome; equals the return value of <see cref="DircmKernel.EvaluateReceiverLink"/>.</summary>
+    public bool Illuminated { get; init; }
+
+    /// <summary>True iff <see cref="OpticalPathIntegrator.Evaluate"/> was called for the beam-origin to receiver segment. False for non-emitting/invalid beams and for receivers rejected before the path call (behind/at the dome rim, outside the modeled beam cone, non-finite/non-positive range, or non-finite/zero spot area or coupling).</summary>
+    public bool PathEvaluated { get; init; }
+
+    /// <summary>True when the shared path integrator reported an obstruction (geometric horizon or optical terrain); delivered energy is zero.</summary>
+    public bool BlockedByObstruction { get; init; }
+
+    /// <summary>Obstruction reported by the path integrator (None/Horizon/Terrain); None when no path was evaluated or the path was clear.</summary>
+    public OpticalObstruction Obstruction { get; init; }
+
+    /// <summary>True when cloud optical depth was positive on this path and the maximum in-band transmittance fell below <see cref="DircmKernel.MinUsefulTransmittanceLin"/>: the beam is completely blocked.</summary>
+    public bool BlockedByClouds { get; init; }
+
+    /// <summary>True whenever the maximum in-band transmittance is below <see cref="DircmKernel.MinUsefulTransmittanceLin"/> (dense cloud or extreme clear-air extinction): the beam is completely blocked and delivered energy is zero.</summary>
+    public bool BlockedByAttenuation { get; init; }
+
+    /// <summary>Actual geometric range from the beam origin to the receiver in metres (not the beam's stored cue range); 0 when the beam is non-emitting/invalid or the range is not finite/positive.</summary>
+    public double RangeM { get; init; }
+
+    /// <summary>Angle in radians between the receiver direction from the beam origin and the beam's actual aim (<see cref="DircmBeam.DirectionWorld"/>), in [0, pi]; 0 when not reached.</summary>
+    public double OffAxisAngleRad { get; init; }
+
+    /// <summary>Gaussian pointing factor exp(-2 * offAxis^2 / divergence^2); exactly 0 outside the modeled cone (offAxis &gt; 4*divergence) or when it would be &lt;= 1e-15/underflow. 0 when not reached.</summary>
+    public double PointingAttenuationLin { get; init; }
+
+    /// <summary>Outward front-dome cosine -dot(u, domeNormal), where u is the unit direction from beam origin to receiver and domeNormal is body +X rotated by the receiver attitude; a value &lt;= 0 means the receiver lies outside the front hemisphere and is not illuminated.</summary>
+    public double DomeCosineAlpha { get; init; }
+
+    /// <summary>Dome transmission max(0, cosAlpha)^1.5 = <see cref="DircmKernel.ComputeDomeTransmission"/>(<see cref="DomeCosineAlpha"/>); exactly 0 at/behind the rim or when not reached.</summary>
+    public double DomeTransmissionLin { get; init; }
+
+    /// <summary>Cloud optical depth reported by the path integrator on this segment; 0 when no cloud extinction is present or no path was evaluated.</summary>
+    public double CloudOpticalDepth { get; init; }
+
+    /// <summary>Maximum transmittance over the beam's authored emission bands on this segment; 0 when no path was evaluated or the path is obstructed.</summary>
+    public double PathTransmittanceLin { get; init; }
+
+    /// <summary>
+    /// Delivered per-band irradiance on this receiver's dome in W/m^2: (PowerW / count(EmissionBands)) * tau_b * pointing * dome / ((pi/4) * (RangeM * divergence)^2), using this receiver's actual range and the beam's authored emission bands (not the cued victim's passband). Bands that are not emitted, have non-positive transmittance, or are non-finite are exactly 0.0.
+    /// </summary>
+    public SpectralBandValues OnDomeIrradianceWm2 { get; init; }
+
+    /// <summary>Sum of the six radiometric bands of <see cref="OnDomeIrradianceWm2"/> in W/m^2; 0 when not illuminated.</summary>
+    public double TotalOnDomeIrradianceWm2
+    {
+        get
+        {
+            SpectralBandValues values = OnDomeIrradianceWm2;
+            double total = 0.0;
+            for (int bandIndex = 0; bandIndex < 6; bandIndex++)
+            {
+                total += values[bandIndex];
+            }
+
+            return total;
+        }
+    }
 }
 
 /// <summary>
@@ -406,6 +516,14 @@ public readonly record struct DircmDiagnostics
 /// (JitterRngInitialized == false) seeds from <see cref="DefaultJitterSeed"/>. The jitter is
 /// added to the slew/aim error in the tangent plane of the actual turret aim before the
 /// Gaussian pointing-loss factor is applied.</para>
+/// <para><b>Per-receiver links:</b> <see cref="Evaluate"/> emits the physical beam description
+/// (<see cref="DircmBeam.Emitting"/>, <see cref="DircmBeam.EmissionBands"/>,
+/// <see cref="DircmBeam.PowerW"/>, <see cref="DircmBeam.DivergenceRad"/>) alongside the
+/// cued-victim diagnostic (<see cref="DircmBeam.Valid"/> and
+/// <see cref="DircmBeam.OnDomeIrradianceWm2"/>). Every real receiver (IR seeker or otherwise)
+/// must call <see cref="EvaluateReceiverLink"/> for its own irradiance; that evaluator is
+/// causal and physical, uses only the actual aim/origin and this receiver's geometry and
+/// optical path, and never reads the pre-baked cued-victim values.</para>
 /// </summary>
 public static class DircmKernel
 {
@@ -468,7 +586,7 @@ public static class DircmKernel
     /// <param name="simTimeS">Simulation time in seconds; validated finite (the kernel itself is memoryless in time).</param>
     /// <param name="dt">Nonnegative finite tick duration in seconds.</param>
     /// <param name="next">New turret state; all fields finite and within the authored FOR.</param>
-    /// <param name="beam">Physical beam record; invalid with zero irradiance whenever any stage of the chain blocks it.</param>
+    /// <param name="beam">Physical beam record. <see cref="DircmBeam.Emitting"/> is true whenever the turret is engaged; <see cref="DircmBeam.Valid"/> and <see cref="DircmBeam.OnDomeIrradianceWm2"/> are the cued-victim diagnostic and are invalid/zero whenever any stage of the cued chain blocks it. The physical fields (<see cref="DircmBeam.EmissionBands"/>, <see cref="DircmBeam.PowerW"/>, <see cref="DircmBeam.DivergenceRad"/>) always carry the authored spec values; other receivers must evaluate their own link with <see cref="EvaluateReceiverLink"/>.</param>
     /// <param name="diagnostics">Per-stage finite diagnostics.</param>
     public static bool Evaluate(
         DircmSpec spec,
@@ -953,11 +1071,15 @@ public static class DircmKernel
         beam = new DircmBeam
         {
             Valid = beamValid,
+            Emitting = engaged,
             Kind = spec.Kind,
             OriginM = originM,
             DirectionWorld = aimWorld,
             RangeM = engaged ? storedRangeM : 0.0,
             OnDomeIrradianceWm2 = delivered,
+            EmissionBands = spec.EmissionBands,
+            PowerW = spec.PowerW,
+            DivergenceRad = spec.DivergenceRad,
             ModulatedAtReticle = lampModulated,
             ModulationFrequencyHz = spec.ModulationFrequencyHz,
             ModulationPhaseOffsetRad = spec.ModulationPhaseOffsetRad,
@@ -1004,6 +1126,312 @@ public static class DircmKernel
         };
 
         return beamValid;
+    }
+
+    /// <summary>
+    /// Evaluates the physical, causal link from one emitted <see cref="DircmBeam"/> to one
+    /// receiver dome and returns true iff <see cref="DircmReceiverLink.Illuminated"/> (positive
+    /// finite delivered in-band energy on an unblocked path). This is the per-receiver
+    /// irradiance model: it uses only the beam's physical fields (actual origin and aim,
+    /// authored power, divergence and emission bands) and the receiver's own position, body
+    /// attitude and optical path. It never reads <see cref="DircmBeam.Valid"/> or
+    /// <see cref="DircmBeam.OnDomeIrradianceWm2"/>, and never uses <see cref="DircmBeam.RangeM"/>
+    /// for the link budget. Zero allocations; safe to call once per emitting beam per receiver
+    /// per tick.
+    /// <para><b>Geometry:</b> the receiver dome normal is body +X rotated by
+    /// <paramref name="receiverBodyToWorld"/>; u is the unit vector from the beam origin to the
+    /// receiver. The outward front-dome cosine is alpha = -dot(u, domeNormal); the receiver must
+    /// be in the front hemisphere (alpha &gt; 0) and receives T_dome = max(0, alpha)^1.5. The
+    /// beam cone is measured about the actual aim <see cref="DircmBeam.DirectionWorld"/>:
+    /// offAxis = acos(clamp(dot(u, aim))), pointing = exp(-2 * offAxis^2 / divergence^2),
+    /// explicitly zero when offAxis &gt; 4*divergence or pointing &lt;= 1e-15/underflow.</para>
+    /// <para><b>Link budget:</b> an on-axis receiver at actual range R receives
+    /// P_b = PowerW / count(EmissionBands) per authored emission band (not narrowed to the cued
+    /// victim passband) through tau_b of the shared path integrator, times pointing times
+    /// T_dome divided by the Gaussian spot area (pi/4)*(R*divergence)^2.</para>
+    /// <para><b>Path gate:</b> the optical path is evaluated from <see cref="DircmBeam.OriginM"/>
+    /// to <paramref name="receiverPositionM"/> over <see cref="DircmBeam.EmissionBands"/>
+    /// with target <c>default</c> and IFOV = divergence. A horizon/terrain obstruction sets
+    /// <see cref="DircmReceiverLink.BlockedByObstruction"/>; otherwise the maximum in-band
+    /// transmittance below <see cref="MinUsefulTransmittanceLin"/> sets
+    /// <see cref="DircmReceiverLink.BlockedByAttenuation"/> (and
+    /// <see cref="DircmReceiverLink.BlockedByClouds"/> when cloud optical depth is positive).
+    /// Both gates deliver zero energy.</para>
+    /// <para><b>Early rejection:</b> a non-emitting or physically invalid beam returns false with
+    /// a default (all-zero) link and no path call. A physically valid emitting beam rejected
+    /// before the path call (receiver at/behind the dome rim, outside the modeled cone,
+    /// non-finite/non-positive range, or non-finite/zero spot area or coupling) returns false
+    /// with <see cref="DircmReceiverLink.Emitting"/> true, the diagnostics reached so far, zero
+    /// irradiance and <see cref="DircmReceiverLink.PathEvaluated"/> false. Non-finite
+    /// intermediates are treated as zero.</para>
+    /// </summary>
+    /// <param name="beam">Emitted beam record from <see cref="Evaluate"/>. Only its physical fields are read.</param>
+    /// <param name="receiverPositionM">Receiver dome/reference position in world ENU metres; must be finite.</param>
+    /// <param name="receiverBodyToWorld">Receiver body-to-world attitude quaternion; must be finite and nonzero (normalized internally).</param>
+    /// <param name="environment">Shared EO/IR optical environment for the beam-origin to receiver path; must be non-null.</param>
+    /// <param name="link">Per-receiver link diagnostics and delivered on-dome irradiance; all fields finite, zero for unreached stages.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="environment"/> is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="receiverPositionM"/> is non-finite, or <paramref name="receiverBodyToWorld"/> is non-finite or has zero norm. Validated before the beam state is inspected.</exception>
+    public static bool EvaluateReceiverLink(
+        in DircmBeam beam,
+        Vec3d receiverPositionM,
+        Quatd receiverBodyToWorld,
+        in OpticalEnvironment environment,
+        out DircmReceiverLink link)
+    {
+        link = default;
+        ArgumentNullException.ThrowIfNull(environment);
+        if (!IsFinite(receiverPositionM))
+        {
+            throw new ArgumentOutOfRangeException(nameof(receiverPositionM), "Receiver position must be finite.");
+        }
+
+        if (!IsFinite(receiverBodyToWorld))
+        {
+            throw new ArgumentOutOfRangeException(nameof(receiverBodyToWorld), "Receiver body attitude must be a finite quaternion.");
+        }
+
+        // Normalize the attitude robustly (scale by the largest component so huge finite
+        // components cannot overflow the squared norm). A zero quaternion has no rotation.
+        double maxQuatComponent = Math.Max(
+            Math.Max(Math.Abs(receiverBodyToWorld.X), Math.Abs(receiverBodyToWorld.Y)),
+            Math.Max(Math.Abs(receiverBodyToWorld.Z), Math.Abs(receiverBodyToWorld.W)));
+        if (!(maxQuatComponent > 0.0))
+        {
+            throw new ArgumentOutOfRangeException(nameof(receiverBodyToWorld), "Receiver body attitude quaternion must be nonzero.");
+        }
+
+        double scaledX = receiverBodyToWorld.X / maxQuatComponent;
+        double scaledY = receiverBodyToWorld.Y / maxQuatComponent;
+        double scaledZ = receiverBodyToWorld.Z / maxQuatComponent;
+        double scaledW = receiverBodyToWorld.W / maxQuatComponent;
+        double scaledNorm = Math.Sqrt((scaledX * scaledX) + (scaledY * scaledY) + (scaledZ * scaledZ) + (scaledW * scaledW));
+        var receiverBodyUnit = new Quatd(scaledX / scaledNorm, scaledY / scaledNorm, scaledZ / scaledNorm, scaledW / scaledNorm);
+
+        // ---- Physical beam gate: a non-emitting or invalid beam carries no energy anywhere.
+        if (!beam.Emitting)
+        {
+            return false;
+        }
+
+        double powerW = beam.PowerW;
+        double divergenceRad = beam.DivergenceRad;
+        SpectralBandMask emissionBands = beam.EmissionBands;
+        if (!double.IsFinite(powerW) || !(powerW > 0.0) ||
+            !double.IsFinite(divergenceRad) || !(divergenceRad > 0.0) ||
+            emissionBands == SpectralBandMask.None ||
+            (emissionBands & ~SpectralBandMask.AllRadiometric) != 0 ||
+            !IsFinite(beam.OriginM) ||
+            !TryNormalizeDirection(beam.DirectionWorld, out Vec3d aimDirection))
+        {
+            return false;
+        }
+
+        link = link with { Emitting = true };
+
+        // ---- Receiver dome normal: body +X rotated into world ENU.
+        Vec3d rotatedDomeAxis = FrameRotation.Rotate(receiverBodyUnit, new Vec3d(1.0, 0.0, 0.0));
+        if (!TryNormalizeDirection(rotatedDomeAxis, out Vec3d domeNormal))
+        {
+            return false;
+        }
+
+        // ---- Actual range vector u and range.
+        double dx = receiverPositionM.X - beam.OriginM.X;
+        double dy = receiverPositionM.Y - beam.OriginM.Y;
+        double dz = receiverPositionM.Z - beam.OriginM.Z;
+        double rangeM = Math.Sqrt((dx * dx) + (dy * dy) + (dz * dz));
+        if (!double.IsFinite(rangeM) || !(rangeM > 0.0))
+        {
+            return false;
+        }
+
+        double ux = dx / rangeM;
+        double uy = dy / rangeM;
+        double uz = dz / rangeM;
+        if (!double.IsFinite(ux) || !double.IsFinite(uy) || !double.IsFinite(uz))
+        {
+            return false;
+        }
+
+        link = link with { RangeM = rangeM };
+
+        // ---- Front-dome cosine: incoming propagation is +u, outward dome normal is +X.
+        double rawDomeCosine = -((ux * domeNormal.X) + (uy * domeNormal.Y) + (uz * domeNormal.Z));
+        double domeCosineAlpha = double.IsFinite(rawDomeCosine) ? Math.Clamp(rawDomeCosine, -1.0, 1.0) : 0.0;
+        double domeTransmissionLin = ComputeDomeTransmission(domeCosineAlpha);
+        link = link with
+        {
+            DomeCosineAlpha = domeCosineAlpha,
+            DomeTransmissionLin = domeTransmissionLin,
+        };
+        if (!(domeCosineAlpha > 0.0) || !(domeTransmissionLin > 0.0) || !double.IsFinite(domeTransmissionLin))
+        {
+            // At or behind the dome rim: no dome coupling, no path evaluation.
+            return false;
+        }
+
+        // ---- Gaussian beam cone about the actual aim.
+        double cosOffAxis = (ux * aimDirection.X) + (uy * aimDirection.Y) + (uz * aimDirection.Z);
+        if (!double.IsFinite(cosOffAxis))
+        {
+            return false;
+        }
+
+        cosOffAxis = Math.Clamp(cosOffAxis, -1.0, 1.0);
+        double offAxisAngleRad = Math.Acos(cosOffAxis);
+        double pointingAttenuationLin = 0.0;
+        if (offAxisAngleRad <= 4.0 * divergenceRad)
+        {
+            double ratio = offAxisAngleRad / divergenceRad;
+            double gaussian = Math.Exp(-2.0 * ratio * ratio);
+            if (double.IsFinite(gaussian) && gaussian > 1e-15)
+            {
+                pointingAttenuationLin = gaussian;
+            }
+        }
+
+        link = link with
+        {
+            OffAxisAngleRad = offAxisAngleRad,
+            PointingAttenuationLin = pointingAttenuationLin,
+        };
+        if (!(pointingAttenuationLin > 0.0))
+        {
+            // Outside the modeled cone (or pointing underflow): exactly zero, no path evaluation.
+            return false;
+        }
+
+        // ---- Range attenuation at the receiver's actual range: Gaussian spot area and geometric coupling.
+        double spotDiameterM = rangeM * divergenceRad;
+        double spotAreaM2 = 0.25 * Math.PI * spotDiameterM * spotDiameterM;
+        if (!(spotAreaM2 > 0.0) || !double.IsFinite(spotAreaM2))
+        {
+            // Distant/tiny geometries whose spot area overflows or underflows cannot deliver energy.
+            return false;
+        }
+
+        double coupling = pointingAttenuationLin * domeTransmissionLin / spotAreaM2;
+        if (!(coupling > 0.0) || !double.IsFinite(coupling))
+        {
+            return false;
+        }
+
+        // ---- Shared optical path from the beam origin to this receiver over the authored emission bands.
+        var request = new OpticalPathRequest
+        {
+            FromM = beam.OriginM,
+            ToM = receiverPositionM,
+            Bands = emissionBands,
+            Target = default,
+            IfovRad = divergenceRad,
+        };
+        OpticalPathResult path = OpticalPathIntegrator.Evaluate(environment, request);
+        double cloudOpticalDepth = double.IsFinite(path.CloudOpticalDepth) && path.CloudOpticalDepth > 0.0
+            ? path.CloudOpticalDepth
+            : 0.0;
+        link = link with
+        {
+            PathEvaluated = true,
+            Obstruction = path.Obstruction,
+            CloudOpticalDepth = cloudOpticalDepth,
+        };
+
+        if (path.Occluded)
+        {
+            link = link with { BlockedByObstruction = true };
+            return false;
+        }
+
+        // Maximum in-band transmittance over the authored emission bands.
+        double maxTransmittance = -1.0;
+        for (int bandIndex = 0; bandIndex < 6; bandIndex++)
+        {
+            if ((emissionBands & (SpectralBandMask)(1 << bandIndex)) == 0)
+            {
+                continue;
+            }
+
+            double tau = path.TransmittanceLin[bandIndex];
+            if (!double.IsFinite(tau) || tau < 0.0)
+            {
+                tau = 0.0;
+            }
+
+            if (tau > maxTransmittance)
+            {
+                maxTransmittance = tau;
+            }
+        }
+
+        if (!(maxTransmittance > 0.0))
+        {
+            maxTransmittance = 0.0;
+        }
+
+        link = link with { PathTransmittanceLin = maxTransmittance };
+
+        // Dense attenuation: the best in-band transmittance below 1e-3 (tau_opt >= ~7) blocks the beam completely.
+        if (!(maxTransmittance >= MinUsefulTransmittanceLin))
+        {
+            link = link with
+            {
+                BlockedByAttenuation = true,
+                BlockedByClouds = cloudOpticalDepth > 0.0,
+            };
+            return false;
+        }
+
+        // ---- Per-band delivered irradiance: equal split of authored PowerW over the authored emission bands.
+        int emittingBandCount = 0;
+        for (int bandIndex = 0; bandIndex < 6; bandIndex++)
+        {
+            if ((emissionBands & (SpectralBandMask)(1 << bandIndex)) != 0)
+            {
+                emittingBandCount++;
+            }
+        }
+
+        // emittingBandCount >= 1 because emissionBands is a nonzero radiometric-only mask.
+        double powerPerBandW = powerW / emittingBandCount;
+        SpectralBandValues values = default;
+        double sumWm2 = 0.0;
+        for (int bandIndex = 0; bandIndex < 6; bandIndex++)
+        {
+            if ((emissionBands & (SpectralBandMask)(1 << bandIndex)) == 0)
+            {
+                continue;
+            }
+
+            double tau = path.TransmittanceLin[bandIndex];
+            if (!double.IsFinite(tau) || tau <= 0.0)
+            {
+                continue;
+            }
+
+            double irradianceWm2 = powerPerBandW * tau * coupling;
+            if (!double.IsFinite(irradianceWm2) || irradianceWm2 <= 0.0)
+            {
+                continue;
+            }
+
+            values[bandIndex] = irradianceWm2;
+            sumWm2 += irradianceWm2;
+        }
+
+        if (!double.IsFinite(sumWm2) || !(sumWm2 > 0.0))
+        {
+            values = default;
+            sumWm2 = 0.0;
+        }
+
+        bool illuminated = sumWm2 > 0.0;
+        link = link with
+        {
+            Illuminated = illuminated,
+            OnDomeIrradianceWm2 = values,
+        };
+        return illuminated;
     }
 
     /// <summary>
@@ -1282,6 +1710,38 @@ public static class DircmKernel
             state1 = BitOperations.RotateLeft(second, 37);
             return output;
         }
+    }
+
+    /// <summary>
+    /// Normalizes a finite nonzero direction robustly (scaling by the largest component keeps
+    /// intermediate squares from overflowing or underflowing) and returns false for zero or
+    /// non-finite vectors. Zero allocations.
+    /// </summary>
+    private static bool TryNormalizeDirection(Vec3d direction, out Vec3d unit)
+    {
+        unit = default;
+        if (!IsFinite(direction))
+        {
+            return false;
+        }
+
+        double maxAbs = Math.Max(Math.Abs(direction.X), Math.Max(Math.Abs(direction.Y), Math.Abs(direction.Z)));
+        if (!(maxAbs > 0.0))
+        {
+            return false;
+        }
+
+        double sx = direction.X / maxAbs;
+        double sy = direction.Y / maxAbs;
+        double sz = direction.Z / maxAbs;
+        double norm = Math.Sqrt((sx * sx) + (sy * sy) + (sz * sz));
+        if (!double.IsFinite(norm) || !(norm > 0.0))
+        {
+            return false;
+        }
+
+        unit = new Vec3d(sx / norm, sy / norm, sz / norm);
+        return IsFinite(unit);
     }
 
     private static bool IsFinite(Vec3d v) =>

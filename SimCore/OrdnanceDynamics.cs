@@ -203,6 +203,13 @@ internal static class OrdnanceDynamics
                 }
             }
         }
+        else
+        {
+            // A dropped/temporarily invalid seeker track must re-seed the analog lag filter on
+            // the next valid track sample instead of blending fresh LOS rate into stale memory.
+            filterInitialized = false;
+            filteredLosRate = default;
+        }
 
         double activeHz = guidance.GuidanceLaw == OrdnanceGuidanceLaw.PurePursuit || angleRateOnly
             ? guidance.TerminalHz
