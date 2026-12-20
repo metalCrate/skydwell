@@ -131,6 +131,14 @@ public readonly record struct GuidanceChannelSample
     public double AngleVarRad2 { get; init; }
     public double TimeToGoS { get; init; }
     public double TimestampS { get; init; }
+
+    /// <summary>
+    /// True when slot [3] was populated by StepGuided from the live primary track's
+    /// EstimatedTimeToGoS. Such samples are cleared when the primary track stops supplying a
+    /// positive t_go or loses lock; caller-owned auxiliary samples (false, e.g. optical
+    /// expansion supplied via SetGuidanceChannelSample) are preserved across primary loss.
+    /// </summary>
+    public bool PrimaryDerived { get; init; }
 }
 
 /// <summary>
@@ -201,6 +209,9 @@ public readonly record struct HybridGncEstimate
 public static class HybridGncKernel
 {
     private const double GravityMps2 = 9.80665;
+
+    /// <summary>Maximum age (s) of an auxiliary t_go sample relative to the newest LOS channel timestamp.</summary>
+    public const double MaxAuxiliaryTgoAgeS = 0.5;
 
     public static void StepNavState(ref OrdnanceNavState nav, double dt)
     {
@@ -275,6 +286,10 @@ public static class HybridGncKernel
         double bestLosRate = 0.0;
         double bestAngleVar = double.PositiveInfinity;
         double tGoS = 0.0;
+        double auxTgoCandidate = 0.0;
+        double auxTimestampS = 0.0;
+        bool hasAuxTgoCandidate = false;
+        double newestLosTimestampS = double.NegativeInfinity;
 
         Vec3d fusedPos = default;
         Mat3x3 fusedCov = Mat3x3.Zero;
@@ -291,7 +306,9 @@ public static class HybridGncKernel
             if (i == (int)GuidanceChannelSlot.AuxiliaryOpticalExpansion &&
                 double.IsFinite(ch.TimeToGoS) && ch.TimeToGoS > 0.0)
             {
-                tGoS = ch.TimeToGoS;
+                auxTgoCandidate = ch.TimeToGoS;
+                auxTimestampS = ch.TimestampS;
+                hasAuxTgoCandidate = true;
             }
 
             // A t_go-only auxiliary sample has a valid TimeToGoS but a zero/negligible
@@ -311,6 +328,10 @@ public static class HybridGncKernel
             }
 
             hasAnyValid = true;
+            if (double.IsFinite(ch.TimestampS) && ch.TimestampS >= 0.0)
+            {
+                newestLosTimestampS = Math.Max(newestLosTimestampS, ch.TimestampS);
+            }
             double angVar = double.IsFinite(ch.AngleVarRad2) && ch.AngleVarRad2 > 0.0 ? ch.AngleVarRad2 : 1e-4;
             if (angVar < bestAngleVar)
             {
@@ -383,6 +404,14 @@ public static class HybridGncKernel
             return default;
         }
 
+        // Auxiliary t_go is accepted only with a finite nonnegative timestamp that is not
+        // stale relative to the newest LOS channel sample (caller-owned or primary-derived).
+        if (hasAuxTgoCandidate && double.IsFinite(auxTimestampS) && auxTimestampS >= 0.0 &&
+            (!double.IsFinite(newestLosTimestampS) || auxTimestampS >= newestLosTimestampS - MaxAuxiliaryTgoAgeS))
+        {
+            tGoS = auxTgoCandidate;
+        }
+
         return new HybridGncEstimate
         {
             Valid = true,
@@ -445,6 +474,7 @@ public static class HybridGncKernel
             writer.Write(ch.AngleVarRad2);
             writer.Write(ch.TimeToGoS);
             writer.Write(ch.TimestampS);
+            writer.Write(ch.PrimaryDerived);
         }
     }
 

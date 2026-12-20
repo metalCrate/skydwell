@@ -3360,15 +3360,15 @@ public static class ConfigBaker
         var spec = new MawsSpec
         {
             Kind = kind,
-            MaxThreatSlots = checked((int)(fields.OptionalNumber("max_threat_slots") ?? 6)),
+            MaxThreatSlots = fields.OptionalInt32("max_threat_slots", 6),
             ElevationMinRad = fields.OptionalNumber("elevation_min_rad") ?? (-Math.PI / 4.0),
             ElevationMaxRad = fields.OptionalNumber("elevation_max_rad") ?? (Math.PI / 4.0),
             DetectionThresholdWm2 = fields.OptionalNumber("detection_threshold_wm2") ?? 0.0,
             LookDownClutterFactor = fields.OptionalNumber("look_down_clutter_factor") ?? 0.45,
             CbiiMaxLosRateRadps = fields.OptionalNumber("cbii_max_los_rate_radps") ?? 0.015,
             CbiiMinGrowthRatePerS = fields.OptionalNumber("cbii_min_growth_rate_per_s") ?? 0.05,
-            ConfirmHitsK = checked((int)(fields.OptionalNumber("confirm_hits_k") ?? 3)),
-            ConfirmWindowN = checked((int)(fields.OptionalNumber("confirm_window_n") ?? 5)),
+            ConfirmHitsK = fields.OptionalInt32("confirm_hits_k", 3),
+            ConfirmWindowN = fields.OptionalInt32("confirm_window_n", 5),
             FramePeriodS = fields.OptionalNumber("frame_period_s") ?? 0.4,
             DropTimeoutS = fields.OptionalNumber("drop_timeout_s") ?? 0.65,
             AssociationGateRad = fields.OptionalNumber("association_gate_rad") ?? 0.08,
@@ -3396,7 +3396,7 @@ public static class ConfigBaker
         var spec = new LwrSpec
         {
             SpectralBandMask = mask,
-            QuadrantCount = checked((int)(fields.OptionalNumber("quadrant_count") ?? 4)),
+            QuadrantCount = fields.OptionalInt32("quadrant_count", 4),
             ElevationHalfAngleRad = fields.OptionalNumber("elevation_half_angle_rad") ?? (Math.PI / 3.0),
             SensitivityThresholdWm2 = fields.OptionalNumber("sensitivity_threshold_wm2") ?? 1e-6,
             MainlobeAngleMultiplier = fields.OptionalNumber("mainlobe_angle_multiplier") ?? 1.5,
@@ -4205,6 +4205,23 @@ public static class ConfigBaker
         }
 
         public bool? OptionalBoolean(string name) => values.ContainsKey(name) ? Boolean(name) : null;
+
+        public int OptionalInt32(string name, int fallback)
+        {
+            double? raw = OptionalNumber(name);
+            if (raw is null)
+            {
+                return fallback;
+            }
+
+            double value = raw.Value;
+            if (value < int.MinValue || value > int.MaxValue || Math.Truncate(value) != value)
+            {
+                throw new InvalidDataException($"Expected an integer for '{name}'.");
+            }
+
+            return (int)value;
+        }
 
         public double LengthM(string name) => Quantity(name, "m", "nm", 1852);
 

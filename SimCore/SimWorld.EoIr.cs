@@ -14,6 +14,7 @@ public sealed partial class SimWorld
 {
     private const double SunAngularRadiusRad = 0.00465;
     private const double GasConstantAirJPerKgK = 287.05287;
+    private const double DenseCloudOpticalDepth = 6.9;
 
     private CloudVolumeField? eoIrCloudField;
     private Vec3d eoIrSunDirectionWorld = new(0.0, 0.0, 1.0);
@@ -1095,7 +1096,7 @@ public sealed partial class SimWorld
                         Bands = SpectralBandMask.MwirCont | SpectralBandMask.MwirPlume,
                         Target = prim,
                     });
-                    if (path.Occluded)
+                    if (path.Occluded || path.CloudOpticalDepth >= DenseCloudOpticalDepth)
                     {
                         continue;
                     }
@@ -1204,6 +1205,14 @@ public sealed partial class SimWorld
         if (world.irstSpecs![i] is not null)
         {
             IrstKernel.WriteStateHash(in world.irstStates![i], writer);
+            // Commanded cue/mode/fire also drive future IRST/LRF behavior, so hash them with
+            // the rest of the multi-body state (the state only records the last evaluated mode).
+            IrstCommand irstCmd = world.irstCommands![i];
+            writer.Write((byte)irstCmd.Mode);
+            writer.Write(irstCmd.CueDirectionWorld.X);
+            writer.Write(irstCmd.CueDirectionWorld.Y);
+            writer.Write(irstCmd.CueDirectionWorld.Z);
+            writer.Write(irstCmd.FireLrf);
         }
 
         if (world.mawsSpecs![i] is not null)

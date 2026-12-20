@@ -329,7 +329,8 @@ public static class LwrKernel
             }
             else
             {
-                // Skip directPath for off-axis beams; clamp scatter point strictly to 0 < t <= t_occluded.
+                // Skip directPath for off-axis beams; clamp the scatter point strictly to
+                // 0 < tScatter <= t_occluded instead of rejecting occluded near-miss paths.
                 OpticalPathResult rayToClosest = OpticalPathIntegrator.Evaluate(in environment, new OpticalPathRequest
                 {
                     FromM = beam.OriginM,
@@ -337,17 +338,70 @@ public static class LwrKernel
                     Bands = SpectralBands.ToMask(beam.Band),
                 });
 
-                double tOccluded = rayToClosest.Occluded ? rayToClosest.RangeM : t;
-                if (rayToClosest.Occluded || rayToClosest.CloudOpticalDepth >= DenseCloudOpticalDepth || t > tOccluded)
+                double tScatter = t;
+                bool clamped = false;
+                if (rayToClosest.Occluded)
+                {
+                    double occluderDist = double.NaN;
+                    if (rayToClosest.OccludedByTerrain && environment.Terrain is not null)
+                    {
+                        TerrainRayHit hit = environment.Terrain.RaycastLos(beam.OriginM, closestPoint, HorizonModel.OpticalGeometric);
+                        if (hit.Occluded && double.IsFinite(hit.HitDistanceM) && hit.HitDistanceM > 0.0)
+                        {
+                            occluderDist = hit.HitDistanceM;
+                        }
+                    }
+                    else if (rayToClosest.OccludedByHorizon && double.IsFinite(rayToClosest.HorizonLimitM) && rayToClosest.HorizonLimitM > 0.0)
+                    {
+                        occluderDist = rayToClosest.HorizonLimitM;
+                    }
+
+                    if (!(occluderDist > 0.0) || !double.IsFinite(occluderDist))
+                    {
+                        rejOccluded++;
+                        continue;
+                    }
+
+                    if (occluderDist < tScatter)
+                    {
+                        tScatter = occluderDist;
+                        clamped = true;
+                    }
+                }
+
+                if (rayToClosest.CloudOpticalDepth >= DenseCloudOpticalDepth)
+                {
+                    if (environment.Clouds is not null &&
+                        environment.Clouds.TryFindFirstCloudEntry(beam.OriginM, beamDir, t, out double cloudEntryM) &&
+                        cloudEntryM > 0.0 && double.IsFinite(cloudEntryM))
+                    {
+                        if (cloudEntryM < tScatter)
+                        {
+                            tScatter = cloudEntryM;
+                            clamped = true;
+                        }
+                    }
+                    else if (!rayToClosest.Occluded)
+                    {
+                        rejOccluded++;
+                        continue;
+                    }
+                }
+
+                if (!(tScatter > 1e-6) || !double.IsFinite(tScatter))
                 {
                     rejOccluded++;
                     continue;
                 }
 
-                // Also require receiver to have unoccluded line of sight to the scatter volume at closestPoint.
+                Vec3d scatterPoint = Add(beam.OriginM, Scale(beamDir, tScatter));
+                double missAtScatterM = Norm(Sub(receiverPosM, scatterPoint));
+
+                // Also require receiver to have an unoccluded line of sight to the scatter
+                // volume at the (possibly clamped) scatter point.
                 OpticalPathResult scatterToRx = OpticalPathIntegrator.Evaluate(in environment, new OpticalPathRequest
                 {
-                    FromM = closestPoint,
+                    FromM = scatterPoint,
                     ToM = receiverPosM,
                     Bands = SpectralBands.ToMask(beam.Band),
                 });
@@ -358,10 +412,28 @@ public static class LwrKernel
                     continue;
                 }
 
-                double tau1 = rayToClosest.GetTransmittanceLin(beam.Band);
+                OpticalPathResult pathToScatter = rayToClosest;
+                if (clamped)
+                {
+                    // The terrain-occluded full-path result carries zero transmittance; evaluate
+                    // the clear segment from the laser origin up to the clamped scatter point.
+                    pathToScatter = OpticalPathIntegrator.Evaluate(in environment, new OpticalPathRequest
+                    {
+                        FromM = beam.OriginM,
+                        ToM = scatterPoint,
+                        Bands = SpectralBands.ToMask(beam.Band),
+                    });
+                    if (pathToScatter.CloudOpticalDepth >= DenseCloudOpticalDepth)
+                    {
+                        rejOccluded++;
+                        continue;
+                    }
+                }
+
+                double tau1 = pathToScatter.GetTransmittanceLin(beam.Band);
                 double tau2 = scatterToRx.GetTransmittanceLin(beam.Band);
-                double betaAer = ComputeLocalAerosolExtinctionPerM(beam.Band, closestPoint.Z, in environment);
-                double scatterDenom = Math.Max(1.0, 4.0 * Math.PI * missDistM * missDistM);
+                double betaAer = ComputeLocalAerosolExtinctionPerM(beam.Band, scatterPoint.Z, in environment);
+                double scatterDenom = Math.Max(1.0, 4.0 * Math.PI * missAtScatterM * missAtScatterM);
                 irradianceWm2 = (beam.PeakPowerW * betaAer * spec.AerosolScatterGain * tau1 * tau2) / scatterDenom;
                 isScatter = true;
             }

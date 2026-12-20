@@ -488,6 +488,78 @@ public sealed class Phase4D1PlatformEoIrAndHybridGncTests
         Assert.True(Math.Abs(gsShort.CmdRateYawRadps) + Math.Abs(gsShort.CmdRatePitchRadps) > 1e-4, "Recomputed tGo from track.ClosingSpeedMps should select TerminalHz and update at 0.025 s.");
         Assert.True(gsShort.GuidanceElapsedS < 0.02, "TerminalHz update should consume elapsed time.");
         Console.WriteLine($"PHASE4D1_GATES HYBRID_TGO_FALLBACK yaw={gsShort.CmdRateYawRadps:F5} elapsed={gsShort.GuidanceElapsedS:F5}");
+
+        // 4) Track-derived auxiliary t_go is marked PrimaryDerived and cleared when the primary
+        //    track stops supplying t_go or loses lock; caller-owned auxiliary t_go is preserved.
+        var primTrack = new OrdnanceTrackEstimate(
+            true,
+            new Vec3d(150.0, 2900.0, 5000.0),
+            new Vec3d(50.0, 250.0, 0.0),
+            default,
+            OrdnanceTrackKind.Cartesian3D,
+            default,
+            default,
+            500.0,
+            ClosingSpeedSource.None,
+            1.5);
+        GuidanceChannelBank primaryBank = default;
+        OrdnanceNavState navPrim = OrdnanceNavState.CreateDefault(installed);
+        navPrim.JammedMask = NavSensorMask.None;
+        OrdnanceGuidanceState gsPrim = baseGuidance with { CmdRatePitchRadps = 0.0, CmdRateYawRadps = 0.0, GuidanceElapsedS = 0.0 };
+        OrdnanceDynamics.StepGuided(setup, in st, in gsPrim, in primTrack, 0.01, 0.01, ref navPrim, ref primaryBank, out gsPrim);
+        Assert.True(primaryBank[(int)GuidanceChannelSlot.AuxiliaryOpticalExpansion].Valid);
+        Assert.True(primaryBank[(int)GuidanceChannelSlot.AuxiliaryOpticalExpansion].PrimaryDerived);
+        Assert.Equal(1.5, primaryBank[(int)GuidanceChannelSlot.AuxiliaryOpticalExpansion].TimeToGoS);
+        Assert.Equal(1.5, HybridGncKernel.FuseChannels(in primaryBank).TimeToGoS);
+
+        // Break primary lock: primary-derived slot [3] must be cleared (no stale t_go override).
+        OrdnanceDynamics.StepGuided(setup, in st, in gsPrim, in invalidTrack, 0.01, 0.01, ref navPrim, ref primaryBank, out gsPrim);
+        Assert.False(primaryBank[(int)GuidanceChannelSlot.AuxiliaryOpticalExpansion].Valid);
+        Assert.Equal(0.0, HybridGncKernel.FuseChannels(in primaryBank).TimeToGoS);
+
+        // Valid track with no t_go must not erase a caller-owned auxiliary sample.
+        GuidanceChannelBank callerBank = default;
+        callerBank[(int)GuidanceChannelSlot.AuxiliaryOpticalExpansion] = new GuidanceChannelSample
+        {
+            Valid = true,
+            TimeToGoS = 2.5,
+            TimestampS = 0.0,
+        };
+        var noTgoTrack = primTrack with { EstimatedTimeToGoS = 0.0 };
+        OrdnanceNavState navCaller = OrdnanceNavState.CreateDefault(installed);
+        navCaller.JammedMask = NavSensorMask.None;
+        OrdnanceGuidanceState gsCaller = baseGuidance;
+        OrdnanceDynamics.StepGuided(setup, in st, in gsCaller, in noTgoTrack, 0.01, 0.01, ref navCaller, ref callerBank, out gsCaller);
+        Assert.True(callerBank[(int)GuidanceChannelSlot.AuxiliaryOpticalExpansion].Valid);
+        Assert.False(callerBank[(int)GuidanceChannelSlot.AuxiliaryOpticalExpansion].PrimaryDerived);
+        Assert.Equal(2.5, HybridGncKernel.FuseChannels(in callerBank).TimeToGoS);
+
+        // 5) Auxiliary t_go age guard: stale relative to newest LOS timestamp (> MaxAuxiliaryTgoAgeS)
+        //    is ignored; within the age window it is accepted.
+        GuidanceChannelBank staleTgoBank = default;
+        staleTgoBank[(int)GuidanceChannelSlot.SecondarySeeker] = new GuidanceChannelSample
+        {
+            Valid = true,
+            LosDirWorld = new Vec3d(0.15, 0.988686, 0.0),
+            LosRateRadps = 0.01,
+            AngleVarRad2 = 1e-4,
+            TimestampS = 5.0,
+        };
+        staleTgoBank[(int)GuidanceChannelSlot.AuxiliaryOpticalExpansion] = new GuidanceChannelSample
+        {
+            Valid = true,
+            TimeToGoS = 1.0,
+            TimestampS = 4.0,
+        };
+        Assert.Equal(0.0, HybridGncKernel.FuseChannels(in staleTgoBank).TimeToGoS);
+        staleTgoBank[(int)GuidanceChannelSlot.AuxiliaryOpticalExpansion] = new GuidanceChannelSample
+        {
+            Valid = true,
+            TimeToGoS = 1.0,
+            TimestampS = 4.7,
+        };
+        Assert.Equal(1.0, HybridGncKernel.FuseChannels(in staleTgoBank).TimeToGoS);
+        Console.WriteLine("PHASE4D1_GATES HYBRID_TGO_STALE primaryDerivedClearedOnLockLoss=true callerOwnedPreserved=true staleAuxIgnored=true");
     }
 
     [Fact]
@@ -629,7 +701,10 @@ public sealed class Phase4D1PlatformEoIrAndHybridGncTests
         Assert.Equal(LwrSignalClass.Rangefinder, state.Warnings[0].SignalClass);
         Assert.Equal(LwrSignalClass.Designator, state.Warnings[1].SignalClass);
 
-        // Near-miss beam occluded by terrain before closest point => zero scatter warning.
+        // Near-miss beam occluded by terrain before the closest point: scatter is CLAMPED to
+        // t_occluded (wall at x=500 => t=500 m), not rejected. Compare with the unoccluded
+        // near-miss (closest point at t=1000 m with a 5 m miss): blocked irradiance must be
+        // much weaker because the clamped scatter point is ~500 m from the receiver.
         var wall = new BlockingTerrain(500.0);
         OpticalEnvironment wallEnv = ClearSkyEnv(terrain: wall);
         LaserEmission[] nearMissBlocked =
@@ -645,9 +720,20 @@ public sealed class Phase4D1PlatformEoIrAndHybridGncTests
                 PrfHz = 15.0,
             },
         };
-        LwrKernel.Evaluate(spec, in state, nearMissBlocked, in wallEnv, new Vec3d(0.0, 5.0, 5000.0), LevelNorth, 1.0, out LwrState blockedState, out LwrDiagnostics blockedDiag);
-        Assert.Equal(0, blockedState.ActiveCount);
-        Assert.Equal(1, blockedDiag.RejectedOccluded);
+        var scatterSpec = new LwrSpec { SensitivityThresholdWm2 = 1e-10 };
+        LwrKernel.Evaluate(scatterSpec, in state, nearMissBlocked, in wallEnv, new Vec3d(0.0, 5.0, 5000.0), LevelNorth, 1.0, out LwrState blockedState, out LwrDiagnostics blockedDiag);
+        LwrKernel.Evaluate(scatterSpec, in state, nearMissBlocked, in envHighVis, new Vec3d(0.0, 5.0, 5000.0), LevelNorth, 1.0, out LwrState clearState, out LwrDiagnostics clearDiag);
+        Assert.Equal(1, blockedState.ActiveCount);
+        Assert.Equal(1, blockedDiag.AcceptedScatter);
+        Assert.Equal(0, blockedDiag.RejectedOccluded);
+        Assert.True(blockedState.Warnings[0].Valid && blockedState.Warnings[0].IsNearMissScatter);
+        Assert.True(blockedState.Warnings[0].IrradianceWm2 > 0.0);
+        Assert.Equal(1, clearState.ActiveCount);
+        Assert.Equal(1, clearDiag.AcceptedScatter);
+        Assert.True(clearState.Warnings[0].IsNearMissScatter);
+        Assert.True(blockedState.Warnings[0].IrradianceWm2 < clearState.Warnings[0].IrradianceWm2 * 0.01,
+            $"Clamped scatter should be far weaker than the unoccluded closest-point scatter: blocked={blockedState.Warnings[0].IrradianceWm2:E3}, clear={clearState.Warnings[0].IrradianceWm2:E3}");
+        Console.WriteLine($"PHASE4D1_GATES LWR_CLAMP clearScatter={clearState.Warnings[0].IrradianceWm2:E3}W/m2 blockedScatter={blockedState.Warnings[0].IrradianceWm2:E3}W/m2");
     }
 
     [Fact]
@@ -799,6 +885,24 @@ public sealed class Phase4D1PlatformEoIrAndHybridGncTests
             File.WriteAllText(badMawsPath, "role: maws\nlook_down_clutter_factor: 0.9\n");
             Assert.Throws<InvalidDataException>(() => ConfigBaker.VerifyDirectory(tempDir));
             File.Delete(badMawsPath);
+
+            // Fractional/overflowing integer fields must be rejected as InvalidDataException,
+            // not silently truncated or surfaced as OverflowException.
+            foreach ((string file, string yaml) in new[]
+            {
+                ("frac_maws_slots.yaml", "role: maws\nmax_threat_slots: 6.9\n"),
+                ("frac_maws_hits.yaml", "role: maws\nconfirm_hits_k: 3.9\n"),
+                ("frac_maws_window.yaml", "role: maws\nconfirm_window_n: 5.5\n"),
+                ("huge_maws_slots.yaml", "role: maws\nmax_threat_slots: 1e30\n"),
+                ("frac_lwr_quads.yaml", "role: lwr\nquadrant_count: 4.9\n"),
+                ("huge_lwr_quads.yaml", "role: lwr\nquadrant_count: 1e30\n"),
+            })
+            {
+                string badIntPath = Path.Combine(tempDir, file);
+                File.WriteAllText(badIntPath, yaml);
+                Assert.Throws<InvalidDataException>(() => ConfigBaker.VerifyDirectory(tempDir));
+                File.Delete(badIntPath);
+            }
 
             // Dangling mount: airframe referencing a missing irst.simdef must fail VerifyMountList.
             string danglingPath = Path.Combine(tempDir, "dangling.yaml");
@@ -1241,7 +1345,9 @@ public sealed class Phase4D1PlatformEoIrAndHybridGncTests
     public void SimWorldCausalMawsToDircmCueingAndPrePostHandoffBurnout()
     {
         // Post-handoff burnout with fine-track camera holds engagement; without it, drops.
-        bool EverEngaged(bool fineCamera)
+        // denseCloud installs an opaque cloud deck after early handoff, so the fine-track
+        // camera must reject the obscured target and release engagement instead of holding.
+        bool EverEngaged(bool fineCamera, bool denseCloud = false)
         {
             SimDefSet assets = BuildAssets(
                 ("airframe.simdef", AirframeMawsDircmYaml(fineCamera)),
@@ -1272,15 +1378,30 @@ public sealed class Phase4D1PlatformEoIrAndHybridGncTests
                 }
             }
 
+            if (denseCloud)
+            {
+                var clouds = new CloudVolumeField(8);
+                clouds.Add(new Vec3d(-800.0, 1400.0, 4400.0), new Vec3d(800.0, 2000.0, 5600.0), 0.5);
+                world.SetEoIrCloudField(clouds);
+            }
+
             // Run past burnout (t = 1.0 s) and MAWS timeout (drop 0.6 s).
             SimWorld.AdvanceSteps(ref world, in input, 200, 0.01);
             world.TryGetDircmState(air, out DircmState late);
             world.TryGetDircmBeam(air, out DircmBeam lateBeam);
-            Console.WriteLine($"PHASE4D1_GATES CAUSAL_DIRCM fineCamera={fineCamera}: firstEngagedTick={firstEngagedTick} early={engagedAtEarly} lateEngaged={late.Engaged} lateEmitting={lateBeam.Emitting}");
+            Console.WriteLine($"PHASE4D1_GATES CAUSAL_DIRCM fineCamera={fineCamera} denseCloud={denseCloud}: firstEngagedTick={firstEngagedTick} early={engagedAtEarly} lateEngaged={late.Engaged} lateEmitting={lateBeam.Emitting}");
             if (fineCamera)
             {
                 Assert.True(engagedAtEarly, "Expected UVC MAWS to cue DIRCM while motor burns.");
-                Assert.True(late.Engaged && lateBeam.Emitting, "Expected fine-track camera to hold DIRCM engagement after motor burnout.");
+                if (denseCloud)
+                {
+                    Assert.False(late.Engaged, "Dense cloud optical depth on the fine-track camera path must release DIRCM engagement.");
+                    Assert.False(lateBeam.Emitting);
+                }
+                else
+                {
+                    Assert.True(late.Engaged && lateBeam.Emitting, "Expected fine-track camera to hold DIRCM engagement after motor burnout.");
+                }
             }
             else
             {
@@ -1292,6 +1413,7 @@ public sealed class Phase4D1PlatformEoIrAndHybridGncTests
         }
 
         Assert.True(EverEngaged(fineCamera: true));
+        Assert.True(EverEngaged(fineCamera: true, denseCloud: true));
         Assert.True(EverEngaged(fineCamera: false));
 
         // Pre-handoff burnout: motor burns out (0.1 s) before the first UV-C MAWS frame (0.3 s),
@@ -1523,6 +1645,20 @@ public sealed class Phase4D1PlatformEoIrAndHybridGncTests
         byte[] restoredHash = new byte[32];
         SimWorld.ComputeStateHash(in scratch, restoredHash);
         Assert.Equal(hashA, restoredHash);
+
+        // IRST commanded state (cue direction, fire command, mode) must be covered by the
+        // multi-body hash even when the last evaluated mode is unchanged.
+        Assert.True(SimWorld.TryRestoreSnapshot(in snapshot, ref scratch));
+        scratch.SetIrstCommand(airA, new IrstCommand { Mode = IrstMode.Stt, CueDirectionWorld = new Vec3d(0.0, 1.0, 0.0), FireLrf = false });
+        byte[] fireOffHash = new byte[32];
+        SimWorld.ComputeStateHash(in scratch, fireOffHash);
+        Assert.False(hashA.AsSpan().SequenceEqual(fireOffHash), "Changing IRST FireLrf must change the multi-body state hash.");
+        Assert.True(SimWorld.TryRestoreSnapshot(in snapshot, ref scratch));
+        scratch.SetIrstCommand(airA, new IrstCommand { Mode = IrstMode.Stt, CueDirectionWorld = new Vec3d(0.25, 1.0, 0.0), FireLrf = true });
+        byte[] cueHash = new byte[32];
+        SimWorld.ComputeStateHash(in scratch, cueHash);
+        Assert.False(hashA.AsSpan().SequenceEqual(cueHash), "Changing IRST CueDirectionWorld must change the multi-body state hash.");
+        Console.WriteLine("PHASE4D1_GATES IRST_CMD_HASH fireLrfDivergence=true cueDivergence=true");
     }
 
     private static string MawsUvcYaml(double framePeriodS = 0.3) =>

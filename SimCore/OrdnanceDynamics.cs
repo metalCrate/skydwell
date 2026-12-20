@@ -216,17 +216,26 @@ internal static class OrdnanceDynamics
                         Valid = true,
                         TimeToGoS = track.EstimatedTimeToGoS,
                         TimestampS = simTimeS,
+                        PrimaryDerived = true,
                     };
                 }
-                // Otherwise leave the auxiliary slot untouched: it is caller-owned (e.g. an
-                // optical-expansion t_go supplied through SetGuidanceChannelSample) and must
-                // survive primary lock loss and secondary/datalink-only fallback.
+                else if (channelBank[(int)GuidanceChannelSlot.AuxiliaryOpticalExpansion].PrimaryDerived)
+                {
+                    // The primary track no longer supplies a t_go; clear its stale value but
+                    // preserve any caller-owned optical-expansion t_go in slot [3].
+                    channelBank[(int)GuidanceChannelSlot.AuxiliaryOpticalExpansion] = default;
+                }
             }
             else
             {
-                // Primary seeker broke lock: clear the stale primary observable so fusion
-                // seamlessly falls back to surviving secondary seeker / datalink channels.
+                // Primary seeker broke lock: clear the stale primary observable (and any
+                // primary-derived auxiliary t_go) so fusion seamlessly falls back to surviving
+                // secondary seeker / datalink channels plus caller-owned auxiliary t_go.
                 channelBank[(int)GuidanceChannelSlot.PrimarySeeker] = default;
+                if (channelBank[(int)GuidanceChannelSlot.AuxiliaryOpticalExpansion].PrimaryDerived)
+                {
+                    channelBank[(int)GuidanceChannelSlot.AuxiliaryOpticalExpansion] = default;
+                }
             }
 
             hybrid = HybridGncKernel.FuseChannels(in channelBank);
