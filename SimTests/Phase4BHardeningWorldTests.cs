@@ -156,6 +156,14 @@ public sealed class Phase4BHardeningWorldTests
         ArgumentException transmittanceError = Assert.Throws<ArgumentException>(() =>
             OpticalPathIntegrator.ComputeSunTransmittance(SpectralBand.MwirCont, new Vec3d(0, 0, 5000), in noAtmosphere));
         Assert.Contains("Atmosphere", transmittanceError.Message, StringComparison.Ordinal);
+        // The documented below-horizon zero return takes precedence for transmittance: no direct
+        // solar ray exists, so a missing atmosphere is irrelevant and the result is exactly 0.
+        var noAtmosphereBelowHorizon = new OpticalEnvironment { Atmosphere = null!, SunDirectionWorld = new Vec3d(1.0, 0.0, -0.1) };
+        Assert.Equal(0.0, OpticalPathIntegrator.ComputeSunTransmittance(SpectralBand.MwirCont, new Vec3d(0, 0, 5000), in noAtmosphereBelowHorizon));
+        // The endpoint helper validates the full environment (including a required atmosphere)
+        // before any geometry, so a missing atmosphere is always rejected there.
+        Assert.Throws<ArgumentException>(() =>
+            OpticalPathIntegrator.ComputeSolarRayEndpoint(new Vec3d(0, 0, 5000), in noAtmosphereBelowHorizon, out _));
 
         string tempDir = Path.Combine(Path.GetTempPath(), $"skydwell-harden-solar-{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempDir);

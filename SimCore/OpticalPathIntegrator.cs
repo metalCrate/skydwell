@@ -302,12 +302,6 @@ public static class OpticalPathIntegrator
         in OpticalEnvironment environment)
     {
         ArgumentNullException.ThrowIfNull(environment);
-        if (environment.Atmosphere is null)
-        {
-            throw new ArgumentException("OpticalEnvironment.Atmosphere is required.", nameof(environment));
-        }
-
-        ValidateEnvironment(environment);
         SpectralBands.Validate(band);
         if (!IsFinite(observerPositionM))
         {
@@ -317,9 +311,18 @@ public static class OpticalPathIntegrator
         Vec3d sunDir = NormalizeOrDefault(environment.SunDirectionWorld, new Vec3d(0.0, 0.0, 1.0));
         if (!(sunDir.Z > 0.0))
         {
+            // No direct sun reaches the observer from at/below the horizon; this holds even for
+            // an environment without an atmosphere, so the documented zero return takes
+            // precedence over the atmospheric precondition used only for an above-horizon ray.
             return 0.0;
         }
 
+        if (environment.Atmosphere is null)
+        {
+            throw new ArgumentException("OpticalEnvironment.Atmosphere is required.", nameof(environment));
+        }
+
+        ValidateEnvironment(environment);
         double hObserverM = Math.Max(0.0, environment.Atmosphere.GeometricAltitudeM(observerPositionM));
         if (hObserverM >= SunPathTopAltitudeM)
         {
