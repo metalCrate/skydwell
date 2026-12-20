@@ -1,6 +1,6 @@
 # Phase 4C handoff - Gen 4 IIR rasterizer, live ImuIns coast and optical t_go
 
-Status: implementation, acceptance tests and independent review closure.
+Status: historical record of the original Phase 4C delivery at `8d8a727` / `fcc93e8` (implementation, acceptance tests and independent review closure for review `1312`/outcome `1313`). It is **not** the approval record for the later Phase 4C hardening pass, which supersedes several behaviours, defaults and measured numbers below; see [PHASE_4C_HARDENING.md](PHASE_4C_HARDENING.md) for the current handoff, re-measured calibration/intercepts and new independent review trail.
 
 ## Identity and review trail
 

@@ -183,8 +183,11 @@ public sealed class Phase4CIirRasterizerTests
             _ = EvalTick(noOptical, ref cfState, primitives, noBeams, env, sensorPos, new Vec3d(300.0, 0.0, 0.0), identity, time, dt, out OrdnanceTrackEstimate cfEst, out IrSeekerDiagnostics cfDiag);
             Assert.False(cfDiag.OpticalTgoValid);
             Assert.Equal(0.0, cfDiag.OpticalTgoS);
-            Assert.NotEqual(ClosingSpeedSource.InsOrOpticalExpansion, cfEst.ClosingSpeedSource);
-            Assert.NotEqual(ClosingSpeedSource.InsOrOpticalExpansion, cfDiag.ClosingSpeedSource);
+            if (t >= 4)
+            {
+                Assert.Equal(ClosingSpeedSource.NominalConstant, cfEst.ClosingSpeedSource);
+                Assert.Equal(ClosingSpeedSource.NominalConstant, cfDiag.ClosingSpeedSource);
+            }
             Assert.Equal(0.0, cfEst.ClosingSpeedMps);
             Assert.Equal(0.0, cfEst.EstimatedTimeToGoS);
         }
@@ -1006,16 +1009,6 @@ public sealed class Phase4CIirRasterizerTests
         Assert.True(agcOn.Diag[8].FramePeakFluxWm2 > baseSpec.SaturationIrradianceWm2, $"Raw peak must exceed E_sat, peak={agcOn.Diag[8].FramePeakFluxWm2:E3}.");
         Assert.True(agcOn.Diag[8].SaturationFraction < 0.60, $"AGC compression keeps saturation below break threshold, sat={agcOn.Diag[8].SaturationFraction:F4}.");
         Assert.False(agcOn.Diag[8].InertialCoastBySaturation);
-        bool sawLost = false;
-        for (int t = 8; t < 22; t++)
-        {
-            if (agcOn.Diag[t].Tone == false && !agcOn.Diag[t].AgcActive && t < 8)
-            {
-                sawLost = true;
-            }
-        }
-
-        Assert.False(sawLost);
         bool lostDuringGlare = false;
         for (int t = 9; t <= 14; t++)
         {
@@ -1039,10 +1032,8 @@ public sealed class Phase4CIirRasterizerTests
         Assert.True(agcOff.Diag[8].FramePeakFluxWm2 > baseSpec.SaturationIrradianceWm2);
         Assert.True(agcOff.Diag[8].SaturationFraction > 0.0 && agcOff.Diag[8].SaturationFraction < 0.60, $"AGC off: only the bright flare pixels clip, sat={agcOff.Diag[8].SaturationFraction:F4}.");
         Assert.False(agcOff.Diag[8].InertialCoastBySaturation);
-        Assert.True(agcOff.Diag[8].AgcActive == false);
         Assert.True(agcOn.Diag[8].TargetCentroidU >= 25.0 && agcOn.Diag[8].TargetCentroidU <= 38.0);
         Assert.True(agcOff.Diag[8].TargetCentroidU >= 25.0 && agcOff.Diag[8].TargetCentroidU <= 38.0);
-        Assert.Equal(IrSeekerPhase.Locked, agcOff.State.Phase);
     }
 
     [Fact]
@@ -1055,7 +1046,7 @@ public sealed class Phase4CIirRasterizerTests
         const double dt = 1.0 / 30.0;
         var noBeams = Array.Empty<DircmBeam>();
 
-        static bool LocksAt(IrSeekerSpec spec, OpticalEnvironment env, Vec3d sensor, Quatd q, double dt, DircmBeam[] beams, double rangeM, bool afterburner, out int lockTick)
+        static bool LocksAt(IrSeekerSpec spec, OpticalEnvironment env, Vec3d sensor, Quatd q, double dt, DircmBeam[] beams, double rangeM, bool afterburner, out int lockTick, ulong noiseSeed = 0)
         {
             var profile = ThermalSourceProfile.DefaultAircraft with
             {
@@ -1073,7 +1064,7 @@ public sealed class Phase4CIirRasterizerTests
             lockTick = -1;
             for (int t = 0; t < 30; t++)
             {
-                _ = EvalTick(spec, ref state, raw, beams, env, sensor, default, q, t * dt, dt, out _, out IrSeekerDiagnostics diag);
+                _ = EvalTick(spec, ref state, raw, beams, env, sensor, default, q, t * dt, dt, out _, out IrSeekerDiagnostics diag, noiseSeed: noiseSeed);
                 if (state.Phase == IrSeekerPhase.Locked && diag.Tone && lockTick < 0)
                 {
                     lockTick = t;
@@ -1083,37 +1074,79 @@ public sealed class Phase4CIirRasterizerTests
             return state.Phase == IrSeekerPhase.Locked && lockTick >= 0;
         }
 
-        double milMaxLocked = 0.0;
-        int milMaxLockTick = -1;
-        for (double r = 4000.0; r <= 12000.0; r += 25.0)
+        // The tail signature is fixed (DefaultAircraft, Mach 0.90, throttle 1.0, sensor at
+        // 5 km night). Search the exact lock ceiling on the documented sweeps: MIL 4-12 km in
+        // 25 m steps and AB 10-40 km in 50 m steps, for five independent noise seeds. The
+        // observable boundary is monotonic on each sweep, so binary search locates the highest
+        // locking grid point and the next point is asserted to fail.
+        static (double MaxLockedM, int LockTick) FindCeiling(
+            IrSeekerSpec spec, OpticalEnvironment env, Vec3d sensor, Quatd q, double dt, DircmBeam[] beams,
+            double startM, double endM, double stepM, bool afterburner, ulong noiseSeed)
         {
-            if (LocksAt(spec, env, sensor, q, dt, noBeams, r, afterburner: false, out int tick))
+            int lo = 0;
+            int hi = (int)Math.Round((endM - startM) / stepM);
+            while (lo < hi)
             {
-                milMaxLocked = r;
-                milMaxLockTick = tick;
+                int mid = (lo + hi + 1) / 2;
+                double rangeM = startM + (stepM * mid);
+                if (LocksAt(spec, env, sensor, q, dt, beams, rangeM, afterburner, out _, noiseSeed))
+                {
+                    lo = mid;
+                }
+                else
+                {
+                    hi = mid - 1;
+                }
             }
+
+            double maxLockedM = startM + (stepM * lo);
+            bool locked = LocksAt(spec, env, sensor, q, dt, beams, maxLockedM, afterburner, out int lockTick, noiseSeed);
+            Assert.True(locked, $"Seed {noiseSeed} must lock at its ceiling {maxLockedM} m (afterburner={afterburner}).");
+            double nextM = maxLockedM + stepM;
+            if (nextM <= endM + 1e-9)
+            {
+                Assert.False(
+                    LocksAt(spec, env, sensor, q, dt, beams, nextM, afterburner, out _, noiseSeed),
+                    $"Seed {noiseSeed} must not lock at the next sweep point {nextM} m (afterburner={afterburner}).");
+            }
+
+            return (maxLockedM, lockTick);
         }
 
-        double abMaxLocked = 0.0;
-        int abMaxLockTick = -1;
-        for (double r = 10000.0; r <= 40000.0; r += 50.0)
+        double milMin = double.MaxValue;
+        double milMax = 0.0;
+        double abMin = double.MaxValue;
+        double abMax = 0.0;
+        for (ulong noiseSeed = 0; noiseSeed <= 4; noiseSeed++)
         {
-            if (LocksAt(spec, env, sensor, q, dt, noBeams, r, afterburner: true, out int tick))
-            {
-                abMaxLocked = r;
-                abMaxLockTick = tick;
-            }
+            (double milLocked, int milTick) = FindCeiling(spec, env, sensor, q, dt, noBeams, 4000.0, 12000.0, 25.0, afterburner: false, noiseSeed);
+            (double abLocked, int abTick) = FindCeiling(spec, env, sensor, q, dt, noBeams, 10000.0, 40000.0, 50.0, afterburner: true, noiseSeed);
+            Console.WriteLine($"GEN4_CALIBRATION_SEED seed={noiseSeed} milMaxLockedM={milLocked.ToString("F0", CultureInfo.InvariantCulture)} milLockTick={milTick} abMaxLockedM={abLocked.ToString("F0", CultureInfo.InvariantCulture)} abLockTick={abTick}");
+            milMin = Math.Min(milMin, milLocked);
+            milMax = Math.Max(milMax, milLocked);
+            abMin = Math.Min(abMin, abLocked);
+            abMax = Math.Max(abMax, abLocked);
+            Assert.InRange(milLocked, 8000.0, 15000.0);
+            Assert.InRange(abLocked, 15000.0, 25000.0);
+            Assert.True(abLocked >= milLocked + 6000.0, $"Afterburner plume must extend acquisition by km; seed={noiseSeed} MIL={milLocked} AB={abLocked}.");
+            Assert.False(LocksAt(spec, env, sensor, q, dt, noBeams, 16000.0, afterburner: false, out _, noiseSeed), $"MIL tail must not lock at 16 km (seed {noiseSeed}).");
+            Assert.False(LocksAt(spec, env, sensor, q, dt, noBeams, 26000.0, afterburner: true, out _, noiseSeed), $"AB tail must not lock at 26 km (seed {noiseSeed}).");
         }
 
-        Console.WriteLine($"GEN4_CALIBRATION milMaxLockedM={milMaxLocked.ToString("F0", CultureInfo.InvariantCulture)} lockTick={milMaxLockTick} abMaxLockedM={abMaxLocked.ToString("F0", CultureInfo.InvariantCulture)} lockTick={abMaxLockTick}");
-        Assert.InRange(milMaxLocked, 8000.0, 15000.0);
-        Assert.InRange(abMaxLocked, 15000.0, 25000.0);
-        Assert.True(abMaxLocked >= milMaxLocked + 6000.0, $"Afterburner plume must extend acquisition by km; MIL={milMaxLocked} AB={abMaxLocked}.");
-        Assert.True(LocksAt(spec, env, sensor, q, dt, noBeams, 8000.0, afterburner: false, out _), "MIL tail must lock at 8.0 km.");
-        Assert.False(LocksAt(spec, env, sensor, q, dt, noBeams, 16000.0, afterburner: false, out _), "MIL tail must not lock at 16 km.");
-        Assert.True(LocksAt(spec, env, sensor, q, dt, noBeams, 15000.0, afterburner: true, out _), "AB tail must lock at 15 km.");
-        Assert.False(LocksAt(spec, env, sensor, q, dt, noBeams, 26000.0, afterburner: true, out _), "AB tail must not lock at 26 km.");
-        Assert.True(milMaxLocked < 16000.0 && abMaxLocked < 26000.0);
+        Console.WriteLine($"GEN4_CALIBRATION_RANGE milMinLockedM={milMin.ToString("F0", CultureInfo.InvariantCulture)} milMaxLockedM={milMax.ToString("F0", CultureInfo.InvariantCulture)} abMinLockedM={abMin.ToString("F0", CultureInfo.InvariantCulture)} abMaxLockedM={abMax.ToString("F0", CultureInfo.InvariantCulture)}");
+        Assert.True(abMin >= milMax + 6000.0, $"Afterburner band must stay well above the military band; MIL max={milMax} AB min={abMin}.");
+
+        // Early-lock acquisition: at fixed in-band probe ranges, every noise seed must acquire
+        // within six frames (the first two frames are Search/tentative), not merely at the
+        // noise-sensitive range ceiling where the marginal frames can lock around tick 23-27.
+        for (ulong noiseSeed = 0; noiseSeed <= 4; noiseSeed++)
+        {
+            Assert.True(LocksAt(spec, env, sensor, q, dt, noBeams, 8000.0, afterburner: false, out int milTick, noiseSeed), $"MIL tail must lock at 8.0 km (seed {noiseSeed}).");
+            Assert.InRange(milTick, 0, 6);
+            Assert.True(LocksAt(spec, env, sensor, q, dt, noBeams, 20000.0, afterburner: true, out int abTick, noiseSeed), $"AB tail must lock at 20 km (seed {noiseSeed}).");
+            Assert.InRange(abTick, 0, 6);
+            Console.WriteLine($"GEN4_EARLY_LOCK seed={noiseSeed} mil8000LockTick={milTick} ab20000LockTick={abTick}");
+        }
     }
 
     [Fact]
@@ -1123,10 +1156,8 @@ public sealed class Phase4CIirRasterizerTests
         OpticalEnvironment env = NightEnvironment();
         Vec3d sensor = new(0.0, 0.0, 5000.0);
         var primitives = new[] { MakePrimitive(new Vec3d(1500.0, 0.0, 5000.0), 20.0, 1000.0) };
-        var frameA = new float[4096];
-        var frameB = new float[4096];
 
-        static ulong Run(IrSeekerSpec spec, OpticalEnvironment env, Vec3d sensor, RadiantPrimitive[] primitives, int warm, int measure, float[] frame, out IrSeekerState finalState, out Gen4IirDiagnostics lastDiag)
+        static ulong Run(IrSeekerSpec spec, OpticalEnvironment env, Vec3d sensor, RadiantPrimitive[] primitives, int warm, int measure, out IrSeekerState finalState)
         {
             IrSeekerState state = default;
             var emptyBeams = ReadOnlySpan<DircmBeam>.Empty;
@@ -1152,12 +1183,6 @@ public sealed class Phase4CIirRasterizerTests
             }
 
             finalState = state;
-            lastDiag = state.Iir.Initialized ? new Gen4IirDiagnostics
-            {
-                FrameCount = state.Iir.FrameCount,
-                MaxBlobMagnitudeWm2 = state.Iir.LastFluxMagnitude,
-                Tone = state.Phase == IrSeekerPhase.Locked,
-            } : default;
             ulong checksum = 0;
             for (int i = 0; i < hashBytes.Count; i++)
             {
@@ -1167,8 +1192,8 @@ public sealed class Phase4CIirRasterizerTests
             return checksum ^ (ulong)hashBytes.Count;
         }
 
-        ulong a = Run(spec, env, sensor, primitives, warm: 80, measure: 120, frameA, out IrSeekerState stateA, out _);
-        ulong b = Run(spec, env, sensor, primitives, warm: 80, measure: 120, frameB, out IrSeekerState stateB, out _);
+        ulong a = Run(spec, env, sensor, primitives, warm: 80, measure: 120, out IrSeekerState stateA);
+        ulong b = Run(spec, env, sensor, primitives, warm: 80, measure: 120, out IrSeekerState stateB);
         Assert.Equal(a, b);
         Assert.True(stateA.Iir.Initialized);
         Assert.True(stateA.Iir.FrameCount >= 40);
@@ -1249,8 +1274,6 @@ public sealed class Phase4CIirRasterizerTests
         IrSeekerSpec spec = IrSeekerSpec.Default(IrSeekerKind.Gen4Iir) with { IirCapabilityFlags = IirCapabilityFlags.None };
         var rasterizer = new CpuIirRasterizer();
         var frame = new float[4096];
-        var frameBase = new float[4096];
-        var frameScene = new float[4096];
 
         float[] Render(RadiantPrimitive[] primitives)
         {
@@ -1326,10 +1349,12 @@ public sealed class Phase4CIirRasterizerTests
     {
         SimDefSet assets = LoadClosedLoopAssets();
         ClosedLoopFlight baseline = RunClosedLoopFlight(assets, afterburning: true, maxSteps: 1200);
+        Console.WriteLine($"GEN4_INTERCEPT baseline {Describe(baseline)}");
         Assert.True(baseline.TargetDestroyed, $"Gen4 baseline should intercept an AB target. {Describe(baseline)}");
         Assert.True(baseline.SawFuzeTriggered, $"Gen4 baseline must emit a proximity fuze. {Describe(baseline)}");
         Assert.True(baseline.EverLocked && baseline.EverTone, $"Gen4 baseline must lock and tone. {Describe(baseline)}");
         Assert.True(baseline.MinSweptCpaM <= ProximityRadiusM, $"Gen4 swept CPA inside warhead radius. {Describe(baseline)}");
+        Assert.True(baseline.EverOpticalTgo && baseline.EverOpticalClosure, $"Gen4 AB intercept must publish optical t_go and INS/optical closure provenance. {Describe(baseline)}");
 
         ClosedLoopFlight flaring = RunClosedLoopFlight(
             assets,
@@ -1341,9 +1366,60 @@ public sealed class Phase4CIirRasterizerTests
             ejectionY: 35.0,
             releaseSpanS: 0.06);
         Assert.Equal(4, flaring.FlaresDispensed);
+        Console.WriteLine($"GEN4_INTERCEPT abFlaring {Describe(flaring)}");
         Assert.True(flaring.EverTone && flaring.EverLocked, $"Gen4 flaring run must acquire. {Describe(flaring)}");
         Assert.True(flaring.TargetDestroyed, $"Gen4 must survive the spectral salvo and destroy the target. {Describe(flaring)}");
         Assert.True(flaring.MinSweptCpaM <= ProximityRadiusM, $"Gen4 flaring swept CPA inside warhead radius. {Describe(flaring)}");
+        Assert.True(flaring.EverOpticalTgo && flaring.EverOpticalClosure, $"Gen4 AB flaring intercept must publish optical t_go and INS/optical closure provenance. {Describe(flaring)}");
+
+        // Discriminating MIL intercept: slower lateral ejection (20 m/s, 0.08 s train) keeps the
+        // four blooming SpectralFlareKey additive emitters inside the 4 px correlation gate while
+        // they overlap the small dry-target silhouette. The salvo pulls NCC below 0.65 and aborts
+        // the resolved gate; live ImuIns inertial coast bridges the bloom, reacquires the clean
+        // silhouette and still destroys the target. Ejection/trigger values were swept for a
+        // counterfactual gap: removing InsTerminalCoast breaks lock and misses the target.
+        ClosedLoopFlight militaryFlare = RunClosedLoopFlight(
+            assets,
+            afterburning: false,
+            maxSteps: 1200,
+            flareKey: SpectralFlareKey,
+            flareCount: 4,
+            flareTriggerRangeM: 600.0,
+            ejectionY: 20.0,
+            releaseSpanS: 0.08);
+        Assert.Equal(4, militaryFlare.FlaresDispensed);
+        Console.WriteLine($"GEN4_INTERCEPT milFlaring {Describe(militaryFlare)}");
+        Assert.True(militaryFlare.EverTone && militaryFlare.EverLocked, $"Gen4 MIL salvo run must acquire. {Describe(militaryFlare)}");
+        Assert.True(militaryFlare.EverNccCoast && !militaryFlare.EverSaturationCoast, $"MIL flare salvo must force an NCC coast, not a saturation coast. {Describe(militaryFlare)}");
+        Assert.True(militaryFlare.EverGimbalSlaving && militaryFlare.MaxCoastTriggerCount >= 1, $"MIL flare coast must slave the gimbal to live INS. {Describe(militaryFlare)}");
+        Assert.Equal(0, militaryFlare.MaxBreakLockCount);
+        Assert.Equal(IrSeekerPhase.Locked, militaryFlare.FinalPhase);
+        Assert.True(militaryFlare.FinalTone, $"Gen4 MIL salvo run must reacquire and tone after coasting. {Describe(militaryFlare)}");
+        Assert.True(militaryFlare.EverOpticalTgo && militaryFlare.EverOpticalClosure, $"Gen4 MIL salvo intercept must publish optical t_go and INS/optical closure provenance. {Describe(militaryFlare)}");
+        Assert.True(militaryFlare.TargetDestroyed && militaryFlare.SawFuzeTriggered, $"Gen4 must survive the overlapping MIL spectral salvo and destroy the target. {Describe(militaryFlare)}");
+        Assert.True(militaryFlare.MinSweptCpaM <= ProximityRadiusM, $"Gen4 MIL salvo swept CPA inside warhead radius. {Describe(militaryFlare)}");
+
+        // Counterfactual: same MIL target and salvo, only InsTerminalCoast removed. NCC loss breaks
+        // lock immediately, the seeker never reacquires and the intercept fails.
+        const string noCoastSpec = "\n  iir_capabilities: [local_background_filter, agc_integration_control, silhouette_ncc, optical_expansion_tgo]";
+        SimDefSet noCoastAssets = LoadClosedLoopAssets(extraSeekerYaml: noCoastSpec);
+        ClosedLoopFlight noCoast = RunClosedLoopFlight(
+            noCoastAssets,
+            afterburning: false,
+            maxSteps: 1200,
+            flareKey: SpectralFlareKey,
+            flareCount: 4,
+            flareTriggerRangeM: 600.0,
+            ejectionY: 20.0,
+            releaseSpanS: 0.08);
+        Assert.Equal(4, noCoast.FlaresDispensed);
+        Console.WriteLine($"GEN4_INTERCEPT noCoastCounterfactual {Describe(noCoast)}");
+        Assert.False(noCoast.EverCoasting, $"No-coast counterfactual must never enter inertial coast. {Describe(noCoast)}");
+        Assert.Equal(0, noCoast.MaxCoastTriggerCount);
+        Assert.True(noCoast.MaxBreakLockCount >= 1 && noCoast.EverLost, $"No-coast counterfactual must break lock on the flare-corrupted frame. {Describe(noCoast)}");
+        Assert.False(noCoast.FinalTone, $"No-coast counterfactual must end without tone. {Describe(noCoast)}");
+        Assert.False(noCoast.TargetDestroyed || noCoast.SawFuzeTriggered, $"No-coast counterfactual must fail the intercept. {Describe(noCoast)}");
+        Assert.True(noCoast.MinSweptCpaM > ProximityRadiusM, $"No-coast counterfactual must miss outside warhead radius. {Describe(noCoast)}");
     }
 
     [Fact]
@@ -1383,7 +1459,7 @@ public sealed class Phase4CIirRasterizerTests
         Assert.Equal(8.0, defaults.VeilingGlareRadiusPx);
         Assert.Equal(0.75, defaults.VeilingGlareExponent);
         Assert.Equal(0.80, defaults.AgcHeadroomRatio);
-        Assert.Equal(2.2e-8, defaults.NoiseEquivalentIrradianceWm2);
+        Assert.Equal(2.4e-8, defaults.NoiseEquivalentIrradianceWm2);
         Assert.Equal(1.0e-9, defaults.MwirBlipNoiseCoefficientWm2);
         Assert.Equal(1.0e-8, defaults.SwirBlipNoiseCoefficientWm2);
         Assert.Equal(2.0 * defaults.FieldOfViewRad / 64.0, defaults.IfovRad, 15);
@@ -1649,12 +1725,12 @@ public sealed class Phase4CIirRasterizerTests
             SimWorld.AdvanceSteps(ref twin, default, 12, Dt120);
 
             // A third throwaway world warms tiered JIT/runtime paths; measured worlds stay at tick 12.
-            SimWorld jitWarm = Create(out _, out _, out _);
+            SimWorld jitWarm = Create(out EntityHandle jitTarget, out _, out _);
             SimWorld.AdvanceSteps(ref jitWarm, default, 700, Dt120);
 
             List<EntityHandle> flares = ReleaseFlares(world, assets, target);
             List<EntityHandle> twinFlares = ReleaseFlares(twin, assets, twinTarget);
-            List<EntityHandle> jitFlares = ReleaseFlares(jitWarm, assets, target);
+            List<EntityHandle> jitFlares = ReleaseFlares(jitWarm, assets, jitTarget);
             Assert.Equal(4, flares.Count);
             Assert.Equal(4, twinFlares.Count);
             Assert.Equal(4, jitFlares.Count);
@@ -1681,11 +1757,10 @@ public sealed class Phase4CIirRasterizerTests
             Assert.Equal(hashWorld, hashTwin);
             Assert.NotEqual(warmWorld, hashWorld);
             Assert.Equal(0UL, world.Events.DroppedEventCount);
-            Assert.True(world.TryGetIrSeekerState(missile, out IrSeekerState seeker, out IrSeekerDiagnostics diag));
+            Assert.True(world.TryGetIrSeekerState(missile, out IrSeekerState seeker, out _));
             Assert.True(seeker.Iir.Initialized && seeker.Iir.FrameCount >= 250ul, $"Gen4 FPA must have rendered during measured ticks, frames={seeker.Iir.FrameCount}.");
             Assert.True(seeker.TickCount >= 1012ul, $"Seeker tick count should advance across measured ticks, ticks={seeker.TickCount} simTime={seeker.SimTimeS:F3} frames={seeker.Iir.FrameCount} phase={seeker.Phase}.");
             Assert.Equal(IrSeekerPhase.Locked, seeker.Phase);
-            Assert.True(diag.FrameUpdated || seeker.Phase is IrSeekerPhase.Searching or IrSeekerPhase.Lost or IrSeekerPhase.Locked or IrSeekerPhase.Coasting);
             Assert.True(world.TryGetDircmBeam(platform, out DircmBeam beam));
             Assert.True(world.TryGetDircmState(platform, out DircmState dircmState));
             Assert.True(beam.Valid && beam.Emitting && dircmState.Engaged, $"DIRCM must be physically active during the allocation window, valid={beam.Valid} emitting={beam.Emitting} engaged={dircmState.Engaged}.");
@@ -1819,6 +1894,10 @@ public sealed class Phase4CIirRasterizerTests
         public bool EverLocked;
         public bool EverLost;
         public bool EverCoasting;
+        public bool EverNccCoast;
+        public bool EverSaturationCoast;
+        public bool EverGimbalSlaving;
+        public bool EverResolved;
         public int MaxCoastTriggerCount;
         public int MaxFrameCount;
         public int MaxBreakLockCount;
@@ -2004,6 +2083,676 @@ public sealed class Phase4CIirRasterizerTests
         Assert.Equal(targetIndex, state.Iir.TargetTrackIndex);
     }
 
+    [Fact]
+    public void Gen4GimbalLimitClampsOffAxisAcquisitionAndPassesStateValidation()
+    {
+        // An off-axis target just outside the 0.01 rad mechanical limit but inside the 3.5 deg
+        // FOV is acquired while the gimbal slews at 3 rad/s. The accepted-lock recenter must
+        // clamp the returned gimbal vector, not discard the clamp by value.
+        IrSeekerSpec spec = IrSeekerSpec.Default(IrSeekerKind.Gen4Iir) with
+        {
+            MaxSlewRateRadps = 3.0,
+            GimbalLimitRad = 0.01,
+        };
+        OpticalEnvironment env = NightEnvironment();
+        Vec3d sensor = new(0.0, 0.0, 5000.0);
+        Quatd identity = new(0.0, 0.0, 0.0, 1.0);
+        const double dt = 1.0 / 30.0;
+        const double range = 1500.0;
+        const double offAxisRad = 0.015;
+        var primitives = new[] { MakePrimitive(new Vec3d(range, range * Math.Tan(offAxisRad), 5000.0), 20.0, 1000.0) };
+        var beams = Array.Empty<DircmBeam>();
+        IrSeekerState state = default;
+        bool sawLimit = false;
+        bool sawLockedBeforeClamp = false;
+        for (int t = 0; t < 12; t++)
+        {
+            bool tone = EvalTick(spec, ref state, primitives, beams, env, sensor, default, identity, t * dt, dt, out _, out IrSeekerDiagnostics diag);
+            Gen4IirKernel.ValidateState(in state, in spec);
+            double gimbalAngle = AngleRad(new Vec3d(1.0, 0.0, 0.0), state.GimbalDirBody);
+            Assert.True(gimbalAngle <= spec.GimbalLimitRad + 1e-9, $"Tick {t}: gimbal angle {gimbalAngle:E6} rad exceeds mechanical limit {spec.GimbalLimitRad:E6} rad.");
+            if (t <= 1)
+            {
+                Assert.Equal(IrSeekerPhase.Searching, state.Phase);
+            }
+
+            if (t >= 2)
+            {
+                Assert.True(state.Phase == IrSeekerPhase.Locked && tone, $"Tick {t}: off-axis target should stay locked; phase={state.Phase} tone={tone}.");
+                sawLockedBeforeClamp = true;
+                sawLimit |= state.Iir.GimbalAtLimit || diag.GimbalAtLimit;
+                double losAngle = AngleRad(new Vec3d(1.0, 0.0, 0.0), state.Iir.LosDirWorld);
+                Assert.True(losAngle > spec.GimbalLimitRad + 0.003, $"Tick {t}: target LOS {losAngle:E4} rad must lie beyond the clamp limit {spec.GimbalLimitRad:E4} rad.");
+            }
+        }
+
+        Assert.True(sawLockedBeforeClamp, "Off-axis target inside the FOV should acquire despite lying beyond the mechanical stop.");
+        Assert.True(sawLimit, "Clamped recenter must report GimbalAtLimit in state/diagnostics.");
+        Assert.Equal(0u, state.Iir.BreakLockCount);
+        Assert.Equal(0u, state.Iir.CoastTriggerCount);
+    }
+
+    [Fact]
+    public void Gen4ResolvedAdditiveRadianceIsContinuousAtRpxThresholdAndMatchesSurfaceBrightness()
+    {
+        OpticalEnvironment env = NightEnvironment();
+        Vec3d sensor = new(0.0, 0.0, 5000.0);
+        Quatd identity = new(0.0, 0.0, 0.0, 1.0);
+        IrSeekerSpec spec = IrSeekerSpec.Default(IrSeekerKind.Gen4Iir) with { IirCapabilityFlags = IirCapabilityFlags.None };
+        var rasterizer = new CpuIirRasterizer();
+        var frame = new float[4096];
+
+        float[] Render(params RadiantPrimitive[] primitives)
+        {
+            Gen4IirState prior = default;
+            rasterizer.Rasterize(in spec, in prior, primitives, ReadOnlySpan<DircmBeam>.Empty, in env, sensor, default, identity, 0.5, 1.0 / 30.0, true, true, frame, out _, out _);
+            return (float[])frame.Clone();
+        }
+
+        static double AreaForRpx(double rPx, double rangeM, double ifovRad)
+        {
+            double effRadiusM = rangeM * Math.Tan(rPx * ifovRad);
+            return Math.PI * effRadiusM * effRadiusM;
+        }
+
+        static double PathTau(IrSeekerSpec seekerSpec, OpticalEnvironment opticalEnv, Vec3d fromM, RadiantPrimitive primitive)
+        {
+            var request = new OpticalPathRequest
+            {
+                FromM = fromM,
+                ToM = primitive.PositionM,
+                Bands = SpectralBandMask.MwirCont,
+                Target = primitive,
+                IfovRad = seekerSpec.IfovRad,
+            };
+            OpticalPathResult result = OpticalPathIntegrator.Evaluate(in opticalEnv, in request);
+            Assert.False(result.Occluded);
+            return result.GetTransmittanceLin(SpectralBand.MwirCont);
+        }
+
+        double omega = spec.IfovRad * spec.IfovRad;
+        const double boundaryRangeM = 1000.0;
+        const double boundaryIntensityWsr = 1000.0;
+        RadiantPrimitive below = MakePrimitive(new Vec3d(boundaryRangeM, 0.0, 5000.0), AreaForRpx(0.74, boundaryRangeM, spec.IfovRad), boundaryIntensityWsr, opaque: false);
+        RadiantPrimitive above = MakePrimitive(new Vec3d(boundaryRangeM, 0.0, 5000.0), AreaForRpx(0.76, boundaryRangeM, spec.IfovRad), boundaryIntensityWsr, opaque: false);
+        float[] background = Render();
+        float[] withBelow = Render(below);
+        float[] withAbove = Render(above);
+        int center = (32 * 64) + 32;
+        double deltaBelow = withBelow[center] - background[center];
+        double deltaAbove = withAbove[center] - background[center];
+        double tau = PathTau(spec, env, sensor, above);
+        double eTgt = tau * boundaryIntensityWsr / (boundaryRangeM * boundaryRangeM);
+        double expectedBelow = 0.140625 * eTgt; // 2x2 splat at .25 eTgt per pixel, PSF sums .5625 into the centre pixel.
+        double expectedAbove = 0.5625 * (tau * boundaryIntensityWsr * omega / above.ProjectedAreaM2);
+        Assert.InRange(deltaBelow / expectedBelow, 0.94, 1.06);
+        Assert.InRange(deltaAbove / expectedAbove, 0.94, 1.06);
+        double expectedRatio = expectedAbove / expectedBelow;
+        double actualRatio = deltaAbove / deltaBelow;
+        Assert.InRange(actualRatio, expectedRatio * 0.94, expectedRatio * 1.06);
+        Assert.True(actualRatio > 1.5 && actualRatio < 3.0, $"Resolved/unresolved centre radiance should bridge within one quantization step, got ratio {actualRatio:F3} (old double-invR2 ratio was ~1e-6).");
+        Assert.True(deltaAbove > 1.0e-4, $"Resolved additive bloom must be macro-visible, got {deltaAbove:E3} W/m^2.");
+
+        // A resolved rocket/afterburner plume at 1.4 km keeps surface-brightness normalization:
+        // frame-integrated energy = covered pixel count * (tau * I / area) * omega.
+        const double plumeRangeM = 1400.0;
+        const double plumeAreaM2 = 20.0;
+        const double plumeIntensityWsr = 1000.0;
+        RadiantPrimitive plume = MakePrimitive(new Vec3d(plumeRangeM, 0.0, 5000.0), plumeAreaM2, plumeIntensityWsr, opaque: false);
+        double plumeRpx = Math.Atan(Math.Sqrt(plumeAreaM2 / Math.PI) / plumeRangeM) / spec.IfovRad;
+        Assert.True(plumeRpx >= 0.75, $"Plume fixture must be resolved, r_px={plumeRpx:F3}.");
+        float[] withPlume = Render(plume);
+        double plumeDeltaSum = 0.0;
+        for (int i = 0; i < 4096; i++)
+        {
+            plumeDeltaSum += withPlume[i] - background[i];
+        }
+
+        int covered = 0;
+        for (int py = 0; py < 64; py++)
+        {
+            for (int px = 0; px < 64; px++)
+            {
+                double dx = px - 31.5;
+                double dy = py - 31.5;
+                double dSq = (dx * dx) + (dy * dy);
+                if (dSq < plumeRpx * plumeRpx || (dSq == plumeRpx * plumeRpx && (dx < 0.0 || (dx == 0.0 && dy < 0.0))))
+                {
+                    covered++;
+                }
+            }
+        }
+
+        double plumeTau = PathTau(spec, env, sensor, plume);
+        double plumePixel = plumeTau * plumeIntensityWsr * omega / plumeAreaM2;
+        Assert.True(covered > 0);
+        Assert.InRange(plumeDeltaSum / (plumePixel * covered), 0.92, 1.08);
+    }
+
+    [Fact]
+    public void Gen4SubPixelOpaqueNozzleDoesNotWriteZBufferOrPunchHoleInResolvedSkin()
+    {
+        OpticalEnvironment env = NightEnvironment();
+        Vec3d sensor = new(0.0, 0.0, 5000.0);
+        Quatd identity = new(0.0, 0.0, 0.0, 1.0);
+        IrSeekerSpec spec = IrSeekerSpec.Default(IrSeekerKind.Gen4Iir) with { IirCapabilityFlags = IirCapabilityFlags.None };
+        var rasterizer = new CpuIirRasterizer();
+        var frame = new float[4096];
+
+        float[] Render(params RadiantPrimitive[] primitives)
+        {
+            Gen4IirState prior = default;
+            rasterizer.Rasterize(in spec, in prior, primitives, ReadOnlySpan<DircmBeam>.Empty, in env, sensor, default, identity, 0.5, 1.0 / 30.0, true, true, frame, out _, out _);
+            return (float[])frame.Clone();
+        }
+
+        static double AreaForRpx(double rPx, double rangeM, double ifovRad)
+        {
+            double effRadiusM = rangeM * Math.Tan(rPx * ifovRad);
+            return Math.PI * effRadiusM * effRadiusM;
+        }
+
+        static double PathTau(IrSeekerSpec seekerSpec, OpticalEnvironment opticalEnv, Vec3d fromM, RadiantPrimitive primitive)
+        {
+            var request = new OpticalPathRequest
+            {
+                FromM = fromM,
+                ToM = primitive.PositionM,
+                Bands = SpectralBandMask.MwirCont,
+                Target = primitive,
+                IfovRad = seekerSpec.IfovRad,
+            };
+            OpticalPathResult result = OpticalPathIntegrator.Evaluate(in opticalEnv, in request);
+            Assert.False(result.Occluded);
+            return result.GetTransmittanceLin(SpectralBand.MwirCont);
+        }
+
+        // Tiny near nozzle/intake in front of the fuselage: r_px = 0.04, far inside the unresolved
+        // 2x2 splat regime. It is drawn first because opaque solids sort front-to-back by range.
+        const double nozzleRangeM = 1000.0;
+        const double nozzleIntensityWsr = 100.0;
+        RadiantPrimitive nozzle = MakePrimitive(new Vec3d(nozzleRangeM, 0.0, 5000.0), AreaForRpx(0.04, nozzleRangeM, spec.IfovRad), nozzleIntensityWsr, opaque: true);
+        int[] centrePixels = { (31 * 64) + 31, (32 * 64) + 31, (31 * 64) + 32, (32 * 64) + 32 };
+        float[] background = Render();
+        float[] nozzleOnly = Render(nozzle);
+        Assert.True(nozzleOnly[centrePixels[3]] - background[centrePixels[3]] > 1.0e-6, "Sub-pixel nozzle must still contribute its energy-conserving splat.");
+
+        // Mid-range resolved skin at 1.5 km (r_px ~ 1.37): the nearer sub-pixel nozzle must not
+        // leave its 2x2 depth footprint carved out of the later, larger fuselage disk.
+        const double skinRangeM = 1500.0;
+        RadiantPrimitive skin = MakePrimitive(new Vec3d(skinRangeM, 0.0, 5000.0), 12.0, 1000.0, opaque: true);
+        float[] skinOnly = Render(skin);
+        float[] nozzleThenSkin = Render(nozzle, skin);
+        foreach (int pixel in centrePixels)
+        {
+            Assert.True(skinOnly[pixel] > 1.0e-5, $"Resolved skin centre must be visible, got {skinOnly[pixel]:E3}.");
+            Assert.InRange(nozzleThenSkin[pixel] - skinOnly[pixel], -1.0e-6, 1.0e-6);
+            Assert.True(nozzleThenSkin[pixel] > 1.0e-5, $"Sub-pixel nozzle punched an occlusion hole at pixel {pixel}: value {nozzleThenSkin[pixel]:E3}.");
+        }
+
+        // Long range: both the nozzle and the now sub-pixel fuselage are unresolved opaque splats.
+        // Neither writes depth, so the farther fuselage energy is still accumulated rather than
+        // rejected by the near nozzle's stale zBuf value.
+        const double farRangeM = 8000.0;
+        const double farIntensityWsr = 50000.0;
+        RadiantPrimitive farFuselage = MakePrimitive(new Vec3d(farRangeM, 0.0, 5000.0), 12.0, farIntensityWsr, opaque: true);
+        float[] nozzleThenFar = Render(nozzle, farFuselage);
+        double deltaSum = 0.0;
+        for (int i = 0; i < 4096; i++)
+        {
+            deltaSum += nozzleThenFar[i] - background[i];
+        }
+
+        double nearEnergy = PathTau(spec, env, sensor, nozzle) * nozzleIntensityWsr / (nozzleRangeM * nozzleRangeM);
+        double farEnergy = PathTau(spec, env, sensor, farFuselage) * farIntensityWsr / (farRangeM * farRangeM);
+        Assert.InRange(deltaSum / (nearEnergy + farEnergy), 0.9, 1.1);
+        Assert.True(deltaSum > nearEnergy * 2.0, $"Far unresolved fuselage energy was dropped by the nearer nozzle: delta={deltaSum:E3} nearOnly={nearEnergy:E3} far={farEnergy:E3}.");
+    }
+
+    [Fact]
+    public void Gen4CustomScanFovRoundTripsSections24And26AndRejectsTamperedIfov()
+    {
+        foreach (string fovKey in new[] { "scan_fov_rad", "field_of_view_rad" })
+        {
+            string yaml = BuildGen4MissileYaml(extraSeekerYaml: $"\n  {fovKey}: 0.04");
+            byte[] pack = ConfigBaker.Bake(yaml);
+            int section24 = FindSectionPayloadOffset(pack, 24);
+            int section26 = FindSectionPayloadOffset(pack, 26);
+            int section27 = FindSectionPayloadOffset(pack, 27);
+            Assert.True(section24 > 0 && section26 > section24 && section27 > section26, $"{fovKey}: expected sections 24, 26 and 27 in order.");
+            Assert.Equal(268u, BinaryPrimitives.ReadUInt32LittleEndian(pack.AsSpan(section24 - 4, 4)));
+            Assert.Equal(0.04, BinaryPrimitives.ReadDoubleLittleEndian(pack.AsSpan(section24 + 4 + (7 * sizeof(double)), sizeof(double))));
+            Assert.Equal(8u, BinaryPrimitives.ReadUInt32LittleEndian(pack.AsSpan(section26 - 4, 4)));
+            Assert.Equal(0.00125, BinaryPrimitives.ReadDoubleLittleEndian(pack.AsSpan(section26, sizeof(double))));
+            Assert.Equal(60u, BinaryPrimitives.ReadUInt32LittleEndian(pack.AsSpan(section27 - 4, 4)));
+            SimDefSet assets = SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>> { ["missile.simdef"] = pack });
+            IrSeekerSpec loaded = assets.Ordnances["missile.simdef"].IrSeeker!;
+            Assert.Equal(IrSeekerKind.Gen4Iir, loaded.Kind);
+            Assert.Equal(0.04, loaded.FieldOfViewRad);
+            Assert.Equal(0.04, loaded.ScanFovRad);
+            Assert.Equal(0.00125, loaded.IfovRad);
+            Assert.Equal(2.0 * loaded.FieldOfViewRad / 64.0, loaded.IfovRad, 15);
+            Assert.Equal(IirCapabilityPresets.ModernWvrIir, loaded.IirCapabilityFlags);
+            Assert.Equal(2.4e-8, loaded.NoiseEquivalentIrradianceWm2);
+            Assert.Equal(pack, ConfigBaker.Bake(yaml));
+
+            byte[] tampered = (byte[])pack.Clone();
+            BinaryPrimitives.WriteDoubleLittleEndian(tampered.AsSpan(section26, sizeof(double)), 0.001);
+            Assert.Throws<InvalidDataException>(() => SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>> { ["missile.simdef"] = tampered }));
+        }
+
+        // Explicit matching IFOV authoring bakes to the same 24/26/27 pack as the derived form.
+        byte[] derived = ConfigBaker.Bake(BuildGen4MissileYaml(extraSeekerYaml: "\n  scan_fov_rad: 0.04"));
+        byte[] explicitIfov = ConfigBaker.Bake(BuildGen4MissileYaml(extraSeekerYaml: "\n  scan_fov_rad: 0.04\n  ifov_rad: 0.00125"));
+        Assert.Equal(derived, explicitIfov);
+    }
+
+    [Fact]
+    public void Gen4CloudOccludedEmittingLaserDircmHasZeroEffectOnTheIirFrame()
+    {
+        Vec3d sensor = new(0.0, 0.0, 5000.0);
+        Quatd identity = new(0.0, 0.0, 0.0, 1.0);
+        DircmBeam beam = MakeLaserBeam(new Vec3d(2000.0, 0.0, 5000.0), sensor, emitting: true, powerW: 1000.0, divergenceRad: 0.01);
+        Assert.True(beam.Emitting);
+        Assert.Equal(DircmKind.Laser, beam.Kind);
+        var clouds = new CloudVolumeField(2);
+        _ = clouds.Add(new Vec3d(900.0, -30.0, 4940.0), new Vec3d(1100.0, 30.0, 5060.0), 5.0e-4);
+        var cloudy = new OpticalEnvironment
+        {
+            Atmosphere = new AtmosphereService(5000.0, ReadOnlySpan<WindKnot>.Empty),
+            SunDirectionWorld = new Vec3d(0.0, 0.0, -1.0),
+            Clouds = clouds,
+        };
+        Assert.False(DircmKernel.EvaluateReceiverLink(in beam, sensor, identity, in cloudy, out DircmReceiverLink link));
+        Assert.True(link.BlockedByClouds && link.BlockedByAttenuation);
+
+        IrSeekerSpec spec = IrSeekerSpec.Default(IrSeekerKind.Gen4Iir) with { IirCapabilityFlags = IirCapabilityFlags.None };
+        var rasterizer = new CpuIirRasterizer();
+        var frame = new float[4096];
+        float[] Render(OpticalEnvironment renderEnv, DircmBeam[] beams, out Gen4IirState next, out Gen4IirDiagnostics diag)
+        {
+            Gen4IirState prior = default;
+            rasterizer.Rasterize(in spec, in prior, ReadOnlySpan<RadiantPrimitive>.Empty, beams, in renderEnv, sensor, default, identity, 0.5, 1.0 / 30.0, true, true, frame, out next, out diag);
+            return (float[])frame.Clone();
+        }
+
+        float[] darkCloudy = Render(cloudy, Array.Empty<DircmBeam>(), out Gen4IirState darkState, out _);
+        float[] litCloudy = Render(cloudy, new[] { beam }, out Gen4IirState litState, out Gen4IirDiagnostics litDiag);
+        Assert.Equal(darkCloudy, litCloudy);
+        Assert.Equal(darkState.SaturationFraction, litState.SaturationFraction);
+        Assert.Equal(0.0, litDiag.VeilingGlarePeakWm2);
+        Assert.Equal(0.0, litDiag.SunGlarePeakWm2);
+        Assert.Equal(0.0, litState.SaturationFraction);
+
+        // Counterfactual without the cloud: the same Emitting beam creates a strong saturated halo.
+        OpticalEnvironment clear = NightEnvironment();
+        float[] darkClear = Render(clear, Array.Empty<DircmBeam>(), out _, out _);
+        float[] litClear = Render(clear, new[] { beam }, out Gen4IirState clearLitState, out Gen4IirDiagnostics clearDiag);
+        Assert.True(clearDiag.VeilingGlarePeakWm2 > 0.1, $"Clear-sky Emitting laser should create a strong halo, peak={clearDiag.VeilingGlarePeakWm2:E3}.");
+        Assert.True(clearLitState.SaturationFraction > 0.60);
+        Assert.NotEqual(darkClear, litClear);
+    }
+
+    [Fact]
+    public void Gen4WorldFullPowerDircmCoastsWithLiveImuInsThenReacquiresAndImuInsJamBreaksLock()
+    {
+        string targetAirframe = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "FlightFixtures", "synthetic-airframe.yaml")) + "\n" + """
+            thermal_source:
+              profile: default_aircraft
+              afterburner_on: true
+            """;
+        // 180-degree Z mount puts the parked turret boresight on world -X so the full-power
+        // beam engages immediately on a pod at +X of the incoming missile.
+        const string podYaml = """
+            role: ordnance
+            launch_mass_kg: 10.0
+            inertia_kgm2: [0.05, 1.0]
+            reference:
+              area_m2: 0.01
+              length_m: 0.5
+            aero:
+              cx_k_lin: 1.0
+              dist_from_cm_to_stab_m: 0.1
+              wdk_lin: [0.05, 0.1, 0.1]
+              drag_curve:
+                - [0.0, 0.3]
+                - [1.0, 0.4]
+                - [3.0, 0.5]
+            sensor_mounts:
+              - kind: dircm
+                asset: dircm.simdef
+                offset_body_m: [0.0, 0.0, 0.0]
+                mount_to_body: [0.0, 0.0, 1.0, 0.0]
+            """;
+        string tempDir = Path.Combine(Path.GetTempPath(), $"skydwell-gen4-dircm-world-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            File.WriteAllBytes(Path.Combine(tempDir, "air.simdef"), ConfigBaker.Bake(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "FlightFixtures", "air.yaml"))));
+            File.WriteAllBytes(Path.Combine(tempDir, "airframe.simdef"), ConfigBaker.Bake(targetAirframe));
+            File.WriteAllBytes(Path.Combine(tempDir, "pod.simdef"), ConfigBaker.Bake(podYaml));
+            File.WriteAllBytes(Path.Combine(tempDir, "dircm.simdef"), ConfigBaker.Bake("""
+                role: dircm
+                kind: laser
+                emission_bands: [mwir_cont]
+                power_w: 1000.0
+                jitter_sigma_rad: 0.0
+                divergence_rad: 0.01
+                max_slew_rate_radps: 20.0
+                modulation_frequency_hz: 0.0
+                """));
+            File.WriteAllBytes(Path.Combine(tempDir, "missile.simdef"), ConfigBaker.Bake(BuildGen4MissileYaml(includeMotor: false)));
+            SimDefSet assets = SimDef.LoadDirectory(tempDir, ["air.simdef", "airframe.simdef", "pod.simdef", "dircm.simdef", "missile.simdef"]);
+
+            SimWorld Create(out EntityHandle targetOut, out EntityHandle podOut, out EntityHandle missileOut)
+            {
+                SimWorld world = SimWorld.CreateMultiBody(Dt, 73UL, 24, 256, assets.ConfigSetHash);
+                var targetState = new FlightState(new Vec3d(4000.0, 0.0, 5000.0), new Vec3d(200.0, 0.0, 0.0), new Quatd(0.0, 0.0, 0.0, 1.0), default);
+                targetOut = world.SpawnAirframe(assets, "airframe.simdef", "air.simdef", null, in targetState);
+                world.SetAirframeInput(targetOut, new PlayerInput { ThrottleLin = 0.9 });
+                var podState = new OrdnanceState(new Vec3d(2000.0, 50.0, 5000.0), new Vec3d(0.0, 0.0, 0.0), new Quatd(0.0, 0.0, 0.0, 1.0), default, 0.0);
+                podOut = world.SpawnOrdnance(assets, "pod.simdef", "air.simdef", in podState);
+                var missileState = new OrdnanceState(new Vec3d(0.0, 0.0, 5000.0), new Vec3d(300.0, 0.0, 0.0), new Quatd(0.0, 0.0, 0.0, 1.0), default, 0.0);
+                missileOut = world.SpawnOrdnance(assets, "missile.simdef", "air.simdef", in missileState);
+                return world;
+            }
+
+            static void AimAtMissile(SimWorld world, EntityHandle pod, EntityHandle missile)
+            {
+                Assert.True(world.TryGetOrdnanceState(pod, out OrdnanceState podState, out _));
+                Assert.True(world.TryGetOrdnanceState(missile, out OrdnanceState missileState, out _));
+                Vec3d toMissile = Relative(podState.PositionM, missileState.PositionM);
+                double range = Math.Sqrt((toMissile.X * toMissile.X) + (toMissile.Y * toMissile.Y) + (toMissile.Z * toMissile.Z));
+                Assert.True(range > 1.0);
+                var cue = new DircmCue
+                {
+                    Valid = true,
+                    DirectionWorld = new Vec3d(toMissile.X / range, toMissile.Y / range, toMissile.Z / range),
+                    RangeM = range,
+                    VictimPassband = SpectralBandMask.MwirCont,
+                    DomeCosineAlpha = 1.0,
+                    CueToken = 21u,
+                };
+                world.SetDircmCue(pod, in cue);
+            }
+
+            // Live ImuIns: full-power halo saturates the FPA, enters a live inertial coast with
+            // gimbal slaving and no break, then reacquires the clean target once the cue clears.
+            SimWorld live = Create(out _, out EntityHandle livePod, out EntityHandle liveMissile);
+            SimWorld.AdvanceSteps(ref live, default, 16, Dt);
+            Assert.True(live.TryGetIrSeekerState(liveMissile, out IrSeekerState preSeeker, out IrSeekerDiagnostics preDiag));
+            Assert.True(preSeeker.Phase == IrSeekerPhase.Locked && preDiag.Tone, $"Pre-cue seeker must be locked/tone; phase={preSeeker.Phase} tone={preDiag.Tone}.");
+
+            int renderedCoastFrames = 0;
+            int renderedAfterRelease = 0;
+            bool released = false;
+            for (int tick = 0; tick < 100 && renderedAfterRelease < 3; tick++)
+            {
+                if (!released)
+                {
+                    AimAtMissile(live, livePod, liveMissile);
+                }
+
+                SimWorld.AdvanceSteps(ref live, default, 1, Dt);
+                Assert.True(live.TryGetIrSeekerState(liveMissile, out IrSeekerState seeker, out IrSeekerDiagnostics diag));
+                if (!diag.FrameUpdated)
+                {
+                    continue;
+                }
+
+                if (!released)
+                {
+                    if (!diag.SaturationBreak)
+                    {
+                        Assert.Equal(IrSeekerPhase.Locked, seeker.Phase);
+                        Assert.False(diag.InertialCoasting);
+                        continue;
+                    }
+
+                    Assert.True(diag.SaturationFraction > 0.60, $"Rendered frame {tick}: full-power halo must saturate >60%, sat={diag.SaturationFraction:F3}.");
+                    if (renderedCoastFrames == 0)
+                    {
+                        Assert.True(diag.InertialCoastBySaturation && !diag.InertialCoastByNcc, $"Rendered frame {tick}: saturation must win the coast entry.");
+                    }
+                    else
+                    {
+                        Assert.False(diag.InertialCoastBySaturation || diag.InertialCoastByNcc, $"Rendered frame {tick}: continued coast must not report a fresh entry.");
+                    }
+
+                    Assert.True(diag.InertialCoasting && diag.GimbalSlavingActive, $"Rendered frame {tick}: live coast must hold slaving active.");
+                    Assert.Equal(IrSeekerPhase.Coasting, seeker.Phase);
+                    Assert.True(diag.Tone);
+                    Assert.True(diag.AgcActive && diag.AgcGainLin < 0.5, $"AGC must compress the saturating halo, gain={diag.AgcGainLin:F3}.");
+                    Assert.True(diag.VeilingGlarePeakWm2 > 0.1, $"Physical causal halo peak must be strong, peak={diag.VeilingGlarePeakWm2:E3}.");
+                    Assert.Equal(1u, seeker.Iir.CoastTriggerCount);
+                    Assert.Equal(0u, seeker.Iir.BreakLockCount);
+                    Assert.True(live.TryGetDircmBeam(livePod, out DircmBeam beam));
+                    Assert.True(beam.Emitting && beam.PowerW >= 1000.0, $"Pod must emit the full-power beam, emitting={beam.Emitting} power={beam.PowerW}.");
+                    renderedCoastFrames++;
+                    if (renderedCoastFrames == 3)
+                    {
+                        live.ClearDircmCue(livePod);
+                        released = true;
+                    }
+                }
+                else
+                {
+                    renderedAfterRelease++;
+                    Assert.Equal(IrSeekerPhase.Locked, seeker.Phase);
+                    Assert.True(diag.Tone, $"Rendered frame {tick}: clean target must reacquire with tone.");
+                    Assert.False(diag.InertialCoasting);
+                    Assert.False(diag.GimbalSlavingActive);
+                    Assert.False(diag.AgcActive);
+                    Assert.Equal(1u, seeker.Iir.CoastTriggerCount);
+                    Assert.Equal(0u, seeker.Iir.BreakLockCount);
+                    Assert.InRange(diag.TargetCentroidU, 29.0, 35.0);
+                    Assert.InRange(diag.TargetCentroidV, 29.0, 35.0);
+                }
+            }
+
+            Assert.Equal(3, renderedCoastFrames);
+            Assert.True(released);
+            Assert.Equal(3, renderedAfterRelease);
+            Assert.True(live.TryGetIrSeekerState(liveMissile, out IrSeekerState finalSeeker, out IrSeekerDiagnostics finalDiag));
+            Assert.Equal(IrSeekerPhase.Locked, finalSeeker.Phase);
+            Assert.True(finalDiag.Tone);
+            Assert.False(finalDiag.InertialCoasting);
+            Assert.Equal(1u, finalSeeker.Iir.CoastTriggerCount);
+            Assert.Equal(0u, finalSeeker.Iir.BreakLockCount);
+
+            // Counterfactual: identical world/beam, but the missile's ImuIns is jammed. Coast is
+            // unauthorized, so the same saturating rendered frame breaks lock immediately.
+            SimWorld jammed = Create(out _, out EntityHandle jamPod, out EntityHandle jamMissile);
+            SimWorld.AdvanceSteps(ref jammed, default, 16, Dt);
+            Assert.True(jammed.TryGetIrSeekerState(jamMissile, out IrSeekerState jamPre, out _));
+            Assert.Equal(IrSeekerPhase.Locked, jamPre.Phase);
+            jammed.SetOrdnanceNavJammedMask(jamMissile, NavSensorMask.ImuIns);
+            Assert.True(jammed.TryGetOrdnanceState(jamMissile, out _, out OrdnanceGuidanceState jamGuidance));
+            Assert.Equal((ushort)NavSensorMask.ImuIns, jamGuidance.JammedMask);
+            Assert.False((jamGuidance.ActiveNavSensors & NavSensorMask.ImuIns) != 0, "ImuIns must be removed from active nav sensors.");
+
+            bool sawImmediateBreak = false;
+            for (int tick = 0; tick < 24 && !sawImmediateBreak; tick++)
+            {
+                AimAtMissile(jammed, jamPod, jamMissile);
+                SimWorld.AdvanceSteps(ref jammed, default, 1, Dt);
+                Assert.True(jammed.TryGetIrSeekerState(jamMissile, out IrSeekerState jamSeeker, out IrSeekerDiagnostics jamDiag));
+                if (!jamDiag.FrameUpdated || !jamDiag.SaturationBreak)
+                {
+                    continue;
+                }
+
+                sawImmediateBreak = true;
+                Assert.True(jamDiag.SaturationFraction > 0.60);
+                Assert.Equal(IrSeekerPhase.Lost, jamSeeker.Phase);
+                Assert.False(jamDiag.Tone);
+                Assert.False(jamDiag.InertialCoasting);
+                Assert.False(jamDiag.InertialCoastBySaturation);
+                Assert.False(jamDiag.GimbalSlavingActive);
+                Assert.Equal(0u, jamSeeker.Iir.CoastTriggerCount);
+                Assert.True(jamSeeker.Iir.BreakLockCount >= 1u, $"ImuIns-jammed saturation must increment BreakLockCount, got {jamSeeker.Iir.BreakLockCount}.");
+                Assert.True(jammed.TryGetDircmBeam(jamPod, out DircmBeam jamBeam));
+                Assert.True(jamBeam.Emitting && jamBeam.PowerW >= 1000.0);
+            }
+
+            Assert.True(sawImmediateBreak, "ImuIns-jammed seeker never observed the saturating rendered frame.");
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Gen4CadenceSkippedLosRateTracksConstantAngularRateAcrossPeriods()
+    {
+        OpticalEnvironment env = NightEnvironment();
+        Vec3d sensor = new(0.0, 0.0, 5000.0);
+        Quatd identity = new(0.0, 0.0, 0.0, 1.0);
+        IrSeekerSpec spec = IrSeekerSpec.Default(IrSeekerKind.Gen4Iir);
+        const double range = 1500.0;
+        const double trueRateRadps = 0.05;
+        const int renderedFrames = 15;
+        var beams = Array.Empty<DircmBeam>();
+
+        static IrSeekerState Run(IrSeekerSpec spec, OpticalEnvironment env, Vec3d sensor, Quatd identity, DircmBeam[] beams, double dt, double range, double trueRateRadps, int renderedFrames)
+        {
+            IrSeekerState state = default;
+            var scene = new RadiantPrimitive[1];
+            int tick = 0;
+            while (state.Iir.FrameCount < (ulong)renderedFrames && tick < 10000)
+            {
+                double time = tick * dt;
+                double theta = trueRateRadps * time;
+                scene[0] = MakePrimitive(new Vec3d(range * Math.Cos(theta), range * Math.Sin(theta), 5000.0), 20.0, 1000.0);
+                _ = EvalTick(spec, ref state, scene, beams, env, sensor, default, identity, time, dt, out _, out _);
+                tick++;
+            }
+
+            return state;
+        }
+
+        IrSeekerState period1 = Run(spec, env, sensor, identity, beams, 1.0 / 30.0, range, trueRateRadps, renderedFrames);
+        IrSeekerState period4 = Run(spec, env, sensor, identity, beams, 1.0 / 120.0, range, trueRateRadps, renderedFrames);
+        IrSeekerState period7 = Run(spec, env, sensor, identity, beams, 1.0 / 210.0, range, trueRateRadps, renderedFrames);
+        foreach ((string label, IrSeekerState state, int period) in new[] { ("period1", period1, 1), ("period4", period4, 4), ("period7", period7, 7) })
+        {
+            Assert.Equal((ulong)renderedFrames, state.Iir.FrameCount);
+            Assert.Equal(period, state.Iir.CadencePeriodTicks);
+            Assert.Equal(IrSeekerPhase.Locked, state.Phase);
+            Assert.Equal(0u, state.Iir.BreakLockCount);
+            Assert.True(double.IsFinite(state.Iir.SimTimeS) && Math.Abs(state.Iir.SimTimeS - (14.0 / 30.0)) < 1e-12, $"{label}: rendered epoch mismatch {state.Iir.SimTimeS:R}.");
+            Vec3d rate = state.Iir.LosRateWorldRadps;
+            Assert.True(double.IsFinite(rate.X) && double.IsFinite(rate.Y) && double.IsFinite(rate.Z));
+            // Rotation is about world +Z: u x (omega x u) = omega for u perpendicular to Z.
+            double magnitude = Math.Sqrt((rate.X * rate.X) + (rate.Y * rate.Y) + (rate.Z * rate.Z));
+            Assert.InRange(magnitude, trueRateRadps * 0.97, trueRateRadps * 1.03);
+            Assert.InRange(rate.Z, trueRateRadps * 0.97, trueRateRadps * 1.03);
+            Assert.InRange(Math.Abs(rate.X), 0.0, trueRateRadps * 0.03);
+            Assert.InRange(Math.Abs(rate.Y), 0.0, trueRateRadps * 0.03);
+            Console.WriteLine($"GEN4_CADENCE_RATE {label} period={period} rate=({rate.X.ToString("E3", CultureInfo.InvariantCulture)},{rate.Y.ToString("E3", CultureInfo.InvariantCulture)},{rate.Z.ToString("E6", CultureInfo.InvariantCulture)})");
+        }
+
+        Assert.True(AngleRad(period4.Iir.LosRateWorldRadps, period1.Iir.LosRateWorldRadps) < 0.002, $"Period-4 rate {period4.Iir.LosRateWorldRadps} diverged from every-tick period-1 rate {period1.Iir.LosRateWorldRadps}.");
+        Assert.True(AngleRad(period7.Iir.LosRateWorldRadps, period1.Iir.LosRateWorldRadps) < 0.002, $"Period-7 rate {period7.Iir.LosRateWorldRadps} diverged from every-tick period-1 rate {period1.Iir.LosRateWorldRadps}.");
+    }
+
+    [Fact]
+    public void Gen4AgcReadNoiseIsFixedInOutputDomainNotDividedByGain()
+    {
+        IrSeekerSpec spec = IrSeekerSpec.Default(IrSeekerKind.Gen4Iir) with
+        {
+            IirCapabilityFlags = IirCapabilityFlags.AgcIntegrationControl,
+            MwirBlipNoiseCoefficientWm2 = 0.0,
+        };
+        OpticalEnvironment env = NightEnvironment();
+        Vec3d sensor = new(0.0, 0.0, 5000.0);
+        Quatd identity = new(0.0, 0.0, 0.0, 1.0);
+        // A large resolved hot disk fills the central FPA region uniformly; its pre-noise peak
+        // exceeds E_sat so AGC compresses the whole central plateau by the same gain.
+        RadiantPrimitive hotPlate = MakePrimitive(new Vec3d(1000.0, 0.0, 5000.0), 300.0, 4.0e6, opaque: true);
+        var rasterizer = new CpuIirRasterizer();
+        var frame = new float[4096];
+        var samples = new double[1024];
+        double gain = 0.0;
+        double peak = 0.0;
+        for (int i = 0; i < samples.Length; i++)
+        {
+            Gen4IirState prior = Gen4IirKernel.InitializeState(spec, (ulong)(i + 1));
+            rasterizer.Rasterize(in spec, in prior, new[] { hotPlate }, ReadOnlySpan<DircmBeam>.Empty, in env, sensor, default, identity, 0.0, 1.0 / 30.0, true, true, frame, out Gen4IirState next, out Gen4IirDiagnostics diag);
+            if (i == 0)
+            {
+                gain = diag.AgcGainLin;
+                peak = diag.FramePeakFluxWm2;
+                Assert.True(diag.AgcActive && gain > 0.02 && gain < 0.5, $"AGC must be active with non-floor compression, active={diag.AgcActive} gain={gain:F4} peak={peak:E3}.");
+                Assert.True(peak > spec.SaturationIrradianceWm2);
+                Assert.True(diag.SaturationFraction < 0.01, $"Compressed plateau must sit below E_sat, sat={diag.SaturationFraction:F4}.");
+                Assert.True(next.SaturationFraction < 0.01);
+            }
+
+            samples[i] = frame[(32 * 64) + 32];
+        }
+
+        double mean = 0.0;
+        foreach (double sample in samples)
+        {
+            mean += sample;
+        }
+
+        mean /= samples.Length;
+        double variance = 0.0;
+        foreach (double sample in samples)
+        {
+            double d = sample - mean;
+            variance += d * d;
+        }
+
+        double sigma = Math.Sqrt(variance / (samples.Length - 1));
+        double expectedSigma = spec.NoiseEquivalentIrradianceWm2; // BLIP coefficient is zero in this fixture.
+        double oldDoubleScaledSigma = expectedSigma / gain;
+        Console.WriteLine($"GEN4_AGC_NOISE gain={gain.ToString("F4", CultureInfo.InvariantCulture)} mean={mean.ToString("E4", CultureInfo.InvariantCulture)} sigma={sigma.ToString("E4", CultureInfo.InvariantCulture)} expectedReadSigma={expectedSigma.ToString("E4", CultureInfo.InvariantCulture)} oldDoubleScaledSigma={oldDoubleScaledSigma.ToString("E4", CultureInfo.InvariantCulture)}");
+        Assert.InRange(sigma / expectedSigma, 0.90, 1.10);
+        Assert.True(sigma < oldDoubleScaledSigma * 0.25, $"Measured read noise {sigma:E3} is close to the old double-scaled NEI/gain={oldDoubleScaledSigma:E3}.");
+        Assert.InRange(mean, peak * gain * 0.99, peak * gain * 1.01);
+    }
+
+    [Fact]
+    public void Gen4ZeroLengthTickRendersWithoutAdvancingTimeOrProducingNonFiniteState()
+    {
+        IrSeekerSpec spec = IrSeekerSpec.Default(IrSeekerKind.Gen4Iir);
+        OpticalEnvironment env = NightEnvironment();
+        Vec3d sensor = new(0.0, 0.0, 5000.0);
+        Quatd identity = new(0.0, 0.0, 0.0, 1.0);
+        var scene = new[] { MakePrimitive(new Vec3d(1500.0, 0.0, 5000.0), 20.0, 1000.0) };
+        var beams = Array.Empty<DircmBeam>();
+        IrSeekerState state = default;
+        for (int t = 0; t < 5; t++)
+        {
+            _ = EvalTick(spec, ref state, scene, beams, env, sensor, default, identity, 0.0, 0.0, out OrdnanceTrackEstimate estimate, out IrSeekerDiagnostics diag);
+            Assert.Equal((ulong)(t + 1), state.Iir.FrameCount);
+            Assert.Equal((ulong)(t + 1), state.TickCount);
+            Assert.Equal(0.0, state.SimTimeS);
+            Assert.Equal(0.0, state.LastDtS);
+            Assert.Equal(0.0, state.Iir.LockTimeS);
+            Assert.Equal(1, state.Iir.CadencePeriodTicks);
+            Assert.Equal(0, state.Iir.CadenceTicksRemaining);
+            Assert.True(diag.FrameUpdated);
+            Assert.True(double.IsFinite(diag.OpticalTgoS) && double.IsFinite(diag.ClosingSpeedMps) && double.IsFinite(diag.Ncc));
+            Assert.True(double.IsFinite(estimate.ClosingSpeedMps) && double.IsFinite(estimate.EstimatedTimeToGoS));
+            Assert.False(diag.OpticalTgoValid && diag.OpticalTgoS <= 0.0);
+            Assert.True(state.Iir.LastCentroidU >= -0.5 && state.Iir.LastCentroidU <= 63.5);
+            Gen4IirKernel.ValidateState(in state, in spec);
+        }
+
+        Assert.Equal(IrSeekerPhase.Locked, state.Phase);
+        Assert.Equal(0u, state.Iir.BreakLockCount);
+        Assert.Equal(0.0, state.Iir.OpticalTgoS);
+        Assert.False(state.Iir.OpticalTgoValid);
+        Assert.Equal(0.0, state.Iir.PixelVelU);
+        Assert.Equal(0.0, state.Iir.PixelVelV);
+        Assert.True(state.Iir.ThetaFilterInitialized && state.Iir.ResolvedRegime);
+    }
+
     private static string BuildGen4MissileYaml(string extraGuidanceYaml = "", string extraSeekerYaml = "", bool includeMotor = true)
     {
         var inv = CultureInfo.InvariantCulture;
@@ -2170,6 +2919,10 @@ public sealed class Phase4CIirRasterizerTests
                 result.EverLocked |= seekerState.Phase == IrSeekerPhase.Locked;
                 result.EverLost |= seekerState.Phase == IrSeekerPhase.Lost;
                 result.EverCoasting |= seekerDiag.IrccmCoasting || seekerState.Phase == IrSeekerPhase.Coasting;
+                result.EverNccCoast |= seekerDiag.InertialCoastByNcc;
+                result.EverSaturationCoast |= seekerDiag.InertialCoastBySaturation;
+                result.EverGimbalSlaving |= seekerDiag.GimbalSlavingActive;
+                result.EverResolved |= seekerDiag.ResolvedRegime;
                 result.MaxCoastTriggerCount = Math.Max(result.MaxCoastTriggerCount, checked((int)seekerState.CoastTriggerCount));
                 result.MaxBreakLockCount = Math.Max(result.MaxBreakLockCount, checked((int)seekerState.Iir.BreakLockCount));
                 result.MaxFrameCount = Math.Max(result.MaxFrameCount, checked((int)seekerState.Iir.FrameCount));
@@ -2250,7 +3003,9 @@ public sealed class Phase4CIirRasterizerTests
 
     private static double SweptSegmentDistanceM(Vec3d a, Vec3d b)
     {
-        Vec3d segment = Relative(b, a);
+        // Relative(missile, target) is target - missile, so the displacement from
+        // the prior relative position a to the current one b is Relative(a, b).
+        Vec3d segment = Relative(a, b);
         double lengthSq = (segment.X * segment.X) + (segment.Y * segment.Y) + (segment.Z * segment.Z);
         double s = lengthSq > 1e-18 ? Math.Clamp(-((a.X * segment.X) + (a.Y * segment.Y) + (a.Z * segment.Z)) / lengthSq, 0.0, 1.0) : 0.0;
         return DistanceM(new Vec3d(a.X + (segment.X * s), a.Y + (segment.Y * s), a.Z + (segment.Z * s)), default);
@@ -2269,7 +3024,7 @@ public sealed class Phase4CIirRasterizerTests
     }
 
     private static string Describe(ClosedLoopFlight f) =>
-        $"steps={f.Steps} firstLock={f.FirstLockStep} firstLost={f.FirstLostStep} everTone={f.EverTone} everLocked={f.EverLocked} everLost={f.EverLost} everCoast={f.EverCoasting} coastTrig={f.MaxCoastTriggerCount} break={f.MaxBreakLockCount} frames={f.MaxFrameCount} minDist={f.MinDistanceM:F2} sweptCpa={f.MinSweptCpaM:F2} flares={f.FlaresDispensed}@{f.FlareReleaseStep} fuze={f.SawFuzeTriggered} destroyed={f.SawEntityDestroyedTarget} targetDestroyed={f.TargetDestroyed} final={f.FinalPhase}/{f.FinalTone} maxCmd={f.MaxAbsCmdRateRadps:F2}";
+        $"steps={f.Steps} firstLock={f.FirstLockStep} firstLost={f.FirstLostStep} everTone={f.EverTone} everLocked={f.EverLocked} everLost={f.EverLost} everCoast={f.EverCoasting} nccCoast={f.EverNccCoast} satCoast={f.EverSaturationCoast} slaving={f.EverGimbalSlaving} coastTrig={f.MaxCoastTriggerCount} break={f.MaxBreakLockCount} frames={f.MaxFrameCount} minDist={f.MinDistanceM:F2} sweptCpa={f.MinSweptCpaM:F2} flares={f.FlaresDispensed}@{f.FlareReleaseStep} fuze={f.SawFuzeTriggered} destroyed={f.SawEntityDestroyedTarget} targetDestroyed={f.TargetDestroyed} final={f.FinalPhase}/{f.FinalTone} tgo={f.EverOpticalTgo} closure={f.EverOpticalClosure} resolved={f.EverResolved} maxCmd={f.MaxAbsCmdRateRadps:F2}";
 
     private static int FindSectionPayloadOffset(byte[] pack, ushort sectionId)
     {

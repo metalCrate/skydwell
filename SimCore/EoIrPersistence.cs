@@ -261,13 +261,21 @@ public static class IrSeekerPersistence
             spec = spec with { IfovRad = spec.FieldOfViewRad };
         }
 
-        try
+        // Gen 4 derives IfovRad = 2*FieldOfViewRad/64. A section-24 baseline authored with a
+        // custom scan FOV therefore only becomes consistent once the optional section 26
+        // supplies the matching instantaneous IFOV (and section 27 supplies the Gen 4 knobs).
+        // Keep that baseline provisional here so SimDef.Load can validate the combined spec
+        // after sections 24/26/27 are read; legacy Gen 1-3 baselines remain fully validated.
+        if (kind != IrSeekerKind.Gen4Iir)
         {
-            spec.Validate();
-        }
-        catch (ArgumentException error)
-        {
-            throw new InvalidDataException("Invalid IR seeker section values.", error);
+            try
+            {
+                spec.Validate();
+            }
+            catch (ArgumentException error)
+            {
+                throw new InvalidDataException("Invalid IR seeker section values.", error);
+            }
         }
 
         return spec;
@@ -289,9 +297,10 @@ public static class IrSeekerPersistence
 /// <summary>
 /// Binary persistence for the optional Phase 4B hardening <c>ir_seeker.ifov_rad</c> detector
 /// extension (role-local ordnance section 26): one little-endian f64 instantaneous detector
-/// IFOV in radians. The optional section is emitted only when the authored IFOV differs from
-/// the generation default, so legacy section-24-only packs remain byte-compatible and load
-/// with the generation default (<see cref="IrSeekerSpec.IfovRad"/>).
+/// IFOV in radians. The optional section is emitted only when the effective IFOV differs from
+/// the value section 24 alone reconstructs, min(kind default IFOV, persisted scan FOV), so legacy
+/// section-24-only packs remain byte-compatible. Every non-default Gen 4 scan FOV emits it with
+/// the derived pixel IFOV 2*FOV/64.
 /// </summary>
 public static class IrSeekerDetectorPersistence
 {

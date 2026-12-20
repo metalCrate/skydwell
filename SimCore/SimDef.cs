@@ -322,6 +322,7 @@ public static class SimDef
                         break;
                     case SimDefRole.Ordnance:
                         OrdnanceDefinition ordnance = ReadOrdnance(payload, schema, guidanceCapabilitySection);
+                        IrSeekerSpec? stagedIrSeeker = null;
                         if (!guidanceCapabilitySection.IsEmpty && ordnance.Guidance is null)
                         {
                             throw new InvalidDataException("Guidance capability section requires guided ordnance.");
@@ -391,18 +392,20 @@ public static class SimDef
 
                         if (!irSeekerSection.IsEmpty)
                         {
-                            ordnance = ordnance.WithIrSeeker(ReadIrSeeker(irSeekerSection));
+                            // Section 24 is staged without combining into the ordnance yet: for
+                            // Gen 4 it is a provisional baseline until sections 26/27 are read.
+                            stagedIrSeeker = ReadIrSeeker(irSeekerSection);
                         }
 
                         if (!irSeekerDetectorSection.IsEmpty)
                         {
-                            if (ordnance.IrSeeker is null)
+                            if (stagedIrSeeker is null)
                             {
                                 throw new InvalidDataException("IR seeker detector section requires an IR seeker definition.");
                             }
 
                             double ifovRad = IrSeekerDetectorPersistence.Read(irSeekerDetectorSection);
-                            ordnance = ordnance.WithIrSeeker(ordnance.IrSeeker with { IfovRad = ifovRad });
+                            stagedIrSeeker = stagedIrSeeker with { IfovRad = ifovRad };
                         }
 
                         if (!seekerCcmSection.IsEmpty)
@@ -469,12 +472,19 @@ public static class SimDef
 
                         if (!iirSeekerSection.IsEmpty)
                         {
-                            if (ordnance.IrSeeker is null)
+                            if (stagedIrSeeker is null)
                             {
                                 throw new InvalidDataException("IIR seeker section requires an IR seeker definition.");
                             }
 
-                            ordnance = ordnance.WithIrSeeker(ReadIirSeeker(iirSeekerSection, ordnance.IrSeeker));
+                            stagedIrSeeker = ReadIirSeeker(iirSeekerSection, stagedIrSeeker);
+                        }
+
+                        if (stagedIrSeeker is not null)
+                        {
+                            // Validate the fully assembled baseline + section 26 IFOV + section 27
+                            // Gen 4 overlay once, at the end of the role-local IR section chain.
+                            ordnance = ordnance.WithIrSeeker(stagedIrSeeker);
                         }
 
                         ordnances.Add(pack.Key, ordnance);

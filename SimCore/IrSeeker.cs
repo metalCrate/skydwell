@@ -531,7 +531,7 @@ public sealed record IrSeekerSpec
                 {
                     Kind = IrSeekerKind.Gen4Iir,
                     PreferredMode = preferredMode == IrSeekerMode.None ? IrSeekerMode.ImagingFpa : preferredMode,
-                    NoiseEquivalentIrradianceWm2 = 2.2e-8,
+                    NoiseEquivalentIrradianceWm2 = 2.4e-8,
                     UncooledNoiseEquivalentIrradianceWm2 = 2.0e-5,
                     CoolantDurationS = 0.0,
                     // 3.5 degree full FOV -> 0.03054326 rad half-angle; 64 pixels -> 0.95448 mrad/px.

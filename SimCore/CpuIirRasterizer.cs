@@ -129,16 +129,18 @@ public sealed class CpuIirRasterizer : IIirRasterizer
         ArgumentNullException.ThrowIfNull(spec);
         ArgumentNullException.ThrowIfNull(environment);
         spec.Validate();
-        if (!IsFinite(sensorPositionM) || !IsFinite(sensorVelocityMps) || !double.IsFinite(simTimeS) || !double.IsFinite(dt) || dt <= 0.0)
+        if (!IsFinite(sensorPositionM) || !IsFinite(sensorVelocityMps) || !double.IsFinite(simTimeS) || !double.IsFinite(dt) || dt < 0.0)
         {
-            throw new ArgumentOutOfRangeException(nameof(dt), "Sensor state, time and positive dt must be finite.");
+            throw new ArgumentOutOfRangeException(nameof(dt), "Sensor state and time must be finite and dt must be finite and nonnegative.");
         }
 
         Quatd q = NormalizeQuaternion(sensorBodyToWorld);
         Quatd qInv = Conjugate(q);
 
         Gen4IirState state = prior.Initialized ? prior : Gen4IirKernel.InitializeState(spec, 0UL, 0);
-        int period = Math.Max(1, (int)Math.Round(1.0 / (spec.FpaUpdateHz * dt)));
+        // A zero-length tick advances no time, so every call renders (matching Gen 1-3 dt == 0
+        // no-op elapsed-time behavior) instead of evaluating an infinite cadence period.
+        int period = dt > 0.0 ? Math.Max(1, (int)Math.Round(1.0 / (spec.FpaUpdateHz * dt))) : 1;
         int remaining = state.TickCount == 0 ? state.CadencePhaseOffsetTicks % period : state.CadenceTicksRemaining;
         state = state with
         {
@@ -404,7 +406,9 @@ public sealed class CpuIirRasterizer : IIirRasterizer
         for (int i = 0; i < PixelCount; i++)
         {
             double signal = _radBuf[i] * agcGain;
-            double sigma = Math.Sqrt((spec.NoiseEquivalentIrradianceWm2 / agcGain) * (spec.NoiseEquivalentIrradianceWm2 / agcGain) +
+            // Read noise is fixed in the output (post-AGC) domain: gain attenuates the signal
+            // against NEI, so read-noise SNR falls by exactly agcGain (not agcGain^2).
+            double sigma = Math.Sqrt((spec.NoiseEquivalentIrradianceWm2 * spec.NoiseEquivalentIrradianceWm2) +
                 (spec.MwirBlipNoiseCoefficientWm2 * Math.Max(signal, 0.0)));
             double z = NextStandardNormal(ref noise0, ref noise1);
             double value = signal + (sigma * z);
@@ -426,7 +430,7 @@ public sealed class CpuIirRasterizer : IIirRasterizer
             for (int i = 0; i < PixelCount; i++)
             {
                 double signal = _spectralBuf[i] * agcGain;
-                double sigma = Math.Sqrt((spec.NoiseEquivalentIrradianceWm2 / agcGain) * (spec.NoiseEquivalentIrradianceWm2 / agcGain) +
+                double sigma = Math.Sqrt((spec.NoiseEquivalentIrradianceWm2 * spec.NoiseEquivalentIrradianceWm2) +
                     (spec.SwirBlipNoiseCoefficientWm2 * Math.Max(signal, 0.0)));
                 double z = NextStandardNormal(ref noise0, ref noise1);
                 double value = signal + (sigma * z);
@@ -797,13 +801,18 @@ public sealed class CpuIirRasterizer : IIirRasterizer
             // Common accepted-lock update: centroid LOS, angular rate, template adaptation, t_go.
             Vec3d centroidWorld = PixelToWorldDirection(select.U, select.V, gateBody, rightB, downB, q, ifov);
             Vec3d centroidBody = NormalizeOrZero(Rotate(qInv, centroidWorld));
-            Vec3d rate = default;
-            if (wasTracking && !IsZero(prior.LosDirWorld))
+            Vec3d rate = wasTracking ? ClampRate(prior.LosRateWorldRadps, spec.MaxLosRateRadps) : default;
+            if (wasTracking && frameDt > 0.0 && !IsZero(prior.LosDirWorld))
             {
-                Vec3d prevLos = prior.LosDirWorld;
-                Vec3d du = Scale(Sub(centroidWorld, prevLos), 1.0 / dt);
+                // predictedLos is the prior rendered LOS advanced to this frame across every
+                // elapsed tick (including cadence skips). The residual is therefore the rendered-
+                // frame centroid innovation; divide it by frameDt (period*dt under skipping), not
+                // one simulation tick, before applying the 0.30 rate gain. This is the alpha-beta
+                // equivalent of 0.70*priorRate + 0.30*measuredRate without the period-dependent
+                // overshoot/unstable gain of a single-tick divisor.
+                Vec3d du = Scale(Sub(centroidWorld, predictedLos), 1.0 / frameDt);
                 Vec3d measured = Cross(centroidWorld, du);
-                rate = ClampRate(Add(Scale(prior.LosRateWorldRadps, 0.70), Scale(measured, 0.30)), spec.MaxLosRateRadps);
+                rate = ClampRate(Add(rate, Scale(measured, 0.30)), spec.MaxLosRateRadps);
             }
 
             Vec3d newGimbal;
@@ -822,7 +831,7 @@ public sealed class CpuIirRasterizer : IIirRasterizer
             double errPx = Math.Sqrt(((select.U - predU) * (select.U - predU)) + ((select.V - predV) * (select.V - predV)));
             double pixelVelU = 0.0;
             double pixelVelV = 0.0;
-            if (wasTracking && state.HasPixelReference && dt > 0.0)
+            if (wasTracking && state.HasPixelReference && frameDt > 0.0)
             {
                 pixelVelU = (select.U - state.LastCentroidU) / frameDt;
                 pixelVelV = (select.V - state.LastCentroidV) / frameDt;
@@ -914,7 +923,7 @@ public sealed class CpuIirRasterizer : IIirRasterizer
             bool tgoValid = false;
             if (resolved && opticalTgo && !coastBySatFrame && !coastByNccFrame)
             {
-                if (state.ThetaFilterInitialized && state.ResolvedRegime)
+                if (state.ThetaFilterInitialized && state.ResolvedRegime && frameDt > 0.0)
                 {
                     const double thetaTauS = 0.12;
                     double alphaT = Math.Clamp(frameDt / (thetaTauS + frameDt), 0.01, 0.9);
@@ -926,6 +935,20 @@ public sealed class CpuIirRasterizer : IIirRasterizer
                     {
                         // thetaFiltered lags theta by ~thetaTauS; for theta ~ 1/R the lagged
                         // ratio theta/theta_dot overestimates t_go by that lag, which is removed.
+                        tgo = Math.Clamp((thetaFiltered / thetaRate) - thetaTauS, MinTgoS, MaxTgoS);
+                        tgoValid = true;
+                    }
+                }
+                else if (state.ThetaFilterInitialized && state.ResolvedRegime)
+                {
+                    // dt == 0: no time elapsed, so hold the filtered angular size/rate and any
+                    // valid optical t_go instead of dividing by zero.
+                    const double thetaTauS = 0.12;
+                    thetaFiltered = state.ThetaFilteredRad;
+                    thetaRate = state.ThetaRateFilteredRadps;
+                    thetaInit = true;
+                    if (thetaRate > 1e-9 && opticalDiameterPx >= OpticalExpansionMinDiameterPx)
+                    {
                         tgo = Math.Clamp((thetaFiltered / thetaRate) - thetaTauS, MinTgoS, MaxTgoS);
                         tgoValid = true;
                     }
@@ -1911,7 +1934,10 @@ public sealed class CpuIirRasterizer : IIirRasterizer
                     }
                     else if (z < _zBuf[dst])
                     {
-                        _zBuf[dst] = (float)z;
+                        // Sub-pixel opaque solids are energy-conserving splats, not resolvable
+                        // silhouettes. They must not write zBuf: writing depth here makes a tiny
+                        // near nozzle/intake reject a later resolved fuselage (or punches a 2x2
+                        // hole in it because the resolved disk tests the same depth buffer).
                         _radBuf[dst] += (float)(w * excessMain);
                         if (dualBand)
                         {
@@ -1926,15 +1952,20 @@ public sealed class CpuIirRasterizer : IIirRasterizer
 
         // Resolved regime: per-pixel radiance contrast (W/m^2 per pixel) derived from total flux
         // divided by the projected pixel area, evaluated only on a deterministic scanline disk with
-        // the top-left fill rule. Additive emitters never touch zBuf; opaque solids replace the
-        // background and write zBuf for front-to-back occlusion.
+        // the top-left fill rule. Additive emitters never touch zBuf; only resolved opaque solids
+        // replace the background and write zBuf for front-to-back occlusion.
+        double invArea = 1.0 / Math.Max(area, 1e-9);
+        // Resolved additive emitters use the same surface-brightness normalization as resolved
+        // opaque solids: (tau * I / area) * omega. eTgt already carries 1/R^2 for the unresolved
+        // flux-conserving splat, so multiplying it here would attenuate resolved plumes/flares
+        // by another 1/R^2 (about 10^6 at 1 km).
         double pixelMain = additive
-            ? eTgt * omega / Math.Max(area, 1e-9)
-            : (((path.TauCont * iCont / Math.Max(area, 1e-9)) + path.LpathCont) + ((path.TauPlume * iPlume / Math.Max(area, 1e-9)) + path.LpathPlume)) * omega;
+            ? ((((path.TauCont * iCont) + (path.TauPlume * iPlume)) * invArea) * omega)
+            : ((((path.TauCont * iCont) * invArea) + path.LpathCont) + (((path.TauPlume * iPlume) * invArea) + path.LpathPlume)) * omega;
         double pixelSwir = dualBand
             ? (additive
-                ? eSwirTgt * omega / Math.Max(area, 1e-9)
-                : ((path.TauSwir * iSwir / Math.Max(area, 1e-9)) + path.LpathSwir) * omega)
+                ? ((path.TauSwir * iSwir) * invArea) * omega
+                : (((path.TauSwir * iSwir) * invArea) + path.LpathSwir) * omega)
             : 0.0;
         int minX = (int)Math.Floor(u - rPx);
         int maxX = (int)Math.Ceiling(u + rPx);
@@ -3049,7 +3080,7 @@ public sealed class CpuIirRasterizer : IIirRasterizer
     {
         Vec3d current = IsZero(currentBody) ? new Vec3d(1, 0, 0) : NormalizeOrZero(currentBody);
         Vec3d desired = IsZero(desiredBody) ? current : NormalizeOrZero(desiredBody);
-        ClampGimbalBody(desired, limitRad, out bool desiredClamped);
+        ClampGimbalBody(ref desired, limitRad, out bool desiredClamped);
         double angle = AngleBetween(current, desired);
         atLimit = desiredClamped;
         slewSaturated = angle > maxStepRad + 1e-12;
@@ -3064,7 +3095,7 @@ public sealed class CpuIirRasterizer : IIirRasterizer
             }
         }
 
-        ClampGimbalBody(desired, limitRad, out bool resultClamped);
+        ClampGimbalBody(ref desired, limitRad, out bool resultClamped);
         if (resultClamped)
         {
             atLimit = true;
@@ -3073,7 +3104,7 @@ public sealed class CpuIirRasterizer : IIirRasterizer
         return desired;
     }
 
-    private static void ClampGimbalBody(Vec3d body, double limitRad, out bool clamped)
+    private static void ClampGimbalBody(ref Vec3d body, double limitRad, out bool clamped)
     {
         double cosLimit = Math.Cos(limitRad);
         if (body.X >= cosLimit)
