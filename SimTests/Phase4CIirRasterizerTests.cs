@@ -1075,42 +1075,26 @@ public sealed class Phase4CIirRasterizerTests
         }
 
         // The tail signature is fixed (DefaultAircraft, Mach 0.90, throttle 1.0, sensor at
-        // 5 km night). Search the exact lock ceiling on the documented sweeps: MIL 4-12 km in
-        // 25 m steps and AB 10-40 km in 50 m steps, for five independent noise seeds. The
-        // observable boundary is monotonic on each sweep, so binary search locates the highest
-        // locking grid point and the next point is asserted to fail.
+        // 5 km night). Find the exact lock ceiling on the documented sweeps: MIL 4-12 km in
+        // 25 m steps and AB 10-40 km in 50 m steps, for five independent noise seeds. The sweep
+        // is scanned downward from the top of the full grid, so every grid point above the
+        // returned ceiling has actually been evaluated and did not lock; no monotonicity of the
+        // lock predicate is assumed.
         static (double MaxLockedM, int LockTick) FindCeiling(
             IrSeekerSpec spec, OpticalEnvironment env, Vec3d sensor, Quatd q, double dt, DircmBeam[] beams,
             double startM, double endM, double stepM, bool afterburner, ulong noiseSeed)
         {
-            int lo = 0;
-            int hi = (int)Math.Round((endM - startM) / stepM);
-            while (lo < hi)
+            int steps = (int)Math.Round((endM - startM) / stepM);
+            for (int i = steps; i >= 0; i--)
             {
-                int mid = (lo + hi + 1) / 2;
-                double rangeM = startM + (stepM * mid);
-                if (LocksAt(spec, env, sensor, q, dt, beams, rangeM, afterburner, out _, noiseSeed))
+                double rangeM = startM + (stepM * i);
+                if (LocksAt(spec, env, sensor, q, dt, beams, rangeM, afterburner, out int lockTick, noiseSeed))
                 {
-                    lo = mid;
-                }
-                else
-                {
-                    hi = mid - 1;
+                    return (rangeM, lockTick);
                 }
             }
 
-            double maxLockedM = startM + (stepM * lo);
-            bool locked = LocksAt(spec, env, sensor, q, dt, beams, maxLockedM, afterburner, out int lockTick, noiseSeed);
-            Assert.True(locked, $"Seed {noiseSeed} must lock at its ceiling {maxLockedM} m (afterburner={afterburner}).");
-            double nextM = maxLockedM + stepM;
-            if (nextM <= endM + 1e-9)
-            {
-                Assert.False(
-                    LocksAt(spec, env, sensor, q, dt, beams, nextM, afterburner, out _, noiseSeed),
-                    $"Seed {noiseSeed} must not lock at the next sweep point {nextM} m (afterburner={afterburner}).");
-            }
-
-            return (maxLockedM, lockTick);
+            throw new InvalidOperationException($"Seed {noiseSeed} did not lock anywhere on the {(afterburner ? "AB" : "MIL")} sweep {startM}-{endM} m.");
         }
 
         double milMin = double.MaxValue;
@@ -2725,6 +2709,31 @@ public sealed class Phase4CIirRasterizerTests
         Quatd identity = new(0.0, 0.0, 0.0, 1.0);
         var scene = new[] { MakePrimitive(new Vec3d(1500.0, 0.0, 5000.0), 20.0, 1000.0) };
         var beams = Array.Empty<DircmBeam>();
+
+        // Mixed-dt transition: a period-4 state just rendered has three ticks pending, and one
+        // skipped tick leaves two pending. A following dt == 0 call must still render immediately
+        // (not inherit the pending skip count), and must not advance simulation time.
+        const double positiveDt = 1.0 / 120.0;
+        IrSeekerState mixed = default;
+        _ = EvalTick(spec, ref mixed, scene, beams, env, sensor, default, identity, 0.0, positiveDt, out _, out IrSeekerDiagnostics firstDiag);
+        Assert.True(firstDiag.FrameUpdated);
+        Assert.Equal(1ul, mixed.Iir.FrameCount);
+        Assert.Equal(3, mixed.Iir.CadenceTicksRemaining);
+        _ = EvalTick(spec, ref mixed, scene, beams, env, sensor, default, identity, positiveDt, positiveDt, out _, out IrSeekerDiagnostics skipDiag);
+        Assert.False(skipDiag.FrameUpdated);
+        Assert.Equal(1ul, mixed.Iir.FrameCount);
+        Assert.Equal(2, mixed.Iir.CadenceTicksRemaining);
+        Assert.Equal(positiveDt, mixed.SimTimeS);
+        _ = EvalTick(spec, ref mixed, scene, beams, env, sensor, default, identity, positiveDt, 0.0, out _, out IrSeekerDiagnostics zeroAfterSkipDiag);
+        Assert.True(zeroAfterSkipDiag.FrameUpdated, "dt == 0 must force a render even with a pending FOV cadence skip.");
+        Assert.Equal(2ul, mixed.Iir.FrameCount);
+        Assert.Equal(3ul, mixed.TickCount);
+        Assert.Equal(positiveDt, mixed.SimTimeS);
+        Assert.Equal(0.0, mixed.LastDtS);
+        Assert.Equal(1, mixed.Iir.CadencePeriodTicks);
+        Assert.Equal(0, mixed.Iir.CadenceTicksRemaining);
+        Gen4IirKernel.ValidateState(in mixed, in spec);
+
         IrSeekerState state = default;
         for (int t = 0; t < 5; t++)
         {

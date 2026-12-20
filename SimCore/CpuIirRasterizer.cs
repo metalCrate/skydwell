@@ -141,7 +141,9 @@ public sealed class CpuIirRasterizer : IIirRasterizer
         // A zero-length tick advances no time, so every call renders (matching Gen 1-3 dt == 0
         // no-op elapsed-time behavior) instead of evaluating an infinite cadence period.
         int period = dt > 0.0 ? Math.Max(1, (int)Math.Round(1.0 / (spec.FpaUpdateHz * dt))) : 1;
-        int remaining = state.TickCount == 0 ? state.CadencePhaseOffsetTicks % period : state.CadenceTicksRemaining;
+        // A zero-length tick always renders, even when a preceding dt > 0 call stopped
+        // mid-cadence with a pending skip count (and even when the phase offset is nonzero).
+        int remaining = dt == 0.0 ? 0 : (state.TickCount == 0 ? state.CadencePhaseOffsetTicks % period : state.CadenceTicksRemaining);
         state = state with
         {
             Initialized = true,
