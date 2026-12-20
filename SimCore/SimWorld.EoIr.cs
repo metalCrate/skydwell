@@ -21,6 +21,7 @@ public sealed partial class SimWorld
     private ThermalSourceProfile[]? eoIrThermalScratch;
     private OpticalEnvironment?[]? dircmEnvironments;
     private OpticalEnvironment?[]? irEnvironments;
+    private CpuIirRasterizer? iirRasterizer;
 
     private void AllocateEoIrPools(int entityCapacity)
     {
@@ -28,7 +29,10 @@ public sealed partial class SimWorld
         eoIrThermalScratch = new ThermalSourceProfile[entityCapacity];
         dircmEnvironments = new OpticalEnvironment?[entityCapacity];
         irEnvironments = new OpticalEnvironment?[entityCapacity];
+        iirRasterizer = new CpuIirRasterizer();
     }
+
+    private ulong IirSeedForSlot(uint idx) => ((ulong)(idx + 1) * 0xD1B54A32D192ED03UL) ^ ConfigSetHash;
 
     /// <summary>
     /// Installs an optional optical cloud field used by DIRCM propagation and IR seeker
@@ -266,7 +270,7 @@ public sealed partial class SimWorld
 
             if (!TryGetSlotKinematics(w, out Vec3d sensorPos, out Vec3d sensorVel, out Quatd sensorToWorld))
             {
-                ordnanceIrStates![w] = IrSeekerKernel.InitializeState(in spec);
+                ordnanceIrStates![w] = IrSeekerKernel.InitializeState(in spec, IirSeedForSlot((uint)w), w & 3);
                 ordnanceTracks![w] = default;
                 continue;
             }
@@ -275,6 +279,8 @@ public sealed partial class SimWorld
             int primitiveCount = BuildRadiantScene(w, sensorPos, simTimeS, in environment);
             ReadOnlySpan<RadiantPrimitive> primitives = eoIrPrimitiveScratch!.AsSpan(0, primitiveCount);
             ReadOnlySpan<DircmBeam> beams = dircmBeams!.AsSpan(0, capacity);
+            bool digitalHybridGnc = guidance.GuidanceComputerKind == GuidanceComputerKind.DigitalHybridGnc;
+            bool imuInsActive = (ordnanceGuidanceStates![w].ActiveNavSensors & NavSensorMask.ImuIns) != 0;
             bool tracked = IrSeekerKernel.Evaluate(
                 in spec,
                 in ordnanceIrStates![w],
@@ -288,7 +294,12 @@ public sealed partial class SimWorld
                 Dt,
                 out IrSeekerState nextState,
                 out OrdnanceTrackEstimate estimate,
-                out IrSeekerDiagnostics diagnostics);
+                out IrSeekerDiagnostics diagnostics,
+                iirRasterizer,
+                digitalHybridGnc,
+                imuInsActive,
+                IirSeedForSlot((uint)w),
+                w & 3);
             ordnanceIrStates![w] = nextState;
             ordnanceIrDiagnostics![w] = diagnostics;
             if (tracked && estimate.Valid)

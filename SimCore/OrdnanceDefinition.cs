@@ -62,7 +62,8 @@ public readonly record struct OrdnanceTrackEstimate
         Vec3d LosDirWorld,
         Vec3d LosRateRadpsWorld,
         double ClosingSpeedMps,
-        ClosingSpeedSource closingSpeedSource = ClosingSpeedSource.None)
+        ClosingSpeedSource closingSpeedSource = ClosingSpeedSource.None,
+        double estimatedTimeToGoS = 0.0)
     {
         this.Valid = Valid;
         this.PositionM = PositionM;
@@ -73,6 +74,7 @@ public readonly record struct OrdnanceTrackEstimate
         this.LosRateRadpsWorld = LosRateRadpsWorld;
         this.ClosingSpeedMps = ClosingSpeedMps;
         this.ClosingSpeedSource = closingSpeedSource;
+        this.EstimatedTimeToGoS = estimatedTimeToGoS;
     }
 
     public bool Valid { get; init; }
@@ -84,6 +86,13 @@ public readonly record struct OrdnanceTrackEstimate
     public Vec3d LosRateRadpsWorld { get; init; }
     public double ClosingSpeedMps { get; init; }
     public ClosingSpeedSource ClosingSpeedSource { get; init; }
+
+    /// <summary>
+    /// Finite optical-expansion time-to-go estimate theta/theta-dot in seconds when the Gen 4
+    /// seeker publishes <see cref="ClosingSpeedSource.InsOrOpticalExpansion"/>; 0.0 when
+    /// unavailable or for legacy Cartesian/angle-rate tracks.
+    /// </summary>
+    public double EstimatedTimeToGoS { get; init; }
 
     public void Deconstruct(
         out bool valid,
@@ -101,7 +110,8 @@ public readonly record struct OrdnanceTrackEstimate
         Vec3d losDirWorld,
         Vec3d losRateRadpsWorld,
         double closingSpeedMps = 0.0,
-        ClosingSpeedSource closingSpeedSource = ClosingSpeedSource.None)
+        ClosingSpeedSource closingSpeedSource = ClosingSpeedSource.None,
+        double estimatedTimeToGoS = 0.0)
     {
         if (!double.IsFinite(losDirWorld.X) || !double.IsFinite(losDirWorld.Y) || !double.IsFinite(losDirWorld.Z))
         {
@@ -126,6 +136,11 @@ public readonly record struct OrdnanceTrackEstimate
             throw new ArgumentOutOfRangeException(nameof(closingSpeedMps), "Closing speed must be finite.");
         }
 
+        if (!double.IsFinite(estimatedTimeToGoS) || estimatedTimeToGoS < 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(estimatedTimeToGoS), "Estimated time-to-go must be finite and nonnegative.");
+        }
+
         if (closingSpeedSource is not (ClosingSpeedSource.None or ClosingSpeedSource.MeasuredDoppler or
             ClosingSpeedSource.NominalConstant or ClosingSpeedSource.InsOrOpticalExpansion))
         {
@@ -141,7 +156,8 @@ public readonly record struct OrdnanceTrackEstimate
             losDirWorld,
             losRateRadpsWorld,
             closingSpeedMps,
-            closingSpeedSource);
+            closingSpeedSource,
+            estimatedTimeToGoS);
     }
 }
 

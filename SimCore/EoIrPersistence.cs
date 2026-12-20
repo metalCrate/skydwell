@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using System.IO;
 using SimCore.Contracts;
 
@@ -203,7 +204,7 @@ public static class IrSeekerPersistence
 
         byte rawKind = payload[0];
         byte rawMode = payload[1];
-        if (rawKind is < (byte)IrSeekerKind.Gen1Reticle or > (byte)IrSeekerKind.Gen3TwoColor ||
+        if (rawKind is < (byte)IrSeekerKind.Gen1Reticle or > (byte)IrSeekerKind.Gen4Iir ||
             payload[2] != 0 || payload[3] != 0)
         {
             throw new InvalidDataException("Invalid IR seeker kind or reserved bytes.");
@@ -321,5 +322,86 @@ public static class IrSeekerDetectorPersistence
         }
 
         return ifovRad;
+    }
+}
+
+/// <summary>
+/// Binary persistence for the optional Phase 4C Gen 4 IIR capability section (role-local
+/// ordnance section 27): a little-endian u16 capability mask, u16 zero reserved, then seven
+/// little-endian f64 knobs in declaration order (60 bytes total). Emitted only for Gen 4 IIR
+/// assets or when a non-default Gen 4 field is authored, so legacy Gen 1-3 packs stay byte-identical.
+/// </summary>
+public static class IirSeekerPersistence
+{
+    public const int DoubleCount = 7;
+    public const int PayloadBytes = 4 + (DoubleCount * sizeof(double));
+
+    public static void Write(BinaryWriter writer, IrSeekerSpec spec)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        ArgumentNullException.ThrowIfNull(spec);
+        spec.Validate();
+        writer.Write((ushort)spec.IirCapabilityFlags);
+        writer.Write((ushort)0);
+        writer.Write(spec.FpaUpdateHz);
+        writer.Write(spec.SaturationIrradianceWm2);
+        writer.Write(spec.NccBreakThreshold);
+        writer.Write(spec.NccAdaptAlpha);
+        writer.Write(spec.VeilingGlareRadiusPx);
+        writer.Write(spec.VeilingGlareExponent);
+        writer.Write(spec.AgcHeadroomRatio);
+    }
+
+    public static IrSeekerSpec Read(ReadOnlySpan<byte> payload, IrSeekerSpec baseline)
+    {
+        ArgumentNullException.ThrowIfNull(baseline);
+        if (payload.Length != PayloadBytes)
+        {
+            throw new InvalidDataException("Incompatible IIR seeker section length.");
+        }
+
+        ushort rawFlags = BinaryPrimitives.ReadUInt16LittleEndian(payload);
+        ushort reserved = BinaryPrimitives.ReadUInt16LittleEndian(payload[2..]);
+        if (reserved != 0 || (rawFlags & ~(ushort)IirCapabilityFlags.DefinedMask) != 0)
+        {
+            throw new InvalidDataException("Invalid IIR seeker capability flags or reserved bytes.");
+        }
+
+        int offset = 4;
+        var flags = (IirCapabilityFlags)rawFlags;
+        IrSeekerSpec spec = baseline with
+        {
+            IirCapabilityFlags = flags,
+            FpaUpdateHz = NextDouble(payload, ref offset),
+            SaturationIrradianceWm2 = NextDouble(payload, ref offset),
+            NccBreakThreshold = NextDouble(payload, ref offset),
+            NccAdaptAlpha = NextDouble(payload, ref offset),
+            VeilingGlareRadiusPx = NextDouble(payload, ref offset),
+            VeilingGlareExponent = NextDouble(payload, ref offset),
+            AgcHeadroomRatio = NextDouble(payload, ref offset),
+        };
+
+        try
+        {
+            spec.Validate();
+        }
+        catch (ArgumentException error)
+        {
+            throw new InvalidDataException("Invalid IIR seeker section values.", error);
+        }
+
+        return spec;
+    }
+
+    private static double NextDouble(ReadOnlySpan<byte> payload, ref int offset)
+    {
+        if (offset + sizeof(double) > payload.Length)
+        {
+            throw new InvalidDataException("Truncated IIR seeker section.");
+        }
+
+        double value = BitConverter.ToDouble(payload.Slice(offset, sizeof(double)));
+        offset += sizeof(double);
+        return value;
     }
 }

@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics.CodeAnalysis;
 using SimCore.Contracts;
 
 namespace SimCore;
@@ -14,6 +15,9 @@ public enum IrSeekerKind : byte
 
     /// <summary>Cooled dual-band seeker (MWIR/SWIR two-colour ratio, or MWIR/Near-UV silhouette with night rosette fallback).</summary>
     Gen3TwoColor = 3,
+
+    /// <summary>Gen 4 staring 64x64 imaging infrared focal-plane array with composable IIR processing.</summary>
+    Gen4Iir = 4,
 }
 
 /// <summary>Tracking phase of the IR seeker state machine.</summary>
@@ -52,6 +56,62 @@ public enum IrSeekerMode : byte
 
     /// <summary>Gen 3 night fallback: MWIR tracking with the Gen 2 rosette kinematic IRCCM (no spectral gate).</summary>
     RosetteFallback = 5,
+
+    /// <summary>Gen 4 64x64 imaging FPA: background suppression, CCL, NCC/kinematic tracking and inertial coast.</summary>
+    ImagingFpa = 6,
+}
+
+/// <summary>
+/// Composable Gen 4 imaging-infrared processing capabilities. Disabled flags genuinely skip
+/// their processing stages; the named era presets select historically plausible combinations.
+/// </summary>
+[Flags]
+[SuppressMessage("Naming", "CA1711:Identifiers should not have incorrect suffix", Justification = "Task contract requires the composable IirCapabilityFlags name.")]
+public enum IirCapabilityFlags : ushort
+{
+    None = 0,
+
+    /// <summary>Separable 9x9 local box-mean high-pass residual before MAD thresholding.</summary>
+    LocalBackgroundFilter = 1 << 0,
+
+    /// <summary>Frame-level AGC integration-time compression when peak flux exceeds E_sat.</summary>
+    AgcIntegrationControl = 1 << 1,
+
+    /// <summary>Resolved-regime 9x9 silhouette NCC with clean-frame EMA template adaptation.</summary>
+    SilhouetteNcc = 1 << 2,
+
+    /// <summary>Fixed 8-slot point-regime blob persistence and flare split/merge rejection.</summary>
+    MultiBlobPersistence = 1 << 3,
+
+    /// <summary>Late-terminal optical expansion t_go = theta / theta_dot and measured closure provenance.</summary>
+    OpticalExpansionTgo = 1 << 4,
+
+    /// <summary>Live DigitalHybridGnc + active ImuIns inertial coast and active gimbal slaving.</summary>
+    InsTerminalCoast = 1 << 5,
+
+    /// <summary>Optional MWIR/SWIR spectral pre-gate on candidate blobs.</summary>
+    DualBandSpectralGate = 1 << 6,
+
+    /// <summary>All defined IIR capability bits.</summary>
+    DefinedMask = LocalBackgroundFilter | AgcIntegrationControl | SilhouetteNcc |
+        MultiBlobPersistence | OpticalExpansionTgo | InsTerminalCoast | DualBandSpectralGate,
+}
+
+/// <summary>Named historical Gen 4 IIR capability presets.</summary>
+public static class IirCapabilityPresets
+{
+    /// <summary>Early imaging contrast seeker (AGM-65D class): local background filter + AGC only.</summary>
+    public const IirCapabilityFlags EarlyContrastAgm65D =
+        IirCapabilityFlags.LocalBackgroundFilter | IirCapabilityFlags.AgcIntegrationControl;
+
+    /// <summary>Modern within-visual-range IIR (AIM-9X / ASRAAM class), the Gen 4 default.</summary>
+    public const IirCapabilityFlags ModernWvrIir =
+        IirCapabilityFlags.LocalBackgroundFilter | IirCapabilityFlags.AgcIntegrationControl |
+        IirCapabilityFlags.SilhouetteNcc | IirCapabilityFlags.OpticalExpansionTgo |
+        IirCapabilityFlags.InsTerminalCoast;
+
+    /// <summary>Advanced multi-blob / dual-band IIR (Python-5 / IRIS-T class): all capability bits.</summary>
+    public const IirCapabilityFlags AdvancedMultiBlobDualBand = IirCapabilityFlags.DefinedMask;
 }
 
 /// <summary>
@@ -279,6 +339,58 @@ public sealed record IrSeekerSpec
     /// <summary>In-band laser DIRCM on-dome irradiance at which the detector is treated as saturated/dazzled and lock breaks, W/m^2. Default 1e-3.</summary>
     public double LaserDazzleThresholdWm2 { get; init; } = 1.0e-3;
 
+    // ------------------------------------------------------------------ Gen 4 composable IIR
+
+    /// <summary>
+    /// Composable Gen 4 IIR processing flags. Neutral (<see cref="IirCapabilityFlags.None"/>) on
+    /// legacy Gen 1-3 defaults so existing packs remain byte-identical; <see cref="Default"/> selects
+    /// the Modern WVR preset for <see cref="IrSeekerKind.Gen4Iir"/>.
+    /// </summary>
+    public IirCapabilityFlags IirCapabilityFlags { get; init; } = IirCapabilityFlags.None;
+
+    /// <summary>Init alias of <see cref="IirCapabilityFlags"/> for callers that prefer a shorter noun.</summary>
+    public IirCapabilityFlags IirCapabilities
+    {
+        get => IirCapabilityFlags;
+        init => IirCapabilityFlags = value;
+    }
+
+    /// <summary>Gen 4 FPA frame rate in hertz; finite in [30, 60], default 30 for Gen 4.</summary>
+    public double FpaUpdateHz { get; init; }
+
+    /// <summary>Focal-plane well-capacity saturation irradiance E_sat in W/m^2; finite positive, default 1e-3 for Gen 4.</summary>
+    public double SaturationIrradianceWm2 { get; init; }
+
+    /// <summary>Resolved-regime NCC below which correlation lock is lost; finite in (0, 1], default 0.65.</summary>
+    public double NccBreakThreshold { get; init; }
+
+    /// <summary>Clean-frame EMA template adaptation weight; finite in (0, 1], default 0.20.</summary>
+    public double NccAdaptAlpha { get; init; }
+
+    /// <summary>CMOS ROIC radial veiling-glare halo scale radius in pixels; finite in (0, 64], default 8.</summary>
+    public double VeilingGlareRadiusPx { get; init; }
+
+    /// <summary>CMOS ROIC radial veiling-glare halo radial exponent; finite in (0, 4], default 0.75.</summary>
+    public double VeilingGlareExponent { get; init; }
+
+    /// <summary>AGC target peak fraction of E_sat after integration-time compression; finite in (0, 1], default 0.80.</summary>
+    public double AgcHeadroomRatio { get; init; }
+
+    /// <summary>Named early imaging contrast (AGM-65D class) capability preset.</summary>
+    public static IirCapabilityFlags EarlyContrastCapabilities => IirCapabilityPresets.EarlyContrastAgm65D;
+
+    /// <summary>Named modern WVR IIR (AIM-9X / ASRAAM class) capability preset.</summary>
+    public static IirCapabilityFlags ModernWvrCapabilities => IirCapabilityPresets.ModernWvrIir;
+
+    /// <summary>Named advanced multi-blob / dual-band (Python-5 / IRIS-T class) capability preset.</summary>
+    public static IirCapabilityFlags AdvancedMultiBlobCapabilities => IirCapabilityPresets.AdvancedMultiBlobDualBand;
+
+    /// <summary>True when any Gen 4 composable IIR field differs from its neutral legacy default.</summary>
+    public bool HasNonDefaultIirFields =>
+        IirCapabilityFlags != SimCore.IirCapabilityFlags.None || FpaUpdateHz != 0.0 || SaturationIrradianceWm2 != 0.0 ||
+        NccBreakThreshold != 0.0 || NccAdaptAlpha != 0.0 || VeilingGlareRadiusPx != 0.0 ||
+        VeilingGlareExponent != 0.0 || AgcHeadroomRatio != 0.0;
+
     /// <summary>
     /// Factory for the generation defaults. <paramref name="preferredMode"/> may be
     /// <see cref="IrSeekerMode.None"/> (generation default) or a mode valid for that generation;
@@ -414,6 +526,57 @@ public sealed record IrSeekerSpec
                     NearUvBlipNoiseCoefficientWm2 = 2.0e-13,
                 };
 
+            case IrSeekerKind.Gen4Iir:
+                return new IrSeekerSpec
+                {
+                    Kind = IrSeekerKind.Gen4Iir,
+                    PreferredMode = preferredMode == IrSeekerMode.None ? IrSeekerMode.ImagingFpa : preferredMode,
+                    NoiseEquivalentIrradianceWm2 = 2.2e-8,
+                    UncooledNoiseEquivalentIrradianceWm2 = 2.0e-5,
+                    CoolantDurationS = 0.0,
+                    // 3.5 degree full FOV -> 0.03054326 rad half-angle; 64 pixels -> 0.95448 mrad/px.
+                    FieldOfViewRad = 0.0305432619099008,
+                    IfovRad = 0.0009544769346844,
+                    GimbalLimitRad = 1.5,
+                    MaxSlewRateRadps = 1.7453292519943295,
+                    ReticleGainRadpsPerUnit = 2.0,
+                    AcquisitionSnrThreshold = 6.0,
+                    TrackSnrThreshold = 3.0,
+                    MaxLosRateRadps = 8.0,
+                    ReticleSpinHz = 275.0,
+                    DeadZoneRadius = 0.0,
+                    LinearZoneRadius = 1.0,
+                    IrccmBrightnessJumpEta = 1.5,
+                    IrccmBrightnessBaselineTauS = 0.5,
+                    IrccmBrightnessMinStepRatio = 0.15,
+                    IrccmCentroidStepRad = 0.008726646259971648,
+                    IrccmCoastMinS = 0.4,
+                    IrccmCoastMaxS = 1.2,
+                    IrccmCoastDurationS = 0.8,
+                    IrccmNarrowGateRad = 0.01308996938995747,
+                    IrccmCoastRateDecayPerS = 0.25,
+                    IrccmLampFrequencyToleranceHz = 2.0,
+                    TwoColorRatioThreshold = 1.5,
+                    TwoColorNoiseFloorWm2 = 1e-18,
+                    NearUvNegativeThresholdWm2 = 1.0e-8,
+                    NearUvNoiseEquivalentIrradianceWm2 = 5.0e-8,
+                    NearUvDaylightThresholdWm2 = 1.0e-5,
+                    SunExclusionHalfAngleRad = 0.2617993877991494,
+                    SunDazzleThresholdWm2 = 1.0e-3,
+                    LaserDazzleThresholdWm2 = 1.0e-3,
+                    SwirBlipNoiseCoefficientWm2 = 1.0e-8,
+                    MwirBlipNoiseCoefficientWm2 = 1.0e-9,
+                    NearUvBlipNoiseCoefficientWm2 = 2.0e-13,
+                    IirCapabilityFlags = IirCapabilityPresets.ModernWvrIir,
+                    FpaUpdateHz = 30.0,
+                    SaturationIrradianceWm2 = 1.0e-3,
+                    NccBreakThreshold = 0.65,
+                    NccAdaptAlpha = 0.20,
+                    VeilingGlareRadiusPx = 8.0,
+                    VeilingGlareExponent = 0.75,
+                    AgcHeadroomRatio = 0.80,
+                };
+
             default:
                 throw new ArgumentOutOfRangeException(nameof(kind), "Undefined IR seeker kind.");
         }
@@ -425,7 +588,7 @@ public sealed record IrSeekerSpec
     /// </summary>
     public void Validate()
     {
-        if (Kind is not (IrSeekerKind.Gen1Reticle or IrSeekerKind.Gen2Rosette or IrSeekerKind.Gen3TwoColor))
+        if (Kind is not (IrSeekerKind.Gen1Reticle or IrSeekerKind.Gen2Rosette or IrSeekerKind.Gen3TwoColor or IrSeekerKind.Gen4Iir))
         {
             throw new ArgumentOutOfRangeException(nameof(Kind), "Undefined IR seeker kind.");
         }
@@ -437,6 +600,7 @@ public sealed record IrSeekerSpec
                 IrSeekerKind.Gen1Reticle => PreferredMode == IrSeekerMode.ReticleAm,
                 IrSeekerKind.Gen2Rosette => PreferredMode == IrSeekerMode.RosetteFm,
                 IrSeekerKind.Gen3TwoColor => PreferredMode is IrSeekerMode.TwoColorRatio or IrSeekerMode.TwoColorNearUv,
+                IrSeekerKind.Gen4Iir => PreferredMode == IrSeekerMode.ImagingFpa,
                 _ => false,
             };
             if (!modeValid)
@@ -460,9 +624,10 @@ public sealed record IrSeekerSpec
             throw new ArgumentOutOfRangeException(nameof(UncooledNoiseEquivalentIrradianceWm2), "Uncooled NEI must not be better than the cooled/current NEI.");
         }
 
-        if (!NonNegative(CoolantDurationS) || (Kind != IrSeekerKind.Gen1Reticle && !(CoolantDurationS > 0.0)))
+        if (!NonNegative(CoolantDurationS) ||
+            ((Kind is IrSeekerKind.Gen2Rosette or IrSeekerKind.Gen3TwoColor) && !(CoolantDurationS > 0.0)))
         {
-            throw new ArgumentOutOfRangeException(nameof(CoolantDurationS), "CoolantDurationS must be finite, nonnegative for uncooled Gen 1 and positive for cooled Gen 2/3.");
+            throw new ArgumentOutOfRangeException(nameof(CoolantDurationS), "CoolantDurationS must be finite and nonnegative; it must be positive for cooled bottle Gen 2/3 (Gen 1 uncooled and Gen 4 closed-cycle Stirling carry no finite bottle).");
         }
 
         if (!NonNegative(SwirBlipNoiseCoefficientWm2) || !NonNegative(MwirBlipNoiseCoefficientWm2) || !NonNegative(NearUvBlipNoiseCoefficientWm2))
@@ -483,6 +648,58 @@ public sealed record IrSeekerSpec
         if (!Positive(IfovRad) || IfovRad > FieldOfViewRad)
         {
             throw new ArgumentOutOfRangeException(nameof(IfovRad), "IfovRad must be finite, positive and not exceed the scan/tracking FOV.");
+        }
+
+        if (Kind == IrSeekerKind.Gen4Iir || HasNonDefaultIirFields)
+        {
+            if ((IirCapabilityFlags & ~SimCore.IirCapabilityFlags.DefinedMask) != 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(IirCapabilityFlags), "Undefined Gen 4 IIR capability flag bits.");
+            }
+
+            if (!(FpaUpdateHz >= 30.0 && FpaUpdateHz <= 60.0))
+            {
+                throw new ArgumentOutOfRangeException(nameof(FpaUpdateHz), "FpaUpdateHz must be in [30, 60] Hz.");
+            }
+
+            if (!Positive(SaturationIrradianceWm2))
+            {
+                throw new ArgumentOutOfRangeException(nameof(SaturationIrradianceWm2), "SaturationIrradianceWm2 must be finite and positive.");
+            }
+
+            if (!(NccBreakThreshold > 0.0 && NccBreakThreshold <= 1.0))
+            {
+                throw new ArgumentOutOfRangeException(nameof(NccBreakThreshold), "NccBreakThreshold must be in (0, 1].");
+            }
+
+            if (!(NccAdaptAlpha > 0.0 && NccAdaptAlpha <= 1.0))
+            {
+                throw new ArgumentOutOfRangeException(nameof(NccAdaptAlpha), "NccAdaptAlpha must be in (0, 1].");
+            }
+
+            if (!(VeilingGlareRadiusPx > 0.0 && VeilingGlareRadiusPx <= 64.0))
+            {
+                throw new ArgumentOutOfRangeException(nameof(VeilingGlareRadiusPx), "VeilingGlareRadiusPx must be in (0, 64].");
+            }
+
+            if (!(VeilingGlareExponent > 0.0 && VeilingGlareExponent <= 4.0))
+            {
+                throw new ArgumentOutOfRangeException(nameof(VeilingGlareExponent), "VeilingGlareExponent must be in (0, 4].");
+            }
+
+            if (!(AgcHeadroomRatio > 0.0 && AgcHeadroomRatio <= 1.0))
+            {
+                throw new ArgumentOutOfRangeException(nameof(AgcHeadroomRatio), "AgcHeadroomRatio must be in (0, 1].");
+            }
+
+            if (Kind == IrSeekerKind.Gen4Iir)
+            {
+                double expectedIfov = 2.0 * FieldOfViewRad / 64.0;
+                if (Math.Abs(IfovRad - expectedIfov) > 1e-9 * Math.Max(1.0, expectedIfov))
+                {
+                    throw new ArgumentOutOfRangeException(nameof(IfovRad), "Gen 4 IIR IfovRad must equal the 64x64 pixel IFOV 2*FieldOfViewRad/64.");
+                }
+            }
         }
 
         if (!(GimbalLimitRad > 0.0 && GimbalLimitRad <= 1.5))
@@ -682,6 +899,12 @@ public readonly record struct IrSeekerState
 
     /// <summary>Total number of IRCCM coast entries since initialization.</summary>
     public uint CoastTriggerCount { get; init; }
+
+    /// <summary>
+    /// Gen 4 imaging-FPA extension (template, blob tracks, PRNG, cadence, filters, inertial coast).
+    /// Default/zero for Gen 1-3 seekers, whose hashed layout stays exactly the legacy 263 bytes.
+    /// </summary>
+    public Gen4IirState Iir { get; init; }
 }
 
 /// <summary>
@@ -759,4 +982,120 @@ public readonly record struct IrSeekerDiagnostics
 
     /// <summary>True when the commanded gimbal rate magnitude exceeded <see cref="IrSeekerSpec.MaxSlewRateRadps"/> on this tick.</summary>
     public bool SlewSaturated { get; init; }
+
+    // ------------------------------------------------------------------ Gen 4 imaging FPA (zero/false for Gen 1-3)
+
+    /// <summary>True when this tick rasterized a new 64x64 FPA frame; false on cadence-skipped propagation ticks.</summary>
+    public bool FrameUpdated { get; init; }
+
+    /// <summary>Fraction of the 4,096 FPA pixels at or above E_sat after clamp.</summary>
+    public double SaturationFraction { get; init; }
+
+    /// <summary>True when the frame saturation fraction exceeded 0.60 on this tick.</summary>
+    public bool SaturationBreak { get; init; }
+
+    /// <summary>Last resolved-regime 9x9 silhouette NCC (0 when not evaluated).</summary>
+    public double Ncc { get; init; }
+
+    /// <summary>True when NCC was evaluated on this frame.</summary>
+    public bool NccEvaluated { get; init; }
+
+    /// <summary>True when a resolved NCC fell below NccBreakThreshold on this frame.</summary>
+    public bool NccBreak { get; init; }
+
+    /// <summary>Frame AGC integration-time gain (1.0 when inactive).</summary>
+    public double AgcGainLin { get; init; }
+
+    /// <summary>True when frame AGC compression was applied on this frame.</summary>
+    public bool AgcActive { get; init; }
+
+    /// <summary>Peak post-PSF, pre-noise frame flux in W/m^2.</summary>
+    public double FramePeakFluxWm2 { get; init; }
+
+    /// <summary>Selected target angular diameter theta in radians (0 when no target).</summary>
+    public double OpticalAngularDiameterRad { get; init; }
+
+    /// <summary>Selected target equivalent-area diameter in pixels (0 when no target).</summary>
+    public double OpticalDiameterPx { get; init; }
+
+    /// <summary>Filtered angular expansion rate theta-dot in radians/s (0 when unavailable).</summary>
+    public double OpticalExpansionRateRadps { get; init; }
+
+    /// <summary>Optical-expansion time-to-go estimate theta/theta-dot in seconds (0 when invalid).</summary>
+    public double OpticalTgoS { get; init; }
+
+    /// <summary>True when OpticalTgoS is a valid positive clamped estimate.</summary>
+    public bool OpticalTgoValid { get; init; }
+
+    /// <summary>True when the selected target is in the resolved regime (diameter >= 3.5 px).</summary>
+    public bool ResolvedRegime { get; init; }
+
+    /// <summary>Number of CCL blobs found on this frame (0..16).</summary>
+    public int CclBlobCount { get; init; }
+
+    /// <summary>True when the seeker is in live ImuIns inertial terminal coast.</summary>
+    public bool InertialCoasting { get; init; }
+
+    /// <summary>True on a tick where the gimbal is actively slaved toward the INS-predicted LOS.</summary>
+    public bool GimbalSlavingActive { get; init; }
+
+    /// <summary>True when inertial coast was entered because of pixel saturation.</summary>
+    public bool InertialCoastBySaturation { get; init; }
+
+    /// <summary>True when inertial coast was entered because of silhouette NCC correlation loss.</summary>
+    public bool InertialCoastByNcc { get; init; }
+
+    /// <summary>Cumulative lock breaks (Locked -> Lost) caused by saturation/NCC/SNR loss.</summary>
+    public uint BreakLockCount { get; init; }
+
+    /// <summary>Number of rasterized FPA frames since initialization.</summary>
+    public ulong IirFrameCount { get; init; }
+
+    /// <summary>Selected target pixel centroid U (0..63, 0 when no target).</summary>
+    public double TargetCentroidU { get; init; }
+
+    /// <summary>Selected target pixel centroid V (0..63, 0 when no target).</summary>
+    public double TargetCentroidV { get; init; }
+
+    /// <summary>Selected blob MWIR/SWIR ratio when DualBandSpectralGate is active (0 otherwise).</summary>
+    public double SpectralRatio { get; init; }
+
+    /// <summary>Number of coarse background-ray path queries (16 for the 4x4 coarse grid).</summary>
+    public int BackgroundRayCount { get; init; }
+
+    /// <summary>Number of in-FOV entity-cluster optical path queries (one per blind range group).</summary>
+    public int ClusterPathQueryCount { get; init; }
+
+    /// <summary>Peak causal in-band DIRCM veiling-glare halo irradiance added on this frame, W/m^2.</summary>
+    public double VeilingGlarePeakWm2 { get; init; }
+
+    /// <summary>Peak causal solar radial veiling-glare halo irradiance added on this frame, W/m^2.</summary>
+    public double SunGlarePeakWm2 { get; init; }
+
+    /// <summary>Closing speed published on the Gen 4 track this tick (0 when nominal).</summary>
+    public double ClosingSpeedMps { get; init; }
+
+    /// <summary>Closing-speed provenance published on the Gen 4 track this tick.</summary>
+    public ClosingSpeedSource ClosingSpeedSource { get; init; }
+
+    /// <summary>Robust frame median used by the Gen 4 local CCL threshold, W/m^2.</summary>
+    public double FrameMedianWm2 { get; init; }
+
+    /// <summary>Robust MAD-derived sigma used by the Gen 4 local CCL threshold, W/m^2.</summary>
+    public double FrameMadSigmaWm2 { get; init; }
+
+    /// <summary>Largest matched-filter SNR among Gen 4 CCL blobs on this frame.</summary>
+    public double MaxBlobSnr { get; init; }
+
+    /// <summary>Largest positive blob flux magnitude among Gen 4 CCL blobs on this frame, W/m^2.</summary>
+    public double MaxBlobMagnitudeWm2 { get; init; }
+
+    /// <summary>Pixel area of the largest-magnitude Gen 4 CCL blob on this frame.</summary>
+    public int MaxBlobAreaPx { get; init; }
+
+    /// <summary>Peak residual of the largest-magnitude Gen 4 CCL blob on this frame, W/m^2.</summary>
+    public double MaxBlobPeakWm2 { get; init; }
+
+    /// <summary>Signed positive CCL threshold level for the current Gen 4 frame, W/m^2.</summary>
+    public double ThresholdLevelWm2 { get; init; }
 }

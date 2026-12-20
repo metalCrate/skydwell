@@ -1091,6 +1091,27 @@ public static class ConfigBaker
             }
         }
 
+        if (role == "ordnance" && irSeekerSpec is { } iirSpec &&
+            (iirSpec.Kind == IrSeekerKind.Gen4Iir || iirSpec.HasNonDefaultIirFields))
+        {
+            // Optional role-local ordnance section 27 (flags=0, version=1, 60 bytes):
+            // Gen 4 composable IIR capability mask, reserved u16 and seven f64 knobs.
+            // Emitted for every Gen 4 asset and for any legacy-kind asset that explicitly
+            // authors non-default IIR fields; neutral Gen 1-3 assets emit no section 27
+            // and remain byte-identical.
+            pack.Position = pack.Length;
+            encoding.Write((ushort)27);
+            encoding.Write((ushort)0);
+            encoding.Write((ushort)1);
+            encoding.Write((ushort)0);
+            encoding.Write((uint)IirSeekerPersistence.PayloadBytes);
+            IirSeekerPersistence.Write(encoding, iirSpec);
+            sectionCount++;
+            pack.Position = 14;
+            encoding.Write(sectionCount);
+            encoding.Write(checked((uint)pack.Length) - SimDef.HeaderSize);
+        }
+
         byte[] result = pack.ToArray();
         if (role is "airframe" or "ordnance" or "ballistic" or "radar" or "rwr" or "ew_pod" or "dircm" || gear is not null)
         {
@@ -3049,8 +3070,9 @@ public static class ConfigBaker
             "gen1_reticle" => IrSeekerKind.Gen1Reticle,
             "gen2_rosette" => IrSeekerKind.Gen2Rosette,
             "gen3_two_color" => IrSeekerKind.Gen3TwoColor,
+            "gen4_iir" => IrSeekerKind.Gen4Iir,
             _ => throw new InvalidDataException(
-                $"Unknown ir_seeker.kind '{kindText}'; expected gen1_reticle, gen2_rosette, or gen3_two_color."),
+                $"Unknown ir_seeker.kind '{kindText}'; expected gen1_reticle, gen2_rosette, gen3_two_color, or gen4_iir."),
         };
         string preferredText = fields.OptionalText("preferred_mode") ?? "none";
         IrSeekerMode preferredMode = preferredText switch
@@ -3061,13 +3083,14 @@ public static class ConfigBaker
             "two_color_ratio" => IrSeekerMode.TwoColorRatio,
             "two_color_near_uv" => IrSeekerMode.TwoColorNearUv,
             "rosette_fallback" => IrSeekerMode.RosetteFallback,
+            "imaging_fpa" => IrSeekerMode.ImagingFpa,
             _ => throw new InvalidDataException(
                 $"Unknown ir_seeker.preferred_mode '{preferredText}'."),
         };
         if (fields.OptionalBoolean("midcourse_datalink") is true)
         {
             throw new InvalidDataException(
-                "ir_seeker.midcourse_datalink is not supported: Gen 1-3 IR seekers are fire-and-forget and accept an external cue only (no LOAL/midcourse datalink fusion).");
+                "ir_seeker.midcourse_datalink is not supported: IR seekers are fire-and-forget and accept an external cue only (no LOAL/midcourse datalink fusion).");
         }
 
         IrSeekerSpec d = IrSeekerSpec.Default(kind, preferredMode);
@@ -3087,6 +3110,35 @@ public static class ConfigBaker
             throw new InvalidDataException("Specify only one of ir_seeker.track_snr_threshold (legacy name) and ir_seeker.track_drop_snr_threshold.");
         }
 
+        string? presetText = fields.OptionalText("capability_preset");
+        YamlSequenceNode? capabilitiesNode = fields.OptionalSequence("iir_capabilities");
+        if (presetText is not null && capabilitiesNode is not null)
+        {
+            throw new InvalidDataException("Specify only one of ir_seeker.capability_preset and ir_seeker.iir_capabilities.");
+        }
+
+        IirCapabilityFlags capabilities = d.IirCapabilityFlags;
+        if (presetText is not null)
+        {
+            capabilities = presetText switch
+            {
+                "early_contrast_agm65d" or "early_contrast" => IirCapabilityPresets.EarlyContrastAgm65D,
+                "modern_wvr_iir" or "modern_wvr" => IirCapabilityPresets.ModernWvrIir,
+                "advanced_multi_blob_dual_band" or "advanced_multi_blob" => IirCapabilityPresets.AdvancedMultiBlobDualBand,
+                _ => throw new InvalidDataException(
+                    $"Unknown ir_seeker.capability_preset '{presetText}'; expected early_contrast_agm65d, modern_wvr_iir, or advanced_multi_blob_dual_band."),
+            };
+        }
+        else if (capabilitiesNode is not null)
+        {
+            capabilities = ParseIirCapabilityFlags(capabilitiesNode);
+        }
+
+        double resolvedFovRad = authoredScanFovRad ?? d.FieldOfViewRad;
+        double resolvedIfovRad = ifovRad ?? (kind == IrSeekerKind.Gen4Iir
+            ? 2.0 * resolvedFovRad / 64.0
+            : ((authoredScanFovRad is double authoredScan && authoredScan < d.IfovRad) ? authoredScan : d.IfovRad));
+
         IrSeekerSpec spec = d with
         {
             NoiseEquivalentIrradianceWm2 = fields.OptionalNumber("noise_equivalent_irradiance_wm2") ?? d.NoiseEquivalentIrradianceWm2,
@@ -3096,8 +3148,8 @@ public static class ConfigBaker
             MwirBlipNoiseCoefficientWm2 = fields.OptionalNumber("mwir_blip_noise_coefficient_wm2") ?? d.MwirBlipNoiseCoefficientWm2,
             NearUvBlipNoiseCoefficientWm2 = fields.OptionalNumber("near_uv_blip_noise_coefficient_wm2") ?? d.NearUvBlipNoiseCoefficientWm2,
             NearUvNoiseEquivalentIrradianceWm2 = fields.OptionalNumber("near_uv_noise_equivalent_irradiance_wm2") ?? d.NearUvNoiseEquivalentIrradianceWm2,
-            FieldOfViewRad = authoredScanFovRad ?? d.FieldOfViewRad,
-            IfovRad = ifovRad ?? ((authoredScanFovRad is double authoredScan && authoredScan < d.IfovRad) ? authoredScan : d.IfovRad),
+            FieldOfViewRad = resolvedFovRad,
+            IfovRad = resolvedIfovRad,
             GimbalLimitRad = fields.OptionalNumber("gimbal_limit_rad") ?? d.GimbalLimitRad,
             MaxSlewRateRadps = fields.OptionalNumber("max_slew_rate_radps") ?? d.MaxSlewRateRadps,
             ReticleGainRadpsPerUnit = fields.OptionalNumber("reticle_gain_radps_per_unit") ?? d.ReticleGainRadpsPerUnit,
@@ -3123,6 +3175,14 @@ public static class ConfigBaker
             SunExclusionHalfAngleRad = fields.OptionalNumber("sun_exclusion_half_angle_rad") ?? d.SunExclusionHalfAngleRad,
             SunDazzleThresholdWm2 = fields.OptionalNumber("sun_dazzle_threshold_wm2") ?? d.SunDazzleThresholdWm2,
             LaserDazzleThresholdWm2 = fields.OptionalNumber("laser_dazzle_threshold_wm2") ?? d.LaserDazzleThresholdWm2,
+            IirCapabilityFlags = capabilities,
+            FpaUpdateHz = fields.OptionalNumber("fpa_update_hz") ?? d.FpaUpdateHz,
+            SaturationIrradianceWm2 = fields.OptionalNumber("saturation_irradiance_wm2") ?? d.SaturationIrradianceWm2,
+            NccBreakThreshold = fields.OptionalNumber("ncc_break_threshold") ?? d.NccBreakThreshold,
+            NccAdaptAlpha = fields.OptionalNumber("ncc_adapt_alpha") ?? d.NccAdaptAlpha,
+            VeilingGlareRadiusPx = fields.OptionalNumber("veiling_glare_radius_px") ?? d.VeilingGlareRadiusPx,
+            VeilingGlareExponent = fields.OptionalNumber("veiling_glare_exponent") ?? d.VeilingGlareExponent,
+            AgcHeadroomRatio = fields.OptionalNumber("agc_headroom_ratio") ?? d.AgcHeadroomRatio,
         };
         fields.Finish();
         try
@@ -3135,6 +3195,45 @@ public static class ConfigBaker
         }
 
         return spec;
+    }
+
+    private static IirCapabilityFlags ParseIirCapabilityFlags(YamlSequenceNode sequence)
+    {
+        IirCapabilityFlags flags = IirCapabilityFlags.None;
+        bool sawNone = false;
+        foreach (YamlNode node in sequence.Children)
+        {
+            if (node is not YamlScalarNode scalar || scalar.Value is null)
+            {
+                throw new InvalidDataException("ir_seeker.iir_capabilities entries must be scalar names.");
+            }
+
+            string token = scalar.Value.Trim();
+            if (token == "none")
+            {
+                sawNone = true;
+                continue;
+            }
+
+            flags |= token switch
+            {
+                "local_background_filter" => IirCapabilityFlags.LocalBackgroundFilter,
+                "agc_integration_control" => IirCapabilityFlags.AgcIntegrationControl,
+                "silhouette_ncc" => IirCapabilityFlags.SilhouetteNcc,
+                "multi_blob_persistence" => IirCapabilityFlags.MultiBlobPersistence,
+                "optical_expansion_tgo" => IirCapabilityFlags.OpticalExpansionTgo,
+                "ins_terminal_coast" => IirCapabilityFlags.InsTerminalCoast,
+                "dual_band_spectral_gate" => IirCapabilityFlags.DualBandSpectralGate,
+                _ => throw new InvalidDataException($"Unknown ir_seeker.iir_capabilities entry '{token}'."),
+            };
+        }
+
+        if (sawNone && flags != IirCapabilityFlags.None)
+        {
+            throw new InvalidDataException("ir_seeker.iir_capabilities cannot combine 'none' with enabled capability flags.");
+        }
+
+        return flags;
     }
 
     private static void WriteDircm(BinaryWriter encoding, DircmSpec spec)

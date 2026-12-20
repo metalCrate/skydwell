@@ -36,11 +36,23 @@ public static class IrSeekerKernel
     // =====================================================================================
 
     /// <summary>Creates the explicit initial state: Searching, caged along body +X, full coolant bottle, zero memory.</summary>
-    public static IrSeekerState InitializeState(in IrSeekerSpec spec)
+    public static IrSeekerState InitializeState(in IrSeekerSpec spec, ulong noiseSeed = 0, int cadencePhaseTicks = 0)
     {
         ArgumentNullException.ThrowIfNull(spec);
 
         spec.Validate();
+        if (spec.Kind == IrSeekerKind.Gen4Iir)
+        {
+            Gen4IirState iir = Gen4IirKernel.InitializeState(in spec, noiseSeed, cadencePhaseTicks);
+            return new IrSeekerState
+            {
+                Phase = IrSeekerPhase.Searching,
+                Mode = IrSeekerMode.ImagingFpa,
+                GimbalDirBody = iir.GimbalDirBody,
+                Iir = iir,
+            };
+        }
+
         bool cooled = spec.Kind != IrSeekerKind.Gen1Reticle;
         bool exhausted = cooled && !(spec.CoolantDurationS > 0.0);
         return new IrSeekerState
@@ -70,7 +82,12 @@ public static class IrSeekerKernel
         double dt,
         out IrSeekerState next,
         out OrdnanceTrackEstimate estimate,
-        out IrSeekerDiagnostics diagnostics)
+        out IrSeekerDiagnostics diagnostics,
+        IIirRasterizer? iirRasterizer = null,
+        bool digitalHybridGnc = true,
+        bool imuInsActive = true,
+        ulong noiseSeed = 0,
+        int cadencePhaseTicks = 0)
     {
         ArgumentNullException.ThrowIfNull(spec);
 
@@ -92,6 +109,29 @@ public static class IrSeekerKernel
         if (!double.IsFinite(dt) || dt < 0.0)
         {
             throw new ArgumentOutOfRangeException(nameof(dt), "Time step must be finite and nonnegative.");
+        }
+
+        if (spec.Kind == IrSeekerKind.Gen4Iir)
+        {
+            return Gen4IirKernel.Evaluate(
+                in spec,
+                in prior,
+                primitives,
+                dircmBeams,
+                in environment,
+                sensorPositionM,
+                sensorVelocityMps,
+                q,
+                simTimeS,
+                dt,
+                digitalHybridGnc,
+                imuInsActive,
+                noiseSeed,
+                cadencePhaseTicks,
+                iirRasterizer,
+                out next,
+                out estimate,
+                out diagnostics);
         }
 
         // A zero gimbal direction marks the default pre-first-tick state; start from the explicit initial state.
@@ -1168,6 +1208,13 @@ public static class IrSeekerKernel
     {
         ArgumentNullException.ThrowIfNull(writer);
 
+        if (state.Mode == IrSeekerMode.ImagingFpa || state.Iir.Initialized)
+        {
+            Gen4IirState iir = state.Iir;
+            Gen4IirKernel.WriteStateHash(in iir, writer);
+            return;
+        }
+
         writer.Write((byte)state.Phase);
         writer.Write((byte)state.Mode);
         WriteVector(writer, state.GimbalDirBody);
@@ -1213,6 +1260,12 @@ public static class IrSeekerKernel
         catch (ArgumentException ex)
         {
             throw new InvalidOperationException("IR seeker spec is invalid.", ex);
+        }
+
+        if (spec.Kind == IrSeekerKind.Gen4Iir && (state.Iir.Initialized || state.Mode == IrSeekerMode.ImagingFpa || state.TickCount > 0))
+        {
+            Gen4IirKernel.ValidateState(in state, in spec);
+            return;
         }
 
         if (state.Phase is not (IrSeekerPhase.Searching or IrSeekerPhase.Locked or IrSeekerPhase.Coasting or IrSeekerPhase.Lost))
@@ -1428,6 +1481,8 @@ public static class IrSeekerKernel
                 return IrSeekerMode.RosetteFm;
             case IrSeekerKind.Gen3TwoColor:
                 return spec.PreferredMode == IrSeekerMode.TwoColorNearUv ? IrSeekerMode.TwoColorNearUv : IrSeekerMode.TwoColorRatio;
+            case IrSeekerKind.Gen4Iir:
+                return IrSeekerMode.ImagingFpa;
             default:
                 throw new ArgumentOutOfRangeException(nameof(spec), "Undefined IR seeker kind.");
         }
@@ -1440,6 +1495,7 @@ public static class IrSeekerKernel
             IrSeekerKind.Gen1Reticle => mode == IrSeekerMode.ReticleAm,
             IrSeekerKind.Gen2Rosette => mode == IrSeekerMode.RosetteFm,
             IrSeekerKind.Gen3TwoColor => mode is IrSeekerMode.TwoColorRatio or IrSeekerMode.TwoColorNearUv or IrSeekerMode.RosetteFallback,
+            IrSeekerKind.Gen4Iir => mode == IrSeekerMode.ImagingFpa,
             _ => false,
         };
     }

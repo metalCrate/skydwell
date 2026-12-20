@@ -468,7 +468,8 @@ public sealed partial class SimWorld
         if (!double.IsFinite(track.LosDirWorld.X) || !double.IsFinite(track.LosDirWorld.Y) ||
             !double.IsFinite(track.LosDirWorld.Z) || !double.IsFinite(track.LosRateRadpsWorld.X) ||
             !double.IsFinite(track.LosRateRadpsWorld.Y) || !double.IsFinite(track.LosRateRadpsWorld.Z) ||
-            !double.IsFinite(track.ClosingSpeedMps))
+            !double.IsFinite(track.ClosingSpeedMps) || !double.IsFinite(track.EstimatedTimeToGoS) ||
+            track.EstimatedTimeToGoS < 0.0)
         {
             throw new InvalidOperationException("Nonfinite ordnance angle-rate track.");
         }
@@ -797,7 +798,8 @@ public sealed partial class SimWorld
         if (track.Kind != OrdnanceTrackKind.Cartesian3D ||
             track.LosDirWorld.X != 0.0 || track.LosDirWorld.Y != 0.0 || track.LosDirWorld.Z != 0.0 ||
             track.LosRateRadpsWorld.X != 0.0 || track.LosRateRadpsWorld.Y != 0.0 ||
-            track.LosRateRadpsWorld.Z != 0.0 || track.ClosingSpeedMps != 0.0)
+            track.LosRateRadpsWorld.Z != 0.0 || track.ClosingSpeedMps != 0.0 ||
+            track.EstimatedTimeToGoS != 0.0)
         {
             writer.Write((byte)track.Kind);
             WriteVector(writer, track.LosDirWorld);
@@ -806,6 +808,11 @@ public sealed partial class SimWorld
             if (track.ClosingSpeedSource != ClosingSpeedSource.None)
             {
                 writer.Write((byte)track.ClosingSpeedSource);
+            }
+
+            if (track.EstimatedTimeToGoS != 0.0)
+            {
+                writer.Write(track.EstimatedTimeToGoS);
             }
         }
     }

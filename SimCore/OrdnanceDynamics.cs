@@ -615,7 +615,8 @@ internal static class OrdnanceDynamics
         }
 
         if (!IsFinite(track.LosDirWorld) || !IsFinite(track.LosRateRadpsWorld) ||
-            !double.IsFinite(track.ClosingSpeedMps))
+            !double.IsFinite(track.ClosingSpeedMps) || !double.IsFinite(track.EstimatedTimeToGoS) ||
+            track.EstimatedTimeToGoS < 0.0)
         {
             throw new ArgumentOutOfRangeException(
                 nameof(track),

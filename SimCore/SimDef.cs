@@ -265,7 +265,8 @@ public static class SimDef
                 out ReadOnlySpan<byte> finHingeSection, out ReadOnlySpan<byte> radarTrackerSection,
                 out ReadOnlySpan<byte> radarModeProfilesSection, out ReadOnlySpan<byte> ballisticThermalSection,
                 out ReadOnlySpan<byte> gncExtensionSection, out ReadOnlySpan<byte> irSeekerSection,
-                out ReadOnlySpan<byte> thermalSourceSection, out ReadOnlySpan<byte> irSeekerDetectorSection);
+                out ReadOnlySpan<byte> thermalSourceSection, out ReadOnlySpan<byte> irSeekerDetectorSection,
+                out ReadOnlySpan<byte> iirSeekerSection);
             try
             {
                 switch (role)
@@ -464,6 +465,16 @@ public static class SimDef
                         if (!thermalSourceSection.IsEmpty)
                         {
                             ordnance = ordnance.WithThermalSource(ReadThermalSource(thermalSourceSection));
+                        }
+
+                        if (!iirSeekerSection.IsEmpty)
+                        {
+                            if (ordnance.IrSeeker is null)
+                            {
+                                throw new InvalidDataException("IIR seeker section requires an IR seeker definition.");
+                            }
+
+                            ordnance = ordnance.WithIrSeeker(ReadIirSeeker(iirSeekerSection, ordnance.IrSeeker));
                         }
 
                         ordnances.Add(pack.Key, ordnance);
@@ -794,7 +805,8 @@ public static class SimDef
         out ReadOnlySpan<byte> finHingeSection, out ReadOnlySpan<byte> radarTrackerSection,
         out ReadOnlySpan<byte> radarModeProfilesSection, out ReadOnlySpan<byte> ballisticThermalSection,
         out ReadOnlySpan<byte> gncExtensionSection, out ReadOnlySpan<byte> irSeekerSection,
-        out ReadOnlySpan<byte> thermalSourceSection, out ReadOnlySpan<byte> irSeekerDetectorSection)
+        out ReadOnlySpan<byte> thermalSourceSection, out ReadOnlySpan<byte> irSeekerDetectorSection,
+        out ReadOnlySpan<byte> iirSeekerSection)
     {
         gear = default;
         groundEffect = default;
@@ -821,6 +833,7 @@ public static class SimDef
         irSeekerSection = default;
         thermalSourceSection = default;
         irSeekerDetectorSection = default;
+        iirSeekerSection = default;
         if (pack.Length < HeaderSize || pack.Length > MaxPackBytes || !pack[..8].SequenceEqual(Magic) ||
             BinaryPrimitives.ReadUInt16LittleEndian(pack[8..]) != 1 ||
             BinaryPrimitives.ReadUInt32LittleEndian(pack[16..]) != pack.Length - HeaderSize)
@@ -1189,6 +1202,22 @@ public static class SimDef
 
                 irSeekerDetectorSection = payload;
             }
+            else if (id == 27)
+            {
+                // Optional role-local ordnance section 27 (flags=0, version=1, 60 bytes):
+                // Gen 4 composable IIR capability mask, reserved u16 and seven f64 knobs.
+                if (role != SimDefRole.Ordnance)
+                {
+                    throw new InvalidDataException("IIR seeker section is only valid for ordnance packs.");
+                }
+
+                if (flags != 0 || version != 1 || payload.Length != IirSeekerPersistence.PayloadBytes)
+                {
+                    throw new InvalidDataException("Incompatible IIR seeker section.");
+                }
+
+                iirSeekerSection = payload;
+            }
             else if (flags == 1)
             {
                 throw new InvalidDataException("Unknown required section.");
@@ -1488,6 +1517,18 @@ public static class SimDef
         catch (ArgumentException error)
         {
             throw new InvalidDataException("Invalid IR seeker section.", error);
+        }
+    }
+
+    private static IrSeekerSpec ReadIirSeeker(ReadOnlySpan<byte> payload, IrSeekerSpec baseline)
+    {
+        try
+        {
+            return IirSeekerPersistence.Read(payload, baseline);
+        }
+        catch (ArgumentException error)
+        {
+            throw new InvalidDataException("Invalid IIR seeker section.", error);
         }
     }
 

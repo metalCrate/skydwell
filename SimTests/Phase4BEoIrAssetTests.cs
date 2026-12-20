@@ -459,7 +459,8 @@ public sealed class Phase4BEoIrAssetTests
             "kind: gen2_rosette", "kind: gen2_rosette\n  midcourse_datalink: true")));
         Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(BuildIrMissileYaml("gen2_rosette").Replace(
             "kind: gen2_rosette", "kind: gen2_rosette\n  warp_drive: 1.0")));
-        Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(BuildIrMissileYaml("gen4_iir")));
+        // Gen4Iir is accepted from Phase 4C onward; its full section-27 round-trip and
+        // capability validation live in Phase4CIirRasterizerTests.
         Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(BuildIrMissileYaml("gen2_rosette").Replace(
             "kind: gen2_rosette", "kind: gen2_rosette\n  noise_equivalent_irradiance_wm2: -1.0")));
     }
