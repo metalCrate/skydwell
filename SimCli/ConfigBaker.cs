@@ -3321,7 +3321,7 @@ public static class ConfigBaker
             SearchFramePeriodS = fields.OptionalNumber("search_frame_period_s") ?? 2.0,
             SttRateHz = fields.OptionalNumber("stt_rate_hz") ?? 20.0,
             SttCueGateHalfAngleRad = fields.OptionalNumber("stt_cue_gate_half_angle_rad") ?? 0.06,
-            SensitivityThresholdWm2 = fields.OptionalNumber("sensitivity_threshold_wm2") ?? 1e-10,
+            SensitivityThresholdWm2 = fields.OptionalNumber("sensitivity_threshold_wm2") ?? 8.2e-8,
             LookDownClutterFactor = fields.OptionalNumber("look_down_clutter_factor") ?? 0.45,
             SearchAngleNoiseRad = fields.OptionalNumber("search_angle_noise_rad") ?? 0.0005,
             SttAngleNoiseRad = fields.OptionalNumber("stt_angle_noise_rad") ?? 0.0002,
@@ -3333,6 +3333,7 @@ public static class ConfigBaker
             LrfCooldownS = fields.OptionalNumber("lrf_cooldown_s") ?? 0.5,
             LrfMaxRangeM = fields.OptionalNumber("lrf_max_range_m") ?? 20000.0,
             LrfMinReturnIrradianceWm2 = fields.OptionalNumber("lrf_min_return_irradiance_wm2") ?? 1e-9,
+            LrfSurfaceAlbedo = fields.OptionalNumber("lrf_surface_albedo") ?? 0.25,
         };
         fields.Finish();
         try
@@ -3362,13 +3363,13 @@ public static class ConfigBaker
             MaxThreatSlots = checked((int)(fields.OptionalNumber("max_threat_slots") ?? 6)),
             ElevationMinRad = fields.OptionalNumber("elevation_min_rad") ?? (-Math.PI / 4.0),
             ElevationMaxRad = fields.OptionalNumber("elevation_max_rad") ?? (Math.PI / 4.0),
-            DetectionThresholdWm2 = fields.OptionalNumber("detection_threshold_wm2") ?? 1e-10,
+            DetectionThresholdWm2 = fields.OptionalNumber("detection_threshold_wm2") ?? 0.0,
             LookDownClutterFactor = fields.OptionalNumber("look_down_clutter_factor") ?? 0.45,
             CbiiMaxLosRateRadps = fields.OptionalNumber("cbii_max_los_rate_radps") ?? 0.015,
             CbiiMinGrowthRatePerS = fields.OptionalNumber("cbii_min_growth_rate_per_s") ?? 0.05,
             ConfirmHitsK = checked((int)(fields.OptionalNumber("confirm_hits_k") ?? 3)),
             ConfirmWindowN = checked((int)(fields.OptionalNumber("confirm_window_n") ?? 5)),
-            FramePeriodS = fields.OptionalNumber("frame_period_s") ?? 0.3,
+            FramePeriodS = fields.OptionalNumber("frame_period_s") ?? 0.4,
             DropTimeoutS = fields.OptionalNumber("drop_timeout_s") ?? 0.65,
             AssociationGateRad = fields.OptionalNumber("association_gate_rad") ?? 0.08,
             SolarExclusionHalfAngleRad = fields.OptionalNumber("solar_exclusion_half_angle_rad") ?? (3.0 * Math.PI / 180.0),

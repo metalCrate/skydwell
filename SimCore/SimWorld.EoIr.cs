@@ -38,6 +38,8 @@ public sealed partial class SimWorld
     private LwrState[]? lwrStates;
     private LwrDiagnostics[]? lwrDiagnostics;
     private LaserEmission[]? laserBus;
+    private int[]? laserBusOwnerSlot;
+    private LaserEmission[]? lwrVisibleLasers;
     private int laserBusCount;
     public int LaserBusCount => laserBusCount;
     private bool[]? dircmMawsCued;
@@ -65,6 +67,8 @@ public sealed partial class SimWorld
         lwrStates = new LwrState[entityCapacity];
         lwrDiagnostics = new LwrDiagnostics[entityCapacity];
         laserBus = new LaserEmission[Math.Max(16, entityCapacity * 2)];
+        laserBusOwnerSlot = new int[Math.Max(16, entityCapacity * 2)];
+        lwrVisibleLasers = new LaserEmission[Math.Max(16, entityCapacity * 2)];
         laserBusCount = 0;
         dircmMawsCued = new bool[entityCapacity];
         ordnanceNavStates = new OrdnanceNavState[entityCapacity];
@@ -508,6 +512,7 @@ public sealed partial class SimWorld
             irstDiagnostics![i] = irstDiag;
             if (lrfBeam.Emitting && laserBusCount < laserBus!.Length)
             {
+                laserBusOwnerSlot![laserBusCount] = i;
                 laserBus[laserBusCount++] = lrfBeam;
             }
         }
@@ -599,6 +604,7 @@ public sealed partial class SimWorld
             dircmDiagnostics![i] = diagnostics;
             if (beam.Emitting && beam.Kind == DircmKind.Laser && laserBusCount < laserBus!.Length)
             {
+                laserBusOwnerSlot![laserBusCount] = i;
                 laserBus[laserBusCount++] = new LaserEmission
                 {
                     Emitting = true,
@@ -613,8 +619,9 @@ public sealed partial class SimWorld
             }
         }
 
-        // 4. Platform LWRs consuming the shared physical LaserEmission bus.
-        ReadOnlySpan<LaserEmission> activeLasers = laserBus!.AsSpan(0, laserBusCount);
+        // 4. Platform LWRs consuming the shared physical LaserEmission bus. Each platform's
+        // own co-mounted emitters are excluded world-side so a co-located LWR never warns on
+        // its own LRF/DIRCM pulse; the kernel itself remains strictly blind.
         for (int i = 0; i < capacity; i++)
         {
             if (!Entities.Occupied[i] || pendingDespawn![i] || lwrSpecs![i] is not { } lwrSpec)
@@ -636,10 +643,20 @@ public sealed partial class SimWorld
 
             ComputeSensorPose(platformPos, platformToWorld, in lwrMounts![i], out Vec3d sensorPos, out Quatd sensorToWorld);
             OpticalEnvironment env = dircmEnvironments![i] ??= BuildOpticalEnvironment(i, sensorPos);
+
+            int visibleCount = 0;
+            for (int k = 0; k < laserBusCount; k++)
+            {
+                if (laserBusOwnerSlot![k] != i)
+                {
+                    lwrVisibleLasers![visibleCount++] = laserBus![k];
+                }
+            }
+
             LwrKernel.Evaluate(
                 lwrSpec,
                 in lwrStates![i],
-                activeLasers,
+                lwrVisibleLasers.AsSpan(0, visibleCount),
                 in env,
                 sensorPos,
                 sensorToWorld,
@@ -648,18 +665,6 @@ public sealed partial class SimWorld
                 out LwrDiagnostics lwrDiag);
             lwrStates![i] = nextLwr;
             lwrDiagnostics![i] = lwrDiag;
-        }
-
-        // 5. Guided ordnance own-ship navigation drift (ImuIns free-running under Gnss jamming).
-        for (int w = 0; w < capacity; w++)
-        {
-            if (!Entities.Occupied[w] || pendingDespawn![w] || slotKind![w] != SimEntityKind.Ordnance ||
-                ordnanceSetups![w].Definition.Guidance is null)
-            {
-                continue;
-            }
-
-            HybridGncKernel.StepNavState(ref ordnanceNavStates![w], Dt);
         }
 
         for (int w = 0; w < capacity; w++)
@@ -739,6 +744,14 @@ public sealed partial class SimWorld
         for (int t = 0; t < capacity; t++)
         {
             if (!Entities.Occupied[t] || pendingDespawn![t])
+            {
+                continue;
+            }
+
+            // An EO/IR sensor never sees its own host platform's thermal signature: airframe
+            // MAWS/IRST must not treat own nozzle/plume/skin as a threat, and a seeker never
+            // senses its own ordnance body. (Previously only ordnance receivers skipped self.)
+            if (t == receiverSlot)
             {
                 continue;
             }
@@ -1158,6 +1171,8 @@ public sealed partial class SimWorld
         lwrStates!.CopyTo(destination.lwrStates!, 0);
         lwrDiagnostics!.CopyTo(destination.lwrDiagnostics!, 0);
         laserBus!.CopyTo(destination.laserBus!, 0);
+        laserBusOwnerSlot!.CopyTo(destination.laserBusOwnerSlot!, 0);
+        lwrVisibleLasers!.CopyTo(destination.lwrVisibleLasers!, 0);
         destination.laserBusCount = laserBusCount;
         dircmMawsCued!.CopyTo(destination.dircmMawsCued!, 0);
         ordnanceNavStates!.CopyTo(destination.ordnanceNavStates!, 0);

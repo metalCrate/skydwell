@@ -415,7 +415,7 @@ public static class IirSeekerPersistence
 /// <summary>Binary persistence for standalone <c>role: irst</c> packs (<see cref="SimDefRole.Irst"/> = 11).</summary>
 public static class IrstPersistence
 {
-    public const int DoubleCount = 19;
+    public const int DoubleCount = 20;
     public const int PayloadBytes = 4 + (DoubleCount * sizeof(double));
 
     public static void Write(BinaryWriter writer, IrstSpec spec)
@@ -445,6 +445,7 @@ public static class IrstPersistence
         writer.Write(spec.LrfCooldownS);
         writer.Write(spec.LrfMaxRangeM);
         writer.Write(spec.LrfMinReturnIrradianceWm2);
+        writer.Write(spec.LrfSurfaceAlbedo);
     }
 
     public static IrstSpec Read(ReadOnlySpan<byte> payload, ushort schema)
@@ -487,6 +488,7 @@ public static class IrstPersistence
             LrfCooldownS = NextDouble(payload, ref offset),
             LrfMaxRangeM = NextDouble(payload, ref offset),
             LrfMinReturnIrradianceWm2 = NextDouble(payload, ref offset),
+            LrfSurfaceAlbedo = NextDouble(payload, ref offset),
         };
         try
         {

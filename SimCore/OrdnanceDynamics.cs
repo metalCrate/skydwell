@@ -123,12 +123,116 @@ internal static class OrdnanceDynamics
         double dt,
         out OrdnanceGuidanceState nextGuidance)
     {
+        OrdnanceNavState navState = default;
+        GuidanceChannelBank channelBank = default;
+        return StepGuided(setup, in state, in guidanceState, in track, simTimeS, dt, ref navState, ref channelBank, out nextGuidance);
+    }
+
+    internal static OrdnanceState StepGuided(
+        OrdnanceSetup setup,
+        in OrdnanceState state,
+        in OrdnanceGuidanceState guidanceState,
+        in OrdnanceTrackEstimate track,
+        double simTimeS,
+        double dt,
+        ref OrdnanceNavState navState,
+        ref GuidanceChannelBank channelBank,
+        out OrdnanceGuidanceState nextGuidance)
+    {
         OrdnanceDefinition definition = setup.Definition;
         OrdnanceGuidanceDefinition guidance = definition.Guidance
             ?? throw new InvalidOperationException("Guided ordnance step requires a guidance definition.");
         bool analogRateLoop = guidance.GuidanceComputerKind == GuidanceComputerKind.AnalogRateLoop;
         NavSensorMask activeNavSensors = guidance.InstalledNavSensors & ~(NavSensorMask)guidanceState.JammedMask;
         bool hasVerticalReference = (activeNavSensors & NavSensorMask.VerticalReference) != 0;
+
+        // Phase 4D-1 own-ship navigation update: free-running ImuIns accumulates super-linear
+        // drift under Gnss jamming, while Gnss-aided ImuIns stays bounded. Only the digital
+        // hybrid computer consumes the 4-slot target-observable bank and INS drift model.
+        HybridGncEstimate hybrid = default;
+        Vec3d navOwnPos = state.PositionM;
+        if (!analogRateLoop)
+        {
+            if (navState.InstalledMask == NavSensorMask.None && guidance.InstalledNavSensors != NavSensorMask.None)
+            {
+                navState = OrdnanceNavState.CreateDefault(guidance.InstalledNavSensors);
+            }
+            else
+            {
+                navState.InstalledMask = guidance.InstalledNavSensors;
+                navState.JammedMask = (NavSensorMask)guidanceState.JammedMask;
+            }
+
+            HybridGncKernel.StepNavState(ref navState, dt);
+            navOwnPos = Add(state.PositionM, navState.InsDriftPositionM);
+
+            // Refresh slot [0] Primary Seeker from the current target track. Seeker measurements
+            // are relative to the true missile position; mapping them to Earth frame through the
+            // drifted own-ship navigation estimate adds InsDriftPositionM, which cancels against
+            // navOwnPos for locked terminal homing while degrading Earth-fixed midcourse baskets.
+            if (track.Valid)
+            {
+                Vec3d trueRel = Subtract(track.PositionM, state.PositionM);
+                Vec3d seekerLosDir = track.Kind == OrdnanceTrackKind.AngleRateOnly && Length(track.LosDirWorld) > 1e-9
+                    ? NormalizeVec(track.LosDirWorld)
+                    : NormalizeVec(trueRel);
+                double losRateMag = Length(track.LosRateRadpsWorld);
+                if (track.Kind == OrdnanceTrackKind.Cartesian3D)
+                {
+                    double rangeM = Length(trueRel);
+                    double rangeVarM2 = 25.0 + (1e-4 * rangeM * rangeM);
+                    channelBank[(int)GuidanceChannelSlot.PrimarySeeker] = new GuidanceChannelSample
+                    {
+                        Valid = true,
+                        HasRange = true,
+                        TargetPositionEstM = Add(track.PositionM, navState.InsDriftPositionM),
+                        PositionVarM2 = rangeVarM2,
+                        PositionCovM2 = Mat3x3.Diagonal(rangeVarM2),
+                        LosDirWorld = seekerLosDir,
+                        LosRateRadps = losRateMag,
+                        AngleVarRad2 = 1e-5,
+                        TimeToGoS = track.EstimatedTimeToGoS,
+                        TimestampS = simTimeS,
+                    };
+                }
+                else
+                {
+                    channelBank[(int)GuidanceChannelSlot.PrimarySeeker] = new GuidanceChannelSample
+                    {
+                        Valid = true,
+                        HasRange = false,
+                        LosDirWorld = seekerLosDir,
+                        LosRateRadps = losRateMag,
+                        AngleVarRad2 = 1e-5,
+                        TimeToGoS = track.EstimatedTimeToGoS,
+                        TimestampS = simTimeS,
+                    };
+                }
+
+                if (track.EstimatedTimeToGoS > 0.0)
+                {
+                    channelBank[(int)GuidanceChannelSlot.AuxiliaryOpticalExpansion] = new GuidanceChannelSample
+                    {
+                        Valid = true,
+                        TimeToGoS = track.EstimatedTimeToGoS,
+                        TimestampS = simTimeS,
+                    };
+                }
+                else
+                {
+                    channelBank[(int)GuidanceChannelSlot.AuxiliaryOpticalExpansion] = default;
+                }
+            }
+            else
+            {
+                // Primary seeker broke lock: clear the stale primary observable so fusion
+                // seamlessly falls back to surviving secondary seeker / datalink channels.
+                channelBank[(int)GuidanceChannelSlot.PrimarySeeker] = default;
+                channelBank[(int)GuidanceChannelSlot.AuxiliaryOpticalExpansion] = default;
+            }
+
+            hybrid = HybridGncKernel.FuseChannels(in channelBank);
+        }
 
         AtmosphereSample air = setup.Atmosphere.Sample(state.PositionM, simTimeS);
         double pressurePa = air.DensityKgM3 * GasConstantAirJPerKgK * air.TemperatureK;
@@ -163,7 +267,59 @@ internal static class OrdnanceDynamics
         Vec3d relVel = default;
         double closingSpeed = 0;
         Vec3d losDir = default;
-        if (track.Valid)
+        bool hasHybridTrack = !analogRateLoop && hybrid.Valid;
+        bool useHybridCartesian = hasHybridTrack && hybrid.HasValidRangePrior;
+        if (!analogRateLoop && !track.Valid && !hasHybridTrack)
+        {
+            filterInitialized = false;
+            filteredLosRate = default;
+        }
+        else if (!analogRateLoop && hasHybridTrack)
+        {
+            if (useHybridCartesian)
+            {
+                angleRateOnly = false;
+                if (track.Valid && track.Kind == OrdnanceTrackKind.Cartesian3D &&
+                    channelBank[(int)GuidanceChannelSlot.SecondarySeeker].Valid == false &&
+                    channelBank[(int)GuidanceChannelSlot.MidcourseDatalink].Valid == false)
+                {
+                    // Locked terminal homing on the onboard primary seeker: use the true relative
+                    // measurement directly so absolute INS position drift cancels exactly.
+                    los = Subtract(track.PositionM, state.PositionM);
+                }
+                else
+                {
+                    // Earth-frame fusion: own-ship navigation drift shifts navOwnPos, so an
+                    // Earth-fixed midcourse/LOAL basket degrades relative LOS by -InsDriftPositionM.
+                    los = Subtract(hybrid.FusedPositionM, navOwnPos);
+                }
+
+                range = Length(los);
+                if (range > 1e-6)
+                {
+                    relVel = Subtract(track.VelocityMps, state.VelocityMps);
+                    closingSpeed = -Dot(los, relVel) / range;
+                    if (closingSpeed > 1.0)
+                    {
+                        tGo = range / closingSpeed;
+                    }
+                    else if (track.Valid && track.ClosingSpeedMps > 0.0)
+                    {
+                        closingSpeed = track.ClosingSpeedMps;
+                    }
+                }
+            }
+            else
+            {
+                // Bearing-only launch/fusion: HasValidRangePrior == false, so the computer stays
+                // in angular LOS-rate estimation + ImuIns decoupling/coast and never fabricates
+                // a 3D Cartesian range prior.
+                angleRateOnly = true;
+                losDir = Length(hybrid.LosDirWorld) > 1e-9 ? hybrid.LosDirWorld : track.LosDirWorld;
+                closingSpeed = track.Valid ? track.ClosingSpeedMps : 0.0;
+            }
+        }
+        else if (track.Valid)
         {
             if (angleRateOnly)
             {
@@ -233,7 +389,7 @@ internal static class OrdnanceDynamics
                 elapsed = 0.0;
             }
 
-            if (!track.Valid || (!angleRateOnly && range <= 1e-6))
+            if ((!track.Valid && !hasHybridTrack) || (!angleRateOnly && range <= 1e-6))
             {
                 cmdRatePitch = 0;
                 cmdRateYaw = 0;
@@ -723,6 +879,12 @@ internal static class OrdnanceDynamics
     {
         double length = Math.Sqrt(q.X * q.X + q.Y * q.Y + q.Z * q.Z + q.W * q.W);
         return length > 0 ? new Quatd(q.X / length, q.Y / length, q.Z / length, q.W / length) : new Quatd(double.NaN, double.NaN, double.NaN, double.NaN);
+    }
+
+    private static Vec3d NormalizeVec(Vec3d v)
+    {
+        double len = Length(v);
+        return len > 1e-12 ? Scale(v, 1.0 / len) : default;
     }
 
     private static double Length(Vec3d v) => Math.Sqrt(v.X * v.X + v.Y * v.Y + v.Z * v.Z);

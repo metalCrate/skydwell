@@ -418,6 +418,15 @@ public static class HybridGncKernel
             writer.Write(ch.TargetPositionEstM.Y);
             writer.Write(ch.TargetPositionEstM.Z);
             writer.Write(ch.PositionVarM2);
+            writer.Write(ch.PositionCovM2.M00);
+            writer.Write(ch.PositionCovM2.M01);
+            writer.Write(ch.PositionCovM2.M02);
+            writer.Write(ch.PositionCovM2.M10);
+            writer.Write(ch.PositionCovM2.M11);
+            writer.Write(ch.PositionCovM2.M12);
+            writer.Write(ch.PositionCovM2.M20);
+            writer.Write(ch.PositionCovM2.M21);
+            writer.Write(ch.PositionCovM2.M22);
             writer.Write(ch.LosDirWorld.X);
             writer.Write(ch.LosDirWorld.Y);
             writer.Write(ch.LosDirWorld.Z);

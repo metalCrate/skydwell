@@ -551,12 +551,16 @@ public static class ThermalSignatureModel
                 return default;
             }
 
-            double recovery = profile.SkinRecoveryFactor > 0.0 ? profile.SkinRecoveryFactor : 0.88;
+            // Recovery factor falls with Mach (shock-layer / radiative cooling at high Mach),
+            // keeping coasting-missile MWIR skin heating ~14-37 W/sr across Mach 2.5-4.0.
+            double recovery = profile.SkinRecoveryFactor > 0.0
+                ? profile.SkinRecoveryFactor
+                : Math.Clamp(0.80 - (0.22 * (profile.Mach - 2.5)), 0.35, 0.80);
             double emissivity = profile.SkinEmissivity > 0.0 ? profile.SkinEmissivity : 0.85;
             double skinTempK = ComputeSkinTemperatureK(profile.AmbientTemperatureK, profile.Mach, recovery);
             double effectiveArea = profile.SkinPlanformAreaM2 > 0.0
-                ? profile.SkinPlanformAreaM2 * 0.25
-                : Math.Max(0.03, profile.LengthM * profile.FuselageRadiusM * 0.22);
+                ? Math.Min(0.07, profile.SkinPlanformAreaM2 * 0.25)
+                : Math.Clamp(profile.LengthM * profile.FuselageRadiusM * 0.20, 0.02, 0.07);
             if (!(effectiveArea > 0.0) || !(skinTempK > 0.0))
             {
                 return default;

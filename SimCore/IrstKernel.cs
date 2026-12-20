@@ -49,8 +49,8 @@ public sealed class IrstSpec
     /// <summary>Half-angle angular gate in radians around <see cref="IrstCommand.CueDirectionWorld"/> in STT mode.</summary>
     public double SttCueGateHalfAngleRad { get; init; } = 0.06;
 
-    /// <summary>Minimum signed contrast irradiance (W/m^2) to detect a target.</summary>
-    public double SensitivityThresholdWm2 { get; init; } = 1e-10;
+    /// <summary>Minimum signed contrast irradiance (W/m^2) to detect a target. Calibrated default 8.2e-8 W/m^2 gives ~98 km AB / ~60 km MIL rear-aspect look-up, ~29 km head-on subsonic MIL and ~47% look-down reduction.</summary>
+    public double SensitivityThresholdWm2 { get; init; } = 8.2e-8;
 
     /// <summary>Look-down clutter penalty multiplier applied to effective SNR/range against non-sky backgrounds (0.3-0.6).</summary>
     public double LookDownClutterFactor { get; init; } = 0.45;
@@ -73,9 +73,10 @@ public sealed class IrstSpec
     public void Validate()
     {
         SpectralBands.Validate(SpectralBandMask);
-        if (SpectralBandMask == SpectralBandMask.None)
+        if (SpectralBandMask == SpectralBandMask.None ||
+            (SpectralBandMask & ~SpectralBandMask.AllRadiometric) != 0)
         {
-            throw new ArgumentOutOfRangeException(nameof(SpectralBandMask));
+            throw new ArgumentOutOfRangeException(nameof(SpectralBandMask), "IRST spectral mask must be a nonzero subset of passive radiometric bands.");
         }
 
         if (!double.IsFinite(AzimuthMinRad) || !double.IsFinite(AzimuthMaxRad) ||
@@ -90,9 +91,11 @@ public sealed class IrstSpec
             throw new ArgumentOutOfRangeException(nameof(ElevationMinRad));
         }
 
-        if (!double.IsFinite(SolarExclusionHalfAngleRad) || SolarExclusionHalfAngleRad < 0.0 || SolarExclusionHalfAngleRad > 0.5)
+        if (!double.IsFinite(SolarExclusionHalfAngleRad) ||
+            SolarExclusionHalfAngleRad < 3.0 * Math.PI / 180.0 - 1e-12 ||
+            SolarExclusionHalfAngleRad > 5.0 * Math.PI / 180.0 + 1e-12)
         {
-            throw new ArgumentOutOfRangeException(nameof(SolarExclusionHalfAngleRad));
+            throw new ArgumentOutOfRangeException(nameof(SolarExclusionHalfAngleRad), "SolarExclusionHalfAngleRad must be within the 3-5 degree operating band.");
         }
 
         if (!double.IsFinite(SolarExclusionMinTransmittance) || SolarExclusionMinTransmittance < 0.0 || SolarExclusionMinTransmittance > 1.0)
@@ -100,14 +103,14 @@ public sealed class IrstSpec
             throw new ArgumentOutOfRangeException(nameof(SolarExclusionMinTransmittance));
         }
 
-        if (!double.IsFinite(SearchFramePeriodS) || SearchFramePeriodS <= 0.0)
+        if (!double.IsFinite(SearchFramePeriodS) || SearchFramePeriodS < 1.5 || SearchFramePeriodS > 4.0)
         {
-            throw new ArgumentOutOfRangeException(nameof(SearchFramePeriodS));
+            throw new ArgumentOutOfRangeException(nameof(SearchFramePeriodS), "SearchFramePeriodS must be within the documented 1.5-4.0 s search revisit band.");
         }
 
-        if (!double.IsFinite(SttRateHz) || SttRateHz <= 0.0)
+        if (!double.IsFinite(SttRateHz) || SttRateHz < 10.0 || SttRateHz > 30.0)
         {
-            throw new ArgumentOutOfRangeException(nameof(SttRateHz));
+            throw new ArgumentOutOfRangeException(nameof(SttRateHz), "SttRateHz must be within the documented 10-30 Hz STT revisit band.");
         }
 
         if (!double.IsFinite(SttCueGateHalfAngleRad) || SttCueGateHalfAngleRad <= 0.0 || SttCueGateHalfAngleRad > Math.PI)
@@ -120,24 +123,29 @@ public sealed class IrstSpec
             throw new ArgumentOutOfRangeException(nameof(SensitivityThresholdWm2));
         }
 
-        if (!double.IsFinite(LookDownClutterFactor) || LookDownClutterFactor <= 0.0 || LookDownClutterFactor > 1.0)
+        if (!double.IsFinite(LookDownClutterFactor) || LookDownClutterFactor < 0.3 || LookDownClutterFactor > 0.6)
         {
-            throw new ArgumentOutOfRangeException(nameof(LookDownClutterFactor));
+            throw new ArgumentOutOfRangeException(nameof(LookDownClutterFactor), "LookDownClutterFactor must be within the documented 0.3-0.6 clutter band.");
         }
 
-        if (!double.IsFinite(SearchAngleNoiseRad) || SearchAngleNoiseRad < 0.0)
+        if (!double.IsFinite(SearchAngleNoiseRad) || SearchAngleNoiseRad < 0.0 || SearchAngleNoiseRad > 0.001)
         {
-            throw new ArgumentOutOfRangeException(nameof(SearchAngleNoiseRad));
+            throw new ArgumentOutOfRangeException(nameof(SearchAngleNoiseRad), "SearchAngleNoiseRad must be within [0, 1.0] mrad (0 disables noise).");
         }
 
-        if (!double.IsFinite(SttAngleNoiseRad) || SttAngleNoiseRad < 0.0)
+        if (!double.IsFinite(SttAngleNoiseRad) || SttAngleNoiseRad < 0.0 || SttAngleNoiseRad > 0.00025)
         {
-            throw new ArgumentOutOfRangeException(nameof(SttAngleNoiseRad));
+            throw new ArgumentOutOfRangeException(nameof(SttAngleNoiseRad), "SttAngleNoiseRad must be within [0, 0.25] mrad (0 disables noise).");
         }
 
         if (HasLrf)
         {
             SpectralBands.Validate(LrfBand);
+            if (LrfBand is not (SpectralBand.Laser1064 or SpectralBand.Laser1540 or SpectralBand.Laser10600))
+            {
+                throw new ArgumentOutOfRangeException(nameof(LrfBand), "LRF band must be a laser line (Laser1064, Laser1540, or Laser10600).");
+            }
+
             if (!double.IsFinite(LrfPeakPowerW) || LrfPeakPowerW <= 0.0 ||
                 !double.IsFinite(LrfDivergenceRad) || LrfDivergenceRad <= 0.0 ||
                 !double.IsFinite(LrfPointingJitterRad) || LrfPointingJitterRad < 0.0 ||
@@ -266,12 +274,14 @@ public static class IrstKernel
         bool enforceCueGate = command.Mode == IrstMode.Stt && hasCue;
         double cosCueGate = Math.Cos(spec.SttCueGateHalfAngleRad);
 
-        // Normalize sun vector and evaluate sun transmittance along the ray toward the sun.
+        // Normalize sun vector and evaluate sun transmittance along the ray toward the sun
+        // using the strongest radiometric band actually authored on this IRST.
         bool sunActive = false;
         Vec3d sunUnitWorld = default;
         if (TryNormalize(environment.SunDirectionWorld, out sunUnitWorld) && sunUnitWorld.Z > 0.0)
         {
-            double sunTau = OpticalPathIntegrator.ComputeSunTransmittance(SpectralBand.MwirCont, sensorPosM, in environment);
+            SpectralBand sunBand = SelectSolarBand(spec.SpectralBandMask);
+            double sunTau = OpticalPathIntegrator.ComputeSunTransmittance(sunBand, sensorPosM, in environment);
             sunActive = double.IsFinite(sunTau) && sunTau > spec.SolarExclusionMinTransmittance;
         }
 
@@ -544,7 +554,9 @@ public static class IrstKernel
                 SnrLin = bestEffMag / spec.SensitivityThresholdWm2,
             };
         }
-        else if (spec.HasLrf && command.FireLrf && enforceCueGate && nextState.LrfCooldownRemainingS <= 0.0)
+        else if (spec.HasLrf && command.FireLrf && enforceCueGate &&
+                 nextState.LrfCooldownRemainingS <= 0.0 &&
+                 IsInBodyFor(spec, worldToBody, cueUnitWorld))
         {
             // Cued blind LRF shot (e.g., lasing a cloud bank or terrain ridge before IRST sees a target behind it).
             lrfFired = true;
@@ -647,6 +659,38 @@ public static class IrstKernel
         writer.Write(state.LastDetection.AzRad);
         writer.Write(state.LastDetection.ElRad);
         writer.Write(state.LastDetection.SnrLin);
+    }
+
+    private static bool IsInBodyFor(IrstSpec spec, Quatd worldToBody, Vec3d losWorld)
+    {
+        Vec3d body = FrameRotation.Rotate(worldToBody, losWorld);
+        double horiz = Math.Sqrt((body.X * body.X) + (body.Y * body.Y));
+        double az = Math.Atan2(body.Y, body.X);
+        double el = Math.Atan2(-body.Z, horiz);
+        return az >= spec.AzimuthMinRad && az <= spec.AzimuthMaxRad &&
+            el >= spec.ElevationMinRad && el <= spec.ElevationMaxRad;
+    }
+
+    private static SpectralBand SelectSolarBand(SpectralBandMask mask)
+    {
+        ReadOnlySpan<SpectralBand> preference = stackalloc SpectralBand[]
+        {
+            SpectralBand.MwirCont,
+            SpectralBand.MwirPlume,
+            SpectralBand.Lwir,
+            SpectralBand.Swir,
+            SpectralBand.NearUv,
+            SpectralBand.Uvc,
+        };
+        for (int i = 0; i < preference.Length; i++)
+        {
+            if (SpectralBands.Includes(mask, preference[i]))
+            {
+                return preference[i];
+            }
+        }
+
+        return SpectralBand.MwirCont;
     }
 
     private static double NextGaussian(ulong seed, uint frame, uint channel)

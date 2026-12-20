@@ -18,6 +18,8 @@ public enum MawsKind : byte
 public sealed class MawsSpec
 {
     public const int MaxSlots = 8;
+    public const double DefaultUvcDetectionThresholdWm2 = 1.8e-8;
+    public const double DefaultIrDetectionThresholdWm2 = 3.5e-7;
 
     public MawsKind Kind { get; init; } = MawsKind.UvcSolarBlind;
 
@@ -30,8 +32,13 @@ public sealed class MawsSpec
     /// <summary>Body-frame FRD elevation maximum in radians (positive up; creates zenith blind cone).</summary>
     public double ElevationMaxRad { get; init; } = Math.PI / 4.0;
 
-    /// <summary>Minimum in-band irradiance / contrast (W/m^2) for UV-C or IR detection.</summary>
-    public double DetectionThresholdWm2 { get; init; } = 1e-10;
+    /// <summary>
+    /// Override minimum in-band irradiance / contrast (W/m^2) for UV-C or IR detection.
+    /// Zero selects the calibrated kind-specific default: <see cref="DefaultUvcDetectionThresholdWm2"/>
+    /// for <see cref="MawsKind.UvcSolarBlind"/> or <see cref="DefaultIrDetectionThresholdWm2"/> for
+    /// <see cref="MawsKind.IrStaring"/>.
+    /// </summary>
+    public double DetectionThresholdWm2 { get; init; }
 
     /// <summary>Look-down background clutter factor applied to IrStaring detections against non-sky backgrounds.</summary>
     public double LookDownClutterFactor { get; init; } = 0.45;
@@ -47,8 +54,8 @@ public sealed class MawsSpec
 
     public int ConfirmWindowN { get; init; } = 5;
 
-    /// <summary>Evaluation period in seconds (e.g., 0.25-0.5 s yields 1.0-2.5 s confirmation latency).</summary>
-    public double FramePeriodS { get; init; } = 0.3;
+    /// <summary>Evaluation period in seconds (0.4 s with 3-of-5 CBII yields 1.2-2.4 s confirmation latency).</summary>
+    public double FramePeriodS { get; init; } = 0.4;
 
     /// <summary>Track coast timeout in seconds when no hit is observed (defaults to >2 missed 0.3 s frames).</summary>
     public double DropTimeoutS { get; init; } = 0.65;
@@ -66,9 +73,9 @@ public sealed class MawsSpec
             throw new ArgumentOutOfRangeException(nameof(Kind), Kind, "MAWS kind must be UvcSolarBlind or IrStaring.");
         }
 
-        if (MaxThreatSlots < 1 || MaxThreatSlots > MaxSlots)
+        if (MaxThreatSlots < 4 || MaxThreatSlots > MaxSlots)
         {
-            throw new ArgumentOutOfRangeException(nameof(MaxThreatSlots), MaxThreatSlots, "MaxThreatSlots must be in [1, 8].");
+            throw new ArgumentOutOfRangeException(nameof(MaxThreatSlots), MaxThreatSlots, "MaxThreatSlots must be in the documented 4-8 slot band.");
         }
 
         if (!double.IsFinite(ElevationMinRad) || !double.IsFinite(ElevationMaxRad) ||
@@ -78,9 +85,9 @@ public sealed class MawsSpec
             throw new ArgumentOutOfRangeException(nameof(ElevationMinRad), "Invalid MAWS elevation FOR bounds.");
         }
 
-        if (!double.IsFinite(DetectionThresholdWm2) || DetectionThresholdWm2 <= 0.0)
+        if (!double.IsFinite(DetectionThresholdWm2) || DetectionThresholdWm2 < 0.0)
         {
-            throw new ArgumentOutOfRangeException(nameof(DetectionThresholdWm2), "DetectionThresholdWm2 must be finite and positive.");
+            throw new ArgumentOutOfRangeException(nameof(DetectionThresholdWm2), "DetectionThresholdWm2 must be finite and nonnegative (0 uses the calibrated kind default).");
         }
 
         if (!double.IsFinite(LookDownClutterFactor) || LookDownClutterFactor <= 0.0 || LookDownClutterFactor > 1.0)
@@ -122,6 +129,19 @@ public sealed class MawsSpec
         {
             throw new ArgumentOutOfRangeException(nameof(SolarExclusionHalfAngleRad), "SolarExclusionHalfAngleRad must be in [0, 0.5].");
         }
+    }
+
+    public static double EffectiveDetectionThresholdWm2(MawsSpec spec)
+    {
+        ArgumentNullException.ThrowIfNull(spec);
+        if (spec.DetectionThresholdWm2 > 0.0)
+        {
+            return spec.DetectionThresholdWm2;
+        }
+
+        return spec.Kind == MawsKind.UvcSolarBlind
+            ? DefaultUvcDetectionThresholdWm2
+            : DefaultIrDetectionThresholdWm2;
     }
 }
 
@@ -223,6 +243,7 @@ public static class MawsKernel
         int rejSun = 0;
         int rejThresh = 0;
         int rejCbii = 0;
+        double thresholdWm2 = MawsSpec.EffectiveDetectionThresholdWm2(spec);
 
         SpectralBandMask bands = spec.Kind == MawsKind.UvcSolarBlind
             ? SpectralBandMask.Uvc
@@ -239,14 +260,18 @@ public static class MawsKernel
         }
 
         // Per-slot best match arrays prevent same-frame multi-primitive slot collisions.
+        // slotGate stays fixed at AssociationGateRad so every primitive from one target
+        // associates with the same slot; slotBestAngle tracks only the best candidate seen.
         Span<bool> slotMatched = stackalloc bool[MawsSpec.MaxSlots];
+        Span<double> slotGate = stackalloc double[MawsSpec.MaxSlots];
         Span<double> slotBestAngle = stackalloc double[MawsSpec.MaxSlots];
         Span<double> slotBestIrr = stackalloc double[MawsSpec.MaxSlots];
         Span<Vec3d> slotBestLos = stackalloc Vec3d[MawsSpec.MaxSlots];
         slotMatched.Clear();
         for (int s = 0; s < MawsSpec.MaxSlots; s++)
         {
-            slotBestAngle[s] = spec.AssociationGateRad;
+            slotGate[s] = spec.AssociationGateRad;
+            slotBestAngle[s] = double.PositiveInfinity;
         }
 
         // Track unmatched detections to populate free slots after all associations finish.
@@ -343,14 +368,17 @@ public static class MawsKernel
                 }
             }
 
-            if (!double.IsFinite(irradiance) || irradiance < spec.DetectionThresholdWm2)
+            if (!double.IsFinite(irradiance) || irradiance < thresholdWm2)
             {
                 rejThresh++;
                 continue;
             }
 
             // Associate with nearest active slot in the prior state without mutating it in place.
-            int matchIdx = FindBestSlot(in prior, spec.MaxThreatSlots, losWorld, slotBestAngle);
+            // Because slotGate never shrinks during the frame, a second primitive from the same
+            // target associates with the same slot (picking the best candidate) instead of
+            // spawning a duplicate threat slot.
+            int matchIdx = FindBestSlot(in prior, spec.MaxThreatSlots, losWorld, slotGate);
             if (matchIdx >= 0)
             {
                 double angle = Math.Acos(Math.Clamp(Dot(prior.Slots[matchIdx].LosDirWorld, losWorld), -1.0, 1.0));

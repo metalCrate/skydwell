@@ -766,7 +766,7 @@ public sealed partial class SimWorld
                         ordnancePrevStates![i] = ordnanceStates[i];
                         OrdnanceSetup setup = ordnanceSetups![i]!;
                         ordnanceStates[i] = setup.Definition.Guidance is not null
-                            ? OrdnanceDynamics.StepGuided(setup, in ordnanceStates[i], in ordnanceGuidanceStates![i], in ordnanceTracks![i], timeS, Dt, out ordnanceGuidanceStates[i])
+                            ? OrdnanceDynamics.StepGuided(setup, in ordnanceStates[i], in ordnanceGuidanceStates![i], in ordnanceTracks![i], timeS, Dt, ref ordnanceNavStates![i], ref ordnanceChannelBanks![i], out ordnanceGuidanceStates[i])
                             : OrdnanceDynamics.Step(setup, in ordnanceStates[i], timeS, Dt);
                         break;
                     }
