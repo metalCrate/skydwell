@@ -372,18 +372,24 @@ function drawFrame(d) {
   const span = maxV - minV;
   const logDenom = Math.log10(1 + span * 1e6);
 
+  // The seeker frame is indexed in its sensor/FRD pixel coordinates. This viewer's world pose
+  // uses +Z up and the opposite lateral axis, so displaying the raw buffer directly shows the
+  // whole image rotated 180 degrees. Rotate both axes for the physical cockpit-style view.
   const img = iirCtx.createImageData(dim, dim);
-  for (let i = 0; i < data.length; i++) {
-    const raw = Math.max(0, data[i] - minV);
-    const t = useLog
-      ? (logDenom > 0 ? Math.log10(1 + raw * 1e6) / logDenom : 0)
-      : raw / span;
-    const [r, g, b] = colorMap(t, cmap);
-    const o = i * 4;
-    img.data[o] = r;
-    img.data[o + 1] = g;
-    img.data[o + 2] = b;
-    img.data[o + 3] = 255;
+  for (let y = 0; y < dim; y++) {
+    for (let x = 0; x < dim; x++) {
+      const src = (dim - 1 - y) * dim + (dim - 1 - x);
+      const raw = Math.max(0, data[src] - minV);
+      const t = useLog
+        ? (logDenom > 0 ? Math.log10(1 + raw * 1e6) / logDenom : 0)
+        : raw / span;
+      const [r, g, b] = colorMap(t, cmap);
+      const o = ((y * dim) + x) * 4;
+      img.data[o] = r;
+      img.data[o + 1] = g;
+      img.data[o + 2] = b;
+      img.data[o + 3] = 255;
+    }
   }
   iirCtx.putImageData(img, 0, 0);
 
@@ -399,8 +405,9 @@ function drawFrame(d) {
   ovCtx.stroke();
 
   if (d.phase === 'Locked' || d.phase === 'Coasting') {
-    const cx = (d.centroidU + 0.5) * (512 / 64);
-    const cy = (d.centroidV + 0.5) * (512 / 64);
+    // Overlay uses the same 180-degree display transform as the pixels above.
+    const cx = (63 - d.centroidU + 0.5) * (512 / 64);
+    const cy = (63 - d.centroidV + 0.5) * (512 / 64);
     ovCtx.strokeStyle = d.phase === 'Coasting' ? '#f5b942' : '#38e59b';
     ovCtx.lineWidth = 2;
     ovCtx.strokeRect(cx - 18, cy - 18, 36, 36);

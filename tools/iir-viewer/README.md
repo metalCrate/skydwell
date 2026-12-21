@@ -19,6 +19,8 @@ dotnet run --project tools/iir-viewer/IirViewer.csproj -c Release
 
 Open <http://127.0.0.1:5044/>. Use `--port <port>` to change the port.
 
+The 64x64/128x128 thermal display and its centroid marker are rotated 180 degrees from the raw sensor buffer for presentation. The viewer's world pose uses +Z up while the seeker frame is indexed in sensor/FRD coordinates; drawing it unrotated puts a physically lower target above the crosshair and mirrors its lateral offset. The rotation is display-only: guidance, tracking, diagnostics and truth metrics still consume the unmodified SimCore frame. A physical check at side aspect, t=0.3 s: the target is left and slightly below the missile (bearing dot physical right=-0.0253, dot physical up=-0.00087), raw centroid is (U=32.244 right, V=31.229 up), and the displayed marker at ((63-32.244+0.5)*8, (63-31.229+0.5)*8) is left and below centre.
+
 ```powershell
 # Deterministic headless validation of all real guided scenarios
 dotnet run --project tools/iir-viewer/IirViewer.csproj -c Release --no-build -- --smoke
