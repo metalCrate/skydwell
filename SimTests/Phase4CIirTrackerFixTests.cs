@@ -418,6 +418,17 @@ public sealed class Phase4CIirTrackerFixTests
         Assert.True(CpuIirRasterizer.SpectralCompatible(in dual, dryReference, new CpuIirRasterizer.IirBlob { SpectralRatioValid = true, SpectralRatio = 3.0f }));
         Assert.False(CpuIirRasterizer.SpectralCompatible(in dual, dryReference, new CpuIirRasterizer.IirBlob { SpectralRatioValid = true, SpectralRatio = 0.17f }));
 
+        // A dry target briefly exposing a hot afterburning-plume ratio must not contaminate
+        // the reference: the hotter accepted frame never updates it upward, so returning to
+        // the normal dry ratio remains compatible. A cooler accepted ratio moves it down only.
+        double dryBaseline = dryReference.SpectralReferenceRatio;
+        Assert.Equal(dryBaseline, CpuIirRasterizer.AdaptSpectralReference(in dual, dryBaseline, 4.8), 12);
+        Assert.True(CpuIirRasterizer.SpectralCompatible(in dual, dryReference, new CpuIirRasterizer.IirBlob { SpectralRatioValid = true, SpectralRatio = 0.264f }));
+        double coolerReference = CpuIirRasterizer.AdaptSpectralReference(in dual, dryBaseline, 0.20);
+        Assert.InRange(coolerReference, 0.2600, 0.2640);
+        Assert.Equal(coolerReference, CpuIirRasterizer.AdaptSpectralReference(in dual, coolerReference, 4.8), 12);
+        Assert.Equal(coolerReference, CpuIirRasterizer.AdaptSpectralReference(in dual, coolerReference, 0.10), 12);
+
         Gen4IirState noReference = referenced with { HasSpectralReference = false };
         Assert.True(CpuIirRasterizer.SpectralCompatible(in dual, noReference, new CpuIirRasterizer.IirBlob { SpectralRatioValid = false, SpectralRatio = 0.0f }));
         Gen4IirState zeroReference = referenced with { SpectralReferenceRatio = 0.0 };
@@ -444,6 +455,11 @@ public sealed class Phase4CIirTrackerFixTests
         const double range = 5000.0;
         RadiantPrimitive compatibleTarget = MakePrimitive(new Vec3d(range, 0.0, 5000.0), 1.0, 400.0, swir: 200.0, opaque: false);
         RadiantPrimitive incompatibleFlare = MakePrimitive(new Vec3d(range, 0.0, 5000.0), 1.0, 700.0, swir: 15000.0, opaque: false);
+        // Lower-reference (dry-like) baseline and a hot MWIR-dominant excursion. With the old
+        // upward EMA a large excursion raises this low reference enough that the return frame
+        // falls below the track-relative lower bound: the regression that lost lock here.
+        RadiantPrimitive lowReferenceTarget = MakePrimitive(new Vec3d(range, 0.0, 5000.0), 1.0, 260.0, swir: 200.0, opaque: false);
+        RadiantPrimitive redderComponent = MakePrimitive(new Vec3d(range, 0.0, 5000.0), 1.0, 400.0, swir: 20.0, opaque: false);
 
         var rasterizer = new CpuIirRasterizer();
         var frame = new float[CpuIirRasterizer.PixelCount];
@@ -467,31 +483,46 @@ public sealed class Phase4CIirTrackerFixTests
         // must clear the spectral reference so a fresh search is not stuck on the old ratio.
         Gen4IirState trackingState = default;
         var trackingRasterizer = new CpuIirRasterizer();
+        Gen4IirDiagnostics baselineDiag = default;
         for (int t = 0; t < 6; t++)
         {
-            trackingRasterizer.Rasterize(in spec, in trackingState, new[] { compatibleTarget }, ReadOnlySpan<DircmBeam>.Empty, in env, sensor, default, identity, t * dt, dt, true, true, frame, out trackingState, out _);
+            trackingRasterizer.Rasterize(in spec, in trackingState, new[] { lowReferenceTarget }, ReadOnlySpan<DircmBeam>.Empty, in env, sensor, default, identity, t * dt, dt, true, true, frame, out trackingState, out baselineDiag);
         }
 
         Assert.Equal(IrSeekerPhase.Locked, trackingState.Phase);
         Assert.True(trackingState.HasSpectralReference);
-        Assert.InRange(trackingState.SpectralReferenceRatio, 1.5, 2.5);
+        Assert.InRange(trackingState.SpectralReferenceRatio, 1.0, 1.8);
+        double referenceBeforeExcursion = trackingState.SpectralReferenceRatio;
+        double observedBaselineRatio = baselineDiag.SpectralRatio;
 
         // A hotter, MWIR-dominant target component may exceed the old reference*1.5 ceiling
         // as plume and nozzle separate. It is the same tracked object inside the kinematic gate,
         // so the spectral gate must not turn a legitimate ratio rise into three missed frames.
-        double oldUpperBound = trackingState.SpectralReferenceRatio * CpuIirRasterizer.TemplateAdaptMaxBrightnessRatio;
+        double oldUpperBound = referenceBeforeExcursion * CpuIirRasterizer.TemplateAdaptMaxBrightnessRatio;
         uint breaksBeforeHigherRatio = trackingState.BreakLockCount;
-        RadiantPrimitive redderComponent = MakePrimitive(new Vec3d(range, 0.0, 5000.0), 1.0, 400.0, swir: 30.0, opaque: false);
         trackingRasterizer.Rasterize(in spec, in trackingState, new[] { redderComponent }, ReadOnlySpan<DircmBeam>.Empty, in env, sensor, default, identity, 6 * dt, dt, true, true, frame, out trackingState, out Gen4IirDiagnostics higherRatioDiag);
         Assert.Equal(IrSeekerPhase.Locked, trackingState.Phase);
         Assert.Equal(breaksBeforeHigherRatio, trackingState.BreakLockCount);
         Assert.Equal(0u, trackingState.BlobMissFrames);
         Assert.True(higherRatioDiag.SpectralRatio > oldUpperBound, $"Fixture must exercise the old upper rejection: observed={higherRatioDiag.SpectralRatio:F3}, old ceiling={oldUpperBound:F3}.");
-        Assert.Equal(IrSeekerPhase.Locked, trackingState.Phase);
+        Assert.Equal(referenceBeforeExcursion, trackingState.SpectralReferenceRatio, 12);
+        double oldUpwardEmaReference = referenceBeforeExcursion + (0.05 * (higherRatioDiag.SpectralRatio - referenceBeforeExcursion));
+        Assert.True(observedBaselineRatio < oldUpwardEmaReference / CpuIirRasterizer.TemplateAdaptMaxBrightnessRatio, $"Fixture must exercise the ratchet: baseline={observedBaselineRatio:F3}, old EMA reference={oldUpwardEmaReference:F3}, old lower bound={oldUpwardEmaReference / 1.5:F3}.");
+
+        // Returning to the established ratio after the hot excursion must keep the original
+        // target locked. The old upward EMA would have made this baseline incompatible and
+        // lost lock on the third consecutive return frame.
+        for (int returned = 0; returned < 4; returned++)
+        {
+            trackingRasterizer.Rasterize(in spec, in trackingState, new[] { lowReferenceTarget }, ReadOnlySpan<DircmBeam>.Empty, in env, sensor, default, identity, (7 + returned) * dt, dt, true, true, frame, out trackingState, out _);
+            Assert.Equal(IrSeekerPhase.Locked, trackingState.Phase);
+            Assert.Equal(breaksBeforeHigherRatio, trackingState.BreakLockCount);
+            Assert.Equal(0u, trackingState.BlobMissFrames);
+        }
 
         for (int miss = 0; miss < 3; miss++)
         {
-            trackingRasterizer.Rasterize(in spec, in trackingState, Array.Empty<RadiantPrimitive>(), ReadOnlySpan<DircmBeam>.Empty, in env, sensor, default, identity, (7 + miss) * dt, dt, true, true, frame, out trackingState, out _);
+            trackingRasterizer.Rasterize(in spec, in trackingState, Array.Empty<RadiantPrimitive>(), ReadOnlySpan<DircmBeam>.Empty, in env, sensor, default, identity, (12 + miss) * dt, dt, true, true, frame, out trackingState, out _);
         }
 
         Assert.Equal(IrSeekerPhase.Lost, trackingState.Phase);

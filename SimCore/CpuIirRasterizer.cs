@@ -989,10 +989,9 @@ public sealed class CpuIirRasterizer : IIirRasterizer
                     spectralRef = spectralRatio;
                     spectralRefValid = true;
                 }
-                else if (wasLocked && select.SpectralRatio > 0.0 && spectralRef > 0.0 &&
-                    select.SpectralRatio >= MinimumCompatibleSpectralRatio(in spec, spectralRef))
+                else if (wasLocked && select.SpectralRatio > 0.0 && spectralRef > 0.0)
                 {
-                    spectralRef += 0.05 * (spectralRatio - spectralRef);
+                    spectralRef = AdaptSpectralReference(in spec, spectralRef, spectralRatio);
                 }
             }
 
@@ -1509,6 +1508,20 @@ public sealed class CpuIirRasterizer : IIirRasterizer
 
     internal static double MinimumCompatibleSpectralRatio(in IrSeekerSpec spec, double referenceRatio) =>
         Math.Min(spec.TwoColorRatioThreshold, referenceRatio / TemplateAdaptMaxBrightnessRatio);
+
+    // Adapt the reference only toward a cooler, accepted observation. A hotter component (for
+    // example a nozzle/plume separation transient) is accepted but never raises the reference,
+    // so the lower bound cannot ratchet upward and reject the target's normal return baseline.
+    internal static double AdaptSpectralReference(in IrSeekerSpec spec, double referenceRatio, double observedRatio)
+    {
+        if (!(referenceRatio > 0.0) || !(observedRatio > 0.0) || !double.IsFinite(observedRatio) ||
+            observedRatio >= referenceRatio || observedRatio < MinimumCompatibleSpectralRatio(in spec, referenceRatio))
+        {
+            return referenceRatio;
+        }
+
+        return referenceRatio + (0.05 * (observedRatio - referenceRatio));
+    }
 
     // A tracking gate may reject hot-SWIR MTV-like flare candidates, but it must not reject a valid
     // target merely because its MWIR/SWIR ratio rises. Above the hot-source threshold, accept all
