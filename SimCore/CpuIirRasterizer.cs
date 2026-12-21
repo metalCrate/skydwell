@@ -38,6 +38,7 @@ public sealed class CpuIirRasterizer : IIirRasterizer
     public const double MadToSigma = 1.4826;
     public const double KinematicGatePx = 4.0;
     public const double PointTrackGatePx = 5.0;
+    public const double CoastReacquisitionUncertaintyFovFraction = 3.0 / 16.0;
     public const double MinTgoS = 0.05;
     public const double MaxTgoS = 30.0;
     public const double MaxInertialCoastS = 10.0;
@@ -87,6 +88,9 @@ public sealed class CpuIirRasterizer : IIirRasterizer
     private double _frameThreshold;
     private bool _dualBandActive;
     private Gen4IirDiagnostics _frameDiag;
+
+    /// <summary>NCC sampling step used by the last accepted resolved lock (internal diagnostic for tests).</summary>
+    internal double LastNccStepPx { get; private set; }
 
     public CpuIirRasterizer()
     {
@@ -477,7 +481,7 @@ public sealed class CpuIirRasterizer : IIirRasterizer
         double negativeLevel = median - (ThresholdMads * sigmaFrame);
         _frameThreshold = positiveLevel;
         ComputeMedian(_radBuf.AsSpan(), out double rawMedian);
-        LabelBlobs(frame, spectralFrame, _radBuf.AsSpan(), rawMedian, dualBand, median, spectralMedian, positiveLevel, negativeLevel, sigmaFrame);
+        LabelBlobs(frame, spectralFrame, _radBuf.AsSpan(), rawMedian, localFilter, dualBand, median, spectralMedian, positiveLevel, negativeLevel, sigmaFrame);
 
         // ---------------- Stage 6b: tracker selection, NCC, coast, optical t_go ----------------
         double predU = 31.5;
@@ -543,7 +547,7 @@ public sealed class CpuIirRasterizer : IIirRasterizer
                 return true;
             }
 
-            bool reacquired = TrySelectTrackedCandidate(in spec, frame, spectralFrame, dualBand, nccEnabled, multiBlob, wasTracking, wasCoasting, predU, predV, predValid, prior, tracks, targetTrackIndex,
+            bool reacquired = TrySelectTrackedCandidate(in spec, frame, spectralFrame, dualBand, nccEnabled, multiBlob, wasTracking, wasCoasting, prior.CoastElapsedS + dt, predU, predV, predValid, prior, tracks, targetTrackIndex,
                 out select, out chosenResolved, out int blobIndex, out double nccVal, out bool nccEval, out bool templateInit, out double snrVal);
             if (reacquired && chosenResolved && nccEnabled && prior.TemplateValid && nccEval && nccVal < spec.NccBreakThreshold)
             {
@@ -641,7 +645,7 @@ public sealed class CpuIirRasterizer : IIirRasterizer
                 return true;
             }
 
-            bool selected = TrySelectTrackedCandidate(in spec, frame, spectralFrame, dualBand, nccEnabled, multiBlob, wasTracking: true, wasCoasting: false, predU, predV, predValid, prior, tracks, targetTrackIndex,
+            bool selected = TrySelectTrackedCandidate(in spec, frame, spectralFrame, dualBand, nccEnabled, multiBlob, wasTracking: true, wasCoasting: false, coastElapsedS: 0.0, predU, predV, predValid, prior, tracks, targetTrackIndex,
                 out select, out chosenResolved, out int blobIndex, out double nccVal, out bool nccEval, out bool templateInit, out double snrVal);
             chosen = selected;
             chosenNcc = nccVal;
@@ -726,7 +730,12 @@ public sealed class CpuIirRasterizer : IIirRasterizer
             for (int b = 0; b < _blobCount; b++)
             {
                 IirBlob blob = _blobs[b];
-                if (blob.Area <= 0 || !(blob.Magnitude > 0.0f))
+                if (blob.Area <= 0 || !(blob.Magnitude > 0.0f) || blob.IsRingingHalo)
+                {
+                    continue;
+                }
+
+                if (dualBand && !SpectralCompatible(in spec, prior, blob))
                 {
                     continue;
                 }
@@ -845,9 +854,10 @@ public sealed class CpuIirRasterizer : IIirRasterizer
             bool nccEvaluated = chosenNccEvaluated;
             if (chosenResolved && nccEnabled)
             {
+                double patchStep = NccSamplingStepPx(in select, localFilter);
+                LastNccStepPx = patchStep;
                 if (!templateValid)
                 {
-                    double patchStep = Math.Max(1.0, select.DiameterPx / 8.0);
                     ExtractNormalizedPatch(_radBuf, select.U, select.V, patchStep, _patch);
                     template = default;
                     for (int i = 0; i < 81; i++)
@@ -862,14 +872,12 @@ public sealed class CpuIirRasterizer : IIirRasterizer
                 }
                 else if (!nccEvaluated)
                 {
-                    double patchStep = Math.Max(1.0, select.DiameterPx / 8.0);
                     ncc = EvaluateNcc(in template, _radBuf, select.U, select.V, patchStep);
                     nccEvaluated = true;
                 }
 
                 if (!templateNewlyCreated && ncc > TemplateAdaptMinNcc && satFraction < TemplateAdaptMaxSaturation && !BrightnessJump(select.Magnitude, state.LastFluxMagnitude))
                 {
-                    double patchStep = Math.Max(1.0, select.DiameterPx / 8.0);
                     if (ExtractNormalizedPatch(_radBuf, select.U, select.V, patchStep, _patch))
                     {
                         double alpha = spec.NccAdaptAlpha;
@@ -1257,6 +1265,7 @@ public sealed class CpuIirRasterizer : IIirRasterizer
         bool multiBlob,
         bool wasTracking,
         bool wasCoasting,
+        double coastElapsedS,
         double predU,
         double predV,
         bool predValid,
@@ -1279,7 +1288,8 @@ public sealed class CpuIirRasterizer : IIirRasterizer
         templateInit = false;
         snrValue = 0.0;
         double sigma = EstimateNoiseSigma(frame);
-        double gateRadius = KinematicGatePx;
+        bool localFilter = (spec.IirCapabilityFlags & IirCapabilityFlags.LocalBackgroundFilter) != 0;
+        double gateRadius = CoastReacquisitionGateRadiusPx(in spec, wasCoasting, coastElapsedS);
         IirTemplate9x9 priorTemplate = prior.Template;
         bool hasPriorPolarity = wasTracking && prior.TrackFluxWm2 != 0.0;
         double priorSign = prior.TrackFluxWm2 >= 0.0 ? 1.0 : -1.0;
@@ -1308,7 +1318,8 @@ public sealed class CpuIirRasterizer : IIirRasterizer
             if (preferred >= 0)
             {
                 IirBlob tb = _blobs[preferred];
-                if (!IsGatedCandidate(tb, hasPriorPolarity, priorSign, predU, predV, predValid, PointTrackGatePx) ||
+                double preferredGateRadius = wasCoasting ? gateRadius : PointTrackGatePx;
+                if (!IsGatedCandidate(tb, hasPriorPolarity, priorSign, predU, predV, predValid, preferredGateRadius) ||
                     tb.DiameterPx >= ResolvedDiameterPx)
                 {
                     preferred = -1;
@@ -1323,31 +1334,45 @@ public sealed class CpuIirRasterizer : IIirRasterizer
         double nearestResolvedDist = double.MaxValue;
         if (nccEnabled && prior.TemplateValid)
         {
-            for (int b = 0; b < _blobCount; b++)
+            // During coast first evaluate the rigid gate so an occluded but still nearly
+            // co-located target keeps priority over unrelated objects that only appear once
+            // the kinematic uncertainty gate widens. Expand only when no resolved candidate
+            // exists in the rigid gate.
+            int searchPasses = wasCoasting && gateRadius > KinematicGatePx + 1e-12 ? 2 : 1;
+            double searchRadius = wasCoasting ? KinematicGatePx : gateRadius;
+            for (int pass = 0; pass < searchPasses && bestNccIdx < 0; pass++)
             {
-                IirBlob blob = _blobs[b];
-                if (blob.DiameterPx < ResolvedDiameterPx || !IsGatedCandidate(blob, hasPriorPolarity, priorSign, predU, predV, predValid, gateRadius))
+                for (int b = 0; b < _blobCount; b++)
                 {
-                    continue;
+                    IirBlob blob = _blobs[b];
+                    if (blob.DiameterPx < ResolvedDiameterPx || !IsGatedCandidate(blob, hasPriorPolarity, priorSign, predU, predV, predValid, searchRadius))
+                    {
+                        continue;
+                    }
+
+                    if (dualBand && !SpectralCompatible(in spec, prior, blob))
+                    {
+                        continue;
+                    }
+
+                    double ncc = EvaluateNcc(in priorTemplate, _radBuf, blob.U, blob.V, NccSamplingStepPx(in blob, localFilter));
+                    if (ncc > bestNcc)
+                    {
+                        bestNcc = ncc;
+                        bestNccIdx = b;
+                    }
+
+                    double dist = predValid ? Distance(blob.U, blob.V, predU, predV) : 0.0;
+                    if (dist < nearestResolvedDist)
+                    {
+                        nearestResolvedDist = dist;
+                        nearestResolved = b;
+                    }
                 }
 
-                if (dualBand && !SpectralCompatible(in spec, prior, blob))
+                if (pass + 1 < searchPasses)
                 {
-                    continue;
-                }
-
-                double ncc = EvaluateNcc(in priorTemplate, _radBuf, blob.U, blob.V, Math.Max(1.0, blob.DiameterPx / 8.0));
-                if (ncc > bestNcc)
-                {
-                    bestNcc = ncc;
-                    bestNccIdx = b;
-                }
-
-                double dist = predValid ? Distance(blob.U, blob.V, predU, predV) : 0.0;
-                if (dist < nearestResolvedDist)
-                {
-                    nearestResolvedDist = dist;
-                    nearestResolved = b;
+                    searchRadius = gateRadius;
                 }
             }
 
@@ -1360,6 +1385,14 @@ public sealed class CpuIirRasterizer : IIirRasterizer
                 nccEvaluated = true;
                 snrValue = BlobSnr(selected, sigma);
                 return true;
+            }
+
+            // A valid resolved template must not silently fall back to a point blob (for
+            // example a nearby flare or high-pass lobe) when no resolved silhouette remains
+            // inside the coasting search gate. Keep coasting instead.
+            if (wasCoasting)
+            {
+                return false;
             }
         }
 
@@ -1407,7 +1440,7 @@ public sealed class CpuIirRasterizer : IIirRasterizer
             snrValue = BlobSnr(pb, sigma);
             if (selectedResolved && nccEnabled)
             {
-                nccValue = EvaluateNcc(in priorTemplate, _radBuf, pb.U, pb.V, Math.Max(1.0, pb.DiameterPx / 8.0));
+                nccValue = EvaluateNcc(in priorTemplate, _radBuf, pb.U, pb.V, NccSamplingStepPx(in pb, localFilter));
                 nccEvaluated = true;
             }
 
@@ -1452,7 +1485,7 @@ public sealed class CpuIirRasterizer : IIirRasterizer
         {
             if (prior.TemplateValid)
             {
-                nccValue = EvaluateNcc(in priorTemplate, _radBuf, selected.U, selected.V, Math.Max(1.0, selected.DiameterPx / 8.0));
+                nccValue = EvaluateNcc(in priorTemplate, _radBuf, selected.U, selected.V, NccSamplingStepPx(in selected, localFilter));
                 nccEvaluated = true;
             }
             else
@@ -1464,11 +1497,17 @@ public sealed class CpuIirRasterizer : IIirRasterizer
         return true;
     }
 
-    private static bool SpectralCompatible(in IrSeekerSpec spec, Gen4IirState prior, IirBlob blob)
+    internal static bool SpectralCompatible(in IrSeekerSpec spec, Gen4IirState prior, IirBlob blob)
     {
-        if (!prior.HasSpectralReference || !blob.SpectralRatioValid || !(prior.SpectralReferenceRatio > 0.0) || !(blob.SpectralRatio > 0.0))
+        bool dualBand = (spec.IirCapabilityFlags & IirCapabilityFlags.DualBandSpectralGate) != 0;
+        if (!dualBand || !prior.HasSpectralReference || !(prior.SpectralReferenceRatio > 0.0))
         {
             return true;
+        }
+
+        if (!blob.SpectralRatioValid || !(blob.SpectralRatio > 0.0))
+        {
+            return false;
         }
 
         double ratio = blob.SpectralRatio / prior.SpectralReferenceRatio;
@@ -1477,7 +1516,7 @@ public sealed class CpuIirRasterizer : IIirRasterizer
 
     private static bool IsGatedCandidate(IirBlob blob, bool hasPriorPolarity, double priorSign, double predU, double predV, bool predValid, double gateRadius)
     {
-        if (blob.Area <= 0 || !(blob.Magnitude > 0.0f))
+        if (blob.Area <= 0 || !(blob.Magnitude > 0.0f) || blob.IsRingingHalo)
         {
             return false;
         }
@@ -1493,6 +1532,49 @@ public sealed class CpuIirRasterizer : IIirRasterizer
         }
 
         return true;
+    }
+
+    private static double CoastReacquisitionGateRadiusPx(in IrSeekerSpec spec, bool wasCoasting, double coastElapsedS)
+    {
+        if (!wasCoasting || !(coastElapsedS > 0.0) || !(spec.IfovRad > 0.0) || !(spec.MaxLosRateRadps > 0.0))
+        {
+            return KinematicGatePx;
+        }
+
+        // The held inertial rate can be wrong by a rate that grows no faster than the
+        // seeker's LOS-rate clamp. Convert that angular displacement to pixels and bound
+        // it to 3/16 of the scan half-FOV so coast search remains bounded.
+        double angularUncertainty = 0.5 * spec.MaxLosRateRadps * coastElapsedS * coastElapsedS;
+        double angularCap = spec.FieldOfViewRad * CoastReacquisitionUncertaintyFovFraction;
+        angularUncertainty = Math.Min(angularUncertainty, angularCap);
+        if (!double.IsFinite(angularUncertainty) || !(angularUncertainty > 0.0))
+        {
+            return KinematicGatePx;
+        }
+
+        double extraPx = angularUncertainty / spec.IfovRad;
+        if (!double.IsFinite(extraPx) || !(extraPx > 0.0))
+        {
+            return KinematicGatePx;
+        }
+
+        return KinematicGatePx + extraPx;
+    }
+
+    internal static double NccSamplingStepPx(in IirBlob blob, bool localFilter)
+    {
+        double extent = localFilter ? Math.Max(blob.RawDiameterPx, blob.DiameterPx) : blob.DiameterPx;
+        if (!double.IsFinite(extent) || !(extent > 0.0))
+        {
+            extent = 0.0;
+        }
+
+        if (extent > N)
+        {
+            extent = N;
+        }
+
+        return Math.Max(1.0, extent / 8.0);
     }
 
     private static double Distance(double u0, double v0, double u1, double v1)
@@ -2423,7 +2505,7 @@ public sealed class CpuIirRasterizer : IIirRasterizer
         return values[k];
     }
 
-    private struct IirBlob
+    internal struct IirBlob
     {
         public int Area;
         public float Flux;
@@ -2436,8 +2518,10 @@ public sealed class CpuIirRasterizer : IIirRasterizer
         public float DiameterPx;
         public float Compactness;
         public float RawMomentR2;
+        public float RawDiameterPx;
         public float SpectralRatio;
         public bool SpectralRatioValid;
+        public bool IsRingingHalo;
         public int Polarity;
     }
 
@@ -2446,6 +2530,7 @@ public sealed class CpuIirRasterizer : IIirRasterizer
         ReadOnlySpan<float> spectralFrame,
         ReadOnlySpan<float> rawFrame,
         double rawMedian,
+        bool localFilter,
         bool dualBand,
         double median,
         double spectralMedian,
@@ -2512,6 +2597,10 @@ public sealed class CpuIirRasterizer : IIirRasterizer
                     double rawSum = 0.0;
                     double rawSumX = 0.0;
                     double rawSumY = 0.0;
+                    double rawNegSum = 0.0;
+                    double rawNegSumX = 0.0;
+                    double rawNegSumY = 0.0;
+                    double rawSignedSum = 0.0;
                     int area = 0;
                     int minX = x;
                     int maxX = x;
@@ -2546,6 +2635,15 @@ public sealed class CpuIirRasterizer : IIirRasterizer
                             rawSumX += rawSignal * px;
                             rawSumY += rawSignal * py;
                         }
+                        else if (rawSignal < 0.0)
+                        {
+                            double dark = -rawSignal;
+                            rawNegSum += dark;
+                            rawNegSumX += dark * px;
+                            rawNegSumY += dark * py;
+                        }
+
+                        rawSignedSum += rawSignal;
 
                         area++;
                         if (px < minX)
@@ -2608,19 +2706,57 @@ public sealed class CpuIirRasterizer : IIirRasterizer
                     }
 
                     double inv = sumAbs > 1e-20 ? 1.0 / sumAbs : 0.0;
+                    int polarity = peakSigned >= 0.0 ? 1 : -1;
                     double diameter = 2.0 * Math.Sqrt(area / Pi);
-                    double momentR2 = 0.0;
-                    if (rawSum > 1e-20)
+                    bool touchesPositiveCore = false;
+                    if (localFilter && polarity < 0)
                     {
-                        double rawU = rawSumX / rawSum;
-                        double rawV = rawSumY / rawSum;
+                        for (int q = 0; q < tail && !touchesPositiveCore; q++)
+                        {
+                            int p = queue[q];
+                            int py = p / N;
+                            int px = p - (py * N);
+                            for (int ny = py - 1; ny <= py + 1 && !touchesPositiveCore; ny++)
+                            {
+                                if ((uint)ny >= N)
+                                {
+                                    continue;
+                                }
+
+                                ulong rowBits = _mask[ny];
+                                for (int nx = px - 1; nx <= px + 1; nx++)
+                                {
+                                    if ((uint)nx < N && (rowBits & (1UL << nx)) != 0UL)
+                                    {
+                                        touchesPositiveCore = true;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // A negative high-pass lobe touching a positive core is the ringing
+                    // overshoot around that hot core unless its own raw pixels are genuinely
+                    // darker than the raw frame background. Genuine cold targets on hot
+                    // backgrounds keep their negative raw contrast and remain trackable.
+                    bool ringingHalo = localFilter && polarity < 0 && touchesPositiveCore && rawSignedSum >= 0.0;
+                    double momentR2 = 0.0;
+                    double rawWeightSum = polarity > 0 ? rawSum : rawNegSum;
+                    double rawWeightX = polarity > 0 ? rawSumX : rawNegSumX;
+                    double rawWeightY = polarity > 0 ? rawSumY : rawNegSumY;
+                    if (rawWeightSum > 1e-20)
+                    {
+                        double rawU = rawWeightX / rawWeightSum;
+                        double rawV = rawWeightY / rawWeightSum;
                         double moment = 0.0;
                         for (int q = 0; q < tail; q++)
                         {
                             int p = queue[q];
                             int py = p / N;
                             int px = p - (py * N);
-                            double w = rawFrame[p] - rawMedian;
+                            double rawSignal = rawFrame[p] - rawMedian;
+                            double w = polarity > 0 ? rawSignal : -rawSignal;
                             if (w > 0.0)
                             {
                                 double dx = px - rawU;
@@ -2629,9 +2765,18 @@ public sealed class CpuIirRasterizer : IIirRasterizer
                             }
                         }
 
-                        momentR2 = moment / rawSum;
+                        momentR2 = moment / rawWeightSum;
+                        if (!double.IsFinite(momentR2) || momentR2 < 0.0)
+                        {
+                            momentR2 = 0.0;
+                        }
                     }
 
+                    double rawDiameter = 2.0 * Math.Sqrt(2.0 * Math.Max(0.0, momentR2));
+                    if (!double.IsFinite(rawDiameter))
+                    {
+                        rawDiameter = 0.0;
+                    }
                     bool ratioValid = dualBand && sum > 0.0 && spectralSum > 0.0;
                     double ratio = ratioValid ? sum / spectralSum : 0.0;
                     _blobs[blobIndex] = new IirBlob
@@ -2649,10 +2794,12 @@ public sealed class CpuIirRasterizer : IIirRasterizer
                         BboxH = maxY - minY + 1,
                         DiameterPx = (float)diameter,
                         RawMomentR2 = (float)momentR2,
+                        RawDiameterPx = (float)Math.Min(N, rawDiameter),
                         Compactness = (float)(area / (double)Math.Max(1, (maxX - minX + 1) * (maxY - minY + 1))),
                         SpectralRatio = (float)ratio,
                         SpectralRatioValid = ratioValid,
-                        Polarity = peakSigned >= 0.0 ? 1 : -1,
+                        IsRingingHalo = ringingHalo,
+                        Polarity = polarity,
                     };
                 }
             }
