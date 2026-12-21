@@ -9,7 +9,6 @@ namespace AircraftTuner.Engine;
 internal static class MetricsCalculator
 {
     private const double GravityMps2 = 9.80665;
-    private const double Degree = Math.PI / 180.0;
 
     public static IReadOnlyDictionary<string, double> Compute(
         ScenarioRunResult run,

@@ -213,6 +213,28 @@ public sealed class ReviewFixTests
     }
 
     [Fact]
+    public void CandidateFailureOrderingPutsCornerAndHoldoutValidityAheadOfNominalDeclaredRules()
+    {
+        MethodInfo? order = typeof(CandidateEvaluator).GetMethod("OrderFailures", BindingFlags.NonPublic | BindingFlags.Static);
+        Assert.NotNull(order);
+        var nominalEnvelope = new GateFailure("envelope_load_factor_max", GateCategory.Envelope, "train", "train_pitch_pull_trimmed", "nominal envelope failure");
+        var cornerValidity = new GateFailure("validity.perturbation_build", GateCategory.Validity, "train@slew_reduced_20pct", "-", "corner build failed");
+        var nominalHandling = new GateFailure("handling_slew_saturation", GateCategory.Handling, "train", "train_roll_pulse", "nominal handling failure");
+        var holdoutValidity = new GateFailure("validity.holdout_not_built", GateCategory.Validity, "holdout", "-", "holdout unavailable");
+        var nominalValidity = new GateFailure("validity.state_finite", GateCategory.Validity, "train", "train_yaw_doublet", "nominal state failure");
+        var input = new[] { nominalEnvelope, cornerValidity, nominalHandling, holdoutValidity, nominalValidity };
+        IReadOnlyList<GateFailure> ordered = Assert.IsAssignableFrom<IReadOnlyList<GateFailure>>(order!.Invoke(null, new object[] { input }));
+        Assert.Equal(
+            new[] { "validity.state_finite", "validity.perturbation_build", "validity.holdout_not_built", "envelope_load_factor_max", "handling_slew_saturation" },
+            ordered.Select(failure => failure.RuleId).ToArray());
+        Assert.Equal(GateCategory.Validity, ordered[0].Category);
+        Assert.Equal(GateCategory.Validity, ordered[1].Category);
+        Assert.Equal(GateCategory.Validity, ordered[2].Category);
+        Assert.Equal(GateCategory.Envelope, ordered[3].Category);
+        Assert.Equal(GateCategory.Handling, ordered[4].Category);
+    }
+
+    [Fact]
     public void FixedMassSpecMustDeclareAuthoredMassWhileMatchingSpecLoads()
     {
         TuningSession session = TestSupport.F16Session.Value;

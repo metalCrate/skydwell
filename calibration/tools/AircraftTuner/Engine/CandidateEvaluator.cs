@@ -322,11 +322,13 @@ public sealed class CandidateEvaluator
 
     private static IReadOnlyList<GateFailure> OrderFailures(IEnumerable<GateFailure> failures)
     {
-        // Keep condition order: nominal train first, then configured corners, then holdout;
-        // within a condition order by lexicographic category, scenario and rule.
+        // Validity failures rank ahead of every declared rule across all conditions. After that,
+        // keep condition order (nominal train, then configured corners, then holdout) and order
+        // declared failures within a condition by lexicographic category, scenario and rule.
         return failures
             .Select((failure, position) => (failure, position))
-            .OrderBy(item => ConditionRank(item.failure.ConditionId))
+            .OrderBy(item => item.failure.Category == GateCategory.Validity ? 0 : 1)
+            .ThenBy(item => ConditionRank(item.failure.ConditionId))
             .ThenBy(item => item.failure.ConditionId, StringComparer.Ordinal)
             .ThenBy(item => GateEngine.CategoryOrder(item.failure.Category))
             .ThenBy(item => item.failure.ScenarioId, StringComparer.Ordinal)
