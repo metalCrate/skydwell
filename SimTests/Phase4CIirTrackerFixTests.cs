@@ -48,6 +48,8 @@ public sealed class Phase4CIirTrackerFixTests
             sensorPosition.Z);
     }
 
+    private static double Distance(double au, double av, double bu, double bv) => Math.Sqrt(((au - bu) * (au - bu)) + ((av - bv) * (av - bv)));
+
     [Fact]
     public void LocalBackgroundHighPassNegativeHaloIsNeverAcquiredAndColdTargetRemainsTrackable()
     {
@@ -68,6 +70,7 @@ public sealed class Phase4CIirTrackerFixTests
         var brightCoreA = MakePrimitive(new Vec3d(1500.0, dy, 5000.0), 1.0, 20000.0, opaque: false);
         var brightCoreB = MakePrimitive(new Vec3d(1500.0, -dy, 5000.0), 1.0, 20000.0, opaque: false);
         var brightCoreSet = new[] { brightCoreA, brightCoreB };
+        int lockedCount = 0;
         for (int seed = 0; seed < 8; seed++)
         {
             Gen4IirState seedState = Gen4IirKernel.InitializeState(in spec, (ulong)seed, 0);
@@ -106,15 +109,38 @@ public sealed class Phase4CIirTrackerFixTests
                 }
 
                 Assert.True(seedHalo, $"Noisy negative halo must be classified as ringing (seed {seed}, frame {t}).");
+
+                for (int slot = 0; slot < IirBlobTrackSlots.Length; slot++)
+                {
+                    IirBlobTrack track = seedState.Tracks[slot];
+                    if (!track.Valid)
+                    {
+                        continue;
+                    }
+
+                    for (int b = 0; b < seedDiag.CclBlobCount; b++)
+                    {
+                        if (seedBlobs[b].IsRingingHalo)
+                        {
+                            double trackHaloDistance = Math.Sqrt(
+                                ((track.U - seedBlobs[b].U) * (track.U - seedBlobs[b].U)) +
+                                ((track.V - seedBlobs[b].V) * (track.V - seedBlobs[b].V)));
+                            Assert.True(trackHaloDistance > 0.1, $"Point track store must not adopt ringing halo blob {b} (seed {seed}, frame {t}).");
+                        }
+                    }
+                }
             }
 
             if (seedState.Phase == IrSeekerPhase.Locked)
             {
+                lockedCount++;
                 Assert.True(seedState.TrackFluxWm2 > 0.0, "Acquisition must select a positive core, never the negative ringing halo.");
                 Assert.True(hasLastHalo);
                 Assert.True(Math.Abs(seedState.LastCentroidU - lastHalo.U) > 1.5, $"Acquisition centroid {seedState.LastCentroidU:F2} must be on a bright core, not the merged halo center {lastHalo.U:F2}.");
             }
         }
+
+        Assert.True(lockedCount > 0, "Halo-only locking check is vacuous: at least one nominal-noise seed must lock a bright core.");
 
         // The merged halo still has larger sumAbs than either positive core under the
         // nominal-noise fixture, so magnitude-only selection would prefer it without c1.
@@ -198,6 +224,112 @@ public sealed class Phase4CIirTrackerFixTests
         Assert.Equal(IrSeekerPhase.Locked, coldState.Phase);
         Assert.True(coldDiag.Tone);
         Assert.True(coldState.TrackFluxWm2 < 0.0, $"Cold target should acquire with negative polarity, flux={coldState.TrackFluxWm2:E3}.");
+    }
+
+    [Fact]
+    public void WarmCloudEdgeColdSideTroughIsRingingHaloNotColdTarget()
+    {
+        IrSeekerSpec spec = IrSeekerSpec.Default(IrSeekerKind.Gen4Iir) with
+        {
+            IirCapabilityFlags = IirCapabilityFlags.LocalBackgroundFilter,
+        };
+        OpticalEnvironment env = NightEnvironment();
+        Vec3d sensor = new(0.0, 0.0, 5000.0);
+        Quatd identity = new(0.0, 0.0, 0.0, 1.0);
+        const double dt = 1.0 / 30.0;
+        var rasterizer = new CpuIirRasterizer();
+        var frame = new float[CpuIirRasterizer.PixelCount];
+
+        // A huge warm opaque disk puts a near-vertical cold-sky/warm-cloud thermal step
+        // through the frame. The high-pass cold-side trough touches the warm edge and its
+        // raw annulus would otherwise include the warm plateau.
+        const double radiusPx = 80.0;
+        double radiusM = radiusPx * 3000.0 * spec.IfovRad;
+        double area = Math.PI * radiusM * radiusM;
+        Vec3d center = PixelOffsetPosition(3000.0, radiusPx, spec.IfovRad, sensor);
+        var warmCloud = MakePrimitive(center, area, 2_000_000.0, opaque: true);
+        Gen4IirState state = Gen4IirKernel.InitializeState(in spec, 7UL, 0);
+        Gen4IirDiagnostics diag = default;
+        for (int t = 0; t < 2; t++)
+        {
+            rasterizer.Rasterize(in spec, in state, new[] { warmCloud }, ReadOnlySpan<DircmBeam>.Empty, in env, sensor, default, identity, t * dt, dt, true, true, frame, out state, out diag);
+        }
+
+        CpuIirRasterizer.IirBlob[] blobs = ReadBlobs(rasterizer);
+        CpuIirRasterizer.IirBlob warmEdge = default;
+        CpuIirRasterizer.IirBlob coldTrough = default;
+        bool sawWarmEdge = false;
+        bool sawColdTrough = false;
+        for (int b = 0; b < diag.CclBlobCount; b++)
+        {
+            CpuIirRasterizer.IirBlob blob = blobs[b];
+            if (blob.Area > 0 && blob.Polarity > 0 && blob.Magnitude > 0.0f && !blob.IsRingingHalo)
+            {
+                warmEdge = blob;
+                sawWarmEdge = true;
+            }
+
+            if (blob.Area > 0 && blob.Polarity < 0 && blob.DiameterPx > 8.0f)
+            {
+                coldTrough = blob;
+                sawColdTrough = true;
+            }
+        }
+
+        Assert.True(sawWarmEdge, "Warm cloud step fixture must produce a positive edge blob.");
+        Assert.True(sawColdTrough, "Warm cloud step fixture must produce its negative cold-side trough.");
+        Assert.True(coldTrough.IsRingingHalo, $"Cold-side trough of a warm-cloud step must be ringing, not a cold target (u={coldTrough.U:F2}, rawDiameter={coldTrough.RawDiameterPx:F2}).");
+        Assert.True(Distance(warmEdge.U, warmEdge.V, coldTrough.U, coldTrough.V) < 8.0);
+    }
+
+    [Fact]
+    public void BrokenSingleSidedLobeAdjacentToBrightCoreIsRingingHalo()
+    {
+        IrSeekerSpec spec = IrSeekerSpec.Default(IrSeekerKind.Gen4Iir) with
+        {
+            IirCapabilityFlags = IirCapabilityFlags.LocalBackgroundFilter,
+        };
+        OpticalEnvironment env = NightEnvironment();
+        Vec3d sensor = new(0.0, 0.0, 5000.0);
+        Quatd identity = new(0.0, 0.0, 0.0, 1.0);
+        const double dt = 1.0 / 30.0;
+        var rasterizer = new CpuIirRasterizer();
+        var frame = new float[CpuIirRasterizer.PixelCount];
+
+        const double radiusPx = 80.0;
+        double radiusM = radiusPx * 3000.0 * spec.IfovRad;
+        double area = Math.PI * radiusM * radiusM;
+        Vec3d warmCenter = PixelOffsetPosition(3000.0, radiusPx, spec.IfovRad, sensor);
+        var warmCloud = MakePrimitive(warmCenter, area, 2_000_000.0, opaque: true);
+        // Bright additive core sits 6 px into the cold side, breaking its ringing lobe
+        // against the warm step (single-sided instead of a closed symmetric annulus).
+        var brightCore = MakePrimitive(PixelOffsetPosition(1500.0, -6.0, spec.IfovRad, sensor), 1.0, 20000.0, opaque: false);
+        Gen4IirState state = Gen4IirKernel.InitializeState(in spec, 7UL, 0);
+        Gen4IirDiagnostics diag = default;
+        for (int t = 0; t < 2; t++)
+        {
+            rasterizer.Rasterize(in spec, in state, new[] { warmCloud, brightCore }, ReadOnlySpan<DircmBeam>.Empty, in env, sensor, default, identity, t * dt, dt, true, true, frame, out state, out diag);
+        }
+
+        CpuIirRasterizer.IirBlob[] blobs = ReadBlobs(rasterizer);
+        bool sawCore = false;
+        bool sawBrokenLobe = false;
+        for (int b = 0; b < diag.CclBlobCount; b++)
+        {
+            CpuIirRasterizer.IirBlob blob = blobs[b];
+            if (blob.Area > 0 && blob.Polarity > 0 && blob.Magnitude > 0.001f && Math.Abs(blob.U - 25.5) < 2.0)
+            {
+                sawCore = true;
+            }
+
+            if (blob.Area > 100 && blob.Polarity < 0 && blob.IsRingingHalo && blob.U < 30.0 && Math.Abs(blob.U - 25.5) < 3.0)
+            {
+                sawBrokenLobe = true;
+            }
+        }
+
+        Assert.True(sawCore, "Fixture must contain the bright core on the cold side.");
+        Assert.True(sawBrokenLobe, "Broken single-sided lobe next to the bright core must be classified as ringing halo.");
     }
 
     [Fact]
@@ -318,6 +450,46 @@ public sealed class Phase4CIirTrackerFixTests
         const double dt = 1.0 / 30.0;
         var rasterizer = new CpuIirRasterizer();
         var frame = new float[CpuIirRasterizer.PixelCount];
+
+        // Nominal noise leaves the high-pass silhouette as a rim-only lobe for this large
+        // uniform disk, which is exactly the fixture that exposes the old sqrt(2) overestimate.
+        IrSeekerSpec diskSpec = IrSeekerSpec.Default(IrSeekerKind.Gen4Iir) with
+        {
+            IirCapabilityFlags = IirCapabilityFlags.LocalBackgroundFilter | IirCapabilityFlags.SilhouetteNcc,
+        };
+        const double diskRange = 1500.0;
+        const double diskRadiusM = 12.62;
+        double diskArea = Math.PI * diskRadiusM * diskRadiusM;
+        double expectedDiskDiameterPx = 2.0 * Math.Atan2(diskRadiusM, diskRange) / diskSpec.IfovRad;
+        var diskRasterizer = new CpuIirRasterizer();
+        Gen4IirState diskState = Gen4IirKernel.InitializeState(in diskSpec, 3UL, 0);
+        Gen4IirDiagnostics diskDiag = default;
+        for (int t = 0; t < 2; t++)
+        {
+            var uniformDisk = MakePrimitive(new Vec3d(diskRange, 0.0, 5000.0), diskArea, 5000.0, opaque: true);
+            diskRasterizer.Rasterize(in diskSpec, in diskState, new[] { uniformDisk }, ReadOnlySpan<DircmBeam>.Empty, in env, sensor, default, identity, t * dt, dt, true, true, frame, out diskState, out diskDiag);
+        }
+
+        CpuIirRasterizer.IirBlob[] diskBlobs = ReadBlobs(diskRasterizer);
+        bool sawResolvedDisk = false;
+        for (int b = 0; b < diskDiag.CclBlobCount; b++)
+        {
+            CpuIirRasterizer.IirBlob blob = diskBlobs[b];
+            if (blob.Polarity > 0 && blob.DiameterPx >= CpuIirRasterizer.ResolvedDiameterPx && blob.Area > 80)
+            {
+                sawResolvedDisk = true;
+                double legacyRimMomentDiameter = 2.0 * Math.Sqrt(2.0 * blob.RawMomentR2);
+                Assert.True(
+                    blob.RawDiameterPx < legacyRimMomentDiameter * 0.97,
+                    $"Uniform disk fixture must distinguish the corrected silhouette diameter from the old rim-moment 2*sqrt(2*R2) estimate; new={blob.RawDiameterPx:F2}, old={legacyRimMomentDiameter:F2}.");
+                Assert.True(
+                    Math.Abs(blob.RawDiameterPx - expectedDiskDiameterPx) <= expectedDiskDiameterPx * 0.08,
+                    $"Uniform resolved disk raw silhouette diameter must be near projected D={expectedDiskDiameterPx:F2} px, not rim-moment overestimate; raw={blob.RawDiameterPx:F2}, bbox={blob.BboxW}x{blob.BboxH}, highpassDiameter={blob.DiameterPx:F2}.");
+            }
+        }
+
+        Assert.True(sawResolvedDisk, "Uniform opaque disk fixture must yield a resolved positive blob.");
+
         Gen4IirState state = default;
         double minStep = double.MaxValue;
         double maxStep = 0.0;
@@ -340,10 +512,13 @@ public sealed class Phase4CIirTrackerFixTests
         Assert.True(samples >= 20, $"Expected resolved NCC samples while closing, samples={samples}.");
         Assert.True(minStep >= 1.0);
         Assert.True(maxStep > minStep * 1.5 && maxStep > 1.5, $"NCC sampling step should grow with raw silhouette extent under LocalBg, min={minStep:F2} max={maxStep:F2}.");
+        Assert.Equal(IrSeekerPhase.Locked, state.Phase);
+        Assert.True(state.TemplateValid);
+        Assert.True(state.LastNcc >= spec.NccBreakThreshold, $"Closing resolved target must remain locked with NCC above break threshold; ncc={state.LastNcc:F3}.");
     }
 
     [Fact]
-    public void CoastReacquisitionWidensGateAndRejectsNearbyPointFlareForManeuveringTarget()
+    public void CoastReacquisitionGateGrowsSmoothlyAndSkipsLowNccDecoyForTargetInWidenedGate()
     {
         IrSeekerSpec spec = IrSeekerSpec.Default(IrSeekerKind.Gen4Iir) with
         {
@@ -354,6 +529,14 @@ public sealed class Phase4CIirTrackerFixTests
         };
         IrSeekerSpec defaultSpec = IrSeekerSpec.Default(IrSeekerKind.Gen4Iir);
         Assert.Equal(CpuIirRasterizer.KinematicGatePx, CpuIirRasterizer.CoastReacquisitionGateRadiusPx(in defaultSpec, wasCoasting: false, coastElapsedS: 1.0), 6);
+        double gateAt50Ms = CpuIirRasterizer.CoastReacquisitionGateRadiusPx(in defaultSpec, wasCoasting: true, coastElapsedS: 0.05);
+        double gateAt100Ms = CpuIirRasterizer.CoastReacquisitionGateRadiusPx(in defaultSpec, wasCoasting: true, coastElapsedS: 0.10);
+        double gateAt200Ms = CpuIirRasterizer.CoastReacquisitionGateRadiusPx(in defaultSpec, wasCoasting: true, coastElapsedS: 0.20);
+        Assert.True(gateAt50Ms > CpuIirRasterizer.KinematicGatePx && gateAt50Ms < gateAt100Ms && gateAt100Ms < gateAt200Ms);
+        Assert.True(gateAt100Ms < CpuIirRasterizer.KinematicGatePx + 6.0, $"Coast gate must grow smoothly rather than snapping to the angular cap on frame 2; gate(0.10)={gateAt100Ms:F3}.");
+        double expectedGateAt100Ms = CpuIirRasterizer.KinematicGatePx +
+            (0.5 * CpuIirRasterizer.CoastReacquisitionAngularAccelerationRadps2 * 0.10 * 0.10 / defaultSpec.IfovRad);
+        Assert.Equal(expectedGateAt100Ms, gateAt100Ms, 6);
         Assert.Equal(CpuIirRasterizer.KinematicGatePx + 6.0, CpuIirRasterizer.CoastReacquisitionGateRadiusPx(in defaultSpec, wasCoasting: true, coastElapsedS: 1.0), 6);
         OpticalEnvironment env = NightEnvironment();
         Vec3d sensor = new(0.0, 0.0, 5000.0);
@@ -391,21 +574,62 @@ public sealed class Phase4CIirTrackerFixTests
             GimbalSlavingActive = true,
         };
 
+        Assert.True(
+            CpuIirRasterizer.CoastReacquisitionGateRadiusPx(in spec, wasCoasting: true, coastElapsedS: 0.10 + dt) > 6.0,
+            "Coast reacquisition frame must reach the 6 px maneuvering target in the widened gate.");
+
         // Target has maneuvered 6 px away from the stale inertial prediction (outside the
-        // rigid 4 px gate), while a SWIR-weak/point-like flare sits 2 px from prediction.
+        // rigid 4 px gate). A resolved, polarity- and spectrally-compatible oversized disk
+        // decoy sits inside the rigid 4 px gate but has low NCC against the target template.
         Vec3d targetPosition = PixelOffsetPosition(range, 6.0, spec.IfovRad, sensor);
-        Vec3d flarePosition = PixelOffsetPosition(range, -2.0, spec.IfovRad, sensor);
+        Vec3d decoyPosition = PixelOffsetPosition(range, -2.5, spec.IfovRad, sensor);
         var maneuveringTarget = MakePrimitive(targetPosition, 20.0, 1000.0, swir: 500.0);
-        var nearbyFlare = MakePrimitive(flarePosition, 0.25, 50.0, swir: 25000.0, opaque: false);
-        bool rendered = rasterizer.Rasterize(in spec, in state, new[] { maneuveringTarget, nearbyFlare }, ReadOnlySpan<DircmBeam>.Empty, in env, sensor, default, identity, 10 * dt, dt, true, true, frame, out Gen4IirState reacquired, out Gen4IirDiagnostics diag);
+        var lowNccResolvedDecoy = MakePrimitive(decoyPosition, 230.0, 1000.0, swir: 500.0, opaque: true);
+
+        Gen4IirState decoyState = state;
+        bool decoyRendered = rasterizer.Rasterize(in spec, in decoyState, new[] { lowNccResolvedDecoy }, ReadOnlySpan<DircmBeam>.Empty, in env, sensor, default, identity, 10 * dt, dt, true, true, frame, out decoyState, out Gen4IirDiagnostics decoyDiag);
+        Assert.True(decoyRendered);
+        CpuIirRasterizer.IirBlob[] decoyBlobs = ReadBlobs(rasterizer);
+        CpuIirRasterizer.IirBlob decoyBlob = default;
+        bool sawDecoy = false;
+        for (int b = 0; b < decoyDiag.CclBlobCount; b++)
+        {
+            CpuIirRasterizer.IirBlob blob = decoyBlobs[b];
+            if (blob.Area > 0 && blob.Polarity > 0 && blob.DiameterPx >= CpuIirRasterizer.ResolvedDiameterPx && Distance(blob.U, blob.V, 31.5, 31.5) <= CpuIirRasterizer.KinematicGatePx)
+            {
+                decoyBlob = blob;
+                sawDecoy = true;
+                break;
+            }
+        }
+
+        Assert.True(sawDecoy, "Decoy must be a resolved positive blob inside the rigid 4 px coast gate.");
+        Assert.True(CpuIirRasterizer.SpectralCompatible(in spec, decoyState, decoyBlob), "Decoy must be spectrally compatible with the target reference.");
+        Assert.Equal(IrSeekerPhase.Coasting, decoyState.Phase);
+
+        Gen4IirState bothState = state;
+        bool rendered = rasterizer.Rasterize(in spec, in bothState, new[] { maneuveringTarget, lowNccResolvedDecoy }, ReadOnlySpan<DircmBeam>.Empty, in env, sensor, default, identity, 10 * dt, dt, true, true, frame, out Gen4IirState reacquired, out Gen4IirDiagnostics diag);
 
         Assert.True(rendered);
         Assert.Equal(IrSeekerPhase.Locked, reacquired.Phase);
         Assert.True(diag.Tone);
         Assert.True(reacquired.TemplateValid);
-        Assert.True(diag.TargetCentroidU > 34.0, $"Coast reacquisition should recover the maneuvering target at u~37.5, not the nearby flare at u~29.5; u={diag.TargetCentroidU:F2} v={diag.TargetCentroidV:F2}.");
+        Assert.True(reacquired.LastNcc >= spec.NccBreakThreshold, $"True target must pass NccBreakThreshold in widened pass; ncc={reacquired.LastNcc:F3}.");
+        Assert.True(diag.TargetCentroidU > 34.0, $"Coast reacquisition should recover the maneuvering target at u~37.5, not the low-NCC decoy inside the rigid gate; u={diag.TargetCentroidU:F2} v={diag.TargetCentroidV:F2}.");
         Assert.InRange(diag.TargetCentroidU, 36.0, 39.0);
         Assert.InRange(diag.TargetCentroidV, 30.5, 32.5);
         Assert.Equal(0u, reacquired.BreakLockCount);
+        CpuIirRasterizer.IirBlob[] bothBlobs = ReadBlobs(rasterizer);
+        bool decoyStillInsideRigidGate = false;
+        for (int b = 0; b < diag.CclBlobCount; b++)
+        {
+            CpuIirRasterizer.IirBlob blob = bothBlobs[b];
+            if (blob.Area > 0 && blob.Polarity > 0 && blob.U < 31.0 && blob.DiameterPx >= CpuIirRasterizer.ResolvedDiameterPx && Distance(blob.U, blob.V, 31.5, 31.5) <= CpuIirRasterizer.KinematicGatePx)
+            {
+                decoyStillInsideRigidGate = true;
+            }
+        }
+
+        Assert.True(decoyStillInsideRigidGate, "With both objects present, the low-NCC decoy blob must remain inside the rigid 4 px gate during the widened-pass test.");
     }
 }

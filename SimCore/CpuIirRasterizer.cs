@@ -39,6 +39,7 @@ public sealed class CpuIirRasterizer : IIirRasterizer
     public const double KinematicGatePx = 4.0;
     public const double PointTrackGatePx = 5.0;
     public const double CoastReacquisitionUncertaintyHalfFovFraction = 3.0 / 16.0;
+    public const double CoastReacquisitionAngularAccelerationRadps2 = 0.25;
     public const double MinTgoS = 0.05;
     public const double MaxTgoS = 30.0;
     public const double MaxInertialCoastS = 10.0;
@@ -49,6 +50,7 @@ public sealed class CpuIirRasterizer : IIirRasterizer
     public const double BackgroundProbeRangeM = 40_000.0;
     private const double Pi = Math.PI;
     private const float Epsilon = 1e-20f;
+    private const double MinimumSpectralRatioDenominator = 1e-20;
 
     [ThreadStatic]
     private static CpuIirRasterizer? t_shared;
@@ -1334,14 +1336,16 @@ public sealed class CpuIirRasterizer : IIirRasterizer
         double nearestResolvedDist = double.MaxValue;
         if (nccEnabled && prior.TemplateValid)
         {
-            // During coast first evaluate the rigid gate so an occluded but still nearly
-            // co-located target keeps priority over unrelated objects that only appear once
-            // the kinematic uncertainty gate widens. Expand only when no resolved candidate
-            // exists in the rigid gate.
+            // During coast first evaluate the rigid gate so a valid tight-gate match keeps
+            // priority over objects that only appear once the kinematic uncertainty gate
+            // widens. A low-NCC tight-gate decoy must not shadow a valid match in the
+            // widened gate, so pass 0 only short-circuits on NCC >= NccBreakThreshold.
             int searchPasses = wasCoasting && gateRadius > KinematicGatePx + 1e-12 ? 2 : 1;
             double searchRadius = wasCoasting ? KinematicGatePx : gateRadius;
-            for (int pass = 0; pass < searchPasses && bestNccIdx < 0; pass++)
+            for (int pass = 0; pass < searchPasses; pass++)
             {
+                int passBestIdx = -1;
+                double passBestNcc = -1.0;
                 for (int b = 0; b < _blobCount; b++)
                 {
                     IirBlob blob = _blobs[b];
@@ -1356,10 +1360,10 @@ public sealed class CpuIirRasterizer : IIirRasterizer
                     }
 
                     double ncc = EvaluateNcc(in priorTemplate, _radBuf, blob.U, blob.V, NccSamplingStepPx(in blob, localFilter));
-                    if (ncc > bestNcc)
+                    if (ncc > passBestNcc)
                     {
-                        bestNcc = ncc;
-                        bestNccIdx = b;
+                        passBestNcc = ncc;
+                        passBestIdx = b;
                     }
 
                     double dist = predValid ? Distance(blob.U, blob.V, predU, predV) : 0.0;
@@ -1368,6 +1372,13 @@ public sealed class CpuIirRasterizer : IIirRasterizer
                         nearestResolvedDist = dist;
                         nearestResolved = b;
                     }
+                }
+
+                if (passBestIdx >= 0 && (!wasCoasting || passBestNcc >= spec.NccBreakThreshold))
+                {
+                    bestNccIdx = passBestIdx;
+                    bestNcc = passBestNcc;
+                    break;
                 }
 
                 if (pass + 1 < searchPasses)
@@ -1536,15 +1547,15 @@ public sealed class CpuIirRasterizer : IIirRasterizer
 
     internal static double CoastReacquisitionGateRadiusPx(in IrSeekerSpec spec, bool wasCoasting, double coastElapsedS)
     {
-        if (!wasCoasting || !(coastElapsedS > 0.0) || !(spec.IfovRad > 0.0) || !(spec.MaxLosRateRadps > 0.0))
+        if (!wasCoasting || !(coastElapsedS > 0.0) || !(spec.IfovRad > 0.0))
         {
             return KinematicGatePx;
         }
 
-        // The held inertial rate can be wrong by a rate that grows no faster than the
-        // seeker's LOS-rate clamp. Convert that angular displacement to pixels and bound
-        // it to 3/16 of the scan half-FOV so coast search remains bounded.
-        double angularUncertainty = 0.5 * spec.MaxLosRateRadps * coastElapsedS * coastElapsedS;
+        // A bounded maneuver uncertainty of 0.25 rad/s^2 gives angular displacement
+        // 0.5*a*t^2 (dimensionally rad), converted to pixels and capped at 3/16 of the
+        // scan half-FOV (the default cap is 6 px extra, reached around t~0.22 s).
+        double angularUncertainty = 0.5 * CoastReacquisitionAngularAccelerationRadps2 * coastElapsedS * coastElapsedS;
         // FieldOfViewRad is the scan half-angle (full FOV = 2*FieldOfViewRad; default
         // IfovRad = 2*FieldOfViewRad/64), so 3/16 of it is 6 px of extra gate at default.
         double angularCap = spec.FieldOfViewRad * CoastReacquisitionUncertaintyHalfFovFraction;
@@ -2715,20 +2726,12 @@ public sealed class CpuIirRasterizer : IIirRasterizer
                     {
                         double centerU = sumU * inv;
                         double centerV = sumV * inv;
-                        double maxRadiusSq = 0.0;
                         bool touchesPositiveCore = false;
                         for (int q = 0; q < tail; q++)
                         {
                             int p = queue[q];
                             int py = p / N;
                             int px = p - (py * N);
-                            double du = px - centerU;
-                            double dv = py - centerV;
-                            double radiusSq = (du * du) + (dv * dv);
-                            if (radiusSq > maxRadiusSq)
-                            {
-                                maxRadiusSq = radiusSq;
-                            }
 
                             if (!touchesPositiveCore)
                             {
@@ -2753,46 +2756,104 @@ public sealed class CpuIirRasterizer : IIirRasterizer
                         }
 
                         // A negative high-pass lobe touching a positive core is the ringing
-                        // overshoot around that hot core unless its raw pixels are
-                        // statistically darker than the local raw background annulus outside
-                        // the halo. Compare local means with the residual noise sigma so a
-                        // zero-mean noisy halo is not mistaken for a cold target, and a
-                        // genuine cold target on a localized hot patch is not rejected by the
-                        // global frame median.
+                        // overshoot (or the cold side of a thermal step) unless its raw pixels
+                        // are statistically darker than the local outer boundary background.
+                        // Use the immediate boundary ring rather than a centroid annulus so
+                        // elongated edge troughs cannot sample unrelated pixels far away.
                         if (touchesPositiveCore)
                         {
-                            double innerRadius = Math.Sqrt(maxRadiusSq) + 1.5;
-                            double outerRadius = innerRadius + 6.0;
-                            double innerSq = innerRadius * innerRadius;
-                            double outerSq = outerRadius * outerRadius;
-                            int bgMinX = Math.Max(0, (int)Math.Floor(centerU - outerRadius));
-                            int bgMaxX = Math.Min(N - 1, (int)Math.Ceiling(centerU + outerRadius));
-                            int bgMinY = Math.Max(0, (int)Math.Floor(centerV - outerRadius));
-                            int bgMaxY = Math.Min(N - 1, (int)Math.Ceiling(centerV + outerRadius));
-                            double bgSum = 0.0;
+                            const int BoundaryMargin = 3;
+                            int bgMinX = Math.Max(0, minX - BoundaryMargin);
+                            int bgMaxX = Math.Min(N - 1, maxX + BoundaryMargin);
+                            int bgMinY = Math.Max(0, minY - BoundaryMargin);
+                            int bgMaxY = Math.Min(N - 1, maxY + BoundaryMargin);
                             int bgCount = 0;
+                            double positiveOutlierLevel = median + (2.0 * sigma);
+                            float[] boundarySamples = _blurScratch;
                             for (int py = bgMinY; py <= bgMaxY; py++)
                             {
-                                double dv = py - centerV;
                                 int row = py * N;
+                                ulong positiveBits = _mask[py];
                                 for (int px = bgMinX; px <= bgMaxX; px++)
                                 {
-                                    double du = px - centerU;
-                                    double radiusSq = (du * du) + (dv * dv);
-                                    if (radiusSq >= innerSq && radiusSq <= outerSq)
+                                    int p = row + px;
+                                    if (_labels[p] >= 0)
                                     {
-                                        bgSum += rawFrame[row + px];
-                                        bgCount++;
+                                        continue;
                                     }
+
+                                    bool nearBlob = false;
+                                    for (int oy = -BoundaryMargin; oy <= BoundaryMargin && !nearBlob; oy++)
+                                    {
+                                        int ny = py + oy;
+                                        if ((uint)ny >= N)
+                                        {
+                                            continue;
+                                        }
+
+                                        int nrow = ny * N;
+                                        for (int ox = -BoundaryMargin; ox <= BoundaryMargin; ox++)
+                                        {
+                                            int nx = px + ox;
+                                            if ((uint)nx < N && _labels[nrow + nx] == blobIndex)
+                                            {
+                                                nearBlob = true;
+                                                break;
+                                            }
+                                        }
+                                    }
+
+                                    if (!nearBlob)
+                                    {
+                                        continue;
+                                    }
+
+                                    if ((positiveBits & (1UL << px)) != 0UL)
+                                    {
+                                        continue;
+                                    }
+
+                                    // Exclude bright positive-residual outliers (warm cloud
+                                    // edges, positive cores/wings) so a one-sided lobe or a
+                                    // cold-side step trough cannot inflate the background.
+                                    if (frame[p] > positiveOutlierLevel)
+                                    {
+                                        continue;
+                                    }
+
+                                    boundarySamples[bgCount++] = rawFrame[p];
                                 }
                             }
 
-                            double localBg = bgCount > 0 ? bgSum / bgCount : rawMedian;
-                            double blobMean = rawMedian + (rawSignedSum / Math.Max(1, area));
-                            double contrast = localBg - blobMean;
-                            double contrastSigma = sigma * Math.Sqrt((1.0 / Math.Max(1, area)) + (1.0 / Math.Max(1, bgCount)));
-                            bool genuineColdTarget = contrast > (4.0 * contrastSigma);
-                            ringingHalo = !genuineColdTarget;
+                            if (bgCount == 0)
+                            {
+                                // No local background sample exists; fail closed rather than
+                                // comparing against the global median with a fake n=1 annulus.
+                                ringingHalo = true;
+                            }
+                            else
+                            {
+                                float q1Low = SelectKth(boundarySamples, bgCount, (bgCount - 1) / 4);
+                                float q1High = SelectKth(boundarySamples, bgCount, bgCount / 4);
+                                double localBg = 0.5 * (q1Low + q1High);
+                                float medLow = SelectKth(boundarySamples, bgCount, (bgCount - 1) / 2);
+                                float medHigh = SelectKth(boundarySamples, bgCount, bgCount / 2);
+                                double localMedian = 0.5 * (medLow + medHigh);
+                                for (int i = 0; i < bgCount; i++)
+                                {
+                                    boundarySamples[i] = Math.Abs(boundarySamples[i] - (float)localMedian);
+                                }
+
+                                float madLow = SelectKth(boundarySamples, bgCount, (bgCount - 1) / 2);
+                                float madHigh = SelectKth(boundarySamples, bgCount, bgCount / 2);
+                                double localSigma = MadToSigma * 0.5 * (madLow + madHigh);
+                                double noiseSigma = Math.Max(sigma, localSigma);
+                                double blobMean = rawMedian + (rawSignedSum / Math.Max(1, area));
+                                double contrast = localBg - blobMean;
+                                double contrastSigma = noiseSigma * Math.Sqrt((1.0 / Math.Max(1, area)) + (1.0 / bgCount));
+                                bool genuineColdTarget = contrast > (4.0 * contrastSigma);
+                                ringingHalo = !genuineColdTarget;
+                            }
                         }
                     }
 
@@ -2827,13 +2888,25 @@ public sealed class CpuIirRasterizer : IIirRasterizer
                         }
                     }
 
-                    double rawDiameter = 2.0 * Math.Sqrt(2.0 * Math.Max(0.0, momentR2));
+                    double rimMomentDiameter = 2.0 * Math.Sqrt(Math.Max(0.0, momentR2));
+                    double bboxDiameter = 0.5 * ((maxX - minX + 1) + (maxY - minY + 1));
+                    double rawDiameter = Math.Max(bboxDiameter, rimMomentDiameter);
                     if (!double.IsFinite(rawDiameter))
                     {
                         rawDiameter = 0.0;
                     }
-                    bool ratioValid = dualBand && sum > 0.0 && spectralSum > 0.0;
-                    double ratio = ratioValid ? sum / spectralSum : 0.0;
+                    bool ratioValid = false;
+                    double ratio = 0.0;
+                    if (dualBand && sum > 0.0 && spectralSum > MinimumSpectralRatioDenominator)
+                    {
+                        double candidateRatio = sum / spectralSum;
+                        float candidateRatioFloat = (float)candidateRatio;
+                        if (double.IsFinite(candidateRatio) && float.IsFinite(candidateRatioFloat))
+                        {
+                            ratio = candidateRatio;
+                            ratioValid = true;
+                        }
+                    }
                     _blobs[blobIndex] = new IirBlob
                     {
                         Area = area,
@@ -3003,7 +3076,7 @@ public sealed class CpuIirRasterizer : IIirRasterizer
                 }
 
                 IirBlob blob = _blobs[b];
-                if (blob.DiameterPx >= ResolvedDiameterPx)
+                if (blob.IsRingingHalo || blob.DiameterPx >= ResolvedDiameterPx)
                 {
                     continue;
                 }
@@ -3058,7 +3131,7 @@ public sealed class CpuIirRasterizer : IIirRasterizer
             }
 
             IirBlob blob = _blobs[b];
-            if (blob.DiameterPx >= ResolvedDiameterPx)
+            if (blob.IsRingingHalo || blob.DiameterPx >= ResolvedDiameterPx)
             {
                 continue;
             }
