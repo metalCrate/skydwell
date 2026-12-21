@@ -310,7 +310,7 @@ public sealed class Phase4D2CueingTrackerWorldTests
         Assert.False(TrackerAndFusion.ApplyBearingOnlyUpdate(ref slot, sensorPos, az, el, true, 0.001, 0.001, 0.0, in alphaBeta));
     }
 
-    private static SimDefSet BuildFusionWorldAssets()
+    internal static SimDefSet BuildFusionWorldAssets()
     {
         string tempDir = Path.Combine(Path.GetTempPath(), $"skydwell_4d2_{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempDir);
@@ -351,6 +351,57 @@ public sealed class Phase4D2CueingTrackerWorldTests
                   - kind: radar
                     asset: radar.simdef
                     offset_body_m: [4.0, 0.0, 0.0]
+                """;
+
+            // Radar-less sensorless relay/transport airframe for Link-16 relay and SA receipt tests.
+            string relayYaml = basePlane + """
+
+                rcs:
+                  nose_m2: 2.0
+                  beam_m2: 10.0
+                  tail_m2: 4.0
+                thermal_source:
+                  profile: default_aircraft
+                """;
+
+            // Radar-less single-ship ISR platform: IRST + RWR only, no fire-control radar.
+            string sensorOnlyYaml = basePlane + """
+
+                rcs:
+                  nose_m2: 2.0
+                  beam_m2: 10.0
+                  tail_m2: 4.0
+                thermal_source:
+                  profile: default_aircraft
+                sensor_mounts:
+                  - kind: irst
+                    asset: irst.simdef
+                    offset_body_m: [0.0, 0.0, 0.0]
+                  - kind: rwr
+                    asset: rwr.simdef
+                    offset_body_m: [-2.0, 0.0, 0.4]
+                """;
+
+            // Radar + LRF IRST platform. The IRST is co-located with the platform body origin so
+            // world-bearing tests can verify FRD->ENU conversion directly against geometry.
+            string fighterLrfYaml = basePlane + """
+
+                rcs:
+                  nose_m2: 2.0
+                  beam_m2: 10.0
+                  tail_m2: 4.0
+                thermal_source:
+                  profile: default_aircraft
+                sensor_mounts:
+                  - kind: radar
+                    asset: radar.simdef
+                    offset_body_m: [4.0, 0.0, 0.0]
+                  - kind: irst
+                    asset: irst_lrf.simdef
+                    offset_body_m: [0.0, 0.0, 0.0]
+                  - kind: rwr
+                    asset: rwr.simdef
+                    offset_body_m: [-2.0, 0.0, 0.4]
                 """;
 
             string esmYaml = basePlane + """
@@ -450,7 +501,7 @@ public sealed class Phase4D2CueingTrackerWorldTests
                   init_m: 1
                   init_n: 1
                   coast_threshold_s: 2.0
-                  drop_threshold_s: 5.0
+                  drop_threshold_s: 9.0
                   gate_gamma: 500.0
                   default_angle_range_m: 30000.0
                   accel_decay_tau_s: 1.5
@@ -466,6 +517,14 @@ public sealed class Phase4D2CueingTrackerWorldTests
             const string irstYaml = """
                 role: irst
                 has_lrf: false
+                search_frame_period_s: 1.5
+                stt_rate_hz: 20.0
+                sensitivity_threshold_wm2: 1e-12
+                """;
+
+            const string irstLrfYaml = """
+                role: irst
+                has_lrf: true
                 search_frame_period_s: 1.5
                 stt_rate_hz: 20.0
                 sensitivity_threshold_wm2: 1e-12
@@ -489,6 +548,41 @@ public sealed class Phase4D2CueingTrackerWorldTests
                     mainlobe_gain_lin: 4.0
                     sidelobe_gain_lin: 1.0
                     half_beamwidth_rad: 3.141592653589793
+                """;
+
+            // Ku-band (15 GHz) RWR used by the MADL/IFDL LPI enemy receiver. Its sensitivity is
+            // deliberately low enough that an on-axis MADL emitter at ~6 km is detectable while
+            // the directional/LPI gate still has to be the reason an off-axis emitter is not.
+            const string rwrKuYaml = """
+                role: rwr
+                receiver:
+                  role: one_way_intercept
+                  passband: ku
+                  coherence: non_coherent
+                  angle_tracker: monopulse
+                  steering: esa
+                  polarization: horizontal
+                  center_frequency_hz: 15000000000.0
+                  bandwidth_hz: 2000000000.0
+                  noise_figure_lin: 3.0
+                  min_detectable_signal_w: 1e-12
+                  system_loss_lin: 1.2
+                  antenna:
+                    mainlobe_gain_lin: 4.0
+                    sidelobe_gain_lin: 1.0
+                    half_beamwidth_rad: 3.141592653589793
+                """;
+
+            string fighterKuRwrYaml = basePlane + """
+
+                rcs:
+                  nose_m2: 2.0
+                  beam_m2: 10.0
+                  tail_m2: 4.0
+                sensor_mounts:
+                  - kind: rwr
+                    asset: rwr_ku.simdef
+                    offset_body_m: [0.0, 0.0, 0.0]
                 """;
 
             const string esmLBandYaml = """
@@ -536,12 +630,18 @@ public sealed class Phase4D2CueingTrackerWorldTests
             File.WriteAllText(Path.Combine(tempDir, "air.yaml"), airYaml);
             File.WriteAllText(Path.Combine(tempDir, "fighter.yaml"), fighterYaml);
             File.WriteAllText(Path.Combine(tempDir, "target.yaml"), targetYaml);
+            File.WriteAllText(Path.Combine(tempDir, "relay.yaml"), relayYaml);
+            File.WriteAllText(Path.Combine(tempDir, "sensor_only.yaml"), sensorOnlyYaml);
+            File.WriteAllText(Path.Combine(tempDir, "fighter_lrf.yaml"), fighterLrfYaml);
             File.WriteAllText(Path.Combine(tempDir, "esm.yaml"), esmYaml);
             File.WriteAllText(Path.Combine(tempDir, "esm_x.yaml"), esmXBandYaml);
             File.WriteAllText(Path.Combine(tempDir, "esm_detuned.yaml"), esmDetunedYaml);
             File.WriteAllText(Path.Combine(tempDir, "radar.yaml"), radarYaml);
             File.WriteAllText(Path.Combine(tempDir, "irst.yaml"), irstYaml);
+            File.WriteAllText(Path.Combine(tempDir, "irst_lrf.yaml"), irstLrfYaml);
             File.WriteAllText(Path.Combine(tempDir, "rwr.yaml"), rwrYaml);
+            File.WriteAllText(Path.Combine(tempDir, "rwr_ku.yaml"), rwrKuYaml);
+            File.WriteAllText(Path.Combine(tempDir, "fighter_ku_rwr.yaml"), fighterKuRwrYaml);
             File.WriteAllText(Path.Combine(tempDir, "esm_lband.yaml"), esmLBandYaml);
             File.WriteAllText(Path.Combine(tempDir, "esm_lband_detuned.yaml"), esmLBandDetunedYaml);
             return ConfigBaker.VerifyDirectory(tempDir);
@@ -788,30 +888,72 @@ public sealed class Phase4D2CueingTrackerWorldTests
         Assert.Equal(0U, blueDs.PacketsSent);
         Assert.Equal(0U, redDs.PacketsSent);
 
-        // 2. MADL/IFDL facing away blocks strobe sharing & packets; off-axis enemy RWR stays blind to MADL
-        //    while seeing omni Link-16 emissions.
-        SimWorld madlWorld = SimWorld.CreateMultiBody(dt, 100UL, 16, 128, assets.ConfigSetHash);
-        EntityHandle mA = madlWorld.SpawnAirframe(assets, "fighter.simdef", "air.simdef", null,
-            new FlightState(new Vec3d(-6_000, 0, 5_000), new Vec3d(0, 180, 0), faceNorth, default), faction: 1);
-        EntityHandle mB = madlWorld.SpawnAirframe(assets, "fighter.simdef", "air.simdef", null,
-            new FlightState(new Vec3d(6_000, 0, 5_000), new Vec3d(0, 180, 0), faceNorth, default), faction: 1);
-        EntityHandle mEnemy = madlWorld.SpawnAirframe(assets, "fighter.simdef", "air.simdef", null,
-            new FlightState(new Vec3d(0, 20_000, 5_000), new Vec3d(0, -150, 0), faceSouth, default), faction: 2);
-        DatalinkSpec madlFast = DatalinkKernel.ForKind(DatalinkKind.MadlIfdl) with { CadenceS = 0.1, LatencyS = 0.05 };
-        madlWorld.SetDatalink(mA, madlFast);
-        madlWorld.SetDatalink(mB, madlFast);
-        madlWorld.SetRadarCommand(mA, new RadarCommand { PowerOn = true, Mode = RfRadarMode.Rws });
-        madlWorld.SetRadarCommand(mB, new RadarCommand { PowerOn = true, Mode = RfRadarMode.Rws });
-        madlWorld.SetIrstCommand(mA, new IrstCommand { Mode = IrstMode.Stt, CueDirectionWorld = new Vec3d(0, 1, 0) });
-        madlWorld.SetIrstCommand(mB, new IrstCommand { Mode = IrstMode.Stt, CueDirectionWorld = new Vec3d(0, 1, 0) });
-        for (int i = 0; i < 60; i++)
+        // 2. MADL/IFDL: mA and mB face each other so directional MADL packets are genuinely
+        //    transmitted. An opposing Ku-band (15 GHz) RWR mEnemy must stay blind off-axis
+        //    (directional LPI gate) and detect the same MADL emission on-axis, including a
+        //    causal EventCode.RwrDetected event.
+        static (bool SawBearing, bool SawEvent, uint SentA, uint SentB) RunMadlScenario(
+            SimDefSet assets, ulong seed, double enemyX, double enemyY)
         {
-            SimWorld.AdvanceSteps(ref madlWorld, in input, 1, dt);
-            Assert.Equal(0, madlWorld.GetTriangulatedTracks(tri));
+            const double dt = 0.01;
+            SimWorld world = SimWorld.CreateMultiBody(dt, seed, 16, 128, assets.ConfigSetHash);
+            Quatd east = FrameRotation.BodyToWorld(Math.PI * 0.5, 0.0, 0.0);
+            Quatd west = FrameRotation.BodyToWorld(-Math.PI * 0.5, 0.0, 0.0);
+            EntityHandle a = world.SpawnAirframe(assets, "fighter.simdef", "air.simdef", null,
+                new FlightState(new Vec3d(-6_000, 0, 5_000), default, east, default), faction: 1);
+            EntityHandle b = world.SpawnAirframe(assets, "fighter.simdef", "air.simdef", null,
+                new FlightState(new Vec3d(6_000, 0, 5_000), default, west, default), faction: 1);
+            EntityHandle enemy = world.SpawnAirframe(assets, "fighter_ku_rwr.simdef", "air.simdef", null,
+                new FlightState(new Vec3d(enemyX, enemyY, 5_000), default, east, default), faction: 2);
+            DatalinkSpec madlFast = DatalinkKernel.ForKind(DatalinkKind.MadlIfdl) with { CadenceS = 0.1, LatencyS = 0.05 };
+            world.SetDatalink(a, madlFast);
+            world.SetDatalink(b, madlFast);
+            world.SetRadarCommand(a, new RadarCommand { PowerOn = true, Mode = RfRadarMode.Rws });
+            world.SetRadarCommand(b, new RadarCommand { PowerOn = true, Mode = RfRadarMode.Rws });
+            PlayerInput madlInput = new() { ThrottleLin = 0.0 };
+            CausalEvent[] events = new CausalEvent[256];
+            bool sawBearing = false;
+            bool sawEvent = false;
+            for (int step = 0; step < 30; step++)
+            {
+                SimWorld.AdvanceSteps(ref world, in madlInput, 1, dt);
+                int n = world.Events.Drain(events);
+                for (int e = 0; e < n; e++)
+                {
+                    if (events[e].Code == EventCode.RwrDetected &&
+                        events[e].Subject == enemy &&
+                        (events[e].Target == a || events[e].Target == b))
+                    {
+                        sawEvent = true;
+                    }
+                }
+
+                ReadOnlySpan<BearingTrack> enemyTracks = world.GetBearingTracks(enemy);
+                for (int t = 0; t < enemyTracks.Length; t++)
+                {
+                    if (enemyTracks[t].State != TrackLifecycleState.Dropped &&
+                        enemyTracks[t].Domain == SensorDomain.Rwr &&
+                        Math.Abs(enemyTracks[t].FrequencyHz - 15.0e9) < 1.0e6)
+                    {
+                        sawBearing = true;
+                    }
+                }
+            }
+
+            world.TryGetDatalinkState(a, out DatalinkState dsA);
+            world.TryGetDatalinkState(b, out DatalinkState dsB);
+            return (sawBearing, sawEvent, dsA.PacketsSent, dsB.PacketsSent);
         }
 
-        Assert.True(madlWorld.TryGetDatalinkState(mA, out DatalinkState mADs));
-        Assert.Equal(0U, mADs.PacketsSent);
+        (bool sawBearing, bool sawEvent, uint sentA, uint sentB) = RunMadlScenario(assets, 100UL, 0.0, 6_000.0);
+        Assert.True(sentA > 0 && sentB > 0, "mA and mB must actually transmit MADL packets for the RWR test to be meaningful.");
+        Assert.False(sawBearing, "Off-axis enemy Ku-band RWR must not detect directional LPI MADL emissions.");
+        Assert.False(sawEvent, "Off-axis enemy RWR must not receive a causal RwrDetected event from MADL.");
+
+        (bool sawBearingOn, bool sawEventOn, uint sentAOn, uint sentBOn) = RunMadlScenario(assets, 101UL, 0.0, 0.0);
+        Assert.True(sentAOn > 0 && sentBOn > 0, "On-axis MADL scenario must transmit packets from both fighters.");
+        Assert.True(sawBearingOn, "On-axis enemy Ku-band RWR must detect MADL emissions.");
+        Assert.True(sawEventOn, "On-axis enemy RWR must receive a causal RwrDetected event from MADL.");
 
         // Lone omni Link-16 transmitter (no friendly receiver) still emits an opposing-faction
         // ESM bearing track on a band-compatible L-band RWR, while an X-band-only RWR ignores it.

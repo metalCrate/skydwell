@@ -535,4 +535,103 @@ public sealed class Phase4D2BearingTriangulationTests
         Assert.True(finalTrack.PsiRad > initialPsi);
         AssertCov4Spd(in finalTrack.Covariance);
     }
+
+    [Fact]
+    public void TryPromoteFromTriangulationPromotesBearingTrackPreservesGhostConfidenceAndRejectsInvalidCalls()
+    {
+        Vec3d shipA = new(-10_000.0, 0.0, 5_000.0);
+        Vec3d shipB = new(10_000.0, 0.0, 5_000.0);
+        Vec3d target = new(0.0, 20_000.0, 5_000.0);
+        Vec3d target2 = new(5_000.0, 25_000.0, 5_000.0);
+
+        BearingStrobeObservation[] strobes =
+        [
+            MakeStrobe(1, shipA, target, SensorDomain.Irst, 0x0C, 0.0005, 0.0005, true, 1.0),
+            MakeStrobe(1, shipA, target2, SensorDomain.Irst, 0x0C, 0.0005, 0.0005, true, 1.0),
+            MakeStrobe(2, shipB, target, SensorDomain.Irst, 0x0C, 0.0005, 0.0005, true, 1.0),
+            MakeStrobe(2, shipB, target2, SensorDomain.Irst, 0x0C, 0.0005, 0.0005, true, 1.0),
+        ];
+        var candidates = new TriangulationCandidate[8];
+        int count = TriangulationKernel.TriangulateStrobes(strobes, candidates);
+        Assert.Equal(4, count);
+        TriangulationCandidate chosen = default;
+        double bestDistance = double.PositiveInfinity;
+        for (int i = 0; i < count; i++)
+        {
+            if (!candidates[i].Valid)
+            {
+                continue;
+            }
+
+            double dx = candidates[i].PositionM.X - target.X;
+            double dy = candidates[i].PositionM.Y - target.Y;
+            double dz = candidates[i].PositionM.Z - target.Z;
+            double distSq = (dx * dx) + (dy * dy) + (dz * dz);
+            if (distSq < bestDistance)
+            {
+                bestDistance = distSq;
+                chosen = candidates[i];
+            }
+        }
+
+        Assert.True(chosen.Valid);
+        Assert.Equal(TrackConfidence.TentativeGhostAmbiguous, chosen.Confidence);
+
+        var ambiguousPool = new BearingTrackPool(8);
+        BearingStrobeObservation obsA = MakeStrobe(1, shipA, target, SensorDomain.Irst, 0x0C, 0.0005, 0.0005, true, 1.0);
+        int idx = ambiguousPool.Update(in obsA, 100U);
+        uint originalId = ambiguousPool.AsSpan()[idx].TrackId;
+        Assert.False(ambiguousPool.AsSpan()[idx].Promoted);
+
+        Assert.False(ambiguousPool.TryPromoteFromTriangulation(-1, in chosen, 0U, out Track3D none));
+        Assert.False(none.Valid);
+        Assert.False(ambiguousPool.TryPromoteFromTriangulation(ambiguousPool.Capacity, in chosen, 0U, out none));
+        Assert.False(none.Valid);
+
+        TriangulationCandidate invalid = default;
+        Assert.False(ambiguousPool.TryPromoteFromTriangulation(idx, in invalid, 0U, out none));
+        Assert.False(none.Valid);
+        Assert.False(ambiguousPool.AsSpan()[idx].Promoted);
+
+        Assert.True(ambiguousPool.TryPromoteFromTriangulation(idx, in chosen, 0U, out Track3D promoted));
+        Assert.True(promoted.Valid);
+        Assert.Equal(originalId, promoted.TrackId);
+        Assert.Equal(TrackLifecycleState.Firm, promoted.State);
+        Assert.Equal(SensorDomain.Triangulation, promoted.SourceDomain);
+        Assert.Equal(TrackConfidence.TentativeGhostAmbiguous, promoted.Confidence);
+        Assert.True(promoted.HasValidRange);
+        Assert.Equal(chosen.PositionM.X, promoted.PositionM.X, 6);
+        Assert.Equal(chosen.PositionM.Y, promoted.PositionM.Y, 6);
+        Assert.Equal(chosen.PositionM.Z, promoted.PositionM.Z, 6);
+        Assert.Equal(chosen.VelocityMps.X, promoted.VelocityMps.X, 6);
+        Assert.Equal(chosen.VelocityMps.Y, promoted.VelocityMps.Y, 6);
+        Assert.Equal(chosen.VelocityMps.Z, promoted.VelocityMps.Z, 6);
+        AssertCov9Spd(in promoted.Covariance);
+
+        BearingTrack slotTrack = ambiguousPool.AsSpan()[idx];
+        Assert.True(slotTrack.Promoted);
+        Assert.True(slotTrack.HasValidRange);
+        Assert.Equal(TrackConfidence.TentativeGhostAmbiguous, slotTrack.Confidence);
+        double expectedRange = Math.Sqrt(
+            Math.Pow(chosen.PositionM.X - shipA.X, 2) +
+            Math.Pow(chosen.PositionM.Y - shipA.Y, 2) +
+            Math.Pow(chosen.PositionM.Z - shipA.Z, 2));
+        Assert.Equal(expectedRange, slotTrack.RangeM, 6);
+        Assert.True(slotTrack.RangeSigmaM > 0.0 && double.IsFinite(slotTrack.RangeSigmaM));
+
+        // Already-promoted tracks cannot be re-promoted and retain their state.
+        Assert.False(ambiguousPool.TryPromoteFromTriangulation(idx, in chosen, 999U, out Track3D second));
+        Assert.False(second.Valid);
+        Assert.Equal(originalId, ambiguousPool.AsSpan()[idx].TrackId);
+
+        // The same gate preserves a nominal resolution when a third ship has broken the ghost.
+        var nominalPool = new BearingTrackPool(8);
+        int nominalIdx = nominalPool.Update(in obsA, 100U);
+        TriangulationCandidate resolved = chosen with { Confidence = TrackConfidence.Nominal };
+        Assert.True(nominalPool.TryPromoteFromTriangulation(nominalIdx, in resolved, 42U, out Track3D nominalTrack));
+        Assert.Equal(42U, nominalTrack.TrackId);
+        Assert.Equal(TrackConfidence.Nominal, nominalTrack.Confidence);
+        Assert.Equal(TrackConfidence.Nominal, nominalPool.AsSpan()[nominalIdx].Confidence);
+        Assert.True(nominalPool.AsSpan()[nominalIdx].Promoted);
+    }
 }

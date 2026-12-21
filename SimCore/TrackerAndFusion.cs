@@ -441,7 +441,25 @@ public static class TrackerAndFusion
     /// Used only by explicit promotion, datalink fusion and blind-triangulation import;
     /// passive detections never call this directly.
     /// </summary>
-    public static void WriteTrack3D(ref TrackSlot trk, in Track3D track, in TrackerConfig config, uint timestampTick)
+    /// <param name="trk">Destination track slot.</param>
+    /// <param name="track">State to import. <see cref="Track3D.TimestampS"/> is the true
+    /// measurement/source timestamp, not the time this slot is queried or fused.</param>
+    /// <param name="config">Tracker tier configuration.</param>
+    /// <param name="timestampTick">Reserved source tick metadata.</param>
+    /// <param name="stateTimeS">
+    /// Optional time at which the imported kinematic state is valid. When supplied, the slot's
+    /// <see cref="TrackSlot.LastUpdateTimeS"/> (state time used for the next prediction) becomes
+    /// this value while <see cref="TrackSlot.LastDetectionTimeS"/> remains
+    /// <see cref="Track3D.TimestampS"/> (the true source timestamp used for outgoing datalink
+    /// packets and coast-to-drop expiry). When omitted, the state time defaults to
+    /// <see cref="Track3D.TimestampS"/> for legacy explicit-promotion callers.
+    /// </param>
+    public static void WriteTrack3D(
+        ref TrackSlot trk,
+        in Track3D track,
+        in TrackerConfig config,
+        uint timestampTick,
+        double stateTimeS = double.NaN)
     {
         ValidateConfig(in config);
         _ = timestampTick;
@@ -454,6 +472,13 @@ public static class TrackerAndFusion
             !IsFiniteVec(track.PositionM) || !IsFiniteVec(track.VelocityMps) || !IsFiniteVec(track.AccelerationMps2))
         {
             throw new ArgumentOutOfRangeException(nameof(track), "Track3D state and timestamp must be finite.");
+        }
+
+        double resolvedStateTimeS = double.IsNaN(stateTimeS) ? track.TimestampS : stateTimeS;
+        if (!double.IsFinite(resolvedStateTimeS) || resolvedStateTimeS < 0.0 ||
+            track.TimestampS > resolvedStateTimeS + 1e-9)
+        {
+            throw new ArgumentOutOfRangeException(nameof(stateTimeS), "State time must be finite and no earlier than the track's source timestamp.");
         }
 
         for (int k = 0; k < 81; k++)
@@ -478,7 +503,7 @@ public static class TrackerAndFusion
         trk.TrackId = track.TrackId;
         trk.State = track.State == TrackLifecycleState.Dropped ? TrackLifecycleState.Firm : track.State;
         trk.LastTargetHint = previousHint;
-        trk.LastUpdateTimeS = track.TimestampS;
+        trk.LastUpdateTimeS = resolvedStateTimeS;
         trk.LastDetectionTimeS = track.TimestampS;
         trk.HitHistoryMask = previousHitHistory == 0u ? 1u : previousHitHistory;
         trk.HitCount = previousHitCount == 0 ? (byte)1 : previousHitCount;
@@ -504,6 +529,25 @@ public static class TrackerAndFusion
         x[6] = track.AccelerationMps2.X;
         x[7] = track.AccelerationMps2.Y;
         x[8] = track.AccelerationMps2.Z;
+        if (config.Kind == RadarTrackerKind.AlphaBeta)
+        {
+            // AlphaBeta is a constant-velocity tier: acceleration is not part of its state and
+            // AssertTrackInvariants requires the non-applicable axes to be exactly zero.
+            x[6] = 0.0;
+            x[7] = 0.0;
+            x[8] = 0.0;
+        }
+        else if (config.Kind == RadarTrackerKind.RawBlip)
+        {
+            // RawBlip stores position only; both velocity and acceleration are non-applicable.
+            x[3] = 0.0;
+            x[4] = 0.0;
+            x[5] = 0.0;
+            x[6] = 0.0;
+            x[7] = 0.0;
+            x[8] = 0.0;
+        }
+
         for (int k = 0; k < 9; k++)
         {
             trk.CvState.X[k] = x[k];
@@ -613,14 +657,24 @@ public static class TrackerAndFusion
 
         if (hasElevation)
         {
-            double predEl = Math.Atan2(rel.Z, horiz);
-            Span<double> hEl = stackalloc double[9];
-            double denom = rSq * Math.Max(horiz, 1e-6);
-            hEl[0] = -(rel.X * rel.Z) / denom;
-            hEl[1] = -(rel.Y * rel.Z) / denom;
-            hEl[2] = horiz / rSq;
-            double innovEl = elRad - predEl;
-            ScalarJosephUpdate(ref s, hEl, innovEl, elSigmaRad * elSigmaRad);
+            // The azimuth update above moves the cross-range position, so re-linearize the
+            // elevation measurement around the post-azimuth state rather than the stale
+            // pre-update relative vector.
+            rel = new Vec3d(s.X[0] - sensorPosM.X, s.X[1] - sensorPosM.Y, s.X[2] - sensorPosM.Z);
+            double rSqEl = VecLengthSq(rel);
+            if (rSqEl > 1e-9)
+            {
+                double horizSqEl = (rel.X * rel.X) + (rel.Y * rel.Y);
+                double horizEl = Math.Sqrt(horizSqEl);
+                double predEl = Math.Atan2(rel.Z, horizEl);
+                Span<double> hEl = stackalloc double[9];
+                double denom = rSqEl * Math.Max(horizEl, 1e-6);
+                hEl[0] = -(rel.X * rel.Z) / denom;
+                hEl[1] = -(rel.Y * rel.Z) / denom;
+                hEl[2] = horizEl / rSqEl;
+                double innovEl = elRad - predEl;
+                ScalarJosephUpdate(ref s, hEl, innovEl, elSigmaRad * elSigmaRad);
+            }
         }
 
         // Restore the exact radial variance along the LOS: angular updates alone must not

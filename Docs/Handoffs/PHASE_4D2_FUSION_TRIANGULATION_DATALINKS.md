@@ -1,6 +1,6 @@
 # Phase 4D-2 — Cross-Domain Fusion (`BearingTrack`, Blind Triangulation, Fast CI), Zero-Rewind OOSM, Era-Gated Datalinks & Cued Radar Baskets
 
-Status: current — approved by independent Moldarium review outcome `1411`.
+Status: current — approved by independent Moldarium review outcome `1411`; post-acceptance hardening pass recorded in `Docs/Handoffs/PHASE_4D2_HARDENING.md`.
 
 ## Scope and review history
 
