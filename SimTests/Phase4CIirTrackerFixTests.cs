@@ -383,7 +383,7 @@ public sealed class Phase4CIirTrackerFixTests
     }
 
     [Fact]
-    public void DualBandSpectralCompatibleRejectsInvalidOrNonPositiveRatiosWithActiveReference()
+    public void DualBandSpectralCompatibleUsesOneSidedPhysicalLowerBoundWithActiveReference()
     {
         IrSeekerSpec dual = IrSeekerSpec.Default(IrSeekerKind.Gen4Iir) with
         {
@@ -400,8 +400,23 @@ public sealed class Phase4CIirTrackerFixTests
         Assert.True(CpuIirRasterizer.SpectralCompatible(in dual, referenced, new CpuIirRasterizer.IirBlob { SpectralRatioValid = true, SpectralRatio = 2.0f }));
         Assert.True(CpuIirRasterizer.SpectralCompatible(in dual, referenced, new CpuIirRasterizer.IirBlob { SpectralRatioValid = true, SpectralRatio = 1.5f }));
         Assert.True(CpuIirRasterizer.SpectralCompatible(in dual, referenced, new CpuIirRasterizer.IirBlob { SpectralRatioValid = true, SpectralRatio = 2.99f }));
-        Assert.False(CpuIirRasterizer.SpectralCompatible(in dual, referenced, new CpuIirRasterizer.IirBlob { SpectralRatioValid = true, SpectralRatio = 3.01f }));
-        Assert.False(CpuIirRasterizer.SpectralCompatible(in dual, referenced, new CpuIirRasterizer.IirBlob { SpectralRatioValid = true, SpectralRatio = 1.32f }));
+        Assert.True(CpuIirRasterizer.SpectralCompatible(in dual, referenced, new CpuIirRasterizer.IirBlob { SpectralRatioValid = true, SpectralRatio = 3.01f }), "A moderate rise above the reference is a legitimate jet/plume change, not flare rejection.");
+        Assert.True(CpuIirRasterizer.SpectralCompatible(in dual, referenced, new CpuIirRasterizer.IirBlob { SpectralRatioValid = true, SpectralRatio = 100.0f }), "There is no upper ratio bound for a hotter MWIR-dominant target component.");
+        Assert.False(CpuIirRasterizer.SpectralCompatible(in dual, referenced, new CpuIirRasterizer.IirBlob { SpectralRatioValid = true, SpectralRatio = 1.32f }), "An abrupt downward move below the track-relative lower bound remains MTV-like.");
+
+        // An IR-bright target uses the absolute hot-MTV floor even when its reference allows more downward drift.
+        Gen4IirState brightReference = referenced with { SpectralReferenceRatio = 4.0 };
+        Assert.False(CpuIirRasterizer.SpectralCompatible(in dual, brightReference, new CpuIirRasterizer.IirBlob { SpectralRatioValid = true, SpectralRatio = 1.49f }));
+        Assert.True(CpuIirRasterizer.SpectralCompatible(in dual, brightReference, new CpuIirRasterizer.IirBlob { SpectralRatioValid = true, SpectralRatio = 1.5f }));
+        Assert.True(CpuIirRasterizer.SpectralCompatible(in dual, brightReference, new CpuIirRasterizer.IirBlob { SpectralRatioValid = true, SpectralRatio = 8.0f }));
+
+        // Dry-tail aircraft spectra overlap the low MTV band. Track those relatively instead of
+        // misclassifying every low-ratio blob as a flare; a higher ratio is always accepted.
+        Gen4IirState dryReference = referenced with { SpectralReferenceRatio = 0.264 };
+        Assert.True(CpuIirRasterizer.SpectralCompatible(in dual, dryReference, new CpuIirRasterizer.IirBlob { SpectralRatioValid = true, SpectralRatio = 0.264f }));
+        Assert.True(CpuIirRasterizer.SpectralCompatible(in dual, dryReference, new CpuIirRasterizer.IirBlob { SpectralRatioValid = true, SpectralRatio = 0.18f }));
+        Assert.True(CpuIirRasterizer.SpectralCompatible(in dual, dryReference, new CpuIirRasterizer.IirBlob { SpectralRatioValid = true, SpectralRatio = 3.0f }));
+        Assert.False(CpuIirRasterizer.SpectralCompatible(in dual, dryReference, new CpuIirRasterizer.IirBlob { SpectralRatioValid = true, SpectralRatio = 0.17f }));
 
         Gen4IirState noReference = referenced with { HasSpectralReference = false };
         Assert.True(CpuIirRasterizer.SpectralCompatible(in dual, noReference, new CpuIirRasterizer.IirBlob { SpectralRatioValid = false, SpectralRatio = 0.0f }));
@@ -461,9 +476,22 @@ public sealed class Phase4CIirTrackerFixTests
         Assert.True(trackingState.HasSpectralReference);
         Assert.InRange(trackingState.SpectralReferenceRatio, 1.5, 2.5);
 
+        // A hotter, MWIR-dominant target component may exceed the old reference*1.5 ceiling
+        // as plume and nozzle separate. It is the same tracked object inside the kinematic gate,
+        // so the spectral gate must not turn a legitimate ratio rise into three missed frames.
+        double oldUpperBound = trackingState.SpectralReferenceRatio * CpuIirRasterizer.TemplateAdaptMaxBrightnessRatio;
+        uint breaksBeforeHigherRatio = trackingState.BreakLockCount;
+        RadiantPrimitive redderComponent = MakePrimitive(new Vec3d(range, 0.0, 5000.0), 1.0, 400.0, swir: 30.0, opaque: false);
+        trackingRasterizer.Rasterize(in spec, in trackingState, new[] { redderComponent }, ReadOnlySpan<DircmBeam>.Empty, in env, sensor, default, identity, 6 * dt, dt, true, true, frame, out trackingState, out Gen4IirDiagnostics higherRatioDiag);
+        Assert.Equal(IrSeekerPhase.Locked, trackingState.Phase);
+        Assert.Equal(breaksBeforeHigherRatio, trackingState.BreakLockCount);
+        Assert.Equal(0u, trackingState.BlobMissFrames);
+        Assert.True(higherRatioDiag.SpectralRatio > oldUpperBound, $"Fixture must exercise the old upper rejection: observed={higherRatioDiag.SpectralRatio:F3}, old ceiling={oldUpperBound:F3}.");
+        Assert.Equal(IrSeekerPhase.Locked, trackingState.Phase);
+
         for (int miss = 0; miss < 3; miss++)
         {
-            trackingRasterizer.Rasterize(in spec, in trackingState, Array.Empty<RadiantPrimitive>(), ReadOnlySpan<DircmBeam>.Empty, in env, sensor, default, identity, (6 + miss) * dt, dt, true, true, frame, out trackingState, out _);
+            trackingRasterizer.Rasterize(in spec, in trackingState, Array.Empty<RadiantPrimitive>(), ReadOnlySpan<DircmBeam>.Empty, in env, sensor, default, identity, (7 + miss) * dt, dt, true, true, frame, out trackingState, out _);
         }
 
         Assert.Equal(IrSeekerPhase.Lost, trackingState.Phase);

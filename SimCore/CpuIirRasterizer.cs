@@ -990,8 +990,7 @@ public sealed class CpuIirRasterizer : IIirRasterizer
                     spectralRefValid = true;
                 }
                 else if (wasLocked && select.SpectralRatio > 0.0 && spectralRef > 0.0 &&
-                    select.SpectralRatio >= spectralRef / TemplateAdaptMaxBrightnessRatio &&
-                    select.SpectralRatio <= spectralRef * TemplateAdaptMaxBrightnessRatio)
+                    select.SpectralRatio >= MinimumCompatibleSpectralRatio(in spec, spectralRef))
                 {
                     spectralRef += 0.05 * (spectralRatio - spectralRef);
                 }
@@ -1508,6 +1507,14 @@ public sealed class CpuIirRasterizer : IIirRasterizer
         return true;
     }
 
+    internal static double MinimumCompatibleSpectralRatio(in IrSeekerSpec spec, double referenceRatio) =>
+        Math.Min(spec.TwoColorRatioThreshold, referenceRatio / TemplateAdaptMaxBrightnessRatio);
+
+    // A tracking gate may reject hot-SWIR MTV-like flare candidates, but it must not reject a valid
+    // target merely because its MWIR/SWIR ratio rises. Above the hot-source threshold, accept all
+    // ratios; below it, retain only a bounded downward move relative to the established reference.
+    // The absolute floor is not applied when the target's own reference is below it: dry-aircraft
+    // signatures overlap the low-ratio MTV band, so for those targets the gate is track-relative.
     internal static bool SpectralCompatible(in IrSeekerSpec spec, Gen4IirState prior, IirBlob blob)
     {
         bool dualBand = (spec.IirCapabilityFlags & IirCapabilityFlags.DualBandSpectralGate) != 0;
@@ -1516,13 +1523,12 @@ public sealed class CpuIirRasterizer : IIirRasterizer
             return true;
         }
 
-        if (!blob.SpectralRatioValid || !(blob.SpectralRatio > 0.0))
+        if (!blob.SpectralRatioValid || !(blob.SpectralRatio > 0.0) || !double.IsFinite(blob.SpectralRatio))
         {
             return false;
         }
 
-        double ratio = blob.SpectralRatio / prior.SpectralReferenceRatio;
-        return ratio >= (1.0 / TemplateAdaptMaxBrightnessRatio) && ratio <= TemplateAdaptMaxBrightnessRatio;
+        return blob.SpectralRatio >= MinimumCompatibleSpectralRatio(in spec, prior.SpectralReferenceRatio);
     }
 
     private static bool IsGatedCandidate(IirBlob blob, bool hasPriorPolarity, double priorSign, double predU, double predV, bool predValid, double gateRadius)
