@@ -18,7 +18,7 @@ namespace SimTests;
 public sealed class ReferenceConfigTests
 {
     private const double Dt = 1.0 / 120.0;
-    private const ulong ExpectedConfigSetHash = 0x0e611e8b752f5590UL;
+    private const ulong ExpectedConfigSetHash = 0x8e492f2670a6bc3cUL;
     private const string AirKey = "standard-atmosphere.simdef";
     private const string TerrainKey = "flat-grass.simdef";
 
@@ -49,13 +49,14 @@ public sealed class ReferenceConfigTests
         Assert.Equal(ExpectedConfigSetHash, second.ConfigSetHash);
         first.VerifySensorMounts();
 
-        // Full inventory of the configs/ root: the three original assets plus the
+        // Full inventory of the configs/ root: the synthetic airframe, the approximate
+        // F-16 test fixture and the two reference fighter platforms plus the
         // reference packages. The CLI summary currently reports only atmospheres,
         // terrains, config-set hash and airframes, so the remaining counts are
         // asserted here rather than inferred from CLI output.
         Assert.Single(first.Atmospheres);
         Assert.Single(first.Terrains);
-        Assert.Equal(3, first.Airframes.Count);
+        Assert.Equal(4, first.Airframes.Count);
         Assert.Equal(2, first.Ordnances.Count);
         Assert.Empty(first.Ballistics);
         Assert.Empty(first.DlzTables);
@@ -65,6 +66,7 @@ public sealed class ReferenceConfigTests
 
         Assert.True(first.Airframes.ContainsKey(ColdWarFighterKey));
         Assert.True(first.Airframes.ContainsKey(ModernFighterKey));
+        Assert.True(first.Airframes.ContainsKey("f16-test-airframe.simdef"));
         Assert.True(first.Radars.ContainsKey(FreyaKey));
         Assert.True(first.Radars.ContainsKey(WurzburgKey));
         Assert.True(first.Radars.ContainsKey(ColdWarRadarKey));

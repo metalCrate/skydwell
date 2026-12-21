@@ -38,3 +38,7 @@ Supplied by the user on 2026-12-14 and not checked against the NESC datasets.
 - I_xz = 1,331.4 kg·m², positive as ∫xz dm; the UMN equations of motion use the same sign.
 - Case 11: 3,051.96 m MSL, true airspeed 172.42 m/s, course 45°, US Standard Atmosphere 1976, no wind, zero angular rates, straight and level, 180 s, stability augmentation off, trimmed before integration.
 - NASA flies it on a rotating WGS-84 ellipsoid with J2 gravity. Any version here is a **flat-Earth adaptation** for internal verification, with no tolerance against the NASA trajectory.
+
+## Separate approximate test fixture — 2026-12-21
+
+The targets above belong to the rejected research draft and none is newly claimed as met. The separate [approximate F-16 subsonic test fixture](TEST_AIRFRAME.md) uses available DAVE-ML/NESC data plus explicit guesses for engine lag and generic FBW gains. Its focused checks are fixture acceptance only; they are not production F-16 performance, NESC trajectory validation, or a tolerance against the UMN sanity point.

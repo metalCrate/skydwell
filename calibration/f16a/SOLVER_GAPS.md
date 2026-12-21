@@ -1,6 +1,6 @@
 # F-16A reference: solver capability gaps
 
-`SimCore` builds forces from five stations: two wing halves, horizontal tail, vertical tail and a drag-only fuselage. The DAVE-ML example and the UMN model describe the whole aircraft as coefficient tables; the source of the NESC aerodynamics is not confirmed. [ADR 0003](../../Docs/adr/0003-aerodynamic-representations.md) adds a table-based representation, which is not yet implemented. The tables below describe the solver as it is.
+This report was written for the rejected station-model research draft on 2026-12-14. The table-based representation requested by [ADR 0003](../../Docs/adr/0003-aerodynamic-representations.md) has since been implemented (Phases 2D/2E; see [CONTRACTS.md](../../Docs/CONTRACTS.md#aerodynamic-representations)), so the statement below that it is not implemented is historical. The station-split gaps apply only to the old station-based draft; the separate [approximate F-16 test fixture](TEST_AIRFRAME.md) uses the table representation and generic FBW, with its remaining model limits documented there.
 
 ## Cannot be uniquely inferred from whole-aircraft data
 

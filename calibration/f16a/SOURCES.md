@@ -38,3 +38,9 @@ Read 2026-12-14. No data file is committed. All values come from research simula
 | Thrust | input limited to 1,000–19,000 lbf, 10,000 lbf/s | UMN. This is a saturation limit, not an engine model | no |
 | Engine tables | unknown | NESC package, not downloaded | no |
 | Aerodynamic tables | unknown values | NESC package, not downloaded | no |
+
+## Update for the approximate test fixture — 2026-12-21
+
+The manifest above records the rejected mass/inertia-only NASA reference draft. It remains unchanged. The separate [approximate F-16 subsonic test fixture](TEST_AIRFRAME.md) now uses supplemental public research data under the git-ignored `calibration/reference/` directory.
+
+On 2026-12-21 the official DAVE-ML [F-16 aero source](https://www.daveml.org/examples/F16_aero.dml) and the [NESC F-16 package](https://nescacademy.nasa.gov/workshop/FlightSim/2015/models/F16_package.zip) were fetched to a temporary directory for verification. Their claims to be licence-reviewed or committed are still false; the archives remain external. The test fixture's sources, guesses and limits are itemized in [TEST_AIRFRAME.md](TEST_AIRFRAME.md), not in the draft's table above.
