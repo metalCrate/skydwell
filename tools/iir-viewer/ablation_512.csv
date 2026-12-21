@@ -1,0 +1,513 @@
+﻿scenario,caps_mask,caps_names,fuze_triggered,target_destroyed,target_kills,min_range_m,sim_time_s,coast_sat,coast_ncc
+ab_intercept,0,None,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,0,0
+ab_intercept,1,LocalBg,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,0,0
+ab_intercept,2,Agc,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,0,0
+ab_intercept,3,LocalBg|Agc,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,0,0
+ab_intercept,4,Ncc,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,0,0
+ab_intercept,5,LocalBg|Ncc,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,0,0
+ab_intercept,6,Agc|Ncc,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,0,0
+ab_intercept,7,LocalBg|Agc|Ncc,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,0,0
+ab_intercept,8,MultiBlob,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,0,0
+ab_intercept,9,LocalBg|MultiBlob,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,0,0
+ab_intercept,10,Agc|MultiBlob,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,0,0
+ab_intercept,11,LocalBg|Agc|MultiBlob,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,0,0
+ab_intercept,12,Ncc|MultiBlob,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,0,0
+ab_intercept,13,LocalBg|Ncc|MultiBlob,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,0,0
+ab_intercept,14,Agc|Ncc|MultiBlob,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,0,0
+ab_intercept,15,LocalBg|Agc|Ncc|MultiBlob,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,0,0
+ab_intercept,16,OptTgo,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,0,0
+ab_intercept,17,LocalBg|OptTgo,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,0,0
+ab_intercept,18,Agc|OptTgo,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.72,10.033,0,0
+ab_intercept,19,LocalBg|Agc|OptTgo,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.71,10.033,0,0
+ab_intercept,20,Ncc|OptTgo,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.75,10.033,0,0
+ab_intercept,21,LocalBg|Ncc|OptTgo,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,0,0
+ab_intercept,22,Agc|Ncc|OptTgo,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.72,10.033,0,0
+ab_intercept,23,LocalBg|Agc|Ncc|OptTgo,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.71,10.033,0,0
+ab_intercept,24,MultiBlob|OptTgo,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,0,0
+ab_intercept,25,LocalBg|MultiBlob|OptTgo,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,0,0
+ab_intercept,26,Agc|MultiBlob|OptTgo,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.72,10.033,0,0
+ab_intercept,27,LocalBg|Agc|MultiBlob|OptTgo,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.71,10.033,0,0
+ab_intercept,28,Ncc|MultiBlob|OptTgo,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,0,0
+ab_intercept,29,LocalBg|Ncc|MultiBlob|OptTgo,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,0,0
+ab_intercept,30,Agc|Ncc|MultiBlob|OptTgo,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.72,10.033,0,0
+ab_intercept,31,LocalBg|Agc|Ncc|MultiBlob|OptTgo,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.71,10.033,0,0
+ab_intercept,32,InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,1,0
+ab_intercept,33,LocalBg|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,1,0
+ab_intercept,34,Agc|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,0,0
+ab_intercept,35,LocalBg|Agc|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,0,0
+ab_intercept,36,Ncc|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,1,0
+ab_intercept,37,LocalBg|Ncc|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,1,0
+ab_intercept,38,Agc|Ncc|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,0,0
+ab_intercept,39,LocalBg|Agc|Ncc|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,0,0
+ab_intercept,40,MultiBlob|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,1,0
+ab_intercept,41,LocalBg|MultiBlob|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,1,0
+ab_intercept,42,Agc|MultiBlob|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,0,0
+ab_intercept,43,LocalBg|Agc|MultiBlob|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,0,0
+ab_intercept,44,Ncc|MultiBlob|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,1,0
+ab_intercept,45,LocalBg|Ncc|MultiBlob|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,1,0
+ab_intercept,46,Agc|Ncc|MultiBlob|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,0,0
+ab_intercept,47,LocalBg|Agc|Ncc|MultiBlob|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,0,0
+ab_intercept,48,OptTgo|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,1,0
+ab_intercept,49,LocalBg|OptTgo|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,1,0
+ab_intercept,50,Agc|OptTgo|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.72,10.033,0,0
+ab_intercept,51,LocalBg|Agc|OptTgo|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.71,10.033,0,0
+ab_intercept,52,Ncc|OptTgo|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,1,0
+ab_intercept,53,LocalBg|Ncc|OptTgo|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,1,0
+ab_intercept,54,Agc|Ncc|OptTgo|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.72,10.033,0,0
+ab_intercept,55,LocalBg|Agc|Ncc|OptTgo|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.71,10.033,0,0
+ab_intercept,56,MultiBlob|OptTgo|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,1,0
+ab_intercept,57,LocalBg|MultiBlob|OptTgo|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,1,0
+ab_intercept,58,Agc|MultiBlob|OptTgo|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.72,10.033,0,0
+ab_intercept,59,LocalBg|Agc|MultiBlob|OptTgo|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.71,10.033,0,0
+ab_intercept,60,Ncc|MultiBlob|OptTgo|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,1,0
+ab_intercept,61,LocalBg|Ncc|MultiBlob|OptTgo|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,1,0
+ab_intercept,62,Agc|Ncc|MultiBlob|OptTgo|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.72,10.033,0,0
+ab_intercept,63,LocalBg|Agc|Ncc|MultiBlob|OptTgo|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.71,10.033,0,0
+ab_intercept,64,DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.73,10.033,0,0
+ab_intercept,65,LocalBg|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.80,10.033,0,0
+ab_intercept,66,Agc|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,0,0
+ab_intercept,67,LocalBg|Agc|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,0,0
+ab_intercept,68,Ncc|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.73,10.033,0,0
+ab_intercept,69,LocalBg|Ncc|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.80,10.033,0,0
+ab_intercept,70,Agc|Ncc|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,0,0
+ab_intercept,71,LocalBg|Agc|Ncc|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,0,0
+ab_intercept,72,MultiBlob|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.73,10.033,0,0
+ab_intercept,73,LocalBg|MultiBlob|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.80,10.033,0,0
+ab_intercept,74,Agc|MultiBlob|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,0,0
+ab_intercept,75,LocalBg|Agc|MultiBlob|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,0,0
+ab_intercept,76,Ncc|MultiBlob|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,0,0
+ab_intercept,77,LocalBg|Ncc|MultiBlob|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.80,10.033,0,0
+ab_intercept,78,Agc|Ncc|MultiBlob|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,0,0
+ab_intercept,79,LocalBg|Agc|Ncc|MultiBlob|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,0,0
+ab_intercept,80,OptTgo|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.78,10.033,0,0
+ab_intercept,81,LocalBg|OptTgo|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.75,10.033,0,0
+ab_intercept,82,Agc|OptTgo|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.76,10.033,0,0
+ab_intercept,83,LocalBg|Agc|OptTgo|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.76,10.033,0,0
+ab_intercept,84,Ncc|OptTgo|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.78,10.033,0,0
+ab_intercept,85,LocalBg|Ncc|OptTgo|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.75,10.033,0,0
+ab_intercept,86,Agc|Ncc|OptTgo|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.76,10.033,0,0
+ab_intercept,87,LocalBg|Agc|Ncc|OptTgo|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.76,10.033,0,0
+ab_intercept,88,MultiBlob|OptTgo|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.78,10.033,0,0
+ab_intercept,89,LocalBg|MultiBlob|OptTgo|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.75,10.033,0,0
+ab_intercept,90,Agc|MultiBlob|OptTgo|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.76,10.033,0,0
+ab_intercept,91,LocalBg|Agc|MultiBlob|OptTgo|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.76,10.033,0,0
+ab_intercept,92,Ncc|MultiBlob|OptTgo|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.78,10.033,0,0
+ab_intercept,93,LocalBg|Ncc|MultiBlob|OptTgo|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.75,10.033,0,0
+ab_intercept,94,Agc|Ncc|MultiBlob|OptTgo|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.76,10.033,0,0
+ab_intercept,95,LocalBg|Agc|Ncc|MultiBlob|OptTgo|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.76,10.033,0,0
+ab_intercept,96,InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.73,10.033,0,0
+ab_intercept,97,LocalBg|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.80,10.033,0,0
+ab_intercept,98,Agc|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,0,0
+ab_intercept,99,LocalBg|Agc|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,0,0
+ab_intercept,100,Ncc|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.73,10.033,0,0
+ab_intercept,101,LocalBg|Ncc|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.80,10.033,0,0
+ab_intercept,102,Agc|Ncc|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,0,0
+ab_intercept,103,LocalBg|Agc|Ncc|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,0,0
+ab_intercept,104,MultiBlob|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.73,10.033,0,0
+ab_intercept,105,LocalBg|MultiBlob|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.80,10.033,0,0
+ab_intercept,106,Agc|MultiBlob|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,0,0
+ab_intercept,107,LocalBg|Agc|MultiBlob|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,0,0
+ab_intercept,108,Ncc|MultiBlob|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.73,10.033,0,0
+ab_intercept,109,LocalBg|Ncc|MultiBlob|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.80,10.033,0,0
+ab_intercept,110,Agc|Ncc|MultiBlob|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,0,0
+ab_intercept,111,LocalBg|Agc|Ncc|MultiBlob|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,0,0
+ab_intercept,112,OptTgo|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.78,10.033,1,0
+ab_intercept,113,LocalBg|OptTgo|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.75,10.033,0,0
+ab_intercept,114,Agc|OptTgo|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.76,10.033,0,0
+ab_intercept,115,LocalBg|Agc|OptTgo|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.76,10.033,0,0
+ab_intercept,116,Ncc|OptTgo|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.75,10.033,1,0
+ab_intercept,117,LocalBg|Ncc|OptTgo|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.75,10.033,0,0
+ab_intercept,118,Agc|Ncc|OptTgo|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.76,10.033,0,0
+ab_intercept,119,LocalBg|Agc|Ncc|OptTgo|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.76,10.033,0,0
+ab_intercept,120,MultiBlob|OptTgo|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.77,10.033,1,0
+ab_intercept,121,LocalBg|MultiBlob|OptTgo|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.75,10.033,0,0
+ab_intercept,122,Agc|MultiBlob|OptTgo|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.76,10.033,0,0
+ab_intercept,123,LocalBg|Agc|MultiBlob|OptTgo|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.76,10.033,0,0
+ab_intercept,124,Ncc|MultiBlob|OptTgo|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.78,10.033,1,0
+ab_intercept,125,LocalBg|Ncc|MultiBlob|OptTgo|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.75,10.033,0,0
+ab_intercept,126,Agc|Ncc|MultiBlob|OptTgo|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.76,10.033,0,0
+ab_intercept,127,LocalBg|Agc|Ncc|MultiBlob|OptTgo|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.76,10.033,0,0
+ab_flare_salvo,0,None,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,0,0
+ab_flare_salvo,1,LocalBg,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,0,0
+ab_flare_salvo,2,Agc,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,0,0
+ab_flare_salvo,3,LocalBg|Agc,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,0,0
+ab_flare_salvo,4,Ncc,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,0,0
+ab_flare_salvo,5,LocalBg|Ncc,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,0,0
+ab_flare_salvo,6,Agc|Ncc,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,0,0
+ab_flare_salvo,7,LocalBg|Agc|Ncc,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,0,0
+ab_flare_salvo,8,MultiBlob,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,0,0
+ab_flare_salvo,9,LocalBg|MultiBlob,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,0,0
+ab_flare_salvo,10,Agc|MultiBlob,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,0,0
+ab_flare_salvo,11,LocalBg|Agc|MultiBlob,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,0,0
+ab_flare_salvo,12,Ncc|MultiBlob,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,0,0
+ab_flare_salvo,13,LocalBg|Ncc|MultiBlob,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,0,0
+ab_flare_salvo,14,Agc|Ncc|MultiBlob,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,0,0
+ab_flare_salvo,15,LocalBg|Agc|Ncc|MultiBlob,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,0,0
+ab_flare_salvo,16,OptTgo,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,0,0
+ab_flare_salvo,17,LocalBg|OptTgo,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,0,0
+ab_flare_salvo,18,Agc|OptTgo,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.72,10.033,0,0
+ab_flare_salvo,19,LocalBg|Agc|OptTgo,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.71,10.033,0,0
+ab_flare_salvo,20,Ncc|OptTgo,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,0,0
+ab_flare_salvo,21,LocalBg|Ncc|OptTgo,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,0,0
+ab_flare_salvo,22,Agc|Ncc|OptTgo,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.72,10.033,0,0
+ab_flare_salvo,23,LocalBg|Agc|Ncc|OptTgo,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.71,10.033,0,0
+ab_flare_salvo,24,MultiBlob|OptTgo,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,0,0
+ab_flare_salvo,25,LocalBg|MultiBlob|OptTgo,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.73,10.033,0,0
+ab_flare_salvo,26,Agc|MultiBlob|OptTgo,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.72,10.033,0,0
+ab_flare_salvo,27,LocalBg|Agc|MultiBlob|OptTgo,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.71,10.033,0,0
+ab_flare_salvo,28,Ncc|MultiBlob|OptTgo,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,0,0
+ab_flare_salvo,29,LocalBg|Ncc|MultiBlob|OptTgo,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,0,0
+ab_flare_salvo,30,Agc|Ncc|MultiBlob|OptTgo,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.72,10.033,0,0
+ab_flare_salvo,31,LocalBg|Agc|Ncc|MultiBlob|OptTgo,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.71,10.033,0,0
+ab_flare_salvo,32,InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,1,0
+ab_flare_salvo,33,LocalBg|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,1,0
+ab_flare_salvo,34,Agc|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,0,0
+ab_flare_salvo,35,LocalBg|Agc|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,0,0
+ab_flare_salvo,36,Ncc|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,1,0
+ab_flare_salvo,37,LocalBg|Ncc|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,1,0
+ab_flare_salvo,38,Agc|Ncc|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,0,0
+ab_flare_salvo,39,LocalBg|Agc|Ncc|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,0,0
+ab_flare_salvo,40,MultiBlob|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,1,0
+ab_flare_salvo,41,LocalBg|MultiBlob|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,1,0
+ab_flare_salvo,42,Agc|MultiBlob|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,0,0
+ab_flare_salvo,43,LocalBg|Agc|MultiBlob|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,0,0
+ab_flare_salvo,44,Ncc|MultiBlob|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,1,0
+ab_flare_salvo,45,LocalBg|Ncc|MultiBlob|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,1,0
+ab_flare_salvo,46,Agc|Ncc|MultiBlob|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,0,0
+ab_flare_salvo,47,LocalBg|Agc|Ncc|MultiBlob|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.69,10.033,0,0
+ab_flare_salvo,48,OptTgo|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,1,0
+ab_flare_salvo,49,LocalBg|OptTgo|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,1,0
+ab_flare_salvo,50,Agc|OptTgo|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.72,10.033,0,0
+ab_flare_salvo,51,LocalBg|Agc|OptTgo|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.71,10.033,0,0
+ab_flare_salvo,52,Ncc|OptTgo|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,1,0
+ab_flare_salvo,53,LocalBg|Ncc|OptTgo|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.73,10.033,1,0
+ab_flare_salvo,54,Agc|Ncc|OptTgo|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.72,10.033,0,0
+ab_flare_salvo,55,LocalBg|Agc|Ncc|OptTgo|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.71,10.033,0,0
+ab_flare_salvo,56,MultiBlob|OptTgo|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,1,0
+ab_flare_salvo,57,LocalBg|MultiBlob|OptTgo|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,1,0
+ab_flare_salvo,58,Agc|MultiBlob|OptTgo|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.72,10.033,0,0
+ab_flare_salvo,59,LocalBg|Agc|MultiBlob|OptTgo|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.71,10.033,0,0
+ab_flare_salvo,60,Ncc|MultiBlob|OptTgo|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,1,0
+ab_flare_salvo,61,LocalBg|Ncc|MultiBlob|OptTgo|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,1,0
+ab_flare_salvo,62,Agc|Ncc|MultiBlob|OptTgo|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.72,10.033,0,0
+ab_flare_salvo,63,LocalBg|Agc|Ncc|MultiBlob|OptTgo|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.71,10.033,0,0
+ab_flare_salvo,64,DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.73,10.033,0,0
+ab_flare_salvo,65,LocalBg|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,0,0
+ab_flare_salvo,66,Agc|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,0,0
+ab_flare_salvo,67,LocalBg|Agc|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,0,0
+ab_flare_salvo,68,Ncc|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.73,10.033,0,0
+ab_flare_salvo,69,LocalBg|Ncc|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,0,0
+ab_flare_salvo,70,Agc|Ncc|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,0,0
+ab_flare_salvo,71,LocalBg|Agc|Ncc|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,0,0
+ab_flare_salvo,72,MultiBlob|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.73,10.033,0,0
+ab_flare_salvo,73,LocalBg|MultiBlob|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,0,0
+ab_flare_salvo,74,Agc|MultiBlob|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,0,0
+ab_flare_salvo,75,LocalBg|Agc|MultiBlob|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,0,0
+ab_flare_salvo,76,Ncc|MultiBlob|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,0,0
+ab_flare_salvo,77,LocalBg|Ncc|MultiBlob|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,0,0
+ab_flare_salvo,78,Agc|Ncc|MultiBlob|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,0,0
+ab_flare_salvo,79,LocalBg|Agc|Ncc|MultiBlob|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,0,0
+ab_flare_salvo,80,OptTgo|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.78,10.033,0,0
+ab_flare_salvo,81,LocalBg|OptTgo|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.78,10.033,0,0
+ab_flare_salvo,82,Agc|OptTgo|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.77,10.033,0,0
+ab_flare_salvo,83,LocalBg|Agc|OptTgo|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.76,10.033,0,0
+ab_flare_salvo,84,Ncc|OptTgo|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.75,10.033,0,0
+ab_flare_salvo,85,LocalBg|Ncc|OptTgo|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.76,10.033,0,0
+ab_flare_salvo,86,Agc|Ncc|OptTgo|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.77,10.033,0,0
+ab_flare_salvo,87,LocalBg|Agc|Ncc|OptTgo|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.76,10.033,0,0
+ab_flare_salvo,88,MultiBlob|OptTgo|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.76,10.033,0,0
+ab_flare_salvo,89,LocalBg|MultiBlob|OptTgo|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.78,10.033,0,0
+ab_flare_salvo,90,Agc|MultiBlob|OptTgo|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.77,10.033,0,0
+ab_flare_salvo,91,LocalBg|Agc|MultiBlob|OptTgo|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.76,10.033,0,0
+ab_flare_salvo,92,Ncc|MultiBlob|OptTgo|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.75,10.033,0,0
+ab_flare_salvo,93,LocalBg|Ncc|MultiBlob|OptTgo|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.78,10.033,0,0
+ab_flare_salvo,94,Agc|Ncc|MultiBlob|OptTgo|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.77,10.033,0,0
+ab_flare_salvo,95,LocalBg|Agc|Ncc|MultiBlob|OptTgo|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.77,10.033,0,0
+ab_flare_salvo,96,InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.73,10.033,0,0
+ab_flare_salvo,97,LocalBg|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,0,0
+ab_flare_salvo,98,Agc|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,0,0
+ab_flare_salvo,99,LocalBg|Agc|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,0,0
+ab_flare_salvo,100,Ncc|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.73,10.033,0,0
+ab_flare_salvo,101,LocalBg|Ncc|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,0,1
+ab_flare_salvo,102,Agc|Ncc|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,0,0
+ab_flare_salvo,103,LocalBg|Agc|Ncc|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,0,0
+ab_flare_salvo,104,MultiBlob|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.73,10.033,0,0
+ab_flare_salvo,105,LocalBg|MultiBlob|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,0,0
+ab_flare_salvo,106,Agc|MultiBlob|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,0,0
+ab_flare_salvo,107,LocalBg|Agc|MultiBlob|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,0,0
+ab_flare_salvo,108,Ncc|MultiBlob|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.73,10.033,0,0
+ab_flare_salvo,109,LocalBg|Ncc|MultiBlob|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,0,0
+ab_flare_salvo,110,Agc|Ncc|MultiBlob|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,0,0
+ab_flare_salvo,111,LocalBg|Agc|Ncc|MultiBlob|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,0,0
+ab_flare_salvo,112,OptTgo|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.77,10.033,0,0
+ab_flare_salvo,113,LocalBg|OptTgo|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.78,10.033,1,0
+ab_flare_salvo,114,Agc|OptTgo|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.77,10.033,0,0
+ab_flare_salvo,115,LocalBg|Agc|OptTgo|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.77,10.033,0,0
+ab_flare_salvo,116,Ncc|OptTgo|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.77,10.033,0,0
+ab_flare_salvo,117,LocalBg|Ncc|OptTgo|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.77,10.033,0,1
+ab_flare_salvo,118,Agc|Ncc|OptTgo|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.77,10.033,0,1
+ab_flare_salvo,119,LocalBg|Agc|Ncc|OptTgo|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.76,10.033,0,0
+ab_flare_salvo,120,MultiBlob|OptTgo|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.75,10.033,1,0
+ab_flare_salvo,121,LocalBg|MultiBlob|OptTgo|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.77,10.033,1,0
+ab_flare_salvo,122,Agc|MultiBlob|OptTgo|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.77,10.033,0,0
+ab_flare_salvo,123,LocalBg|Agc|MultiBlob|OptTgo|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.77,10.033,0,0
+ab_flare_salvo,124,Ncc|MultiBlob|OptTgo|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.78,10.033,0,0
+ab_flare_salvo,125,LocalBg|Ncc|MultiBlob|OptTgo|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.77,10.033,0,1
+ab_flare_salvo,126,Agc|Ncc|MultiBlob|OptTgo|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.77,10.033,0,0
+ab_flare_salvo,127,LocalBg|Agc|Ncc|MultiBlob|OptTgo|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.76,10.033,0,0
+mil_flare_coast,0,None,0,0,"None",17.00,12.000,0,0
+mil_flare_coast,1,LocalBg,0,0,"None",17.41,12.000,0,0
+mil_flare_coast,2,Agc,0,0,"None",17.58,12.000,0,0
+mil_flare_coast,3,LocalBg|Agc,0,0,"None",17.58,12.000,0,0
+mil_flare_coast,4,Ncc,0,0,"None",16.23,12.000,0,0
+mil_flare_coast,5,LocalBg|Ncc,0,0,"None",15.50,12.000,0,0
+mil_flare_coast,6,Agc|Ncc,0,0,"None",16.26,12.000,0,0
+mil_flare_coast,7,LocalBg|Agc|Ncc,0,0,"None",15.27,12.000,0,0
+mil_flare_coast,8,MultiBlob,0,0,"None",16.85,12.000,0,0
+mil_flare_coast,9,LocalBg|MultiBlob,0,0,"None",17.55,12.000,0,0
+mil_flare_coast,10,Agc|MultiBlob,0,0,"None",17.61,12.000,0,0
+mil_flare_coast,11,LocalBg|Agc|MultiBlob,0,0,"None",17.57,12.000,0,0
+mil_flare_coast,12,Ncc|MultiBlob,0,0,"None",16.29,12.000,0,0
+mil_flare_coast,13,LocalBg|Ncc|MultiBlob,0,0,"None",15.39,12.000,0,0
+mil_flare_coast,14,Agc|Ncc|MultiBlob,0,0,"None",16.07,12.000,0,0
+mil_flare_coast,15,LocalBg|Agc|Ncc|MultiBlob,0,0,"None",15.52,12.000,0,0
+mil_flare_coast,16,OptTgo,0,0,"None",26.24,12.000,0,0
+mil_flare_coast,17,LocalBg|OptTgo,0,0,"None",26.16,12.000,0,0
+mil_flare_coast,18,Agc|OptTgo,0,0,"None",26.10,12.000,0,0
+mil_flare_coast,19,LocalBg|Agc|OptTgo,0,0,"None",26.14,12.000,0,0
+mil_flare_coast,20,Ncc|OptTgo,0,0,"None",16.06,12.000,0,0
+mil_flare_coast,21,LocalBg|Ncc|OptTgo,0,0,"None",16.57,12.000,0,0
+mil_flare_coast,22,Agc|Ncc|OptTgo,0,0,"None",16.24,12.000,0,0
+mil_flare_coast,23,LocalBg|Agc|Ncc|OptTgo,0,0,"None",15.45,12.000,0,0
+mil_flare_coast,24,MultiBlob|OptTgo,0,0,"None",26.27,12.000,0,0
+mil_flare_coast,25,LocalBg|MultiBlob|OptTgo,0,0,"None",26.04,12.000,0,0
+mil_flare_coast,26,Agc|MultiBlob|OptTgo,0,0,"None",26.04,12.000,0,0
+mil_flare_coast,27,LocalBg|Agc|MultiBlob|OptTgo,0,0,"None",26.07,12.000,0,0
+mil_flare_coast,28,Ncc|MultiBlob|OptTgo,0,0,"None",15.75,12.000,0,0
+mil_flare_coast,29,LocalBg|Ncc|MultiBlob|OptTgo,0,0,"None",15.12,12.000,0,0
+mil_flare_coast,30,Agc|Ncc|MultiBlob|OptTgo,0,0,"None",15.87,12.000,0,0
+mil_flare_coast,31,LocalBg|Agc|Ncc|MultiBlob|OptTgo,0,0,"None",14.97,12.000,0,0
+mil_flare_coast,32,InsCoast,0,0,"None",17.75,12.000,0,0
+mil_flare_coast,33,LocalBg|InsCoast,0,0,"None",17.62,12.000,0,0
+mil_flare_coast,34,Agc|InsCoast,0,0,"None",16.86,12.000,0,0
+mil_flare_coast,35,LocalBg|Agc|InsCoast,0,0,"None",17.22,12.000,0,0
+mil_flare_coast,36,Ncc|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",4.73,10.008,0,1
+mil_flare_coast,37,LocalBg|Ncc|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",6.66,10.000,0,1
+mil_flare_coast,38,Agc|Ncc|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.87,10.000,0,1
+mil_flare_coast,39,LocalBg|Agc|Ncc|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",4.22,10.008,0,1
+mil_flare_coast,40,MultiBlob|InsCoast,0,0,"None",17.72,12.000,0,0
+mil_flare_coast,41,LocalBg|MultiBlob|InsCoast,0,0,"None",16.79,12.000,0,0
+mil_flare_coast,42,Agc|MultiBlob|InsCoast,0,0,"None",17.61,12.000,0,0
+mil_flare_coast,43,LocalBg|Agc|MultiBlob|InsCoast,0,0,"None",17.61,12.000,0,0
+mil_flare_coast,44,Ncc|MultiBlob|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",6.14,10.000,0,1
+mil_flare_coast,45,LocalBg|Ncc|MultiBlob|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",4.24,10.008,0,1
+mil_flare_coast,46,Agc|Ncc|MultiBlob|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",6.18,10.000,0,1
+mil_flare_coast,47,LocalBg|Agc|Ncc|MultiBlob|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",4.24,10.008,0,1
+mil_flare_coast,48,OptTgo|InsCoast,0,0,"None",26.27,12.000,0,0
+mil_flare_coast,49,LocalBg|OptTgo|InsCoast,0,0,"None",26.08,12.000,0,0
+mil_flare_coast,50,Agc|OptTgo|InsCoast,0,0,"None",26.22,12.000,0,0
+mil_flare_coast,51,LocalBg|Agc|OptTgo|InsCoast,0,0,"None",26.24,12.000,0,0
+mil_flare_coast,52,Ncc|OptTgo|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",3.05,10.008,0,1
+mil_flare_coast,53,LocalBg|Ncc|OptTgo|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.59,10.000,0,1
+mil_flare_coast,54,Agc|Ncc|OptTgo|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.93,10.000,0,1
+mil_flare_coast,55,LocalBg|Agc|Ncc|OptTgo|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.93,10.000,0,1
+mil_flare_coast,56,MultiBlob|OptTgo|InsCoast,0,0,"None",26.25,12.000,0,0
+mil_flare_coast,57,LocalBg|MultiBlob|OptTgo|InsCoast,0,0,"None",26.13,12.000,0,0
+mil_flare_coast,58,Agc|MultiBlob|OptTgo|InsCoast,0,0,"None",25.95,12.000,0,0
+mil_flare_coast,59,LocalBg|Agc|MultiBlob|OptTgo|InsCoast,0,0,"None",26.10,12.000,0,0
+mil_flare_coast,60,Ncc|MultiBlob|OptTgo|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",2.79,10.008,0,1
+mil_flare_coast,61,LocalBg|Ncc|MultiBlob|OptTgo|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",3.59,10.008,0,1
+mil_flare_coast,62,Agc|Ncc|MultiBlob|OptTgo|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",3.37,10.008,0,1
+mil_flare_coast,63,LocalBg|Agc|Ncc|MultiBlob|OptTgo|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.56,10.008,0,1
+mil_flare_coast,64,DualBand,0,0,"None",24.56,12.000,0,0
+mil_flare_coast,65,LocalBg|DualBand,0,0,"None",35.61,12.000,0,0
+mil_flare_coast,66,Agc|DualBand,0,0,"None",23.51,12.000,0,0
+mil_flare_coast,67,LocalBg|Agc|DualBand,0,0,"None",26.50,12.000,0,0
+mil_flare_coast,68,Ncc|DualBand,0,0,"None",25.11,12.000,0,0
+mil_flare_coast,69,LocalBg|Ncc|DualBand,0,0,"None",35.81,12.000,0,0
+mil_flare_coast,70,Agc|Ncc|DualBand,0,0,"None",24.24,12.000,0,0
+mil_flare_coast,71,LocalBg|Agc|Ncc|DualBand,0,0,"None",30.80,12.000,0,0
+mil_flare_coast,72,MultiBlob|DualBand,0,0,"None",23.50,12.000,0,0
+mil_flare_coast,73,LocalBg|MultiBlob|DualBand,0,0,"None",35.78,12.000,0,0
+mil_flare_coast,74,Agc|MultiBlob|DualBand,0,0,"None",24.32,12.000,0,0
+mil_flare_coast,75,LocalBg|Agc|MultiBlob|DualBand,0,0,"None",24.97,12.000,0,0
+mil_flare_coast,76,Ncc|MultiBlob|DualBand,0,0,"None",30.31,12.000,0,0
+mil_flare_coast,77,LocalBg|Ncc|MultiBlob|DualBand,0,0,"None",31.67,12.000,0,0
+mil_flare_coast,78,Agc|Ncc|MultiBlob|DualBand,0,0,"None",24.78,12.000,0,0
+mil_flare_coast,79,LocalBg|Agc|Ncc|MultiBlob|DualBand,0,0,"None",33.06,12.000,0,0
+mil_flare_coast,80,OptTgo|DualBand,0,0,"None",20.55,12.000,0,0
+mil_flare_coast,81,LocalBg|OptTgo|DualBand,0,0,"None",29.03,12.000,0,0
+mil_flare_coast,82,Agc|OptTgo|DualBand,0,0,"None",39.24,12.000,0,0
+mil_flare_coast,83,LocalBg|Agc|OptTgo|DualBand,0,0,"None",24.60,12.000,0,0
+mil_flare_coast,84,Ncc|OptTgo|DualBand,0,0,"None",24.08,12.000,0,0
+mil_flare_coast,85,LocalBg|Ncc|OptTgo|DualBand,0,0,"None",29.98,12.000,0,0
+mil_flare_coast,86,Agc|Ncc|OptTgo|DualBand,0,0,"None",23.69,12.000,0,0
+mil_flare_coast,87,LocalBg|Agc|Ncc|OptTgo|DualBand,0,0,"None",34.33,12.000,0,0
+mil_flare_coast,88,MultiBlob|OptTgo|DualBand,0,0,"None",20.32,12.000,0,0
+mil_flare_coast,89,LocalBg|MultiBlob|OptTgo|DualBand,0,0,"None",29.86,12.000,0,0
+mil_flare_coast,90,Agc|MultiBlob|OptTgo|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",2.75,10.008,0,0
+mil_flare_coast,91,LocalBg|Agc|MultiBlob|OptTgo|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",7.54,10.000,0,0
+mil_flare_coast,92,Ncc|MultiBlob|OptTgo|DualBand,0,0,"None",20.46,12.000,0,0
+mil_flare_coast,93,LocalBg|Ncc|MultiBlob|OptTgo|DualBand,0,0,"None",19.58,12.000,0,0
+mil_flare_coast,94,Agc|Ncc|MultiBlob|OptTgo|DualBand,0,0,"None",22.20,12.000,0,0
+mil_flare_coast,95,LocalBg|Agc|Ncc|MultiBlob|OptTgo|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",12.97,10.000,0,0
+mil_flare_coast,96,InsCoast|DualBand,0,0,"None",22.75,12.000,0,0
+mil_flare_coast,97,LocalBg|InsCoast|DualBand,0,0,"None",27.85,12.000,0,0
+mil_flare_coast,98,Agc|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",3.30,10.008,0,0
+mil_flare_coast,99,LocalBg|Agc|InsCoast|DualBand,0,0,"None",28.09,12.000,0,0
+mil_flare_coast,100,Ncc|InsCoast|DualBand,0,0,"None",24.75,12.000,0,0
+mil_flare_coast,101,LocalBg|Ncc|InsCoast|DualBand,0,0,"None",32.50,12.000,0,0
+mil_flare_coast,102,Agc|Ncc|InsCoast|DualBand,0,0,"None",23.39,12.000,0,0
+mil_flare_coast,103,LocalBg|Agc|Ncc|InsCoast|DualBand,0,0,"None",30.56,12.000,0,0
+mil_flare_coast,104,MultiBlob|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.53,10.008,0,0
+mil_flare_coast,105,LocalBg|MultiBlob|InsCoast|DualBand,0,0,"None",37.33,12.000,0,0
+mil_flare_coast,106,Agc|MultiBlob|InsCoast|DualBand,0,0,"None",32.00,12.000,0,0
+mil_flare_coast,107,LocalBg|Agc|MultiBlob|InsCoast|DualBand,0,0,"None",36.39,12.000,0,0
+mil_flare_coast,108,Ncc|MultiBlob|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",2.26,10.008,0,1
+mil_flare_coast,109,LocalBg|Ncc|MultiBlob|InsCoast|DualBand,0,0,"None",30.07,12.000,0,1
+mil_flare_coast,110,Agc|Ncc|MultiBlob|InsCoast|DualBand,0,0,"None",20.01,12.000,0,0
+mil_flare_coast,111,LocalBg|Agc|Ncc|MultiBlob|InsCoast|DualBand,0,0,"None",36.75,12.000,0,0
+mil_flare_coast,112,OptTgo|InsCoast|DualBand,0,0,"None",42.15,12.000,0,0
+mil_flare_coast,113,LocalBg|OptTgo|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",10.35,10.017,0,0
+mil_flare_coast,114,Agc|OptTgo|InsCoast|DualBand,0,0,"None",20.55,12.000,0,0
+mil_flare_coast,115,LocalBg|Agc|OptTgo|InsCoast|DualBand,0,0,"None",26.08,12.000,0,0
+mil_flare_coast,116,Ncc|OptTgo|InsCoast|DualBand,0,0,"None",24.54,12.000,0,0
+mil_flare_coast,117,LocalBg|Ncc|OptTgo|InsCoast|DualBand,0,0,"None",25.45,12.000,0,1
+mil_flare_coast,118,Agc|Ncc|OptTgo|InsCoast|DualBand,0,0,"None",24.34,12.000,0,0
+mil_flare_coast,119,LocalBg|Agc|Ncc|OptTgo|InsCoast|DualBand,0,0,"None",21.42,12.000,0,0
+mil_flare_coast,120,MultiBlob|OptTgo|InsCoast|DualBand,0,0,"None",33.04,12.000,0,0
+mil_flare_coast,121,LocalBg|MultiBlob|OptTgo|InsCoast|DualBand,0,0,"None",19.74,12.000,0,0
+mil_flare_coast,122,Agc|MultiBlob|OptTgo|InsCoast|DualBand,0,0,"None",20.69,12.000,0,0
+mil_flare_coast,123,LocalBg|Agc|MultiBlob|OptTgo|InsCoast|DualBand,0,0,"None",19.53,12.000,0,0
+mil_flare_coast,124,Ncc|MultiBlob|OptTgo|InsCoast|DualBand,0,0,"None",24.43,12.000,0,0
+mil_flare_coast,125,LocalBg|Ncc|MultiBlob|OptTgo|InsCoast|DualBand,0,0,"None",22.99,12.000,0,0
+mil_flare_coast,126,Agc|Ncc|MultiBlob|OptTgo|InsCoast|DualBand,0,0,"None",22.59,12.000,0,0
+mil_flare_coast,127,LocalBg|Agc|Ncc|MultiBlob|OptTgo|InsCoast|DualBand,0,0,"None",32.73,12.000,0,0
+dircm_glare,0,None,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.95,10.033,0,0
+dircm_glare,1,LocalBg,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.94,10.033,0,0
+dircm_glare,2,Agc,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.95,10.033,0,0
+dircm_glare,3,LocalBg|Agc,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.94,10.033,0,0
+dircm_glare,4,Ncc,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.95,10.033,0,0
+dircm_glare,5,LocalBg|Ncc,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.94,10.033,0,0
+dircm_glare,6,Agc|Ncc,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.95,10.033,0,0
+dircm_glare,7,LocalBg|Agc|Ncc,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.94,10.033,0,0
+dircm_glare,8,MultiBlob,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.95,10.033,0,0
+dircm_glare,9,LocalBg|MultiBlob,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.95,10.033,0,0
+dircm_glare,10,Agc|MultiBlob,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.95,10.033,0,0
+dircm_glare,11,LocalBg|Agc|MultiBlob,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.94,10.033,0,0
+dircm_glare,12,Ncc|MultiBlob,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.95,10.033,0,0
+dircm_glare,13,LocalBg|Ncc|MultiBlob,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.94,10.033,0,0
+dircm_glare,14,Agc|Ncc|MultiBlob,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.95,10.033,0,0
+dircm_glare,15,LocalBg|Agc|Ncc|MultiBlob,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.94,10.033,0,0
+dircm_glare,16,OptTgo,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",6.01,10.033,0,0
+dircm_glare,17,LocalBg|OptTgo,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",6.00,10.033,0,0
+dircm_glare,18,Agc|OptTgo,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.99,10.033,0,0
+dircm_glare,19,LocalBg|Agc|OptTgo,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.97,10.033,0,0
+dircm_glare,20,Ncc|OptTgo,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",6.01,10.033,0,0
+dircm_glare,21,LocalBg|Ncc|OptTgo,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",6.00,10.033,0,0
+dircm_glare,22,Agc|Ncc|OptTgo,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.99,10.033,0,0
+dircm_glare,23,LocalBg|Agc|Ncc|OptTgo,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.96,10.033,0,0
+dircm_glare,24,MultiBlob|OptTgo,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",6.01,10.033,0,0
+dircm_glare,25,LocalBg|MultiBlob|OptTgo,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",6.00,10.033,0,0
+dircm_glare,26,Agc|MultiBlob|OptTgo,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.99,10.033,0,0
+dircm_glare,27,LocalBg|Agc|MultiBlob|OptTgo,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.96,10.033,0,0
+dircm_glare,28,Ncc|MultiBlob|OptTgo,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",6.01,10.033,0,0
+dircm_glare,29,LocalBg|Ncc|MultiBlob|OptTgo,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",6.01,10.033,0,0
+dircm_glare,30,Agc|Ncc|MultiBlob|OptTgo,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.99,10.033,0,0
+dircm_glare,31,LocalBg|Agc|Ncc|MultiBlob|OptTgo,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.96,10.033,0,0
+dircm_glare,32,InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.70,10.033,1,0
+dircm_glare,33,LocalBg|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.70,10.033,1,0
+dircm_glare,34,Agc|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.70,10.033,1,0
+dircm_glare,35,LocalBg|Agc|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.70,10.033,1,0
+dircm_glare,36,Ncc|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.70,10.033,1,0
+dircm_glare,37,LocalBg|Ncc|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.70,10.033,1,0
+dircm_glare,38,Agc|Ncc|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.70,10.033,1,0
+dircm_glare,39,LocalBg|Agc|Ncc|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.70,10.033,1,0
+dircm_glare,40,MultiBlob|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.70,10.033,1,0
+dircm_glare,41,LocalBg|MultiBlob|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.70,10.033,1,0
+dircm_glare,42,Agc|MultiBlob|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.70,10.033,1,0
+dircm_glare,43,LocalBg|Agc|MultiBlob|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.70,10.033,1,0
+dircm_glare,44,Ncc|MultiBlob|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.70,10.033,1,0
+dircm_glare,45,LocalBg|Ncc|MultiBlob|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.70,10.033,1,0
+dircm_glare,46,Agc|Ncc|MultiBlob|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.70,10.033,1,0
+dircm_glare,47,LocalBg|Agc|Ncc|MultiBlob|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.70,10.033,1,0
+dircm_glare,48,OptTgo|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.75,10.033,1,0
+dircm_glare,49,LocalBg|OptTgo|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,1,0
+dircm_glare,50,Agc|OptTgo|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.73,10.033,1,0
+dircm_glare,51,LocalBg|Agc|OptTgo|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.72,10.033,1,0
+dircm_glare,52,Ncc|OptTgo|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.75,10.033,1,0
+dircm_glare,53,LocalBg|Ncc|OptTgo|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,1,0
+dircm_glare,54,Agc|Ncc|OptTgo|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.73,10.033,1,0
+dircm_glare,55,LocalBg|Agc|Ncc|OptTgo|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.71,10.033,1,0
+dircm_glare,56,MultiBlob|OptTgo|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.75,10.033,1,0
+dircm_glare,57,LocalBg|MultiBlob|OptTgo|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,1,0
+dircm_glare,58,Agc|MultiBlob|OptTgo|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.73,10.033,1,0
+dircm_glare,59,LocalBg|Agc|MultiBlob|OptTgo|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.71,10.033,1,0
+dircm_glare,60,Ncc|MultiBlob|OptTgo|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.75,10.033,1,0
+dircm_glare,61,LocalBg|Ncc|MultiBlob|OptTgo|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.74,10.033,1,0
+dircm_glare,62,Agc|Ncc|MultiBlob|OptTgo|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.73,10.033,1,0
+dircm_glare,63,LocalBg|Agc|Ncc|MultiBlob|OptTgo|InsCoast,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.71,10.033,1,0
+dircm_glare,64,DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",6.01,10.033,0,0
+dircm_glare,65,LocalBg|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",6.10,10.033,0,0
+dircm_glare,66,Agc|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",6.01,10.033,0,0
+dircm_glare,67,LocalBg|Agc|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",6.11,10.033,0,0
+dircm_glare,68,Ncc|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",6.01,10.033,0,0
+dircm_glare,69,LocalBg|Ncc|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",6.10,10.033,0,0
+dircm_glare,70,Agc|Ncc|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",6.01,10.033,0,0
+dircm_glare,71,LocalBg|Agc|Ncc|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",6.11,10.033,0,0
+dircm_glare,72,MultiBlob|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",6.01,10.033,0,0
+dircm_glare,73,LocalBg|MultiBlob|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",6.11,10.033,0,0
+dircm_glare,74,Agc|MultiBlob|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",6.01,10.033,0,0
+dircm_glare,75,LocalBg|Agc|MultiBlob|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",6.09,10.033,0,0
+dircm_glare,76,Ncc|MultiBlob|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",6.01,10.033,0,0
+dircm_glare,77,LocalBg|Ncc|MultiBlob|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",6.11,10.033,0,0
+dircm_glare,78,Agc|Ncc|MultiBlob|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",6.01,10.033,0,0
+dircm_glare,79,LocalBg|Agc|Ncc|MultiBlob|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",6.09,10.033,0,0
+dircm_glare,80,OptTgo|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",6.05,10.033,0,0
+dircm_glare,81,LocalBg|OptTgo|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",6.07,10.033,0,0
+dircm_glare,82,Agc|OptTgo|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",6.04,10.033,0,0
+dircm_glare,83,LocalBg|Agc|OptTgo|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",6.09,10.033,0,0
+dircm_glare,84,Ncc|OptTgo|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",6.03,10.033,0,0
+dircm_glare,85,LocalBg|Ncc|OptTgo|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",6.05,10.033,0,0
+dircm_glare,86,Agc|Ncc|OptTgo|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",6.04,10.033,0,0
+dircm_glare,87,LocalBg|Agc|Ncc|OptTgo|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",6.09,10.033,0,0
+dircm_glare,88,MultiBlob|OptTgo|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",6.05,10.033,0,0
+dircm_glare,89,LocalBg|MultiBlob|OptTgo|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",6.05,10.033,0,0
+dircm_glare,90,Agc|MultiBlob|OptTgo|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",6.04,10.033,0,0
+dircm_glare,91,LocalBg|Agc|MultiBlob|OptTgo|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",6.11,10.033,0,0
+dircm_glare,92,Ncc|MultiBlob|OptTgo|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",6.06,10.033,0,0
+dircm_glare,93,LocalBg|Ncc|MultiBlob|OptTgo|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",6.05,10.033,0,0
+dircm_glare,94,Agc|Ncc|MultiBlob|OptTgo|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",6.03,10.033,0,0
+dircm_glare,95,LocalBg|Agc|Ncc|MultiBlob|OptTgo|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",6.09,10.033,0,0
+dircm_glare,96,InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.75,10.033,1,0
+dircm_glare,97,LocalBg|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.85,10.033,1,0
+dircm_glare,98,Agc|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.75,10.033,1,0
+dircm_glare,99,LocalBg|Agc|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.85,10.033,1,0
+dircm_glare,100,Ncc|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.75,10.033,1,0
+dircm_glare,101,LocalBg|Ncc|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.84,10.033,1,0
+dircm_glare,102,Agc|Ncc|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.75,10.033,1,0
+dircm_glare,103,LocalBg|Agc|Ncc|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.85,10.033,1,0
+dircm_glare,104,MultiBlob|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.75,10.033,1,0
+dircm_glare,105,LocalBg|MultiBlob|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.84,10.033,1,0
+dircm_glare,106,Agc|MultiBlob|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.75,10.033,1,0
+dircm_glare,107,LocalBg|Agc|MultiBlob|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.85,10.033,1,0
+dircm_glare,108,Ncc|MultiBlob|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.75,10.033,1,0
+dircm_glare,109,LocalBg|Ncc|MultiBlob|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.85,10.033,1,0
+dircm_glare,110,Agc|Ncc|MultiBlob|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.75,10.033,1,0
+dircm_glare,111,LocalBg|Agc|Ncc|MultiBlob|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.85,10.033,1,0
+dircm_glare,112,OptTgo|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.79,10.033,1,0
+dircm_glare,113,LocalBg|OptTgo|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.79,10.033,1,0
+dircm_glare,114,Agc|OptTgo|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.78,10.033,1,0
+dircm_glare,115,LocalBg|Agc|OptTgo|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.79,10.033,1,0
+dircm_glare,116,Ncc|OptTgo|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.79,10.033,1,0
+dircm_glare,117,LocalBg|Ncc|OptTgo|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.79,10.033,1,0
+dircm_glare,118,Agc|Ncc|OptTgo|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.78,10.033,1,0
+dircm_glare,119,LocalBg|Agc|Ncc|OptTgo|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.77,10.033,1,0
+dircm_glare,120,MultiBlob|OptTgo|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.79,10.033,1,0
+dircm_glare,121,LocalBg|MultiBlob|OptTgo|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.79,10.033,1,0
+dircm_glare,122,Agc|MultiBlob|OptTgo|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.78,10.033,1,0
+dircm_glare,123,LocalBg|Agc|MultiBlob|OptTgo|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.79,10.033,1,0
+dircm_glare,124,Ncc|MultiBlob|OptTgo|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.79,10.033,1,0
+dircm_glare,125,LocalBg|Ncc|MultiBlob|OptTgo|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.79,10.033,1,0
+dircm_glare,126,Agc|Ncc|MultiBlob|OptTgo|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.78,10.033,1,0
+dircm_glare,127,LocalBg|Agc|Ncc|MultiBlob|OptTgo|InsCoast|DualBand,1,1,"AirframeDestroyed, EngineFailed, RadarOffline, EwOffline, PilotIncapacitated",5.79,10.033,1,0

@@ -1,0 +1,1068 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Skydwell Gen 4 IIR Seeker Viewer</title>
+<style>
+  :root {
+    --bg: #0b0f14;
+    --panel: #121821;
+    --border: #253142;
+    --text: #dce6f2;
+    --muted: #7f92ab;
+    --green: #38e59b;
+    --amber: #f5b942;
+    --red: #ff5b6e;
+    --accent: #4aa8ff;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 20px;
+    background: var(--bg);
+    color: var(--text);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  .layout {
+    max-width: 1020px;
+    margin: 0 auto;
+    display: grid;
+    grid-template-columns: 540px 1fr;
+    gap: 18px;
+  }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 14px;
+  }
+  h1 {
+    margin: 0 0 12px 0;
+    font-size: 16px;
+    letter-spacing: 0.08em;
+    color: var(--accent);
+    text-transform: uppercase;
+  }
+  .viewport-wrap {
+    position: relative;
+    width: 512px;
+    height: 512px;
+    background: #000;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    overflow: hidden;
+  }
+  canvas#iir {
+    width: 512px;
+    height: 512px;
+    display: block;
+    image-rendering: pixelated;
+  }
+  canvas#overlay {
+    position: absolute;
+    inset: 0;
+    width: 512px;
+    height: 512px;
+    pointer-events: none;
+  }
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 12px;
+  }
+  button, select {
+    background: #1a2433;
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 6px 11px;
+    font-family: inherit;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  button:hover, select:hover { border-color: var(--accent); }
+  .badge {
+    display: inline-block;
+    padding: 3px 8px;
+    border-radius: 4px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+  }
+  .locked { background: rgba(56,229,155,0.18); color: var(--green); border: 1px solid var(--green); }
+  .coasting { background: rgba(245,185,66,0.18); color: var(--amber); border: 1px solid var(--amber); }
+  .lost, .searching { background: rgba(255,91,110,0.18); color: var(--red); border: 1px solid var(--red); }
+  .grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    margin: 12px 0;
+    font-size: 12px;
+  }
+  .stat {
+    background: #0d131b;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 7px 9px;
+  }
+  .stat .label { color: var(--muted); font-size: 10px; text-transform: uppercase; }
+  .stat .val { font-size: 14px; margin-top: 2px; }
+  .caps label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    margin: 6px 0;
+    cursor: pointer;
+  }
+  .options-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px 10px;
+    font-size: 11px;
+  }
+  .options-grid > label {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    color: var(--muted);
+  }
+  .options-grid select { width: 100%; }
+  .options-grid .toggle {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 7px;
+    color: var(--text);
+    cursor: pointer;
+  }
+  .options-grid .toggle input { accent-color: var(--accent); }
+  .section-title {
+    margin: 14px 0 6px;
+    font-size: 11px;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+  }
+  canvas#spark {
+    width: 100%;
+    height: 82px;
+    background: #0d131b;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    display: block;
+  }
+  .hint { color: var(--muted); font-size: 11px; margin-top: 8px; line-height: 1.45; }
+</style>
+</head>
+<body>
+<div class="layout">
+  <div class="card">
+    <h1>Skydwell Gen 4 IIR — Real SimWorld Intercept</h1>
+    <div class="viewport-wrap">
+      <canvas id="iir" width="64" height="64"></canvas>
+      <canvas id="overlay" width="512" height="512"></canvas>
+    </div>
+    <div class="controls">
+      <button id="btnPlay">Pause</button>
+      <button id="btnStep">Step +1</button>
+      <button id="btnReset">Reset</button>
+      <select id="selUpsample">
+        <option value="64">64×64 Native (crisp)</option>
+        <option value="128">128×128 Bilinear</option>
+      </select>
+      <select id="selCmap">
+        <option value="ironbow">Ironbow</option>
+        <option value="whitehot">White-Hot</option>
+        <option value="blackhot">Black-Hot</option>
+        <option value="nvg">Green NVG</option>
+      </select>
+      <label style="display:flex;align-items:center;gap:5px;font-size:12px;cursor:pointer;">
+        <input type="checkbox" id="chkLog" checked /> Log stretch
+      </label>
+    </div>
+    <div class="section-title" style="display:flex;justify-content:space-between;">
+      <span>Engagement Builder</span><span id="optPresetTag" style="color:var(--accent);">CUSTOM</span>
+    </div>
+    <div class="options-grid">
+      <label>Start aspect
+        <select id="selAspect">
+          <option value="rear">Rear aspect (tail chase)</option>
+          <option value="front">Front aspect (head-on)</option>
+          <option value="side">Side aspect (beam crossing)</option>
+        </select>
+      </label>
+      <label>Plane behaviour
+        <select id="selBehavior">
+          <option value="straight">Straight</option>
+          <option value="turn_away">Turn away from missile</option>
+          <option value="turn_toward">Turn into missile</option>
+          <option value="roll_pitch">Constant roll + pitch defense</option>
+        </select>
+      </label>
+      <label>Flare mode
+        <select id="selFlares">
+          <option value="none">None</option>
+          <option value="bursts">Couple of bursts (2 × 4 flares)</option>
+          <option value="interval">Constant at interval (1 / 0.5 s)</option>
+        </select>
+      </label>
+      <div style="display:flex;flex-direction:column;gap:7px;justify-content:center;">
+        <label class="toggle"><input type="checkbox" id="chkAfterburner" checked /> Afterburner thermal signature</label>
+        <label class="toggle"><input type="checkbox" id="chkDircm" /> Add DIRCM test pod &amp; firing cue</label>
+      </div>
+    </div>
+    <div id="optStatus" class="hint" style="margin-top:7px;">Rear aspect · AB on · flares none · straight · custom</div>
+  </div>
+
+  <div class="card">
+    <div style="display:flex;align-items:center;justify-content:space-between;">
+      <span style="font-size:13px;font-weight:700;">SEEKER TELEMETRY</span>
+      <span id="phaseBadge" class="badge searching">SEARCHING</span>
+    </div>
+    <div class="grid">
+      <div class="stat"><div class="label">Range</div><div class="val" id="vRange">—</div></div>
+      <div class="stat"><div class="label">Sim Time / Frame</div><div class="val" id="vTime">—</div></div>
+      <div class="stat"><div class="label">NCC Score</div><div class="val" id="vNcc">—</div></div>
+      <div class="stat"><div class="label">Saturation %</div><div class="val" id="vSat">—</div></div>
+      <div class="stat"><div class="label">CCL Blobs</div><div class="val" id="vBlobs">—</div></div>
+      <div class="stat"><div class="label">Optical t_go</div><div class="val" id="vTgo">—</div></div>
+      <div class="stat"><div class="label">AGC Gain</div><div class="val" id="vAgc">—</div></div>
+      <div class="stat"><div class="label">Peak Radiance</div><div class="val" id="vMax">—</div></div>
+      <div class="stat"><div class="label">Missile Speed (SimWorld)</div><div class="val" id="vMissileSpeed">—</div></div>
+      <div class="stat"><div class="label">Published Closing Speed</div><div class="val" id="vClosing">—</div></div>
+      <div class="stat"><div class="label">Guidance Command Rate</div><div class="val" id="vCmd">—</div></div>
+      <div class="stat"><div class="label">Fin Deflection P / Y</div><div class="val" id="vFin">—</div></div>
+      <div class="stat"><div class="label">Digital Hybrid GNC</div><div class="val" id="vHybrid">—</div></div>
+      <div class="stat"><div class="label">Navigation / INS Drift</div><div class="val" id="vNav">—</div></div>
+      <div class="stat"><div class="label">Target Control P / R / Y</div><div class="val" id="vTargetInput">—</div></div>
+      <div class="stat"><div class="label">Target Bank / Pitch / Hdg</div><div class="val" id="vTargetAttitude">—</div></div>
+      <div class="stat"><div class="label">Real Flares Released</div><div class="val" id="vFlares">—</div></div>
+      <div class="stat"><div class="label">Flare / DIRCM Mode</div><div class="val" id="vMode">—</div></div>
+    </div>
+
+    <div class="section-title" style="display:flex;justify-content:space-between;align-items:center;">
+      <span>Isometric View (Actual SimWorld State)</span>
+      <span style="display:flex;gap:6px;">
+        <span id="badgeExploded" class="badge" style="background:rgba(255,255,255,0.06);color:var(--muted);border:1px solid var(--border);">UNEXPLODED</span>
+        <span id="badgeHit" class="badge" style="background:rgba(255,255,255,0.06);color:var(--muted);border:1px solid var(--border);">NO HIT</span>
+      </span>
+    </div>
+    <canvas id="topdown" width="420" height="230" style="width:100%;height:230px;background:#0d131b;border:1px solid var(--border);border-radius:6px;display:block;"></canvas>
+    <canvas id="isometric3d" width="840" height="460" style="display:none;width:100%;height:230px;background:#0d131b;border:1px solid var(--border);border-radius:6px;"></canvas>
+    <div id="modelStatus" class="hint" style="margin-top:4px;">Loading low-poly FBX models…</div>
+
+    <div class="section-title">NCC (green) &amp; Saturation % (red)</div>
+    <canvas id="spark" width="420" height="82"></canvas>
+
+    <div class="section-title">IIR Capabilities (Rebuilt SimWorld Fixture Counterfactuals)</div>
+    <div class="caps">
+      <label><input type="checkbox" data-bit="1" checked /> LocalBackgroundFilter (9×9 high-pass)</label>
+      <label><input type="checkbox" data-bit="2" checked /> AgcIntegrationControl</label>
+      <label><input type="checkbox" data-bit="4" checked /> SilhouetteNcc (9×9 + EMA adapt)</label>
+      <label><input type="checkbox" data-bit="8" /> MultiBlobPersistence (8-slot)</label>
+      <label><input type="checkbox" data-bit="16" checked /> OpticalExpansionTgo</label>
+      <label><input type="checkbox" data-bit="32" checked /> InsTerminalCoast</label>
+      <label><input type="checkbox" data-bit="64" /> DualBandSpectralGate</label>
+    </div>
+
+    <div class="hint">
+      Every frame, track, inertial coast, guidance command, fin deflection and fuze comes from the actual multi-body
+      <code>SimCore.SimWorld</code> → <code>OrdnanceDynamics.StepGuided</code> at 120 Hz (30 Hz FPA cadence).
+      The viewer owns only the synthetic fixtures, target autopilot/flare timing, HTTP bridge and canvas drawing.
+      Choosing any engagement option or capability rebuilds a fresh real SimWorld; production scripts and assets are not edited.<br />
+      Target P/R/Y values are the actual PlayerInput sent to FlightDynamics: <i>straight</i> uses a viewer-owned stabilizer
+      to hold wings-level near the horizon; <i>turn away</i> banks away from the missile; <i>turn into missile</i> banks toward its bearing.
+      Both turns pull with pitch −0.30 while banked. <i>roll + pitch</i> applies constant defense inputs (roll 0.066, pitch −0.35). Rear/front begin at 6 km and side at 4 km;
+      target starts at Mach 1.5 and the missile at Mach 2.5. <i>Constant interval</i> releases its first real flare at tick 0. Try front afterburner +
+      <i>roll + pitch</i>, or rear dry target + <i>roll + pitch</i> with <i>couple of bursts</i>, then remove <b>InsTerminalCoast</b>.
+    </div>
+  </div>
+</div>
+
+<script type="importmap">
+{ "imports": { "three": "/vendor/three/build/three.module.js", "three/addons/": "/vendor/three/examples/jsm/" } }
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
+
+const iirCanvas = document.getElementById('iir');
+const iirCtx = iirCanvas.getContext('2d');
+const ovCanvas = document.getElementById('overlay');
+const ovCtx = ovCanvas.getContext('2d');
+const sparkCanvas = document.getElementById('spark');
+const sparkCtx = sparkCanvas.getContext('2d');
+const tdCanvas = document.getElementById('topdown');
+const tdCtx = tdCanvas.getContext('2d');
+const isoCanvas = document.getElementById('isometric3d');
+const modelStatus = document.getElementById('modelStatus');
+
+let playing = true;
+const histNcc = [];
+const histSat = [];
+const MAX_HIST = 140;
+
+function colorMap(t, kind) {
+  t = Math.max(0, Math.min(1, t));
+  if (kind === 'whitehot') {
+    const v = Math.round(t * 255);
+    return [v, v, v];
+  }
+  if (kind === 'blackhot') {
+    const v = Math.round((1 - t) * 255);
+    return [v, v, v];
+  }
+  if (kind === 'nvg') {
+    return [Math.round(t * 60), Math.round(t * 255), Math.round(t * 95)];
+  }
+  // Ironbow
+  if (t < 0.25) {
+    const k = t / 0.25;
+    return [Math.round(k * 70), Math.round(k * 10), Math.round(20 + k * 90)];
+  } else if (t < 0.5) {
+    const k = (t - 0.25) / 0.25;
+    return [Math.round(70 + k * 140), Math.round(10 + k * 35), Math.round(110 - k * 40)];
+  } else if (t < 0.78) {
+    const k = (t - 0.5) / 0.28;
+    return [Math.round(210 + k * 45), Math.round(45 + k * 140), Math.round(70 - k * 55)];
+  } else {
+    const k = (t - 0.78) / 0.22;
+    return [255, Math.round(185 + k * 70), Math.round(15 + k * 240)];
+  }
+}
+
+function upsampleBilinear64to128(src) {
+  const out = new Float32Array(128 * 128);
+  for (let y = 0; y < 128; y++) {
+    const fy = (y + 0.5) * 0.5 - 0.5;
+    const y0 = Math.max(0, Math.min(63, Math.floor(fy)));
+    const y1 = Math.min(63, y0 + 1);
+    const ty = Math.max(0, Math.min(1, fy - y0));
+    for (let x = 0; x < 128; x++) {
+      const fx = (x + 0.5) * 0.5 - 0.5;
+      const x0 = Math.max(0, Math.min(63, Math.floor(fx)));
+      const x1 = Math.min(63, x0 + 1);
+      const tx = Math.max(0, Math.min(1, fx - x0));
+      const v00 = src[y0 * 64 + x0], v10 = src[y0 * 64 + x1];
+      const v01 = src[y1 * 64 + x0], v11 = src[y1 * 64 + x1];
+      const top = v00 + (v10 - v00) * tx;
+      const bot = v01 + (v11 - v01) * tx;
+      out[y * 128 + x] = top + (bot - top) * ty;
+    }
+  }
+  return out;
+}
+
+function drawFrame(d) {
+  const mode = document.getElementById('selUpsample').value;
+  const cmap = document.getElementById('selCmap').value;
+  const useLog = document.getElementById('chkLog').checked;
+  const dim = mode === '128' ? 128 : 64;
+  if (iirCanvas.width !== dim || iirCanvas.height !== dim) {
+    iirCanvas.width = dim;
+    iirCanvas.height = dim;
+  }
+
+  const data = mode === '128' ? upsampleBilinear64to128(d.frame) : d.frame;
+  const minV = d.minVal;
+  const maxV = Math.max(d.maxVal, minV + 1e-12);
+  const span = maxV - minV;
+  const logDenom = Math.log10(1 + span * 1e6);
+
+  const img = iirCtx.createImageData(dim, dim);
+  for (let i = 0; i < data.length; i++) {
+    const raw = Math.max(0, data[i] - minV);
+    const t = useLog
+      ? (logDenom > 0 ? Math.log10(1 + raw * 1e6) / logDenom : 0)
+      : raw / span;
+    const [r, g, b] = colorMap(t, cmap);
+    const o = i * 4;
+    img.data[o] = r;
+    img.data[o + 1] = g;
+    img.data[o + 2] = b;
+    img.data[o + 3] = 255;
+  }
+  iirCtx.putImageData(img, 0, 0);
+
+  // Overlay crosshair & centroid marker
+  ovCtx.clearRect(0, 0, 512, 512);
+  ovCtx.strokeStyle = 'rgba(220,230,242,0.35)';
+  ovCtx.lineWidth = 1;
+  ovCtx.beginPath();
+  ovCtx.moveTo(256, 232); ovCtx.lineTo(256, 248);
+  ovCtx.moveTo(256, 264); ovCtx.lineTo(256, 280);
+  ovCtx.moveTo(232, 256); ovCtx.lineTo(248, 256);
+  ovCtx.moveTo(264, 256); ovCtx.lineTo(280, 256);
+  ovCtx.stroke();
+
+  if (d.phase === 'Locked' || d.phase === 'Coasting') {
+    const cx = (d.centroidU + 0.5) * (512 / 64);
+    const cy = (d.centroidV + 0.5) * (512 / 64);
+    ovCtx.strokeStyle = d.phase === 'Coasting' ? '#f5b942' : '#38e59b';
+    ovCtx.lineWidth = 2;
+    ovCtx.strokeRect(cx - 18, cy - 18, 36, 36);
+  }
+  if (d.coastSat) {
+    ovCtx.fillStyle = 'rgba(255,91,110,0.85)';
+    ovCtx.font = 'bold 16px monospace';
+    ovCtx.fillText('SATURATION — INS COAST', 18, 30);
+  } else if (d.coastNcc) {
+    ovCtx.fillStyle = 'rgba(245,185,66,0.9)';
+    ovCtx.font = 'bold 16px monospace';
+    ovCtx.fillText('NCC BREAK — INS COAST', 18, 30);
+  }
+
+  // Telemetry
+  const badge = document.getElementById('phaseBadge');
+  badge.textContent = d.phase.toUpperCase();
+  badge.className = 'badge ' + d.phase.toLowerCase();
+  document.getElementById('vRange').textContent = (d.rangeM / 1000).toFixed(2) + ' km';
+  document.getElementById('vTime').textContent = d.simTimeS.toFixed(2) + ' s (#' + d.frameIdx + ')';
+  document.getElementById('vNcc').textContent = d.nccEval ? d.ncc.toFixed(3) : '—';
+  document.getElementById('vSat').textContent = (d.satFrac * 100).toFixed(1) + '%';
+  document.getElementById('vBlobs').textContent = String(d.blobs);
+  document.getElementById('vTgo').textContent = d.tgoValid ? d.tgoS.toFixed(2) + ' s' : '—';
+  document.getElementById('vAgc').textContent = d.agcGain.toFixed(3);
+  document.getElementById('vMax').textContent = d.maxVal.toExponential(2);
+  const g = d.guidance || {};
+  document.getElementById('vMissileSpeed').textContent = Number.isFinite(g.missileSpeedMps) ? g.missileSpeedMps.toFixed(0) + ' m/s' : '—';
+  document.getElementById('vClosing').textContent = d.closingSpeedMps > 0
+    ? d.closingSpeedMps.toFixed(0) + ' m/s (' + d.closingSource.replace('InsOrOpticalExpansion', 'INS/optical') + ')'
+    : '—';
+  document.getElementById('vCmd').textContent = g.initialized
+    ? Math.max(Math.hypot(g.cmdRatePitchDegS, g.cmdRateYawDegS), 0).toFixed(2) + ' °/s'
+    : '—';
+  document.getElementById('vFin').textContent = g.initialized
+    ? g.finPitchDeg.toFixed(2) + '° / ' + g.finYawDeg.toFixed(2) + '°'
+    : '—';
+  document.getElementById('vHybrid').textContent = g.hybridValid
+    ? 'VALID · ' + (g.fusedChannelCount > 0 ? 'fused ' + g.fusedChannelCount + ' ch' : 'bearing-only') + ' · slot ' + g.activeSourceSlot
+    : '—';
+  document.getElementById('vNav').textContent = g.initialized
+    ? (g.navGnssAided ? 'GNSS-aided · ' : 'Free-running · ') + g.navInsDriftM.toFixed(2) + ' m'
+    : '—';
+  const tc = d.targetControl || {};
+  const fs = d.flareState || {};
+  const opts = d.options || {};
+  document.getElementById('vTargetInput').textContent = Number.isFinite(tc.pitchLin)
+    ? `${tc.pitchLin.toFixed(2)} / ${tc.rollLin.toFixed(2)} / ${tc.yawLin.toFixed(2)}`
+    : '—';
+  document.getElementById('vTargetAttitude').textContent = Number.isFinite(tc.bankDeg)
+    ? `${tc.bankDeg.toFixed(0)}° / ${tc.pitchDeg.toFixed(0)}° / ${tc.headingDeg.toFixed(0)}°`
+    : '—';
+  document.getElementById('vFlares').textContent = `${fs.dispensedTotal ?? 0} total · ${fs.active ?? 0} active`;
+  document.getElementById('vMode').textContent = `${opts.flares || 'none'}${opts.dircmPod ? ' · DIRCM' : ''}${fs.triggered ? ' · started ' + fs.triggerTimeS.toFixed(2) + 's' : ''}`;
+  document.getElementById('optStatus').textContent = `${opts.label || d.scenarioLabel} · ${d.scenario === 'custom' ? 'custom build' : 'quick preset'}`;
+  document.getElementById('optPresetTag').textContent = d.scenario === 'custom' ? 'CUSTOM' : 'PRESET';
+  // Keep the builder in sync with the authoritative server options (presets, Reset, API clients).
+  if (opts.aspect) document.getElementById('selAspect').value = opts.aspect;
+  if (opts.behavior) document.getElementById('selBehavior').value = opts.behavior;
+  if (opts.flares) document.getElementById('selFlares').value = opts.flares;
+  if (typeof opts.afterburner === 'boolean') document.getElementById('chkAfterburner').checked = opts.afterburner;
+  if (typeof opts.dircmPod === 'boolean') document.getElementById('chkDircm').checked = opts.dircmPod;
+
+  // Sparkline
+  histNcc.push(d.nccEval ? Math.max(0, Math.min(1, d.ncc)) : 0);
+  histSat.push(Math.max(0, Math.min(1, d.satFrac)));
+  if (histNcc.length > MAX_HIST) histNcc.shift();
+  if (histSat.length > MAX_HIST) histSat.shift();
+
+  sparkCtx.clearRect(0, 0, sparkCanvas.width, sparkCanvas.height);
+  const w = sparkCanvas.width, h = sparkCanvas.height;
+  sparkCtx.strokeStyle = 'rgba(255,255,255,0.08)';
+  sparkCtx.beginPath(); sparkCtx.moveTo(0, h * 0.35); sparkCtx.lineTo(w, h * 0.35); sparkCtx.stroke();
+  const drawSeries = (arr, col) => {
+    sparkCtx.strokeStyle = col;
+    sparkCtx.lineWidth = 1.8;
+    sparkCtx.beginPath();
+    for (let i = 0; i < arr.length; i++) {
+      const x = (i / (MAX_HIST - 1)) * w;
+      const y = h - 4 - arr[i] * (h - 8);
+      if (i === 0) sparkCtx.moveTo(x, y); else sparkCtx.lineTo(x, y);
+    }
+    sparkCtx.stroke();
+  };
+  drawSeries(histNcc, '#38e59b');
+  drawSeries(histSat, '#ff5b6e');
+
+  if (d.scene) {
+    drawIsometricView(d.scene, d.phase, d.lethality);
+  }
+  if (d.lethality) {
+    const bExp = document.getElementById('badgeExploded');
+    const bHit = document.getElementById('badgeHit');
+    if (d.lethality.exploded) {
+      bExp.textContent = `FUZE: ${d.lethality.fuzeReason} (min ${d.lethality.cpaM.toFixed(1)} m)`;
+      bExp.style.background = 'rgba(245,185,66,0.22)';
+      bExp.style.color = '#f5b942';
+      bExp.style.borderColor = '#f5b942';
+      if (d.lethality.planeHit) {
+        bHit.textContent = 'TARGET DESTROYED';
+        bHit.style.background = 'rgba(255,91,110,0.22)';
+        bHit.style.color = '#ff5b6e';
+        bHit.style.borderColor = '#ff5b6e';
+      } else {
+        bHit.textContent = 'MISSED / NO KILL';
+        bHit.style.background = 'rgba(127,146,171,0.18)';
+        bHit.style.color = '#dce6f2';
+        bHit.style.borderColor = '#7f92ab';
+      }
+    } else {
+      bExp.textContent = 'UNEXPLODED';
+      bExp.style.background = 'rgba(255,255,255,0.06)';
+      bExp.style.color = '#7f92ab';
+      bExp.style.borderColor = '#253142';
+      bHit.textContent = 'NO HIT';
+      bHit.style.background = 'rgba(255,255,255,0.06)';
+      bHit.style.color = '#7f92ab';
+      bHit.style.borderColor = '#253142';
+    }
+  }
+}
+
+function drawIsometric(scene, phase, lethality) {
+  const w = tdCanvas.width;
+  const h = tdCanvas.height;
+  tdCtx.clearRect(0, 0, w, h);
+
+  // Stationary isometric camera centered on world (1500, 0, 4950)
+  const REF_Z = 4850.0;
+  const iso = (x, y, z) => {
+    const cx = x - 1450.0;
+    const cy = y;
+    const cz = z - REF_Z;
+    // Steeper isometric projection so lateral turns and drop lines separate cleanly
+    const sx = (w * 0.50) + (cx * 0.098) - (cy * 0.115);
+    const sy = (h * 0.64) + (cx * 0.045) + (cy * 0.11) - (cz * 0.30);
+    return [sx, sy];
+  };
+
+  // Low reference plane grid (X: 0..3000 step 500, Y: -300..300 step 150)
+  tdCtx.strokeStyle = 'rgba(120,160,210,0.14)';
+  tdCtx.lineWidth = 1;
+  for (let x = 0; x <= 3000; x += 500) {
+    const [x0, y0] = iso(x, -300, REF_Z);
+    const [x1, y1] = iso(x, 300, REF_Z);
+    tdCtx.beginPath(); tdCtx.moveTo(x0, y0); tdCtx.lineTo(x1, y1); tdCtx.stroke();
+  }
+  for (let y = -300; y <= 300; y += 150) {
+    const [x0, y0] = iso(0, y, REF_Z);
+    const [x1, y1] = iso(3000, y, REF_Z);
+    tdCtx.beginPath(); tdCtx.moveTo(x0, y0); tdCtx.lineTo(x1, y1); tdCtx.stroke();
+  }
+
+  const drawDrop = (x, y, z, color) => {
+    const [bx, by] = iso(x, y, REF_Z);
+    const [tx, ty] = iso(x, y, z);
+    tdCtx.save();
+    tdCtx.strokeStyle = color;
+    tdCtx.lineWidth = 1;
+    tdCtx.setLineDash([2, 3]);
+    tdCtx.beginPath(); tdCtx.moveTo(bx, by); tdCtx.lineTo(tx, ty); tdCtx.stroke();
+    tdCtx.restore();
+    tdCtx.fillStyle = color;
+    tdCtx.beginPath(); tdCtx.arc(bx, by, 1.8, 0, Math.PI * 2); tdCtx.fill();
+    return [tx, ty];
+  };
+
+  const mz = scene.missile.z ?? 5000.0;
+  const tz = scene.target.z ?? 5000.0;
+
+  // Flares (drop lines + dots)
+  if (scene.flares) {
+    for (const f of scene.flares) {
+      const fz = f.z ?? 5000.0;
+      const alpha = Math.max(0.25, Math.min(1, f.burn));
+      const [fx, fy] = drawDrop(f.x, f.y, fz, `rgba(255,195,65,${alpha * 0.45})`);
+      const r = 2 + Math.min(3.5, f.burn * 3.2);
+      tdCtx.fillStyle = `rgba(255,195,65,${alpha})`;
+      tdCtx.beginPath(); tdCtx.arc(fx, fy, r, 0, Math.PI * 2); tdCtx.fill();
+    }
+  }
+
+  // Drop lines for missile & target
+  const [mx, my] = drawDrop(scene.missile.x, scene.missile.y, mz, 'rgba(56,229,155,0.45)');
+  const [tx, ty] = drawDrop(scene.target.x, scene.target.y, tz, 'rgba(74,168,255,0.45)');
+
+  // Real DIRCM firing platform and emitted beam-to-missile geometry.
+  if (scene.dircmPos) {
+    const [px, py] = drawDrop(scene.dircmPos.x, scene.dircmPos.y, scene.dircmPos.z, 'rgba(255,91,110,0.4)');
+    tdCtx.fillStyle = scene.dircm ? '#ff5b6e' : '#9b4450';
+    tdCtx.fillRect(px - 3.5, py - 3.5, 7, 7);
+    if (scene.dircm) {
+      tdCtx.save();
+      tdCtx.strokeStyle = 'rgba(255,91,110,0.9)';
+      tdCtx.lineWidth = 2.2;
+      tdCtx.beginPath();
+      tdCtx.moveTo(px, py);
+      tdCtx.lineTo(mx, my);
+      tdCtx.stroke();
+      tdCtx.restore();
+    }
+  }
+
+  // Missile locked LOS direction ray (from missile along actual seeker LosDirWorld, not true target pos)
+  if (scene.losDir) {
+    const lLen = Math.hypot(scene.losDir.x, scene.losDir.y, scene.losDir.z);
+    if (lLen > 1e-4) {
+      const rayDist = Math.max(400, Math.min(3000, scene.losLen || 2000));
+      const ex = scene.missile.x + (scene.losDir.x / lLen) * rayDist;
+      const ey = scene.missile.y + (scene.losDir.y / lLen) * rayDist;
+      const ez = mz + (scene.losDir.z / lLen) * rayDist;
+      const [rx, ry] = iso(ex, ey, ez);
+      tdCtx.save();
+      tdCtx.setLineDash([5, 5]);
+      tdCtx.strokeStyle = phase === 'Locked' ? 'rgba(56,229,155,0.65)' : (phase === 'Coasting' ? 'rgba(245,185,66,0.75)' : 'rgba(127,146,171,0.35)');
+      tdCtx.lineWidth = 1.3;
+      tdCtx.beginPath(); tdCtx.moveTo(mx, my); tdCtx.lineTo(rx, ry); tdCtx.stroke();
+      tdCtx.restore();
+    }
+  }
+
+  // Helper: draw a true 3D triangle projected through iso() with nose pointing along (vx, vy, vz).
+  const draw3DTriangle = (pos, vel, noseLenM, tailLenM, halfSpanM, color) => {
+    const vLen = Math.hypot(vel.vx ?? 1, vel.vy ?? 0, vel.vz ?? 0) || 1;
+    const fx = (vel.vx ?? 1) / vLen, fy = (vel.vy ?? 0) / vLen, fz = (vel.vz ?? 0) / vLen;
+    // Right vector = normalize(forward x worldUp(0,0,1))
+    let rx = fy, ry = -fx, rz = 0;
+    const rLen = Math.hypot(rx, ry);
+    if (rLen > 1e-4) { rx /= rLen; ry /= rLen; } else { rx = 0; ry = 1; rz = 0; }
+
+    const nose = iso(pos.x + fx * noseLenM, pos.y + fy * noseLenM, pos.z + fz * noseLenM);
+    const left = iso(pos.x - fx * tailLenM - rx * halfSpanM, pos.y - fy * tailLenM - ry * halfSpanM, pos.z - fz * tailLenM);
+    const right = iso(pos.x - fx * tailLenM + rx * halfSpanM, pos.y - fy * tailLenM + ry * halfSpanM, pos.z - fz * tailLenM);
+
+    tdCtx.fillStyle = color;
+    tdCtx.strokeStyle = 'rgba(10,14,20,0.9)';
+    tdCtx.lineWidth = 1;
+    tdCtx.beginPath();
+    tdCtx.moveTo(nose[0], nose[1]);
+    tdCtx.lineTo(left[0], left[1]);
+    tdCtx.lineTo(right[0], right[1]);
+    tdCtx.closePath();
+    tdCtx.fill();
+    tdCtx.stroke();
+
+    // Crisp nose dot so direction is unmistakable
+    tdCtx.fillStyle = '#ffffff';
+    tdCtx.beginPath(); tdCtx.arc(nose[0], nose[1], 1.6, 0, Math.PI * 2); tdCtx.fill();
+  };
+
+  // Target plane (3D triangle, nose = front)
+  draw3DTriangle(
+    { x: scene.target.x, y: scene.target.y, z: tz },
+    scene.target,
+    115, 70, 58,
+    '#4aa8ff');
+
+  // Missile (3D stretched dart triangle, nose = front)
+  draw3DTriangle(
+    { x: scene.missile.x, y: scene.missile.y, z: mz },
+    scene.missile,
+    155, 75, 28,
+    phase === 'Coasting' ? '#f5b942' : (phase === 'Locked' ? '#38e59b' : '#ff5b6e'));
+
+  // Detonation splash burst
+  if (lethality && lethality.exploded) {
+    const [ex, ey] = iso(lethality.detX, lethality.detY, lethality.detZ);
+    const radius = Math.min(34, 8 + lethality.postFrames * 0.9);
+    const alpha = Math.max(0.15, 1.0 - lethality.postFrames / 48);
+    tdCtx.strokeStyle = `rgba(255,140,40,${alpha})`;
+    tdCtx.fillStyle = `rgba(255,80,50,${alpha * 0.35})`;
+    tdCtx.lineWidth = 2;
+    tdCtx.beginPath(); tdCtx.arc(ex, ey, radius, 0, Math.PI * 2); tdCtx.fill(); tdCtx.stroke();
+  }
+
+  // Legend
+  tdCtx.fillStyle = 'rgba(220,230,242,0.7)';
+  tdCtx.font = '10px monospace';
+  tdCtx.fillText('▲ Target   ▸ Guided Missile   ● Flare   ■ DIRCM pod', 8, h - 7);
+}
+
+// ---------------------------------------------------------------------------
+// Optional WebGL isometric layer: real low-poly FBX meshes with procedural
+// matcap shading. The 2D isometric renderer above remains the automatic fallback.
+// ---------------------------------------------------------------------------
+const ISO_CENTER_X = 1150.0;
+const ISO_CENTER_Z = 4900.0;
+const ISO_ASPECT = 840 / 460;
+const ISO_CAMERA_DISTANCE = 6000 * Math.sqrt(3);
+const ISO_FIT_MARGIN = 260.0;
+const ISO_MIN_HALF_HEIGHT = 650.0;
+const ISO_VIEW_DIRECTION = new THREE.Vector3(1, 1, 1).normalize();
+let iso = null;
+let isoError = null;
+
+function isoPosition(p) {
+  // World X east → Three X, world altitude Z → Three Y up, world Y lateral → Three Z.
+  return new THREE.Vector3(p.x - ISO_CENTER_X, p.z - ISO_CENTER_Z, p.y);
+}
+
+function isoDirection(v) {
+  const d = new THREE.Vector3(v.vx ?? v.x ?? 0, v.vz ?? v.z ?? 0, v.vy ?? v.y ?? 0);
+  return d.lengthSq() > 1e-12 ? d.normalize() : new THREE.Vector3(1, 0, 0);
+}
+
+function frameIsoCamera(shell, scene) {
+  // The engagement now spans several kilometres. Follow the live formation and widen the
+  // orthographic frustum only as needed, so both the F-16 and R-77 stay on screen.
+  const camera = shell.camera;
+  const points = [isoPosition(scene.target), isoPosition(scene.missile)];
+  for (const f of scene.flares || []) points.push(isoPosition(f));
+  if (scene.dircmPos) points.push(isoPosition(scene.dircmPos));
+  const box = new THREE.Box3().setFromPoints(points);
+  const center = box.getCenter(new THREE.Vector3());
+  camera.position.copy(center).addScaledVector(ISO_VIEW_DIRECTION, ISO_CAMERA_DISTANCE);
+  camera.lookAt(center);
+  camera.updateMatrixWorld(true);
+
+  // Measure the camera-facing projected extents, then fit them without stretching the aspect.
+  const worldToCamera = new THREE.Matrix4().copy(camera.matrixWorld).invert();
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  const q = new THREE.Vector3();
+  for (const p of points) {
+    q.copy(p).applyMatrix4(worldToCamera);
+    minX = Math.min(minX, q.x); maxX = Math.max(maxX, q.x);
+    minY = Math.min(minY, q.y); maxY = Math.max(maxY, q.y);
+  }
+  const midX = (minX + maxX) * 0.5;
+  const midY = (minY + maxY) * 0.5;
+  const halfSpanX = (maxX - minX) * 0.5;
+  const halfSpanY = (maxY - minY) * 0.5;
+  const halfH = Math.max(ISO_MIN_HALF_HEIGHT, halfSpanY + ISO_FIT_MARGIN,
+    (halfSpanX + ISO_FIT_MARGIN) / ISO_ASPECT);
+  const halfW = halfH * ISO_ASPECT;
+  camera.left = midX - halfW;
+  camera.right = midX + halfW;
+  camera.bottom = midY - halfH;
+  camera.top = midY + halfH;
+  camera.updateProjectionMatrix();
+
+  // Keep the ground reference under the engagement; snap to one grid cell (150 m) to avoid sliding.
+  const cell = 150.0;
+  shell.grid.position.set(Math.round(center.x / cell) * cell, 0, Math.round(center.z / cell) * cell);
+}
+
+function isoVector(v) {
+  // Raw SimWorld direction (world X, Y lateral, Z up) → Three axes (X, Y up, Z lateral).
+  return new THREE.Vector3(v.x ?? 0, v.z ?? 0, v.y ?? 0);
+}
+
+function makeMatcapTexture(r, g, b) {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  const img = ctx.createImageData(size, size);
+  // Key light from upper-left, with a soft specular lobe and slight rim glow.
+  let lx = -0.48, ly = -0.62, lz = 0.62;
+  let ll = Math.hypot(lx, ly, lz);
+  lx /= ll; ly /= ll; lz /= ll;
+  let hx = lx, hy = ly, hz = lz + 1.0;
+  let hl = Math.hypot(hx, hy, hz);
+  hx /= hl; hy /= hl; hz /= hl;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const nx = ((x + 0.5) / size) * 2 - 1;
+      const ny = ((y + 0.5) / size) * 2 - 1;
+      const r2 = nx * nx + ny * ny;
+      const o = (y * size + x) * 4;
+      if (r2 > 1.0) {
+        img.data[o] = 10; img.data[o + 1] = 15; img.data[o + 2] = 22; img.data[o + 3] = 255;
+        continue;
+      }
+      const nz = Math.sqrt(1.0 - r2);
+      const diffuse = Math.max(0, nx * lx + ny * ly + nz * lz);
+      const spec = Math.pow(Math.max(0, nx * hx + ny * hy + nz * hz), 28.0);
+      const rim = Math.pow(1.0 - nz, 2.4);
+      const k = 0.23 + 0.62 * diffuse + 0.52 * spec + 0.09 * rim;
+      img.data[o] = Math.min(255, Math.round(r * k));
+      img.data[o + 1] = Math.min(255, Math.round(g * k));
+      img.data[o + 2] = Math.min(255, Math.round(b * k));
+      img.data[o + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+function prepareFbxModel(raw, displayScale, matcapMaterial) {
+  raw.updateMatrixWorld(true);
+  const bounds = new THREE.Box3().setFromObject(raw);
+  const size = bounds.getSize(new THREE.Vector3());
+  const center = bounds.getCenter(new THREE.Vector3());
+  let meshes = 0;
+  let triangles = 0;
+  raw.traverse((o) => {
+    if (!o.isMesh || !o.geometry) return;
+    meshes++;
+    const g = o.geometry;
+    if (!g.attributes.normal) g.computeVertexNormals();
+    triangles += Math.floor((g.index ? g.index.count : g.attributes.position.count) / 3);
+    o.material = matcapMaterial;
+  });
+  if (meshes === 0 || triangles === 0 || !(size.z > 1e-6)) {
+    throw new Error(`FBX contains no usable Z-forward mesh (meshes=${meshes}, triangles=${triangles}, size=${size.toArray().map(v => v.toFixed(3))})`);
+  }
+  // These exports are centimetre-scale raw FBX units with -Z forward/Y up. Normalise to metres
+  // at a shared display exaggeration so the models stay legible at kilometre world spacing.
+  const rawUnitToMeters = size.z > 100 ? 0.01 : 1.0;
+  const sourceSizeM = size.clone().multiplyScalar(rawUnitToMeters);
+  raw.position.sub(center);
+  const normalized = new THREE.Group();
+  normalized.add(raw);
+  normalized.scale.setScalar(rawUnitToMeters * displayScale);
+  return { object: normalized, sizeM: sourceSizeM, displayScale, meshes, triangles };
+}
+
+function orientPivot(pivot, body) {
+  pivot.position.copy(isoPosition(body));
+  const attitude = body.attitude;
+  if (attitude && attitude.forward && attitude.up) {
+    // Follow actual FlightDynamics body attitude, so bank/pitch defense is visible on the mesh.
+    const forward = isoVector(attitude.forward).normalize();
+    const up = isoVector(attitude.up);
+    up.addScaledVector(forward, -up.dot(forward)).normalize(); // re-orthogonalise
+    // FBX is -Z forward / +Y up. Map local +Y → body up, local -Z → body forward.
+    const localX = new THREE.Vector3().crossVectors(forward, up);
+    const localZ = forward.clone().negate();
+    pivot.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(localX, up, localZ));
+    return;
+  }
+  // Defensive fallback for an older server payload: point -Z along velocity.
+  const dir = isoDirection(body);
+  pivot.up.set(0, 1, 0);
+  pivot.quaternion.identity();
+  pivot.lookAt(pivot.position.clone().sub(dir));
+}
+
+function setLineEndpoints(line, a, b) {
+  const attr = line.geometry.attributes.position;
+  attr.setXYZ(0, a.x, a.y, a.z);
+  attr.setXYZ(1, b.x, b.y, b.z);
+  attr.needsUpdate = true;
+}
+
+function setupIsometric3D() {
+  const renderer = new THREE.WebGLRenderer({ canvas: isoCanvas, antialias: true, alpha: false });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setSize(840, 460, false);
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.setClearColor(0x0d131b, 1);
+  const scene = new THREE.Scene();
+  const halfH = 650;
+  const halfW = halfH * (840 / 460);
+  const camera = new THREE.OrthographicCamera(-halfW, halfW, halfH, -halfH, 1, 24000);
+  camera.position.set(6000, 6000, 6000);
+  camera.up.set(0, 1, 0);
+  camera.lookAt(0, 0, 0);
+
+  const grid = new THREE.GridHelper(3600, 24, 0x345575, 0x1a2a3c);
+  grid.position.y = 0;
+  grid.material.transparent = true;
+  grid.material.opacity = 0.46;
+  scene.add(grid);
+
+  const flareGroup = new THREE.Group();
+  scene.add(flareGroup);
+  const flareGeometry = new THREE.SphereGeometry(1, 8, 6);
+  const flareMaterial = new THREE.MeshBasicMaterial({ color: 0xffc341 });
+
+  const pod = new THREE.Mesh(
+    new THREE.BoxGeometry(34, 18, 22),
+    new THREE.MeshBasicMaterial({ color: 0xff5b6e }));
+  pod.visible = false;
+  scene.add(pod);
+
+  const beamGeometry = new THREE.BufferGeometry();
+  beamGeometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3));
+  const beam = new THREE.Line(beamGeometry, new THREE.LineBasicMaterial({ color: 0xff5b6e, transparent: true, opacity: 0.92, depthTest: false }));
+  beam.frustumCulled = false;
+  beam.renderOrder = 6;
+  beam.visible = false;
+  scene.add(beam);
+
+  const losGeometry = new THREE.BufferGeometry();
+  losGeometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3));
+  const los = new THREE.Line(losGeometry, new THREE.LineDashedMaterial({ color: 0x38e59b, transparent: true, opacity: 0.64, dashSize: 24, gapSize: 18, depthTest: false }));
+  los.frustumCulled = false;
+  los.renderOrder = 5;
+  los.visible = false;
+  scene.add(los);
+
+  const splash = new THREE.Mesh(
+    new THREE.SphereGeometry(1, 10, 7),
+    new THREE.MeshBasicMaterial({ color: 0xff8c32, wireframe: true, transparent: true, opacity: 0.8 }));
+  splash.frustumCulled = false;
+  splash.visible = false;
+  scene.add(splash);
+
+  return {
+    renderer, scene, camera, grid, flareGroup, flareGeometry, flareMaterial,
+    pod, beam, los, splash, f16: null, r77: null, ready: false,
+  };
+}
+
+async function initIsometric3D() {
+  try {
+    const shell = setupIsometric3D();
+    iso = shell;
+    const loader = new FBXLoader();
+    const [f16Raw, r77Raw] = await Promise.all([
+      loader.loadAsync('/assets/models/f16_test0.fbx'),
+      loader.loadAsync('/assets/models/r77_test0.fbx'),
+    ]);
+    const jetMatcap = makeMatcapTexture(150, 182, 220);
+    const missileMatcap = makeMatcapTexture(222, 192, 148);
+    const jetMaterial = new THREE.MeshMatcapMaterial({ matcap: jetMatcap, color: 0xffffff, flatShading: true, side: THREE.DoubleSide });
+    const missileMaterial = new THREE.MeshMatcapMaterial({ matcap: missileMatcap, color: 0xffffff, flatShading: true, side: THREE.DoubleSide });
+    // Actual world spacing stays in metres. Only mesh size is exaggerated (~20.5x); the live
+    // formation-fitting camera keeps both aircraft legible as the range closes.
+    const DISPLAY_SCALE = 20.5;
+    const f16 = prepareFbxModel(f16Raw, DISPLAY_SCALE, jetMaterial);
+    const r77 = prepareFbxModel(r77Raw, DISPLAY_SCALE, missileMaterial);
+    const f16Pivot = new THREE.Group();
+    const r77Pivot = new THREE.Group();
+    f16Pivot.add(f16.object);
+    r77Pivot.add(r77.object);
+    f16Pivot.traverse((o) => { if (o.isMesh) o.frustumCulled = false; });
+    r77Pivot.traverse((o) => { if (o.isMesh) o.frustumCulled = false; });
+    shell.scene.add(f16Pivot, r77Pivot);
+    shell.f16 = { pivot: f16Pivot, info: f16 };
+    shell.r77 = { pivot: r77Pivot, info: r77 };
+    shell.ready = true;
+    tdCanvas.style.display = 'none';
+    isoCanvas.style.display = 'block';
+    const dims = (info) => `${info.sizeM.x.toFixed(2)}×${info.sizeM.y.toFixed(2)}×${info.sizeM.z.toFixed(2)} m`;
+    modelStatus.style.color = 'var(--muted)';
+    modelStatus.textContent = `FBX + matcap live: f16_test0 ${f16.meshes} mesh/${f16.triangles} tris, source ${dims(f16)} · r77_test0 ${r77.meshes} mesh/${r77.triangles} tris, source ${dims(r77)} · both shaped at ×${DISPLAY_SCALE.toFixed(1)} real size for visibility`;
+  } catch (err) {
+    isoError = err && err.message ? err.message : String(err);
+    console.error('Isometric FBX/WebGL unavailable; keeping 2D fallback:', err);
+    iso = null;
+    isoCanvas.style.display = 'none';
+    tdCanvas.style.display = 'block';
+    modelStatus.style.color = 'var(--red)';
+    modelStatus.textContent = `FBX/WebGL unavailable — 2D fallback active: ${isoError}`;
+  }
+}
+
+function drawIsometricView(scene, phase, lethality) {
+  if (!iso || !iso.ready || !iso.f16 || !iso.r77) {
+    drawIsometric(scene, phase, lethality);
+    return;
+  }
+
+  orientPivot(iso.f16.pivot, scene.target);
+  orientPivot(iso.r77.pivot, scene.missile);
+
+  const flares = scene.flares || [];
+  while (iso.flareGroup.children.length > flares.length) iso.flareGroup.remove(iso.flareGroup.children[iso.flareGroup.children.length - 1]);
+  while (iso.flareGroup.children.length < flares.length) iso.flareGroup.add(new THREE.Mesh(iso.flareGeometry, iso.flareMaterial));
+  for (let i = 0; i < flares.length; i++) {
+    const f = flares[i];
+    const mesh = iso.flareGroup.children[i];
+    mesh.position.copy(isoPosition(f));
+    const radius = 13 + 23 * Math.max(0.05, Math.min(1, f.burn));
+    mesh.scale.setScalar(radius);
+  }
+
+  const missilePos = isoPosition(scene.missile);
+  const dircmOn = Boolean(scene.dircm);
+  iso.pod.visible = Boolean(scene.dircmPos);
+  iso.beam.visible = dircmOn && Boolean(scene.dircmPos);
+  if (iso.pod.visible) {
+    iso.pod.position.copy(isoPosition(scene.dircmPos));
+    if (iso.beam.visible) setLineEndpoints(iso.beam, iso.pod.position, missilePos);
+  }
+
+  const losLen = Math.hypot(scene.losDir?.x || 0, scene.losDir?.y || 0, scene.losDir?.z || 0);
+  iso.los.visible = losLen > 1e-4;
+  if (iso.los.visible) {
+    const rayDist = Math.max(400, Math.min(1600, scene.losLen || 1000));
+    const d = isoDirection(scene.losDir);
+    setLineEndpoints(iso.los, missilePos, missilePos.clone().addScaledVector(d, rayDist));
+    iso.los.material.color.setHex(phase === 'Locked' ? 0x38e69b : (phase === 'Coasting' ? 0xf5b942 : 0x7f92ab));
+    iso.los.computeLineDistances();
+  }
+
+  if (lethality && lethality.exploded) {
+    iso.splash.visible = true;
+    iso.splash.position.copy(isoPosition({ x: lethality.detX, y: lethality.detY, z: lethality.detZ }));
+    const radius = 20 + lethality.postFrames * 1.8;
+    iso.splash.scale.setScalar(radius);
+    iso.splash.material.opacity = Math.max(0.12, 0.85 - lethality.postFrames / 58);
+    iso.splash.rotation.y += 0.03;
+  } else {
+    iso.splash.visible = false;
+  }
+
+  frameIsoCamera(iso, scene);
+  iso.renderer.render(iso.scene, iso.camera);
+}
+
+initIsometric3D();
+
+async function ctrl(params) {
+  await fetch('/api/control?' + new URLSearchParams(params));
+  const r = await fetch('/api/frame?advance=0');
+  drawFrame(await r.json());
+}
+
+document.getElementById('btnPlay').onclick = async () => {
+  playing = !playing;
+  document.getElementById('btnPlay').textContent = playing ? 'Pause' : 'Play';
+  await ctrl({ action: playing ? 'play' : 'pause' });
+};
+document.getElementById('btnStep').onclick = async () => {
+  playing = false;
+  document.getElementById('btnPlay').textContent = 'Play';
+  await ctrl({ action: 'step' });
+};
+document.getElementById('btnReset').onclick = async () => {
+  histNcc.length = 0; histSat.length = 0;
+  await ctrl({ action: 'reset' });
+};
+async function applyEngagementOptions() {
+  histNcc.length = 0; histSat.length = 0;
+  await ctrl({
+    aspect: document.getElementById('selAspect').value,
+    afterburner: document.getElementById('chkAfterburner').checked ? '1' : '0',
+    flares: document.getElementById('selFlares').value,
+    behavior: document.getElementById('selBehavior').value,
+    dircm: document.getElementById('chkDircm').checked ? '1' : '0',
+  });
+}
+for (const id of ['selAspect', 'selBehavior', 'selFlares', 'chkAfterburner', 'chkDircm']) {
+  document.getElementById(id).onchange = applyEngagementOptions;
+}
+document.querySelectorAll('.caps input[type=checkbox]').forEach(cb => {
+  cb.onchange = async () => {
+    let mask = 0;
+    document.querySelectorAll('.caps input[type=checkbox]').forEach(c => {
+      if (c.checked) mask |= parseInt(c.dataset.bit, 10);
+    });
+    histNcc.length = 0; histSat.length = 0;
+    await ctrl({ caps: String(mask) });
+  };
+});
+
+async function tick() {
+  try {
+    const r = await fetch('/api/frame?advance=' + (playing ? '1' : '0'));
+    drawFrame(await r.json());
+  } catch (e) {
+    // Retry on next frame.
+  }
+  setTimeout(tick, 33);
+}
+tick();
+</script>
+</body>
+</html>
