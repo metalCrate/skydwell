@@ -7,9 +7,12 @@ namespace SimCore;
 public sealed partial class SimWorld
 {
     private const uint MultiBodySchemaVersion = 18;
+    private const uint MultiBodyDualRegimeSchemaVersion = 20;
     private const int MaxDispenseClouds = 16;
 
     private readonly bool isMultiBody;
+    // Sticky for the world's lifetime: any dual-regime airframe spawn selects schema 20, including after despawn.
+    private bool hasDualRegimeAirframe;
     private readonly SimEntityKind[]? slotKind;
     private readonly byte[]? slotFaction;
     private readonly Vec3d[]? slotPrevPosM;
@@ -189,6 +192,11 @@ public sealed partial class SimWorld
             Terrain = terrain,
             TerrainPath = groundKey,
         };
+        if (airframe.HasDualRegimePropulsion)
+        {
+            hasDualRegimeAirframe = true;
+        }
+
         airframeStates![idx] = prepared;
         airframePrevVelMps![idx] = prepared.VelocityMps;
         slotPrevPosM![idx] = prepared.PositionM;
@@ -1129,6 +1137,7 @@ public sealed partial class SimWorld
 
     private void CopyMultiBodyTo(SimWorld destination)
     {
+        destination.hasDualRegimeAirframe = hasDualRegimeAirframe;
         // EO/IR world configuration is part of the world state seen by clones, scratch
         // storage and in-memory snapshots; carry it with the SoA slots and drop any cached
         // optical environments that were built for the destination's previous settings.
@@ -1256,6 +1265,11 @@ public sealed partial class SimWorld
                         writer.Write(pi.RadarMode);
                         writer.Write(pi.EwMode);
                         writer.Write(pi.WeaponRelease);
+                        if (setup.Definition.HasDualRegimePropulsion)
+                        {
+                            WriteDualRegimeEngine(writer, fs.Engine);
+                        }
+
                         break;
                     }
 

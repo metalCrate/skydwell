@@ -453,6 +453,8 @@ public static class ConfigBaker
         DircmSpec? dircmSpec = null;
         IrSeekerSpec? irSeekerSpec = null;
         GainKnot[]? lateralGainSchedule = null;
+        DualRegimePropulsion? dualRegimePropulsion = null;
+        MachAeroCorrections? machCorrections = null;
         int? radarMaxTracks = null;
         RadarTrackerKind radarTrackerKind = RadarTrackerKind.ImmKalman;
         double radarAlphaGain = 0.0;
@@ -474,7 +476,9 @@ public static class ConfigBaker
                 mountSeq = fields.OptionalSequence("sensor_mounts");
                 propulsionKind = ReadOptionalAirframePropulsionKind(fields);
                 thermalSource = ReadOptionalThermalSource(fields, defaultRocket: false);
-                schema = WriteAirframe(encoding, fields, out lateralGainSchedule);
+                machCorrections = ReadOptionalMachAeroCorrections(fields);
+                dualRegimePropulsion = ReadOptionalDualRegimePropulsion(fields);
+                schema = WriteAirframe(encoding, fields, dualRegimePropulsion is not null, out lateralGainSchedule);
                 break;
             case "ordnance":
                 rcsFields = fields.OptionalMapping("rcs");
@@ -1148,6 +1152,48 @@ public static class ConfigBaker
                 encoding.Write(knot.GainMultiplierLin);
             }
 
+            sectionCount++;
+            pack.Position = 14;
+            encoding.Write(sectionCount);
+            encoding.Write(checked((uint)pack.Length) - SimDef.HeaderSize);
+        }
+
+        if (role == "airframe" && machCorrections is not null)
+        {
+            // Required airframe section 29 (flags=1, version=1): whole-aircraft Mach corrections.
+            pack.Position = pack.Length;
+            long sectionStart = pack.Position;
+            encoding.Write((ushort)29);
+            encoding.Write((ushort)1);
+            encoding.Write((ushort)1);
+            encoding.Write((ushort)0);
+            encoding.Write(0u);
+            long payloadStart = pack.Position;
+            WriteMachAeroCorrections(encoding, machCorrections);
+            uint payloadLen = checked((uint)(pack.Position - payloadStart));
+            pack.Position = sectionStart + 8;
+            encoding.Write(payloadLen);
+            sectionCount++;
+            pack.Position = 14;
+            encoding.Write(sectionCount);
+            encoding.Write(checked((uint)pack.Length) - SimDef.HeaderSize);
+        }
+
+        if (role == "airframe" && dualRegimePropulsion is not null)
+        {
+            // Required airframe section 30 (flags=1, version=1): dual-regime thrust/TSFC tables and lags.
+            pack.Position = pack.Length;
+            long sectionStart = pack.Position;
+            encoding.Write((ushort)30);
+            encoding.Write((ushort)1);
+            encoding.Write((ushort)1);
+            encoding.Write((ushort)0);
+            encoding.Write(0u);
+            long payloadStart = pack.Position;
+            WriteDualRegimePropulsion(encoding, dualRegimePropulsion);
+            uint payloadLen = checked((uint)(pack.Position - payloadStart));
+            pack.Position = sectionStart + 8;
+            encoding.Write(payloadLen);
             sectionCount++;
             pack.Position = 14;
             encoding.Write(sectionCount);
@@ -1875,12 +1921,12 @@ public static class ConfigBaker
         return effect;
     }
 
-    private static ushort WriteAirframe(BinaryWriter writer, Fields fields, out GainKnot[]? lateralGainSchedule)
+    private static ushort WriteAirframe(BinaryWriter writer, Fields fields, bool hasDual, out GainKnot[]? lateralGainSchedule)
     {
         // A table airframe takes no station keys: any that are present stay unread and are rejected.
         if (fields.OptionalMapping("aerodynamics") is { } aerodynamics)
         {
-            return WriteTableAirframe(writer, fields, aerodynamics, out lateralGainSchedule);
+            return WriteTableAirframe(writer, fields, aerodynamics, hasDual, out lateralGainSchedule);
         }
 
         lateralGainSchedule = null;
@@ -1892,8 +1938,17 @@ public static class ConfigBaker
         double? productXz = inertia.OptionalNumber("xz_kg_m2");
         inertia.Finish();
         double? fullProductXz = null;
-        writer.Write(fields.Number("maximum_thrust_n"));
-        double thrustLag = fields.OptionalTimeS("thrust_lag");
+        if (hasDual)
+        {
+            ForbidDualLegacy(fields, "maximum_thrust_n", "thrust_lag_s", "thrust_lag_ms", "thrust_table");
+            writer.Write(0.0);
+        }
+        else
+        {
+            writer.Write(fields.Number("maximum_thrust_n"));
+        }
+
+        double thrustLag = hasDual ? 0.0 : fields.OptionalTimeS("thrust_lag");
         if (thrustLag < 0)
         {
             throw new InvalidDataException("The thrust time constant must be nonnegative.");
@@ -1901,7 +1956,11 @@ public static class ConfigBaker
 
         Fields? fuel = fields.OptionalMapping("fuel");
         Fields? control = fields.OptionalMapping("control");
-        Fields? thrustTable = fields.OptionalMapping("thrust_table");
+        Fields? thrustTable = hasDual ? null : fields.OptionalMapping("thrust_table");
+        if (hasDual && fuel is null)
+        {
+            throw new InvalidDataException("dual_regime_propulsion requires fuel with capacity_kg > 0.");
+        }
         string basis = fields.OptionalText("induced_drag_basis") ?? "lift_increment";
         if (basis is not ("lift_increment" or "total_lift"))
         {
@@ -1950,7 +2009,7 @@ public static class ConfigBaker
             writer.Write((byte)(fuel is null ? 0 : 1));
             if (fuel is not null)
             {
-                WriteFuel(writer, fuel);
+                WriteFuel(writer, fuel, hasDual);
             }
 
             if (coupled)
@@ -1992,7 +2051,7 @@ public static class ConfigBaker
             writer.Write((byte)(fuel is null ? 0 : 1));
             if (fuel is not null)
             {
-                WriteFuel(writer, fuel);
+                WriteFuel(writer, fuel, hasDual);
             }
 
             WriteControl(writer, control, out lateralGainSchedule);
@@ -2004,7 +2063,7 @@ public static class ConfigBaker
             writer.Write(horizontalLag);
             writer.Write(verticalLag);
             writer.Write(thrustLag);
-            WriteFuel(writer, fuel);
+            WriteFuel(writer, fuel, hasDual);
             return 5;
         }
 
@@ -2028,7 +2087,7 @@ public static class ConfigBaker
 
     // Payload schema 10: mass, inertia, thrust and its lag, the two products of inertia, optional fuel and thrust
     // table, the aerodynamic tables and the optional control block.
-    private static ushort WriteTableAirframe(BinaryWriter writer, Fields fields, Fields aerodynamics,
+    private static ushort WriteTableAirframe(BinaryWriter writer, Fields fields, Fields aerodynamics, bool hasDual,
         out GainKnot[]? lateralGainSchedule)
     {
         writer.Write(fields.Number("mass_kg"));
@@ -2038,8 +2097,17 @@ public static class ConfigBaker
         writer.Write(inertia.Number("z_kg_m2"));
         double? productXz = inertia.OptionalNumber("xz_kg_m2");
         inertia.Finish();
-        writer.Write(fields.Number("maximum_thrust_n"));
-        double thrustLag = fields.OptionalTimeS("thrust_lag");
+        if (hasDual)
+        {
+            ForbidDualLegacy(fields, "maximum_thrust_n", "thrust_lag_s", "thrust_lag_ms", "thrust_table");
+            writer.Write(0.0);
+        }
+        else
+        {
+            writer.Write(fields.Number("maximum_thrust_n"));
+        }
+
+        double thrustLag = hasDual ? 0.0 : fields.OptionalTimeS("thrust_lag");
         if (thrustLag < 0)
         {
             throw new InvalidDataException("The thrust time constant must be nonnegative.");
@@ -2048,7 +2116,11 @@ public static class ConfigBaker
         writer.Write(thrustLag);
         Fields? fuel = fields.OptionalMapping("fuel");
         Fields? control = fields.OptionalMapping("control");
-        Fields? thrustTable = fields.OptionalMapping("thrust_table");
+        Fields? thrustTable = hasDual ? null : fields.OptionalMapping("thrust_table");
+        if (hasDual && fuel is null)
+        {
+            throw new InvalidDataException("dual_regime_propulsion requires fuel with capacity_kg > 0.");
+        }
         double? fullProductXz = fuel?.PeekMapping("full_inertia").OptionalNumber("xz_kg_m2");
         if (fuel is not null && productXz.HasValue != fullProductXz.HasValue)
         {
@@ -2060,7 +2132,7 @@ public static class ConfigBaker
         writer.Write((byte)(fuel is null ? 0 : 1));
         if (fuel is not null)
         {
-            WriteFuel(writer, fuel);
+            WriteFuel(writer, fuel, hasDual);
         }
 
         writer.Write((byte)(thrustTable is null ? 0 : 1));
@@ -2173,10 +2245,304 @@ public static class ConfigBaker
     private static readonly string[] RateNames = ["none", "roll", "pitch", "yaw"];
     private static readonly string[] VariableNames = ["alpha", "beta", "elevator", "aileron", "rudder", "mach"];
 
-    private static void WriteFuel(BinaryWriter writer, Fields fuel)
+    private static void ForbidDualLegacy(Fields fields, params string[] names)
+    {
+        foreach (string name in names)
+        {
+            if (fields.Has(name))
+            {
+                throw new InvalidDataException($"'{name}' is forbidden when dual_regime_propulsion is authored.");
+            }
+        }
+    }
+
+    private static MachAeroCorrections? ReadOptionalMachAeroCorrections(Fields fields)
+    {
+        bool hasAllowKey = fields.Has("allow_mach_term_stacking");
+        bool allowStacking = fields.OptionalBoolean("allow_mach_term_stacking") ?? false;
+        Fields? acFields = fields.OptionalMapping("mach_ac_shift");
+        Fields? waveFields = fields.OptionalMapping("mach_wave_drag");
+        if (acFields is null && waveFields is null)
+        {
+            if (hasAllowKey)
+            {
+                throw new InvalidDataException("allow_mach_term_stacking requires mach_ac_shift or mach_wave_drag.");
+            }
+
+            return null;
+        }
+
+        double[] acMachs = [];
+        double[] deltaXAc = [];
+        double[] deltaCm0 = [];
+        if (acFields is not null)
+        {
+            acMachs = acFields.Numbers("mach");
+            deltaXAc = acFields.Numbers("delta_x_ac_mac");
+            deltaCm0 = acFields.Has("delta_cm0") ? acFields.Numbers("delta_cm0") : new double[acMachs.Length];
+            acFields.Finish();
+        }
+
+        double[] waveMachs = [];
+        double[] waveCls = [];
+        double[] deltaCdWave = [];
+        if (waveFields is not null)
+        {
+            waveCls = waveFields.Numbers("cl");
+            YamlSequenceNode rows = waveFields.OptionalSequence("rows") ??
+                throw new InvalidDataException("mach_wave_drag needs rows.");
+            waveFields.Finish();
+            var machList = new List<double>();
+            var valueList = new List<double>();
+            foreach (YamlNode node in rows.Children)
+            {
+                var row = new Fields(node);
+                machList.Add(row.Number("mach"));
+                double[] values = row.Numbers("delta_cd_wave");
+                row.Finish();
+                if (values.Length != waveCls.Length)
+                {
+                    throw new InvalidDataException("Each mach_wave_drag row needs one value per CL knot.");
+                }
+
+                valueList.AddRange(values);
+            }
+
+            waveMachs = machList.ToArray();
+            deltaCdWave = valueList.ToArray();
+        }
+
+        try
+        {
+            return new MachAeroCorrections(acMachs, deltaXAc, deltaCm0, waveMachs, waveCls, deltaCdWave, allowStacking);
+        }
+        catch (ArgumentException error)
+        {
+            throw new InvalidDataException($"Invalid Mach corrections: {error.Message}", error);
+        }
+    }
+
+    private static DualRegimePropulsion? ReadOptionalDualRegimePropulsion(Fields fields)
+    {
+        Fields? block = fields.OptionalMapping("dual_regime_propulsion");
+        if (block is null)
+        {
+            return null;
+        }
+
+        Fields blockFields = block;
+        double milThrottle = blockFields.Number("mil_throttle");
+        double abMinFraction = blockFields.OptionalNumber("ab_min_fraction") ?? 0.0;
+        double dryLagUp = blockFields.TimeS("dry_lag_up");
+        double dryLagDown = blockFields.TimeS("dry_lag_down");
+        // Afterburner lag constants are required only when afterburner tables exist (u_mil < 1).
+        // A dry-only engine may omit them; baked and loaded as zero and never used.
+        double abLagUp = milThrottle < 1.0 || blockFields.Has("ab_lag_up_s") || blockFields.Has("ab_lag_up_ms")
+            ? blockFields.TimeS("ab_lag_up") : 0.0;
+        double abLagDown = milThrottle < 1.0 || blockFields.Has("ab_lag_down_s") || blockFields.Has("ab_lag_down_ms")
+            ? blockFields.TimeS("ab_lag_down") : 0.0;
+
+        (double[] Machs, double[] Altitudes, double[] Values) ReadTable(string tableName, string valueKey)
+        {
+            Fields table = blockFields.Mapping(tableName);
+            double[] machs = table.Numbers("mach");
+            YamlSequenceNode rows = table.OptionalSequence("rows") ??
+                throw new InvalidDataException($"dual_regime_propulsion.{tableName} needs rows.");
+            table.Finish();
+            if (rows.Children.Count < 2)
+            {
+                throw new InvalidDataException($"dual_regime_propulsion.{tableName} needs at least two altitude rows.");
+            }
+
+            var altitudes = new double[rows.Children.Count];
+            var values = new List<double>();
+            for (int index = 0; index < rows.Children.Count; index++)
+            {
+                var row = new Fields(rows.Children[index]);
+                altitudes[index] = row.LengthM("altitude");
+                double[] rowValues = row.Numbers(valueKey);
+                row.Finish();
+                if (rowValues.Length != machs.Length)
+                {
+                    throw new InvalidDataException($"dual_regime_propulsion.{tableName} needs one value per Mach knot.");
+                }
+
+                values.AddRange(rowValues);
+            }
+
+            return (machs, altitudes, values.ToArray());
+        }
+
+        var idle = ReadTable("dry_idle_thrust_table", "thrust_n");
+        var mil = ReadTable("dry_mil_thrust_table", "thrust_n");
+        var tsfcDry = ReadTable("tsfc_dry_kg_per_n_s_table", "tsfc_kg_per_n_s");
+        (double[] Machs, double[] Altitudes, double[] Values)? abMax = null;
+        (double[] Machs, double[] Altitudes, double[] Values)? tsfcAb = null;
+        if (blockFields.Has("ab_max_thrust_table"))
+        {
+            abMax = ReadTable("ab_max_thrust_table", "thrust_n");
+        }
+
+        if (blockFields.Has("tsfc_ab_total_kg_per_n_s_table"))
+        {
+            tsfcAb = ReadTable("tsfc_ab_total_kg_per_n_s_table", "tsfc_kg_per_n_s");
+        }
+
+        blockFields.Finish();
+        bool SameGrid((double[] Machs, double[] Altitudes, double[] Values) table) =>
+            table.Machs.SequenceEqual(idle.Machs) && table.Altitudes.SequenceEqual(idle.Altitudes);
+        if (!SameGrid(mil) || !SameGrid(tsfcDry))
+        {
+            throw new InvalidDataException("All dual_regime_propulsion tables must share identical Mach and altitude grids.");
+        }
+
+        if (abMax is { } abMaxTable && !SameGrid(abMaxTable))
+        {
+            throw new InvalidDataException("All dual_regime_propulsion tables must share identical Mach and altitude grids.");
+        }
+
+        if (tsfcAb is { } tsfcAbTable && !SameGrid(tsfcAbTable))
+        {
+            throw new InvalidDataException("All dual_regime_propulsion tables must share identical Mach and altitude grids.");
+        }
+
+        ReadOnlySpan<double> abMaxValues = abMax is { } startHit ? startHit.Values : default;
+        ReadOnlySpan<double> tsfcAbValues = tsfcAb is { } abHit ? abHit.Values : default;
+        try
+        {
+            return new DualRegimePropulsion(milThrottle, abMinFraction, dryLagUp, dryLagDown, abLagUp, abLagDown,
+                idle.Altitudes, idle.Machs, idle.Values, mil.Values, tsfcDry.Values, abMaxValues, tsfcAbValues);
+        }
+        catch (ArgumentException error)
+        {
+            throw new InvalidDataException($"Invalid dual_regime_propulsion: {error.Message}", error);
+        }
+    }
+
+    private static void WriteMachAeroCorrections(BinaryWriter writer, MachAeroCorrections corrections)
+    {
+        byte mask = 0;
+        if (corrections.HasAcShift)
+        {
+            mask |= 0x01;
+        }
+
+        if (corrections.HasWaveDrag)
+        {
+            mask |= 0x02;
+        }
+
+        if (corrections.AllowMachTermStacking)
+        {
+            mask |= 0x04;
+        }
+
+        writer.Write(mask);
+        if (corrections.HasAcShift)
+        {
+            writer.Write((uint)corrections.AcMachs.Length);
+            foreach (double mach in corrections.AcMachs)
+            {
+                writer.Write(mach);
+            }
+
+            foreach (double value in corrections.DeltaXAcMac)
+            {
+                writer.Write(value);
+            }
+
+            foreach (double value in corrections.DeltaCm0)
+            {
+                writer.Write(value);
+            }
+        }
+
+        if (corrections.HasWaveDrag)
+        {
+            writer.Write((uint)corrections.WaveMachs.Length);
+            writer.Write((uint)corrections.WaveCls.Length);
+            foreach (double mach in corrections.WaveMachs)
+            {
+                writer.Write(mach);
+            }
+
+            foreach (double cl in corrections.WaveCls)
+            {
+                writer.Write(cl);
+            }
+
+            foreach (double value in corrections.DeltaCdWave)
+            {
+                writer.Write(value);
+            }
+        }
+    }
+
+    private static void WriteDualRegimePropulsion(BinaryWriter writer, DualRegimePropulsion engine)
+    {
+        writer.Write(engine.MilThrottle);
+        writer.Write(engine.AbMinFraction);
+        writer.Write(engine.DryLagUpS);
+        writer.Write(engine.DryLagDownS);
+        writer.Write(engine.AbLagUpS);
+        writer.Write(engine.AbLagDownS);
+        writer.Write((uint)engine.Machs.Length);
+        writer.Write((uint)engine.AltitudesM.Length);
+        foreach (double mach in engine.Machs)
+        {
+            writer.Write(mach);
+        }
+
+        foreach (double altitude in engine.AltitudesM)
+        {
+            writer.Write(altitude);
+        }
+
+        foreach (double value in engine.DryIdleThrustN)
+        {
+            writer.Write(value);
+        }
+
+        foreach (double value in engine.DryMilThrustN)
+        {
+            writer.Write(value);
+        }
+
+        foreach (double value in engine.TsfcDryKgPerNs)
+        {
+            writer.Write(value);
+        }
+
+        if (engine.HasAfterburnerTables)
+        {
+            foreach (double value in engine.AbMaxThrustN)
+            {
+                writer.Write(value);
+            }
+
+            foreach (double value in engine.TsfcAbTotalKgPerNs)
+            {
+                writer.Write(value);
+            }
+        }
+    }
+
+    private static void WriteFuel(BinaryWriter writer, Fields fuel, bool hasDual = false)
     {
         writer.Write(fuel.Number("capacity_kg"));
-        writer.Write(fuel.Number("maximum_flow_kg_per_s"));
+        if (hasDual)
+        {
+            if (fuel.Has("maximum_flow_kg_per_s"))
+            {
+                throw new InvalidDataException("fuel.maximum_flow_kg_per_s is forbidden with dual_regime_propulsion.");
+            }
+
+            writer.Write(0.0);
+        }
+        else
+        {
+            writer.Write(fuel.Number("maximum_flow_kg_per_s"));
+        }
         Fields full = fuel.Mapping("full_inertia");
         writer.Write(full.Number("x_kg_m2"));
         writer.Write(full.Number("y_kg_m2"));

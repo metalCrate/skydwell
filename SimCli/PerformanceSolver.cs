@@ -135,6 +135,13 @@ internal sealed class PerformanceSolver
             YawLin = point.YawLin,
         };
         FlightLoads loads = FlightDynamics.Evaluate(definition, atmosphere, state, input, 0);
+        WriteResidual(state, point, loads, residual);
+    }
+
+    // Residual rows of a load set. Rows 0..2 are world accelerations in g minus gravity, rows 3..5 are body moments
+    // per unit weight.
+    private void WriteResidual(in FlightState state, in Point point, in FlightLoads loads, Span<double> residual)
+    {
         var mass = FlightDynamics.Mass(definition, burnedKg);
         Vec3d force = FrameRotation.Rotate(state.BodyToWorld, loads.ForceBodyN);
         Vec3d v = state.VelocityMps;
@@ -225,8 +232,9 @@ internal sealed class PerformanceSolver
                     next = With(next, variables[c], Get(next, variables[c]) + (scale * step[c]));
                 }
 
-                // The speed bound guards a speed being solved for. A fixed speed may lie above it.
-                if (next.SpeedMps > 1 && (next.SpeedMps < 600 || next.SpeedMps == point.SpeedMps) && Math.Abs(next.AlphaRad) < 1.58 && Math.Abs(next.PathRad) < 1.5 &&
+                // The speed bound guards a speed being solved for. A fixed speed may lie above it. It allows
+                // supersonic level speeds (Mach 2.1 at 11 km is about 620 m/s).
+                if (next.SpeedMps > 1 && (next.SpeedMps < 900 || next.SpeedMps == point.SpeedMps) && Math.Abs(next.AlphaRad) < 1.58 && Math.Abs(next.PathRad) < 1.5 &&
                     Math.Abs(next.BankRad) < 1.55 && Math.Abs(next.PitchLin) < 20)
                 {
                     Residual(altitudeM, throttle, next, all);
@@ -329,7 +337,8 @@ internal sealed class PerformanceSolver
     internal Point? MaximumLevelSpeed(double altitudeM)
     {
         Point? best = null;
-        foreach (double guess in new[] { 300.0, 220, 170, 130, 100, 70, 45, 30 })
+        // Guesses above 300 m/s let the search reach Mach 2.05-2.2 at 11 km (about 605-650 m/s).
+        foreach (double guess in new[] { 660.0, 600, 540, 480, 420, 360, 300, 220, 170, 130, 100, 70, 45, 30 })
         {
             var point = new Point(guess, 0.02, 0, 0, 0, 0, 0, 0);
             bool level = Straight(altitudeM, 1, Variable.Speed, ref point);
@@ -778,6 +787,635 @@ internal sealed class PerformanceSolver
         return best;
     }
 
+    // ------------------------------------------------------------------------------------------------------------
+    // Required-throttle equilibrium trim.
+    //
+    // Turning/MaximumLevelSpeed above stay full-throttle performance APIs with the along-path force free. The
+    // trim APIs below hold specific excess power at zero. They solve the aerodynamic equilibrium with the total
+    // required thrust as a free continuous unknown, then invert the piecewise throttle map analytically. That
+    // avoids putting a throttle with a light-off jump or a zero-slope afterburner plateau inside Newton. A
+    // required thrust outside the attainable range, or inside the light-off gap, is reported by Status and is
+    // never Trimmed.
+    // ------------------------------------------------------------------------------------------------------------
+
+    internal enum TrimStatus
+    {
+        // An admissible throttle command realizes the required thrust exactly.
+        Trimmed,
+        // Required thrust is below idle; Throttle is projected to 0 and the engine delivers idle thrust.
+        ThrottleSaturatedLow,
+        // Required thrust is above maximum afterburner thrust (or above military thrust without an afterburner);
+        // Throttle is projected to 1.
+        ThrottleSaturatedHigh,
+        // Required thrust lies in the light-off gap between dry military thrust and the minimum attainable
+        // afterburner thrust; Throttle is projected to the dry-side boundary u_mil.
+        AfterburnerLightOffGap,
+    }
+
+    // Result of projecting a required total thrust onto the throttle range. Throttle is always an admissible
+    // command in [0, 1]: the exact command when Trimmed, the clamped boundary when saturated, and u_mil for a
+    // light-off gap. DeliveredThrustN is the thrust the engine actually produces at that command.
+    internal readonly record struct TrimThrottle(TrimStatus Status, double Throttle, double DeliveredThrustN);
+
+    // Equilibrium at zero specific excess power. Point is the aerodynamic equilibrium for RequiredThrustN:
+    // SpeedMps, PathRad = 0, BankRad = acos(1/LoadFactor), solved AlphaRad, TurnRateRadps, PitchLin, RollLin and
+    // YawLin. Throttle is the actual command when Trimmed and the projected command in [0, 1] otherwise, with
+    // DeliveredThrustN its thrust. ResidualNorm is the norm of the solved rows at Point evaluated with the
+    // projected command: rows [1,2,4] for level trim and all six rows for turn trim. SymmetryResidualNorm is the
+    // norm of rows [0,3,5] (the lateral/directional rows left out of the level solve; for turn trim they are part
+    // of ResidualNorm). FullResidualNorm is the norm of all six rows. A Trimmed result has ResidualNorm <= 1e-8;
+    // for saturated and gap results the delivered thrust differs from RequiredThrustN, so the residual shows the
+    // shortfall or excess instead.
+    internal readonly record struct TrimEquilibrium(
+        Point Point,
+        double AltitudeM,
+        double LoadFactor,
+        TrimStatus Status,
+        double Throttle,
+        double RequiredThrustN,
+        double DeliveredThrustN,
+        double ResidualNorm,
+        double SymmetryResidualNorm,
+        double FullResidualNorm,
+        AeroRanges OutOfRange)
+    {
+        internal double SpeedMps => Point.SpeedMps;
+
+        internal bool IsTrimmed => Status == TrimStatus.Trimmed;
+    }
+
+    private const double TrimResidualTarget = 1e-10;
+    private const double TrimAcceptedResidual = 1e-8;
+
+    private static readonly int[] TrimLongitudinal = [1, 2, 4];
+    private static readonly int[] TrimAllRows = [0, 1, 2, 3, 4, 5];
+    private static readonly int[] TrimSymmetryRows = [0, 3, 5];
+
+    private enum TrimVariable { Alpha, TurnRate, Pitch, Roll, Yaw, Thrust }
+
+    private static readonly TrimVariable[] TrimLevelVariables =
+        [TrimVariable.Alpha, TrimVariable.Pitch, TrimVariable.Thrust];
+
+    private static readonly TrimVariable[] TrimTurnVariables =
+        [TrimVariable.Alpha, TrimVariable.TurnRate, TrimVariable.Pitch, TrimVariable.Roll, TrimVariable.Yaw,
+            TrimVariable.Thrust];
+
+    private static void ValidateTrimArguments(double altitudeM, double speedMps, double loadFactor)
+    {
+        if (!double.IsFinite(altitudeM) || altitudeM < 0 || altitudeM > 86_000)
+        {
+            throw new ArgumentOutOfRangeException(nameof(altitudeM),
+                "Altitude must be finite and within the atmosphere model.");
+        }
+
+        if (!double.IsFinite(speedMps) || speedMps <= 1)
+        {
+            throw new ArgumentOutOfRangeException(nameof(speedMps), "Speed must be finite and above 1 m/s.");
+        }
+
+        if (!double.IsFinite(loadFactor) || loadFactor < 1)
+        {
+            throw new ArgumentOutOfRangeException(nameof(loadFactor), "Load factor must be finite and at least 1.");
+        }
+    }
+
+    private double MachAt(double altitudeM, double speedMps) => speedMps / SpeedOfSoundMps(altitudeM);
+
+    // Smallest double strictly above a finite value; used only to keep an afterburner command above u_mil when a
+    // requirement exceeds the light-off minimum by less than one ulp of the throttle.
+    private static double NextUp(double value)
+    {
+        if (double.IsNaN(value) || value == double.PositiveInfinity)
+        {
+            return value;
+        }
+
+        if (value == 0)
+        {
+            return double.Epsilon;
+        }
+
+        long bits = BitConverter.DoubleToInt64Bits(value);
+        return BitConverter.Int64BitsToDouble(value > 0 ? bits + 1 : bits - 1);
+    }
+
+    // Thrust the engine actually delivers at a command throttle in steady state. With an empty tank nothing is
+    // delivered, matching FlightDynamics. Legacy single-regime thrust is linear in throttle over [0, available].
+    private double DeliveredThrust(double altitudeM, double speedMps, double throttle)
+    {
+        double mach = MachAt(altitudeM, speedMps);
+        bool fueled = FlightDynamics.Mass(definition, burnedKg).HasFuel;
+        if (definition.DualRegimePropulsion is { } prop)
+        {
+            if (!fueled)
+            {
+                return 0.0;
+            }
+
+            prop.CommandFractions(throttle, out double dryFrac, out double abFrac);
+            return prop.ThrustN(altitudeM, mach, dryFrac, abFrac);
+        }
+
+        double available = definition.ThrustTable is { } table
+            ? definition.MaximumThrustN * table.Evaluate(altitudeM, mach)
+            : definition.MaximumThrustN;
+        return (fueled ? available : 0.0) * Math.Clamp(throttle, 0.0, 1.0);
+    }
+
+    // Actual steady thrust at a command throttle: the delivered-thrust side of the throttle map. Trim never
+    // differentiates the throttle across the dry/AB jump: it solves required thrust as a free variable and inverts
+    // this map analytically. Tests use this method for one-sided delivered-thrust slopes at 0+, u_mil-, u_mil+ and 1-.
+    internal double ThrustAtThrottle(double altitudeM, double speedMps, double throttle) =>
+        DeliveredThrust(altitudeM, speedMps, throttle);
+
+    // Pure inverse of the throttle map: classifies a total required thrust and returns the admissible command.
+    // There is no Newton iteration here, so exact boundaries are decided by the formulas below:
+    //   dual, u_mil < 1, 0 < ab_min < 1: dry attains [T_idle, T_mil]; gap is (T_mil, T_min_ab] including
+    //       T_min_ab; AB attains (T_min_ab, T_ab_max]; T_ab_max pins u = 1.
+    //   dual, u_mil < 1, ab_min == 1: every u > u_mil gives T_ab_max; gap is (T_mil, T_ab_max) open right;
+    //       T_ab_max pins u = 1.0 without touching the zero-slope plateau.
+    //   dual, u_mil < 1, ab_min == 0: branches meet at T_mil; T_mil is dry at u = u_mil.
+    //   dual, u_mil == 1: no afterburner tables; only [T_idle, T_mil] is attainable.
+    //   T_req == T_idle is Trimmed at u = 0; below idle is ThrottleSaturatedLow at u = 0.
+    //   T_req == T_mil is Trimmed at u = u_mil; above the top of the range is ThrottleSaturatedHigh at u = 1.
+    //   A light-off gap projects Throttle to u_mil (dry side). Legacy engines are linear on [0, available] with
+    //   no idle floor and no gap.
+    internal TrimThrottle MapRequiredThrust(double altitudeM, double speedMps, double requiredThrustN)
+    {
+        if (!double.IsFinite(requiredThrustN))
+        {
+            throw new ArgumentOutOfRangeException(nameof(requiredThrustN), "Required thrust must be finite.");
+        }
+
+        if (!double.IsFinite(altitudeM) || altitudeM < 0 || altitudeM > 86_000)
+        {
+            throw new ArgumentOutOfRangeException(nameof(altitudeM),
+                "Altitude must be finite and within the atmosphere model.");
+        }
+
+        if (!double.IsFinite(speedMps) || speedMps <= 1)
+        {
+            throw new ArgumentOutOfRangeException(nameof(speedMps), "Speed must be finite and above 1 m/s.");
+        }
+
+        double mach = MachAt(altitudeM, speedMps);
+        if (definition.DualRegimePropulsion is { } prop)
+        {
+            if (!FlightDynamics.Mass(definition, burnedKg).HasFuel)
+            {
+                // An empty tank delivers no thrust at any command.
+                if (requiredThrustN > 0)
+                {
+                    return new(TrimStatus.ThrottleSaturatedHigh, 1.0, 0.0);
+                }
+
+                return requiredThrustN < 0
+                    ? new(TrimStatus.ThrottleSaturatedLow, 0.0, 0.0)
+                    : new(TrimStatus.Trimmed, 0.0, 0.0);
+            }
+
+            prop.Sample(altitudeM, mach, out double idle, out double mil, out _, out double abMax, out _);
+            double uMil = prop.MilThrottle;
+            double abMin = prop.AbMinFraction;
+            TrimStatus status;
+            double u;
+            if (requiredThrustN <= idle)
+            {
+                status = requiredThrustN < idle ? TrimStatus.ThrottleSaturatedLow : TrimStatus.Trimmed;
+                u = 0.0;
+            }
+            else if (requiredThrustN <= mil)
+            {
+                status = TrimStatus.Trimmed;
+                u = requiredThrustN == mil ? uMil : uMil * ((requiredThrustN - idle) / (mil - idle));
+            }
+            else if (!prop.HasAfterburnerTables)
+            {
+                // u_mil == 1: dry only, so nothing above military thrust is attainable.
+                status = TrimStatus.ThrottleSaturatedHigh;
+                u = 1.0;
+            }
+            else if (abMin >= 1.0)
+            {
+                // Binary afterburner: every u > u_mil gives T_ab_max. The gap is (T_mil, T_ab_max) open on the
+                // right; T_ab_max itself is Trimmed at u = 1.0, pinned analytically.
+                if (requiredThrustN < abMax)
+                {
+                    status = TrimStatus.AfterburnerLightOffGap;
+                    u = uMil;
+                }
+                else if (requiredThrustN > abMax)
+                {
+                    status = TrimStatus.ThrottleSaturatedHigh;
+                    u = 1.0;
+                }
+                else
+                {
+                    status = TrimStatus.Trimmed;
+                    u = 1.0;
+                }
+            }
+            else if (requiredThrustN > abMax)
+            {
+                status = TrimStatus.ThrottleSaturatedHigh;
+                u = 1.0;
+            }
+            else
+            {
+                // Continuous afterburner branch above the light-off minimum. With ab_min == 0 the branches meet
+                // at T_mil, which is already handled as dry above; the joint is continuous from both sides.
+                double tMinAb = mil + (abMin * (abMax - mil));
+                if (abMin > 0 && requiredThrustN <= tMinAb)
+                {
+                    status = TrimStatus.AfterburnerLightOffGap;
+                    u = uMil;
+                }
+                else
+                {
+                    status = TrimStatus.Trimmed;
+                    if (requiredThrustN == abMax)
+                    {
+                        u = 1.0;
+                    }
+                    else
+                    {
+                        u = uMil + ((1.0 - uMil) * ((requiredThrustN - tMinAb) / (abMax - tMinAb)));
+                        // The afterburner branch is open at T_min_ab. Keep a command above the light-off minimum
+                        // strictly above u_mil even when the requirement exceeds T_min_ab by only an ulp.
+                        if (u <= uMil)
+                        {
+                            u = NextUp(uMil);
+                        }
+                    }
+                }
+            }
+
+            u = Math.Clamp(u, 0.0, 1.0);
+            return new(status, u, DeliveredThrust(altitudeM, speedMps, u));
+        }
+
+        // Legacy single-regime engine: T = u * T_available over [0, T_available]; no idle floor or gap.
+        if (requiredThrustN < 0)
+        {
+            return new(TrimStatus.ThrottleSaturatedLow, 0.0, 0.0);
+        }
+
+        double full = DeliveredThrust(altitudeM, speedMps, 1.0);
+        if (full <= 0)
+        {
+            return requiredThrustN > 0
+                ? new(TrimStatus.ThrottleSaturatedHigh, 1.0, 0.0)
+                : new(TrimStatus.Trimmed, 0.0, 0.0);
+        }
+
+        if (requiredThrustN > full)
+        {
+            return new(TrimStatus.ThrottleSaturatedHigh, 1.0, full);
+        }
+
+        double command = requiredThrustN / full;
+        return new(TrimStatus.Trimmed, command, DeliveredThrust(altitudeM, speedMps, command));
+    }
+
+    private static double GetTrim(in Point p, double thrustN, TrimVariable variable) => variable switch
+    {
+        TrimVariable.Alpha => p.AlphaRad,
+        TrimVariable.TurnRate => p.TurnRateRadps,
+        TrimVariable.Pitch => p.PitchLin,
+        TrimVariable.Roll => p.RollLin,
+        TrimVariable.Yaw => p.YawLin,
+        _ => thrustN,
+    };
+
+    private static void SetTrim(ref Point p, ref double thrustN, TrimVariable variable, double value)
+    {
+        p = variable switch
+        {
+            TrimVariable.Alpha => p with { AlphaRad = value },
+            TrimVariable.TurnRate => p with { TurnRateRadps = value },
+            TrimVariable.Pitch => p with { PitchLin = value },
+            TrimVariable.Roll => p with { RollLin = value },
+            TrimVariable.Yaw => p with { YawLin = value },
+            _ => p,
+        };
+        if (variable == TrimVariable.Thrust)
+        {
+            thrustN = value;
+        }
+    }
+
+    // Residual with the total thrust required along body +X as a free continuous quantity. The virtual thrust is
+    // injected through the engine's actual fractions where they can realize it, and the remaining difference is
+    // added to body +X force. This is trim-evaluation only; runtime always goes through FlightDynamics.
+    private void TrimResidual(double altitudeM, in Point point, double requiredThrustN, Span<double> residual)
+    {
+        FlightState state = State(altitudeM, point);
+        if (definition.DualRegimePropulsion is { } prop)
+        {
+            double mach = MachAt(altitudeM, point.SpeedMps);
+            prop.Sample(altitudeM, mach, out double idle, out double mil, out _, out double abMax, out _);
+            double dryFrac;
+            double abFrac;
+            if (requiredThrustN <= mil)
+            {
+                dryFrac = Math.Clamp((requiredThrustN - idle) / (mil - idle), 0.0, 1.0);
+                abFrac = 0.0;
+            }
+            else
+            {
+                dryFrac = 1.0;
+                abFrac = prop.HasAfterburnerTables
+                    ? Math.Clamp((requiredThrustN - mil) / (abMax - mil), 0.0, 1.0)
+                    : 0.0;
+            }
+
+            state = state with { Engine = new DualRegimeState(true, dryFrac, abFrac) };
+            // An initialized engine delivers exactly ThrustN(dryFrac, abFrac); an empty tank delivers nothing.
+            double delivered = FlightDynamics.Mass(definition, burnedKg).HasFuel
+                ? prop.ThrustN(altitudeM, mach, dryFrac, abFrac)
+                : 0.0;
+            ResidualWithThrust(state, point, delivered, requiredThrustN, residual);
+            return;
+        }
+
+        // Legacy: throttle 0 delivers nothing, so the whole required thrust is the correction.
+        ResidualWithThrust(state, point, 0.0, requiredThrustN, residual);
+    }
+
+    private void ResidualWithThrust(in FlightState state, in Point point, double deliveredThrustN,
+        double requiredThrustN, Span<double> residual)
+    {
+        var input = new PlayerInput { ThrottleLin = 0, PitchLin = point.PitchLin, RollLin = point.RollLin, YawLin = point.YawLin };
+        FlightLoads loads = FlightDynamics.Evaluate(definition, atmosphere, state, input, 0);
+        double difference = requiredThrustN - deliveredThrustN;
+        if (difference != 0)
+        {
+            Vec3d force = loads.ForceBodyN;
+            loads = loads with { ForceBodyN = new Vec3d(force.X + difference, force.Y, force.Z) };
+        }
+
+        WriteResidual(state, point, loads, residual);
+    }
+
+    // Damped Newton over the listed aerodynamic unknowns plus the free required thrust, with matching rows.
+    // Alpha, surface and rate columns use the same one-sided 1e-6 step as the existing solver. The thrust column
+    // is linear in body +X force, so a 1 N one-sided step is exact well above roundoff. The throttle map is never
+    // differentiated here: it is inverted analytically after convergence, which keeps the u_mil jump and the
+    // binary afterburner plateau out of Newton entirely.
+    private bool SolveTrim(double altitudeM, ReadOnlySpan<TrimVariable> variables, ReadOnlySpan<int> rows,
+        ref Point point, ref double thrustN)
+    {
+        int n = variables.Length;
+        Span<double> all = stackalloc double[6];
+        var matrix = new double[n, n + 1];
+        Span<double> step = stackalloc double[6];
+        Span<double> moved = stackalloc double[6];
+        for (int iteration = 0; iteration < 60; iteration++)
+        {
+            TrimResidual(altitudeM, point, thrustN, all);
+            double error = Norm(all, rows);
+            if (error <= TrimResidualTarget)
+            {
+                return true;
+            }
+
+            for (int r = 0; r < n; r++)
+            {
+                matrix[r, n] = -all[rows[r]];
+            }
+
+            for (int c = 0; c < n; c++)
+            {
+                TrimVariable variable = variables[c];
+                double h = variable == TrimVariable.Thrust ? 1.0 : 1e-6;
+                Point probePoint = point;
+                double probeThrust = thrustN;
+                SetTrim(ref probePoint, ref probeThrust, variable, GetTrim(point, thrustN, variable) + h);
+                TrimResidual(altitudeM, probePoint, probeThrust, moved);
+                for (int r = 0; r < n; r++)
+                {
+                    matrix[r, c] = (moved[rows[r]] - all[rows[r]]) / h;
+                }
+            }
+
+            if (!Eliminate(matrix, step[..n]))
+            {
+                return false;
+            }
+
+            bool finite = true;
+            for (int c = 0; c < n; c++)
+            {
+                finite &= double.IsFinite(step[c]);
+            }
+
+            if (!finite)
+            {
+                return false;
+            }
+
+            bool improved = false;
+            for (double scale = 1; scale > 1e-4 && !improved; scale /= 2)
+            {
+                Point next = point;
+                double nextThrust = thrustN;
+                for (int c = 0; c < n; c++)
+                {
+                    TrimVariable variable = variables[c];
+                    SetTrim(ref next, ref nextThrust, variable,
+                        GetTrim(point, thrustN, variable) + (scale * step[c]));
+                }
+
+                if (double.IsFinite(nextThrust) && Math.Abs(next.AlphaRad) < 1.58 && Math.Abs(next.PitchLin) < 20 &&
+                    Math.Abs(next.RollLin) < 20 && Math.Abs(next.YawLin) < 20 && Math.Abs(next.TurnRateRadps) < 50)
+                {
+                    TrimResidual(altitudeM, next, nextThrust, all);
+                    if (Norm(all, rows) < error)
+                    {
+                        point = next;
+                        thrustN = nextThrust;
+                        improved = true;
+                    }
+                }
+            }
+
+            if (!improved)
+            {
+                return error <= 2e-9;
+            }
+        }
+
+        return false;
+    }
+
+    private TrimEquilibrium? FinishTrim(double altitudeM, in Point point, double requiredThrustN, double loadFactor,
+        ReadOnlySpan<int> rows)
+    {
+        TrimThrottle projection = MapRequiredThrust(altitudeM, point.SpeedMps, requiredThrustN);
+        Span<double> delivered = stackalloc double[6];
+        Residual(altitudeM, projection.Throttle, point, delivered);
+        double residualNorm = Norm(delivered, rows);
+        double symmetryNorm = Norm(delivered, TrimSymmetryRows);
+        double fullNorm = Norm(delivered, TrimAllRows);
+        // A Trimmed claim needs the attainable command to realize the equilibrium within the contract tolerance.
+        if (projection.Status == TrimStatus.Trimmed && residualNorm > TrimAcceptedResidual)
+        {
+            return null;
+        }
+
+        return new TrimEquilibrium(point, altitudeM, loadFactor, projection.Status, projection.Throttle, requiredThrustN,
+            projection.DeliveredThrustN, residualNorm, symmetryNorm, fullNorm, OutOfRange(altitudeM, point));
+    }
+
+    // Required-throttle level equilibrium: alpha, elevator stick fraction and required thrust solve rows [1,2,4]
+    // at fixed altitude and speed with path, bank, turn rate and lateral surfaces zero. Null when no flyable
+    // equilibrium is found inside the alpha range and surface travel.
+    internal TrimEquilibrium? TrimLevelEquilibrium(double altitudeM, double speedMps)
+    {
+        ValidateTrimArguments(altitudeM, speedMps, 1.0);
+        Point point = new(speedMps, 0.02, 0, 0, 0, 0, 0, 0);
+        double requiredThrustN = 0;
+        return TryTrimLevel(altitudeM, speedMps, ref point, ref requiredThrustN)
+            ? FinishTrim(altitudeM, point, requiredThrustN, 1.0, TrimLongitudinal)
+            : null;
+    }
+
+    private bool TryTrimLevel(double altitudeM, double speedMps, ref Point point, ref double requiredThrustN)
+    {
+        double weight = MassKg * GravityMps2;
+        double lo = Math.Max(definition.MinimumAlphaRad, -1.45);
+        double hi = Math.Min(definition.MaximumAlphaRad, 1.45);
+        if (!(hi > lo))
+        {
+            return false;
+        }
+
+        double span = hi - lo;
+        double[] alphaGuesses =
+        [
+            0.02, 0.06, 0.11, 0.18, 0.27, 0.38, -0.03, -0.1, 0.5,
+            lo + (0.12 * span), lo + (0.32 * span), lo + (0.55 * span), lo + (0.8 * span),
+        ];
+        Span<double> seedResidual = stackalloc double[6];
+        Span<double> probeResidual = stackalloc double[6];
+        foreach (double guess in alphaGuesses)
+        {
+            double alpha = Math.Clamp(guess, lo, hi);
+            var basePoint = new Point(speedMps, alpha, 0, 0, 0, 0, 0, 0);
+            TrimResidual(altitudeM, basePoint, 0, seedResidual);
+            // Required thrust along body X that balances the along-track force at this incidence.
+            FlightState state = State(altitudeM, basePoint);
+            double dirY = FrameRotation.Rotate(state.BodyToWorld, new Vec3d(1, 0, 0)).Y;
+            if (Math.Abs(dirY) < 1e-4)
+            {
+                continue;
+            }
+
+            double thrustGuess = -(seedResidual[1] * weight) / dirY;
+            if (!double.IsFinite(thrustGuess))
+            {
+                continue;
+            }
+
+            // Pitch that zeroes the pitching moment, from a one-sided probe of the elevator response.
+            var raised = basePoint with { PitchLin = 0.1 };
+            TrimResidual(altitudeM, raised, 0, probeResidual);
+            double momentSlope = (probeResidual[4] - seedResidual[4]) / 0.1;
+            double pitchGuess = Math.Abs(momentSlope) > 1e-9
+                ? Math.Clamp(-seedResidual[4] / momentSlope, -2.5, 2.5)
+                : 0.0;
+            foreach (double pitch in new[] { pitchGuess, 0.0, 0.2, -0.2 })
+            {
+                Point candidate = basePoint with { PitchLin = pitch };
+                double candidateThrust = thrustGuess;
+                if (!SolveTrim(altitudeM, TrimLevelVariables, TrimLongitudinal, ref candidate, ref candidateThrust) ||
+                    !Flyable(candidate))
+                {
+                    continue;
+                }
+
+                point = candidate;
+                requiredThrustN = candidateThrust;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // Required-throttle level turn equilibrium at the load factor, bank = acos(1/loadFactor) as in Turning.
+    // Alpha, turn rate, elevator, roll and yaw stick fractions plus the required thrust solve all six coupled
+    // equations with Ps = 0. The load factor is walked up from level flight so high bank angles start from a
+    // nearby equilibrium. Null when no flyable equilibrium exists.
+    internal TrimEquilibrium? TrimTurnEquilibrium(double altitudeM, double speedMps, double loadFactor)
+    {
+        ValidateTrimArguments(altitudeM, speedMps, loadFactor);
+        if (TrimLevelEquilibrium(altitudeM, speedMps) is not { } level)
+        {
+            return null;
+        }
+
+        Point current = level.Point;
+        double currentThrust = level.RequiredThrustN;
+        if (!TryTrimTurn(altitudeM, speedMps, 1.0, level.Point, level.RequiredThrustN, out current, out currentThrust))
+        {
+            return null;
+        }
+
+        double load = 1.0;
+        double increment = 0.25;
+        int guard = 0;
+        while (load < loadFactor - 1e-12 && guard++ < 4000)
+        {
+            double next = Math.Min(loadFactor, load + increment);
+            if (TryTrimTurn(altitudeM, speedMps, next, current, currentThrust, out Point candidate, out double candidateThrust))
+            {
+                load = next;
+                current = candidate;
+                currentThrust = candidateThrust;
+                increment = Math.Min(0.25, increment * 1.5);
+            }
+            else
+            {
+                increment *= 0.5;
+                if (increment < 1e-3)
+                {
+                    return null;
+                }
+            }
+        }
+
+        return load < loadFactor - 1e-12
+            ? null
+            : FinishTrim(altitudeM, current, currentThrust, loadFactor, TrimAllRows);
+    }
+
+    private bool TryTrimTurn(double altitudeM, double speedMps, double loadFactor, in Point seed, double seedThrustN,
+        out Point point, out double thrustN)
+    {
+        double bank = Math.Acos(1.0 / loadFactor);
+        double turnRate = loadFactor > 1 ? GravityMps2 * Math.Tan(bank) / speedMps : 0.0;
+        Point candidate = seed with
+        {
+            SpeedMps = speedMps,
+            PathRad = 0,
+            BankRad = bank,
+            TurnRateRadps = turnRate,
+        };
+        double candidateThrust = seedThrustN;
+        if (!SolveTrim(altitudeM, TrimTurnVariables, TrimAllRows, ref candidate, ref candidateThrust) ||
+            !Flyable(candidate))
+        {
+            point = default;
+            thrustN = 0;
+            return false;
+        }
+
+        point = candidate;
+        thrustN = candidateThrust;
+        return true;
+    }
+
     // Roll rate that balances full aileron about the roll axis alone, from a trimmed level condition.
     internal double? RollRate(double altitudeM, in Point level) => RollRate(altitudeM, level, out _);
 
@@ -814,8 +1452,21 @@ internal sealed class PerformanceSolver
     internal (double ThrustN, double DragN) PathForces(double altitudeM, in Point point)
     {
         double mach = point.SpeedMps / atmosphere.Sample(new Vec3d(0, 0, altitudeM), 0).SpeedOfSoundMps;
-        double thrust = definition.MaximumThrustN *
-            (definition.ThrustTable is { } table ? table.Evaluate(altitudeM, mach) : 1);
+        double thrust;
+        if (definition.DualRegimePropulsion is { } prop)
+        {
+            // Maximum-power performance uses full throttle: full dry power plus full afterburner when fitted,
+            // matching the throttle = 1 path through Evaluate. An empty tank delivers nothing.
+            thrust = FlightDynamics.Mass(definition, burnedKg).HasFuel
+                ? prop.ThrustN(altitudeM, mach, 1.0, prop.HasAfterburnerTables ? 1.0 : 0.0)
+                : 0.0;
+        }
+        else
+        {
+            thrust = definition.MaximumThrustN *
+                (definition.ThrustTable is { } table ? table.Evaluate(altitudeM, mach) : 1);
+        }
+
         return (thrust, (thrust * Math.Cos(point.AlphaRad)) - (MassKg * GravityMps2 * Math.Sin(point.PathRad)));
     }
 

@@ -26,6 +26,7 @@ public sealed partial class SimWorld
     private const uint SpoolFlightSchemaVersion = 4;
     private const uint FuelFlightSchemaVersion = 5;
     private const uint ControlFlightSchemaVersion = 6;
+    private const uint DualRegimeFlightSchemaVersion = 19;
     private const uint OrdnanceSchemaVersion = 8;
     private const uint GuidedOrdnanceSchemaVersion = 9;
     private const uint BallisticSchemaVersion = 10;
@@ -186,11 +187,13 @@ public sealed partial class SimWorld
         }
     }
 
-    private uint SnapshotSchemaVersion => isMultiBody ? MultiBodySchemaVersion
+    private uint SnapshotSchemaVersion => isMultiBody
+        ? (hasDualRegimeAirframe ? MultiBodyDualRegimeSchemaVersion : MultiBodySchemaVersion)
         : ballistic is not null ? BallisticSchemaVersion
         : ordnance is not null
         ? (ordnance.Value.Definition.Guidance is not null ? GuidedOrdnanceSchemaVersion : OrdnanceSchemaVersion)
         : flight is null ? ScaffoldSchemaVersion
+        : flight.Value.Definition.HasDualRegimePropulsion ? DualRegimeFlightSchemaVersion
         : flight.Value.Definition.Gear is not null ? 7u
         : flight.Value.Definition.Control is not null ? ControlFlightSchemaVersion
         : flight.Value.Definition.Fuel is not null ? FuelFlightSchemaVersion
@@ -557,7 +560,11 @@ public sealed partial class SimWorld
     public static bool TryRestoreSnapshot(in SimSnapshot snapshot, ref SimWorld world)
     {
         SimSnapshotHeader header = snapshot.Header;
-        if (header.SchemaVersion != world.SnapshotSchemaVersion || header.BuildId != BuildId ||
+        bool schemaMatches = header.SchemaVersion == world.SnapshotSchemaVersion ||
+            (world.isMultiBody && world.HasNoOccupiedEntities() &&
+             header.SchemaVersion is MultiBodySchemaVersion or MultiBodyDualRegimeSchemaVersion &&
+             header.SchemaVersion == snapshot.State.SnapshotSchemaVersion);
+        if (!schemaMatches || header.BuildId != BuildId ||
             header.ConfigSetHash != world.ConfigSetHash || header.Tick != snapshot.State.Tick ||
             header.RngStateHash != snapshot.State.ComputeRngStateHash() || !snapshot.State.IsCompatible(world))
         {
@@ -565,6 +572,19 @@ public sealed partial class SimWorld
         }
 
         snapshot.State.CopyTo(world);
+        return true;
+    }
+
+    private bool HasNoOccupiedEntities()
+    {
+        for (int index = 0; index < Entities.Occupied.Length; index++)
+        {
+            if (Entities.Occupied[index])
+            {
+                return false;
+            }
+        }
+
         return true;
     }
 
@@ -581,7 +601,8 @@ public sealed partial class SimWorld
 
     private bool IsCompatible(SimWorld other) =>
         isMultiBody == other.isMultiBody &&
-        Dt == other.Dt && ConfigSetHash == other.ConfigSetHash && SnapshotSchemaVersion == other.SnapshotSchemaVersion &&
+        Dt == other.Dt && ConfigSetHash == other.ConfigSetHash &&
+        (isMultiBody || SnapshotSchemaVersion == other.SnapshotSchemaVersion) &&
         Entities.Generations.Length == other.Entities.Generations.Length &&
         Events.Entries.Length == other.Events.Entries.Length &&
         TrackPoolCapacity == other.TrackPoolCapacity &&
@@ -733,6 +754,11 @@ public sealed partial class SimWorld
                 writer.Write(control.PitchIntegralLin);
                 writer.Write(control.LoadFactorLin);
             }
+
+            if (flightSetup.Definition.HasDualRegimePropulsion)
+            {
+                WriteDualRegimeEngine(writer, world.state.Engine);
+            }
         }
         else if (world.ordnance is { } ordnanceSetup)
         {
@@ -787,6 +813,12 @@ public sealed partial class SimWorld
     {
         writer.Write(tail.Initialized);
         writer.Write(tail.IncidenceRad);
+    }
+
+    internal static void WriteDualRegimeEngine(BinaryWriter writer, in DualRegimeState engine)
+    {
+        writer.Write(engine.DryPowerFrac);
+        writer.Write(engine.AbPowerFrac);
     }
 
     private static void WriteOrdnanceTrackHash(BinaryWriter writer, in OrdnanceTrackEstimate track)

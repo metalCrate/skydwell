@@ -779,7 +779,7 @@ public sealed partial class SimWorld
                             (fs.VelocityMps.Y * fs.VelocityMps.Y) + (fs.VelocityMps.Z * fs.VelocityMps.Z));
                         double mach = air.SpeedOfSoundMps > 1e-9 ? speed / air.SpeedOfSoundMps : 0.0;
                         double throttle = Math.Clamp(airframeInputs![t].ThrottleLin, 0.0, 1.0);
-                        profiles[profileCount++] = template with
+                        ThermalSourceProfile profile = template with
                         {
                             PositionM = fs.PositionM,
                             VelocityMps = fs.VelocityMps,
@@ -790,6 +790,20 @@ public sealed partial class SimWorld
                             ThrottleLin = throttle,
                             AfterburnerOn = template.AfterburnerOn,
                         };
+                        if (setup.Definition.HasDualRegimePropulsion)
+                        {
+                            // Dual-regime airframes emit from the engine's actual post-lag power fractions.
+                            // The authored afterburner flag is ignored on that path.
+                            DualRegimeState engine = fs.Engine;
+                            profile = profile with
+                            {
+                                EnginePowerDriven = true,
+                                EngineDryPowerFrac = engine.DryPowerFrac,
+                                EngineAbPowerFrac = engine.AbPowerFrac,
+                            };
+                        }
+
+                        profiles[profileCount++] = profile;
                         break;
                     }
 

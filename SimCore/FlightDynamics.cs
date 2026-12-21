@@ -33,21 +33,43 @@ internal static class FlightDynamics
         in FlightState state, in PlayerInput input, double timeS, double dt, ref TailFlowState tail,
         ITerrainService? terrain = null)
     {
+        DualRegimeTick engine = definition.DualRegimePropulsion is { } dual
+            ? AdvanceDualRegime(dual, definition.Fuel, atmosphere, state, input.ThrottleLin, timeS, dt)
+            : default;
+        return EvaluateCore(definition, atmosphere, state, input, timeS, dt, ref tail, terrain, in engine);
+    }
+
+    private static FlightLoads EvaluateCore(AirframeDefinition definition, IAtmosphereService atmosphere,
+        in FlightState state, in PlayerInput input, double timeS, double dt, ref TailFlowState tail,
+        ITerrainService? terrain, in DualRegimeTick engine)
+    {
         MassProperties mass = Mass(definition, state.FuelBurnedKg);
         var query = new StationQuery(atmosphere, state, timeS, dt, mass.CgXM);
-        double throttle = definition.ThrustLagS > 0
-            ? Spool(definition, state.Thrust, input, dt).ThrottleLin
-            : Math.Clamp(input.ThrottleLin, 0, 1);
-        if (!mass.HasFuel)
+        Vec3d forceBodyN;
+        if (definition.DualRegimePropulsion is not null)
         {
-            throttle = 0;
+            // Dual regime: actual post-lag power fractions drive thrust; the legacy thrust, table and
+            // lag slots are zero placeholders and never read. An empty tank gives no thrust.
+            forceBodyN = new Vec3d(engine.ThrustN, 0, 0);
+        }
+        else
+        {
+            double throttle = definition.ThrustLagS > 0
+                ? Spool(definition, state.Thrust, input, dt).ThrottleLin
+                : Math.Clamp(input.ThrottleLin, 0, 1);
+            if (!mass.HasFuel)
+            {
+                throttle = 0;
+            }
+
+            // The table scales the thrust of the running (spooled) throttle. Fuel flow does not follow it.
+            double available = definition.ThrustTable is { } table
+                ? definition.MaximumThrustN * TableMultiplier(table, atmosphere, state, timeS)
+                : definition.MaximumThrustN;
+            forceBodyN = new Vec3d(available * throttle, 0, 0);
         }
 
-        // The table scales the thrust of the running (spooled) throttle. Fuel flow does not follow it.
-        double available = definition.ThrustTable is { } table
-            ? definition.MaximumThrustN * TableMultiplier(table, atmosphere, state, timeS)
-            : definition.MaximumThrustN;
-        var loads = new FlightLoads(new Vec3d(available * throttle, 0, 0), default);
+        var loads = new FlightLoads(forceBodyN, default);
         if (input.GearDown && definition.Gear is { } gear)
         {
             AtmosphereSample air = atmosphere.Sample(state.PositionM, timeS);
@@ -72,7 +94,7 @@ internal static class FlightDynamics
         {
             var surfaces = new SurfaceLimits(roll * tables.Limits.RollRad, pitch * tables.Limits.PitchRad,
                 yaw * tables.Limits.YawRad);
-            return AddTables(tables, surfaces, query, loads);
+            return AddTables(definition, tables, surfaces, query, loads);
         }
 
         StationQuery wing = terrain is null ? query : query with { Terrain = terrain, GroundEffect = definition.GroundEffect };
@@ -119,8 +141,8 @@ internal static class FlightDynamics
     private static double Dot(Vec3d a, Vec3d b) => a.X * b.X + a.Y * b.Y + a.Z * b.Z;
 
     // Whole-aircraft coefficients act at the CG, with moments moved there from their reference exactly once.
-    private static FlightLoads AddTables(AerodynamicTables tables, SurfaceLimits surfaces, in StationQuery query,
-        FlightLoads loads)
+    private static FlightLoads AddTables(AirframeDefinition definition, AerodynamicTables tables, SurfaceLimits surfaces,
+        in StationQuery query, FlightLoads loads)
     {
         FlightState state = query.State;
         AtmosphereSample air = query.Atmosphere.Sample(state.PositionM, query.TimeS);
@@ -135,10 +157,18 @@ internal static class FlightDynamics
         ReferenceGeometry size = tables.Reference;
         Vec3d rates = state.BodyRatesRadps;
         double half = 0.5 / speed;
-        AeroCoefficients c = tables.Evaluate(new AeroInputs(Math.Atan2(flow.Z, flow.X),
-            Math.Atan2(flow.Y, double.Hypot(flow.X, flow.Z)), surfaces.PitchRad, surfaces.RollRad, surfaces.YawRad,
-            speed / air.SpeedOfSoundMps, rates.X * size.SpanM * half, rates.Y * size.ChordM * half,
+        double alphaRad = Math.Atan2(flow.Z, flow.X);
+        double betaRad = Math.Atan2(flow.Y, double.Hypot(flow.X, flow.Z));
+        double mach = speed / air.SpeedOfSoundMps;
+        AeroCoefficients c = tables.Evaluate(new AeroInputs(alphaRad, betaRad, surfaces.PitchRad, surfaces.RollRad,
+            surfaces.YawRad, mach, rates.X * size.SpanM * half, rates.Y * size.ChordM * half,
             rates.Z * size.SpanM * half));
+        if (definition.HasMachCorrections)
+        {
+            // Whole-aircraft Mach AC shift and wave drag, applied once on top of the base table result.
+            c = definition.MachCorrections!.ApplyToBase(in c, alphaRad, betaRad, mach);
+        }
+
         double pressureArea = 0.5 * air.DensityKgM3 * speed * speed * size.AreaM2;
         var force = new Vec3d(pressureArea * c.Cx, pressureArea * c.Cy, pressureArea * c.Cz);
         var moment = new Vec3d(pressureArea * size.SpanM * c.Cl, pressureArea * size.ChordM * c.Cm,
@@ -183,7 +213,12 @@ internal static class FlightDynamics
             surfaces = input with { PitchLin = control.PitchLin, RollLin = control.RollLin, YawLin = control.YawLin };
         }
 
-        FlightLoads loads = Evaluate(definition, setup.Atmosphere, state, surfaces, timeS, dt, ref tail, setup.Terrain);
+        // One engine advance and one shared table sample per tick feeds both thrust and fuel burn.
+        DualRegimeTick engine = definition.DualRegimePropulsion is { } dual
+            ? AdvanceDualRegime(dual, definition.Fuel, setup.Atmosphere, state, input.ThrottleLin, timeS, dt)
+            : default;
+        FlightLoads loads = EvaluateCore(definition, setup.Atmosphere, state, surfaces, timeS, dt, ref tail,
+            setup.Terrain, in engine);
         outOfRange = loads.OutOfRange;
         MassProperties mass = Mass(definition, state.FuelBurnedKg);
         Vec3d accelerationMps2 = Add(Scale(FrameRotation.Rotate(state.BodyToWorld, loads.ForceBodyN), 1 / mass.MassKg),
@@ -211,7 +246,8 @@ internal static class FlightDynamics
             TailFlow = tail,
             Control = control,
             Thrust = definition.ThrustLagS > 0 ? Spool(definition, state.Thrust, input, dt) : default,
-            FuelBurnedKg = Burn(definition, state, input, dt),
+            FuelBurnedKg = Burn(definition, state, input, dt, in engine),
+            Engine = engine.State,
         };
         if (!IsFinite(next) || !double.IsFinite(halfAngle))
         {
@@ -255,6 +291,10 @@ internal static class FlightDynamics
     internal readonly record struct MassProperties(double MassKg, Vec3d InertiaKgM2, double CgXM, bool HasFuel,
         double ProductXzKgM2);
 
+    // Engine state written back to FlightState.Engine and the body-X thrust / fuel flow it produced.
+    internal readonly record struct DualRegimeTick(DualRegimeState State, double ThrustN, double MassFlowKgPerS,
+        bool HasFuel);
+
     // Quasi-static: mass, inertia and CG follow the remaining fuel. Their rates of change are neglected.
     internal static MassProperties Mass(AirframeDefinition definition, double burnedKg)
     {
@@ -273,18 +313,79 @@ internal static class FlightDynamics
             double.Lerp(definition.ProductXzKgM2, definition.FullProductXzKgM2, fraction));
     }
 
-    // Fuel flow is proportional to the throttle the engine is running at.
-    private static double Burn(AirframeDefinition definition, in FlightState state, in PlayerInput input, double dt)
+    // Fuel flow is proportional to the throttle the engine is running at on the legacy path; on the dual
+    // path it follows the TSFC mass flow of the actual post-lag power fractions.
+    private static double Burn(AirframeDefinition definition, in FlightState state, in PlayerInput input, double dt,
+        in DualRegimeTick engine)
     {
         if (definition.Fuel is not { } tank)
         {
             return 0;
         }
 
+        if (definition.HasDualRegimePropulsion)
+        {
+            // The increment is capped by the remaining tank capacity; an empty tank has zero mass flow.
+            return Math.Min(state.FuelBurnedKg + (engine.MassFlowKgPerS * dt), tank.CapacityKg);
+        }
+
         double throttle = definition.ThrustLagS > 0
             ? Spool(definition, state.Thrust, input, dt).ThrottleLin
             : Math.Clamp(input.ThrottleLin, 0, 1);
         return Math.Min(state.FuelBurnedKg + (tank.MaximumFlowKgPerS * throttle * dt), tank.CapacityKg);
+    }
+
+    // Actual state and outputs of the dual-regime engine for one tick. The first tick starts at the
+    // commanded split; later ticks follow the four first-order lag constants. A nonpositive dt with an
+    // initialized engine holds the stored fractions, so a trim evaluation at dt = 0 is stationary.
+    internal static DualRegimeTick AdvanceDualRegime(DualRegimePropulsion dual, FuelSystem? tank,
+        IAtmosphereService atmosphere, in FlightState state, double throttleLin, double timeS, double dt)
+    {
+        dual.CommandFractions(throttleLin, out double dryCmd, out double abCmd);
+        DualRegimeState previous = state.Engine;
+        double dryFrac = previous.Initialized
+            ? Lag(previous.DryPowerFrac, dryCmd, dt, dual.DryLagUpS, dual.DryLagDownS)
+            : dryCmd;
+        double abFrac = previous.Initialized
+            ? Lag(previous.AbPowerFrac, abCmd, dt, dual.AbLagUpS, dual.AbLagDownS)
+            : abCmd;
+
+        // One shared bilinear sample over all five tables at the current geometric altitude and Mach.
+        AtmosphereSample air = atmosphere.Sample(state.PositionM, timeS);
+        double mach = Length(Subtract(state.VelocityMps, air.WindMps)) / air.SpeedOfSoundMps;
+        double altitudeM = atmosphere.GeometricAltitudeM(state.PositionM);
+        dual.Sample(altitudeM, mach, out double tIdle, out double tMil, out double tsfcDry, out double tabMax,
+            out double tsfcAb);
+        double dry = Math.Clamp(dryFrac, 0.0, 1.0);
+        double ab = dual.HasAfterburnerTables ? Math.Clamp(abFrac, 0.0, 1.0) : 0.0;
+        double tDry = tIdle + (dry * (tMil - tIdle));
+        double tAb = dual.HasAfterburnerTables ? ab * (tabMax - tMil) : 0.0;
+        double thrustN = tDry + tAb;
+        double massFlowKgPerS = (tsfcDry * tDry) + (ab * ((tsfcAb * tabMax) - (tsfcDry * tMil)));
+
+        // Mirror the legacy empty-tank rule: no thrust and no burn once no fuel remains, while the
+        // fractions themselves keep following their commands so the state stays continuous and hashable.
+        bool hasFuel = tank is { } fuel && Math.Max(fuel.CapacityKg - state.FuelBurnedKg, 0) > 0;
+        return new DualRegimeTick(new DualRegimeState(true, dryFrac, abFrac),
+            hasFuel ? thrustN : 0.0, hasFuel ? massFlowKgPerS : 0.0, hasFuel);
+    }
+
+    // First-order lag toward the command. The up and down time constants are independent; a zero time
+    // constant snaps to the command, and an unchanged command or nonpositive dt keeps the fraction.
+    private static double Lag(double previous, double command, double dt, double lagUpS, double lagDownS)
+    {
+        if (command == previous || !(dt > 0))
+        {
+            return previous;
+        }
+
+        double tau = command > previous ? lagUpS : lagDownS;
+        if (!(tau > 0))
+        {
+            return command;
+        }
+
+        return double.Lerp(previous, command, -double.ExpM1(-dt / tau));
     }
 
     // First-order engine response. The first tick starts the engine at the commanded throttle.
@@ -376,6 +477,7 @@ internal static class FlightDynamics
         double.IsFinite(state.BodyToWorld.Y) && double.IsFinite(state.BodyToWorld.Z) && double.IsFinite(state.BodyToWorld.W) &&
         double.IsFinite(state.TailFlow.Horizontal.IncidenceRad) && double.IsFinite(state.TailFlow.Vertical.IncidenceRad) &&
         double.IsFinite(state.Thrust.ThrottleLin) && double.IsFinite(state.FuelBurnedKg) &&
+        double.IsFinite(state.Engine.DryPowerFrac) && double.IsFinite(state.Engine.AbPowerFrac) &&
         double.IsFinite(state.Control.PitchLin) && double.IsFinite(state.Control.RollLin) &&
         double.IsFinite(state.Control.YawLin) && double.IsFinite(state.Control.PitchIntegralLin) &&
         double.IsFinite(state.Control.LoadFactorLin);

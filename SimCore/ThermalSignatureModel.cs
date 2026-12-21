@@ -26,6 +26,20 @@ public readonly record struct ThermalSourceProfile
     public double ThrottleLin { get; init; }
     public bool AfterburnerOn { get; init; }
 
+    /// <summary>
+    /// True when the nozzle and plume are driven by a dual-regime engine's actual post-lag
+    /// power fractions instead of the authored <see cref="ThrottleLin"/> and
+    /// <see cref="AfterburnerOn"/> values. Runtime only; never persisted. The authored
+    /// afterburner flag is ignored on this path.
+    /// </summary>
+    public bool EnginePowerDriven { get; init; }
+
+    /// <summary>Actual post-lag dry power fraction in [0, 1] when <see cref="EnginePowerDriven"/>.</summary>
+    public double EngineDryPowerFrac { get; init; }
+
+    /// <summary>Actual post-lag afterburner power fraction in [0, 1] when <see cref="EnginePowerDriven"/>.</summary>
+    public double EngineAbPowerFrac { get; init; }
+
     public double LengthM { get; init; }
     public double FuselageRadiusM { get; init; }
 
@@ -434,12 +448,27 @@ public static class ThermalSignatureModel
             profile.PositionM.Y + (forward.Y * profile.LengthM * 0.5),
             profile.PositionM.Z + (forward.Z * profile.LengthM * 0.5));
         double throttle = Math.Clamp(profile.ThrottleLin, 0.0, 1.0);
+        bool engineDriven = profile.EnginePowerDriven;
+        double dryPowerFrac = engineDriven ? profile.EngineDryPowerFrac : 0.0;
+        double abPowerFrac = engineDriven ? profile.EngineAbPowerFrac : 0.0;
 
         // 1. Recessed nozzle cavity: hard theta cutoff, soft ventral body mask.
         double nozzleArea = NozzleAreaCore(in profile, in geometry);
-        double nozzleTemperatureK = profile.AfterburnerOn
-            ? profile.NozzleAfterburnerTemperatureK
-            : profile.NozzleIdleTemperatureK + ((profile.NozzleMilTemperatureK - profile.NozzleIdleTemperatureK) * throttle);
+        double nozzleTemperatureK;
+        if (engineDriven)
+        {
+            // Endpoint-anchored blend of the template's calibrated idle/military/afterburner temperatures.
+            nozzleTemperatureK = profile.NozzleIdleTemperatureK
+                + (dryPowerFrac * (profile.NozzleMilTemperatureK - profile.NozzleIdleTemperatureK))
+                + (abPowerFrac * (profile.NozzleAfterburnerTemperatureK - profile.NozzleMilTemperatureK));
+        }
+        else
+        {
+            nozzleTemperatureK = profile.AfterburnerOn
+                ? profile.NozzleAfterburnerTemperatureK
+                : profile.NozzleIdleTemperatureK + ((profile.NozzleMilTemperatureK - profile.NozzleIdleTemperatureK) * throttle);
+        }
+
         if (nozzleArea > 0.0 && profile.NozzleEmissivity > 0.0 && nozzleTemperatureK > 0.0)
         {
             SpectralBandValues values = default;
@@ -464,30 +493,50 @@ public static class ThermalSignatureModel
         double occlusion = PlumeOcclusionCore(in profile, observerPositionM, in geometry);
         double pressureScale = Math.Pow(Math.Clamp(profile.AmbientPressurePa / StandardPressurePa, 0.0, 100.0), profile.PlumePressureExponent);
         double aspectScale = profile.PlumeAspectBase + ((1.0 - profile.PlumeAspectBase) * geometry.SinTheta);
-        double throttleScale = profile.AfterburnerOn ? 1.0 : 0.25 + (0.75 * throttle);
-        double plumeScale = pressureScale * aspectScale * throttleScale * (1.0 - occlusion);
-        if (plumeScale > 0.0)
+        SpectralBandValues plumeValues = default;
+        if (engineDriven)
         {
-            SpectralBandValues values = default;
-            values[(int)SpectralBand.Swir] = (profile.AfterburnerOn ? profile.PlumeSwirAfterburnerWsr : profile.PlumeSwirMilWsr) * plumeScale;
-            values[(int)SpectralBand.MwirCont] = (profile.AfterburnerOn ? profile.PlumeMwirContAfterburnerWsr : profile.PlumeMwirContMilWsr) * plumeScale;
-            values[(int)SpectralBand.MwirPlume] = (profile.AfterburnerOn ? profile.PlumeMwirPlumeAfterburnerWsr : profile.PlumeMwirPlumeMilWsr) * plumeScale;
-            if (BandSum(in values, 0, 6) > 0.0)
+            // Nested endpoint-anchored blend: a military reference that keeps the 25% idle floor and
+            // rises with the dry fraction, then an afterburner reference weighted by the actual AB
+            // fraction. Pressure, aspect and occlusion stay a separate common scale. Every reference
+            // is nonnegative and every weight lies in [0, 1], so each band stays nonnegative even when
+            // the afterburner reference is below the military one (SWIR).
+            double plumeScale = pressureScale * aspectScale * (1.0 - occlusion);
+            if (plumeScale > 0.0)
             {
-                double halfLength = profile.PlumeLengthM * 0.5;
-                destination[written++] = new RadiantPrimitive
-                {
-                    PositionM = new Vec3d(
-                        tail.X + (aft.X * halfLength),
-                        tail.Y + (aft.Y * halfLength),
-                        tail.Z + (aft.Z * halfLength)),
-                    VelocityMps = profile.VelocityMps,
-                    ProjectedAreaM2 = Math.PI * profile.PlumeRadiusM * profile.PlumeRadiusM * (0.25 + (0.75 * geometry.SinTheta)),
-                    RadiusM = profile.PlumeRadiusM,
-                    IsOpaqueSolid = false,
-                    IntensitiesWsr = values,
-                };
+                double milWeight = (1.0 - abPowerFrac) * (0.25 + (0.75 * dryPowerFrac));
+                plumeValues[(int)SpectralBand.Swir] = ((milWeight * profile.PlumeSwirMilWsr) + (abPowerFrac * profile.PlumeSwirAfterburnerWsr)) * plumeScale;
+                plumeValues[(int)SpectralBand.MwirCont] = ((milWeight * profile.PlumeMwirContMilWsr) + (abPowerFrac * profile.PlumeMwirContAfterburnerWsr)) * plumeScale;
+                plumeValues[(int)SpectralBand.MwirPlume] = ((milWeight * profile.PlumeMwirPlumeMilWsr) + (abPowerFrac * profile.PlumeMwirPlumeAfterburnerWsr)) * plumeScale;
             }
+        }
+        else
+        {
+            double throttleScale = profile.AfterburnerOn ? 1.0 : 0.25 + (0.75 * throttle);
+            double plumeScale = pressureScale * aspectScale * throttleScale * (1.0 - occlusion);
+            if (plumeScale > 0.0)
+            {
+                plumeValues[(int)SpectralBand.Swir] = (profile.AfterburnerOn ? profile.PlumeSwirAfterburnerWsr : profile.PlumeSwirMilWsr) * plumeScale;
+                plumeValues[(int)SpectralBand.MwirCont] = (profile.AfterburnerOn ? profile.PlumeMwirContAfterburnerWsr : profile.PlumeMwirContMilWsr) * plumeScale;
+                plumeValues[(int)SpectralBand.MwirPlume] = (profile.AfterburnerOn ? profile.PlumeMwirPlumeAfterburnerWsr : profile.PlumeMwirPlumeMilWsr) * plumeScale;
+            }
+        }
+
+        if (BandSum(in plumeValues, 0, 6) > 0.0)
+        {
+            double halfLength = profile.PlumeLengthM * 0.5;
+            destination[written++] = new RadiantPrimitive
+            {
+                PositionM = new Vec3d(
+                    tail.X + (aft.X * halfLength),
+                    tail.Y + (aft.Y * halfLength),
+                    tail.Z + (aft.Z * halfLength)),
+                VelocityMps = profile.VelocityMps,
+                ProjectedAreaM2 = Math.PI * profile.PlumeRadiusM * profile.PlumeRadiusM * (0.25 + (0.75 * geometry.SinTheta)),
+                RadiusM = profile.PlumeRadiusM,
+                IsOpaqueSolid = false,
+                IntensitiesWsr = plumeValues,
+            };
         }
 
         // 3. Aerodynamic skin heating: recovery temperature over the aspect-projected planform.
@@ -855,6 +904,11 @@ public static class ThermalSignatureModel
             }
 
             return;
+        }
+
+        if (p.EnginePowerDriven && (!InUnitInterval(p.EngineDryPowerFrac) || !InUnitInterval(p.EngineAbPowerFrac)))
+        {
+            throw new ArgumentOutOfRangeException(nameof(p), "Engine-driven dry and afterburner power fractions must be finite and within [0, 1].");
         }
 
         bool invalid =

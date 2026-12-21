@@ -115,6 +115,28 @@ public sealed class AerodynamicTables
     internal AerodynamicTables WithPitchLimit(double limitRad) =>
         new(Reference, MomentReferenceM, Limits with { PitchRad = limitRad }, Alpha, Beta, terms);
 
+    // Whether any summed term for this coefficient carries a per-term Mach axis.
+    internal bool HasMachAxis(AeroCoefficient coefficient)
+    {
+        foreach (AeroTerm term in terms)
+        {
+            if (term.Coefficient != coefficient)
+            {
+                continue;
+            }
+
+            foreach (AeroAxis axis in term.Axes)
+            {
+                if (axis.Variable == AeroVariable.Mach)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     public AeroCoefficients Evaluate(in AeroInputs inputs)
     {
         Span<double> sums = stackalloc double[CoefficientCount];

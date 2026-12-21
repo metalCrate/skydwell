@@ -30,9 +30,11 @@ public sealed class AirframeDefinition
         AeroStation horizontalTail, AeroStation verticalTail, AeroStation fuselage,
         double horizontalTailLagS = 0, double verticalTailLagS = 0, double thrustLagS = 0,
         FuelSystem? fuel = null, ControlSystem? control = null,
-        ThrustTable? thrustTable = null, double productXzKgM2 = 0, double fullProductXzKgM2 = 0)
+        ThrustTable? thrustTable = null, double productXzKgM2 = 0, double fullProductXzKgM2 = 0,
+        DualRegimePropulsion? dualRegimePropulsion = null, MachAeroCorrections? machCorrections = null)
     {
         ValidateBody(massKg, inertiaKgM2, maximumThrustN, thrustLagS, fuel, productXzKgM2, fullProductXzKgM2);
+        ValidateFeatures(maximumThrustN, thrustLagS, fuel, thrustTable, null, dualRegimePropulsion, machCorrections);
         ValidateStation(rightWing, nameof(rightWing));
         ValidateStation(horizontalTail, nameof(horizontalTail));
         ValidateStation(verticalTail, nameof(verticalTail));
@@ -59,6 +61,8 @@ public sealed class AirframeDefinition
         ProductXzKgM2 = productXzKgM2;
         FullProductXzKgM2 = fullProductXzKgM2;
         ThrustTable = thrustTable;
+        DualRegimePropulsion = dualRegimePropulsion;
+        MachCorrections = machCorrections;
         Control = control;
         Fuel = fuel;
         ThrustLagS = thrustLagS;
@@ -78,10 +82,13 @@ public sealed class AirframeDefinition
     // A table-based airframe. It has no stations; their properties stay zero.
     public AirframeDefinition(double massKg, Vec3d inertiaKgM2, double maximumThrustN, AerodynamicTables aerodynamics,
         double thrustLagS = 0, FuelSystem? fuel = null, ControlSystem? control = null, ThrustTable? thrustTable = null,
-        double productXzKgM2 = 0, double fullProductXzKgM2 = 0)
+        double productXzKgM2 = 0, double fullProductXzKgM2 = 0,
+        DualRegimePropulsion? dualRegimePropulsion = null, MachAeroCorrections? machCorrections = null)
     {
         ArgumentNullException.ThrowIfNull(aerodynamics);
         ValidateBody(massKg, inertiaKgM2, maximumThrustN, thrustLagS, fuel, productXzKgM2, fullProductXzKgM2);
+        ValidateFeatures(maximumThrustN, thrustLagS, fuel, thrustTable, aerodynamics, dualRegimePropulsion,
+            machCorrections);
         Aerodynamics = aerodynamics;
         MassKg = massKg;
         InertiaKgM2 = inertiaKgM2;
@@ -90,6 +97,8 @@ public sealed class AirframeDefinition
         Fuel = fuel;
         Control = control;
         ThrustTable = thrustTable;
+        DualRegimePropulsion = dualRegimePropulsion;
+        MachCorrections = machCorrections;
         ProductXzKgM2 = productXzKgM2;
         FullProductXzKgM2 = fullProductXzKgM2;
     }
@@ -169,7 +178,7 @@ public sealed class AirframeDefinition
 
         return new AirframeDefinition(MassKg, InertiaKgM2, MaximumThrustN, RightWing, HorizontalTail, VerticalTail,
             Fuselage, HorizontalTailLagS, VerticalTailLagS, ThrustLagS, Fuel, Control, ThrustTable, ProductXzKgM2,
-            FullProductXzKgM2)
+            FullProductXzKgM2, DualRegimePropulsion, MachCorrections)
         {
             GroundEffect = effect,
             Gear = Gear,
@@ -232,6 +241,12 @@ public sealed class AirframeDefinition
     public FuelSystem? Fuel { get; }
     public ControlSystem? Control { get; }
     public ThrustTable? ThrustTable { get; }
+    // Optional dual dry/afterburner engine. Legacy thrust, lag and fuel-flow slots are zero placeholders when set.
+    public DualRegimePropulsion? DualRegimePropulsion { get; }
+    public bool HasDualRegimePropulsion => DualRegimePropulsion is not null;
+    // Optional whole-aircraft Mach AC shift / wave drag. Only table airframes carry these corrections.
+    public MachAeroCorrections? MachCorrections { get; }
+    public bool HasMachCorrections => MachCorrections is not null;
 
     // Integral of x*z over the mass in body axes. The inertia tensor element is its negative. The full-fuel value
     // applies only with a fuel system.
@@ -259,7 +274,7 @@ public sealed class AirframeDefinition
 
     private AirframeDefinition With(AerodynamicTables tables, double massKg, ControlSystem? control) =>
         new(massKg, InertiaKgM2, MaximumThrustN, tables, ThrustLagS, Fuel, control, ThrustTable, ProductXzKgM2,
-            FullProductXzKgM2)
+            FullProductXzKgM2, DualRegimePropulsion, MachCorrections)
         {
             Gear = Gear,
             Rcs = Rcs,
@@ -270,7 +285,7 @@ public sealed class AirframeDefinition
     private AirframeDefinition With(double massKg, AeroStation horizontalTail, ControlSystem? control) =>
         new(massKg, InertiaKgM2, MaximumThrustN, RightWing, horizontalTail, VerticalTail, Fuselage,
             HorizontalTailLagS, VerticalTailLagS, ThrustLagS, Fuel, control, ThrustTable, ProductXzKgM2,
-            FullProductXzKgM2)
+            FullProductXzKgM2, DualRegimePropulsion, MachCorrections)
         {
             GroundEffect = GroundEffect,
             Gear = Gear,
@@ -282,6 +297,40 @@ public sealed class AirframeDefinition
     private static bool ValidProduct(Vec3d inertia, double product) =>
         double.IsFinite(product) && (product == 0 || inertia.X * inertia.Z > product * product);
     internal bool HasTailFlowLag => HorizontalTailLagS > 0 || VerticalTailLagS > 0;
+
+    private static void ValidateFeatures(double maximumThrustN, double thrustLagS, FuelSystem? fuel,
+        ThrustTable? thrustTable, AerodynamicTables? aerodynamics, DualRegimePropulsion? dual,
+        MachAeroCorrections? mach)
+    {
+        if (dual is not null)
+        {
+            if (fuel is not { } tank || tank.CapacityKg <= 0 || tank.MaximumFlowKgPerS != 0 || maximumThrustN != 0 ||
+                thrustLagS != 0 || thrustTable is not null)
+            {
+                throw new ArgumentException(
+                    "Dual-regime propulsion requires a positive-capacity tank and zero legacy thrust, lag and fuel-flow slots.");
+            }
+        }
+        else if (fuel is { } legacyTank && (maximumThrustN == 0 || legacyTank.MaximumFlowKgPerS == 0))
+        {
+            // Zero legacy thrust or fuel-flow slots are dual-regime placeholders and need the required engine
+            // section. A fuel-less zero-thrust glider predates dual regime and keeps its legacy meaning.
+            throw new ArgumentException(
+                "Zero legacy thrust or fuel-flow slots require the required DualRegimePropulsion section.");
+        }
+
+        if (mach is null)
+        {
+            return;
+        }
+
+        if (aerodynamics is null)
+        {
+            throw new ArgumentException("Whole-aircraft Mach corrections require a table airframe.");
+        }
+
+        mach.ValidateCompatibility(aerodynamics);
+    }
 
     private static void ValidateStation(AeroStation station, string name)
     {
@@ -311,10 +360,13 @@ public readonly record struct FlightState(Vec3d PositionM, Vec3d VelocityMps, Qu
     public double FuelBurnedKg { get; init; }
     internal TailFlowState TailFlow { get; init; }
     internal ThrustSample Thrust { get; init; }
+    internal DualRegimeState Engine { get; init; }
     internal ControlState Control { get; init; }
 }
 
 internal readonly record struct ThrustSample(bool Initialized, double ThrottleLin);
+
+internal readonly record struct DualRegimeState(bool Initialized, double DryPowerFrac, double AbPowerFrac);
 
 internal readonly record struct TailFlowSample(bool Initialized, double IncidenceRad);
 

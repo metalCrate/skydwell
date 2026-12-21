@@ -282,7 +282,8 @@ public static class SimDef
                 out ReadOnlySpan<byte> radarModeProfilesSection, out ReadOnlySpan<byte> ballisticThermalSection,
                 out ReadOnlySpan<byte> gncExtensionSection, out ReadOnlySpan<byte> irSeekerSection,
                 out ReadOnlySpan<byte> thermalSourceSection, out ReadOnlySpan<byte> irSeekerDetectorSection,
-                out ReadOnlySpan<byte> iirSeekerSection, out ReadOnlySpan<byte> airframeLateralScheduleSection);
+                out ReadOnlySpan<byte> iirSeekerSection, out ReadOnlySpan<byte> airframeLateralScheduleSection,
+                out ReadOnlySpan<byte> machAeroCorrectionsSection, out ReadOnlySpan<byte> dualRegimePropulsionSection);
             try
             {
                 switch (role)
@@ -294,7 +295,8 @@ public static class SimDef
                         terrains.Add(pack.Key, ReadTerrain(payload));
                         break;
                     case SimDefRole.Airframe:
-                        AirframeDefinition airframe = ReadAirframe(payload, schema, airframeLateralScheduleSection);
+                        AirframeDefinition airframe = ReadAirframe(payload, schema, airframeLateralScheduleSection,
+                            machAeroCorrectionsSection, dualRegimePropulsionSection);
                         if (!groundEffect.IsEmpty)
                         {
                             airframe = airframe.WithGroundEffect(new GroundEffect(ReadDouble(ref groundEffect),
@@ -841,7 +843,8 @@ public static class SimDef
         out ReadOnlySpan<byte> radarModeProfilesSection, out ReadOnlySpan<byte> ballisticThermalSection,
         out ReadOnlySpan<byte> gncExtensionSection, out ReadOnlySpan<byte> irSeekerSection,
         out ReadOnlySpan<byte> thermalSourceSection, out ReadOnlySpan<byte> irSeekerDetectorSection,
-        out ReadOnlySpan<byte> iirSeekerSection, out ReadOnlySpan<byte> airframeLateralScheduleSection)
+        out ReadOnlySpan<byte> iirSeekerSection, out ReadOnlySpan<byte> airframeLateralScheduleSection,
+        out ReadOnlySpan<byte> machAeroCorrectionsSection, out ReadOnlySpan<byte> dualRegimePropulsionSection)
     {
         gear = default;
         groundEffect = default;
@@ -870,6 +873,8 @@ public static class SimDef
         irSeekerDetectorSection = default;
         iirSeekerSection = default;
         airframeLateralScheduleSection = default;
+        machAeroCorrectionsSection = default;
+        dualRegimePropulsionSection = default;
         if (pack.Length < HeaderSize || pack.Length > MaxPackBytes || !pack[..8].SequenceEqual(Magic) ||
             BinaryPrimitives.ReadUInt16LittleEndian(pack[8..]) != 1 ||
             BinaryPrimitives.ReadUInt32LittleEndian(pack[16..]) != pack.Length - HeaderSize)
@@ -1272,6 +1277,36 @@ public static class SimDef
                 }
 
                 airframeLateralScheduleSection = payload;
+            }
+            else if (id == 29)
+            {
+                // Airframe section 29 (flags=1, version=1): whole-aircraft Mach corrections.
+                if (role != SimDefRole.Airframe)
+                {
+                    throw new InvalidDataException("Mach corrections section is only valid for airframe packs.");
+                }
+
+                if (flags != 1 || version != 1 || payload.IsEmpty)
+                {
+                    throw new InvalidDataException("Incompatible airframe Mach corrections section.");
+                }
+
+                machAeroCorrectionsSection = payload;
+            }
+            else if (id == 30)
+            {
+                // Airframe section 30 (flags=1, version=1): dual-regime propulsion and TSFC tables.
+                if (role != SimDefRole.Airframe)
+                {
+                    throw new InvalidDataException("Dual-regime propulsion section is only valid for airframe packs.");
+                }
+
+                if (flags != 1 || version != 1 || payload.IsEmpty)
+                {
+                    throw new InvalidDataException("Incompatible dual-regime propulsion section.");
+                }
+
+                dualRegimePropulsionSection = payload;
             }
             else if (flags == 1)
             {
@@ -1848,7 +1883,8 @@ public static class SimDef
         return new PlanarTerrainService(bounds, height, slopeX, slopeY, (Contracts.SurfaceMaterialId)payload[0], roughness);
     }
 
-    private static AirframeDefinition ReadTableAirframe(ReadOnlySpan<byte> payload, ReadOnlySpan<byte> lateralSection)
+    private static AirframeDefinition ReadTableAirframe(ReadOnlySpan<byte> payload, ReadOnlySpan<byte> lateralSection,
+        ReadOnlySpan<byte> machSection, ReadOnlySpan<byte> dualSection)
     {
         if (payload.Length < (8 * sizeof(double)) + 1)
         {
@@ -1885,8 +1921,17 @@ public static class SimDef
             throw new InvalidDataException("Trailing data in the airframe definition.");
         }
 
-        return new AirframeDefinition(mass, inertia, thrust, tables, thrustLagS, fuel, control, thrustTable, productXz,
-            fullProductXz);
+        MachAeroCorrections? mach = machSection.IsEmpty ? null : ReadMachAeroCorrections(machSection);
+        DualRegimePropulsion? dual = dualSection.IsEmpty ? null : ReadDualRegimePropulsion(dualSection);
+        try
+        {
+            return new AirframeDefinition(mass, inertia, thrust, tables, thrustLagS, fuel, control, thrustTable, productXz,
+                fullProductXz, dual, mach);
+        }
+        catch (ArgumentException error)
+        {
+            throw new InvalidDataException("Invalid airframe definition.", error);
+        }
     }
 
     private static bool ReadFlag(ref ReadOnlySpan<byte> payload)
@@ -1902,11 +1947,16 @@ public static class SimDef
     }
 
     private static AirframeDefinition ReadAirframe(ReadOnlySpan<byte> payload, ushort schema,
-        ReadOnlySpan<byte> lateralSection)
+        ReadOnlySpan<byte> lateralSection, ReadOnlySpan<byte> machSection, ReadOnlySpan<byte> dualSection)
     {
         if (schema == 10)
         {
-            return ReadTableAirframe(payload, lateralSection);
+            return ReadTableAirframe(payload, lateralSection, machSection, dualSection);
+        }
+
+        if (!machSection.IsEmpty)
+        {
+            throw new InvalidDataException("Whole-aircraft Mach corrections require a table airframe.");
         }
 
         if (!lateralSection.IsEmpty && schema < 6)
@@ -2086,8 +2136,151 @@ public static class SimDef
             vertical = vertical with { TotalLiftInducedDrag = true };
         }
 
-        return new AirframeDefinition(mass, inertia, thrust, wing, horizontal, vertical, fuselage,
-            horizontalLagS, verticalLagS, thrustLagS, fuel, control, thrustTable, productXz, fullProductXz);
+        DualRegimePropulsion? dual = dualSection.IsEmpty ? null : ReadDualRegimePropulsion(dualSection);
+        try
+        {
+            return new AirframeDefinition(mass, inertia, thrust, wing, horizontal, vertical, fuselage,
+                horizontalLagS, verticalLagS, thrustLagS, fuel, control, thrustTable, productXz, fullProductXz, dual);
+        }
+        catch (ArgumentException error)
+        {
+            throw new InvalidDataException("Invalid airframe definition.", error);
+        }
+    }
+
+    private static double[] ReadDoubleArray(ref ReadOnlySpan<byte> bytes, uint count, string error)
+    {
+        const uint MaximumCount = 4_000_000;
+        if (count > MaximumCount || count > (uint)(bytes.Length / sizeof(double)))
+        {
+            throw new InvalidDataException(error);
+        }
+
+        var values = new double[(int)count];
+        for (int index = 0; index < values.Length; index++)
+        {
+            values[index] = ReadDouble(ref bytes);
+        }
+
+        return values;
+    }
+
+    private static MachAeroCorrections ReadMachAeroCorrections(ReadOnlySpan<byte> payload)
+    {
+        ReadOnlySpan<byte> bytes = payload;
+        byte mask = ReadByte(ref bytes);
+        if ((mask & ~0x07) != 0 || (mask & 0x03) == 0)
+        {
+            throw new InvalidDataException("Invalid airframe Mach corrections flags.");
+        }
+
+        bool hasAc = (mask & 0x01) != 0;
+        bool hasWave = (mask & 0x02) != 0;
+        bool allowStacking = (mask & 0x04) != 0;
+        double[] acMachs = [];
+        double[] deltaXAc = [];
+        double[] deltaCm0 = [];
+        if (hasAc)
+        {
+            uint count = ReadUInt32(ref bytes);
+            if (count < 2 || count > 4096)
+            {
+                throw new InvalidDataException("Invalid airframe Mach AC-shift knot count.");
+            }
+
+            acMachs = ReadDoubleArray(ref bytes, count, "Truncated airframe Mach AC-shift section.");
+            deltaXAc = ReadDoubleArray(ref bytes, count, "Truncated airframe Mach AC-shift section.");
+            deltaCm0 = ReadDoubleArray(ref bytes, count, "Truncated airframe Mach AC-shift section.");
+        }
+
+        double[] waveMachs = [];
+        double[] waveCls = [];
+        double[] deltaCdWave = [];
+        if (hasWave)
+        {
+            uint machCount = ReadUInt32(ref bytes);
+            uint clCount = ReadUInt32(ref bytes);
+            if (machCount < 2 || machCount > 4096 || clCount < 2 || clCount > 1024)
+            {
+                throw new InvalidDataException("Invalid airframe wave-drag table shape.");
+            }
+
+            long values = (long)machCount * clCount;
+            if (values > 4_000_000)
+            {
+                throw new InvalidDataException("Airframe wave-drag table is too large.");
+            }
+
+            waveMachs = ReadDoubleArray(ref bytes, machCount, "Truncated airframe wave-drag section.");
+            waveCls = ReadDoubleArray(ref bytes, clCount, "Truncated airframe wave-drag section.");
+            deltaCdWave = ReadDoubleArray(ref bytes, (uint)values, "Truncated airframe wave-drag section.");
+        }
+
+        if (!bytes.IsEmpty)
+        {
+            throw new InvalidDataException("Trailing data in the airframe Mach corrections section.");
+        }
+
+        try
+        {
+            return new MachAeroCorrections(acMachs, deltaXAc, deltaCm0, waveMachs, waveCls, deltaCdWave, allowStacking);
+        }
+        catch (ArgumentException error)
+        {
+            throw new InvalidDataException("Invalid airframe Mach corrections.", error);
+        }
+    }
+
+    private static DualRegimePropulsion ReadDualRegimePropulsion(ReadOnlySpan<byte> payload)
+    {
+        ReadOnlySpan<byte> bytes = payload;
+        double milThrottle = ReadDouble(ref bytes);
+        double abMinFraction = ReadDouble(ref bytes);
+        double dryLagUp = ReadDouble(ref bytes);
+        double dryLagDown = ReadDouble(ref bytes);
+        double abLagUp = ReadDouble(ref bytes);
+        double abLagDown = ReadDouble(ref bytes);
+        uint machCount = ReadUInt32(ref bytes);
+        uint altitudeCount = ReadUInt32(ref bytes);
+        if (machCount < 2 || machCount > 4096 || altitudeCount < 2 || altitudeCount > 4096)
+        {
+            throw new InvalidDataException("Invalid dual-regime propulsion table shape.");
+        }
+
+        long expected = (long)machCount * altitudeCount;
+        if (expected > 4_000_000)
+        {
+            throw new InvalidDataException("Dual-regime propulsion tables are too large.");
+        }
+
+        int count = (int)expected;
+        double[] machs = ReadDoubleArray(ref bytes, machCount, "Truncated dual-regime propulsion section.");
+        double[] altitudes = ReadDoubleArray(ref bytes, altitudeCount, "Truncated dual-regime propulsion section.");
+        double[] idle = ReadDoubleArray(ref bytes, (uint)count, "Truncated dual-regime propulsion section.");
+        double[] mil = ReadDoubleArray(ref bytes, (uint)count, "Truncated dual-regime propulsion section.");
+        double[] tsfcDry = ReadDoubleArray(ref bytes, (uint)count, "Truncated dual-regime propulsion section.");
+        double[] abMax = [];
+        double[] tsfcAb = [];
+        if (milThrottle < 1.0)
+        {
+            abMax = ReadDoubleArray(ref bytes, (uint)count, "Truncated dual-regime propulsion section.");
+            tsfcAb = ReadDoubleArray(ref bytes, (uint)count, "Truncated dual-regime propulsion section.");
+        }
+
+        if (!bytes.IsEmpty)
+        {
+            throw new InvalidDataException("Trailing data in the dual-regime propulsion section.");
+        }
+
+        try
+        {
+            return new DualRegimePropulsion(milThrottle, abMinFraction, dryLagUp, dryLagDown, abLagUp, abLagDown,
+                altitudes, machs, idle, mil, tsfcDry, abMax, tsfcAb);
+        }
+        catch (ArgumentException error)
+        {
+            throw new InvalidDataException("Invalid dual-regime propulsion section.", error);
+        }
     }
 
     private static FuelSystem ReadFuel(ref ReadOnlySpan<byte> bytes) =>
