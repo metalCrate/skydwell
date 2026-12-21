@@ -1264,6 +1264,13 @@ public sealed partial class SimWorld
                 continue;
             }
 
+            double tuningHalfBandwidthHz = rwrRx.BandwidthHz * 0.5;
+            if (!double.IsFinite(tuningHalfBandwidthHz) || tuningHalfBandwidthHz <= 0.0 ||
+                Math.Abs(senderSpec.CenterFrequencyHz - rwrRx.CenterFrequencyHz) > tuningHalfBandwidthHz)
+            {
+                continue;
+            }
+
             ComputeSensorPose(
                 fusionSlotPositions[rx],
                 fusionSlotOrientations![rx],
