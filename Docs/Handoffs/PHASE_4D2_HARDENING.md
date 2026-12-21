@@ -1,6 +1,6 @@
 # Phase 4D-2 Hardening — Honest IRST/LRF Tick Gating, Source Timestamps, OOSM Ordering and World Exit Gates
 
-Status: current — implementation and verification gates complete; independent Moldarium review round 4 pending after fixing the round-3 finding.
+Status: current — approved by independent Moldarium review outcome `1444` on reviewed SHA `87b4734e73d04237cb0528c8386c8bb29eede231`; all gates complete.
 
 ## Scope and baseline
 
@@ -69,7 +69,9 @@ The 4 skipped tests are the existing shared-table CSV reference tests (`SKYDWELL
 - Round 2: committed SHA `9767bad2c0a43cfcfed5ca98bdd66a50201e8a40`; request `1434`; run `6a70503b074748d2b1770cd291456591`; outcome `1435`; verdict **changes_requested** (3 findings: 1 high, 2 low); report preserved at `Docs/Handoffs/review-1434-6a70503b074748d2b1770cd291456591.md`.
 - Round-2 fixes: documented `WriteDatalinkPacketHash` as a hash-only stream with no reader/schema (and added a snapshot-roundtrip check for `StateTimestampS`); rejected NaN/negative `StateTimestampS` before the legacy-zero fallback; asserted the sender's own contributor bit in the radar-less origination test.
 - Round 3: committed SHA `272a2cbb4bbacde50b004d530c65e94f7b01e853`; request `1438`; run `de4994a987ff472699358d1957c18172`; outcome `1439`; verdict **changes_requested** (1 medium); report preserved at `Docs/Handoffs/review-1438-de4994a987ff472699358d1957c18172.md`. The round-2 findings were accepted as addressed.
-- Round-3 fix: revalidated the resolved `stateTimeS` for finite/non-negative values after the legacy-zero fallback (in addition to the existing early `TimestampS` guard) and added legacy-zero NaN/negative-`TimestampS` regression assertions; full gates rerun on the fixed working tree, with round-4 independent review pending the fix commit SHA.
+- Round-3 fix: revalidated the resolved `stateTimeS` for finite/non-negative values after the legacy-zero fallback (in addition to the existing early `TimestampS` guard) and added legacy-zero NaN/negative-`TimestampS` regression assertions.
+- Round 4: committed SHA `87b4734e73d04237cb0528c8386c8bb29eede231`; request `1442`; run `1d6f2e78b76545a58be087f0a6c4f4b2`; outcome `1444`; verdict **approved**, zero findings; report preserved at `Docs/Handoffs/review-1442-1d6f2e78b76545a58be087f0a6c4f4b2.md`.
+- Closure: the approved SHA `87b4734e73d04237cb0528c8386c8bb29eede231` is the final source/test revision; the final docs-only commit adds the approved round-4 report and this closure note on `main` without pushing. Full gates were rerun on the approved SHA (see table above), and `configs/` remains untouched at `config-set-hash=0x0e611e8b752f5590`.
 
 ## Knowledge to record
 
