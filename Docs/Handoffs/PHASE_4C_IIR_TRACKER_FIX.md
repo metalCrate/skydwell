@@ -1,6 +1,6 @@
 # Phase 4C IIR tracker blind-signal fixes
 
-Status: round-one findings corrected; pending independent re-review
+Status: complete. Round-one independent review returned `changes_requested` on four findings; the three code/contract findings were corrected in `5227178c29e69e3ff459ec8ba1d8116a0476b11b` (which also commits the round-one report), all gates were rerun on that tree, and round-two independent review returned **`approved` with zero findings** (`outcome_id=1509`). The final closure commit is documentation-only and adds the round-two report plus this final status.
 
 ## Identity and scope
 
@@ -63,4 +63,5 @@ The provided `tools/iir-viewer/ablation_640.csv` was compared with a private rer
 
 ### Round two
 
-Pending independent Moldarium re-review of the correction commit. The round-two report and final status will be added in the closure commit.
+- Request `1508`, run `797341e744624eebab27c16239042097`, reviewed correction commit `5227178c29e69e3ff459ec8ba1d8116a0476b11b`; outcome `1509`, verdict **`approved`**, findings **none (empty list)**. Report: [review-1508-797341e744624eebab27c16239042097.md](review-1508-797341e744624eebab27c16239042097.md).
+- The reviewer confirmed the noisy null-halo classification, localized hot-patch cold-target handling, half-FOV coast cap semantics and the handoff were consistent, with no concrete code, contract or test-fixture defect remaining. Only the procedural closure commit recording this approval and final status remained; this document and the round-two report are that documentation-only closure commit.
