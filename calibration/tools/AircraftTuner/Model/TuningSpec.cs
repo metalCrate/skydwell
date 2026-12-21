@@ -41,6 +41,7 @@ public enum ScenarioTrim
 
 public enum GateCategory
 {
+    Validity,
     Envelope,
     Handling,
     NonRegression,
@@ -168,19 +169,7 @@ public sealed record TuningSpec(
     SoftCostSpec SoftCost,
     EvaluationSpec Evaluation,
     SearchSpec Search,
-    OutputSpec Output)
-{
-    public IReadOnlyList<ScenarioSpec> AllScenarios
-    {
-        get
-        {
-            var all = new List<ScenarioSpec>(Scenarios.Train.Count + Scenarios.Holdout.Count);
-            all.AddRange(Scenarios.Train);
-            all.AddRange(Scenarios.Holdout);
-            return all;
-        }
-    }
-}
+    OutputSpec Output);
 
 internal static class ProtocolNames
 {
@@ -195,24 +184,4 @@ internal static class ProtocolNames
         _ => throw new ArgumentOutOfRangeException(nameof(protocol)),
     };
 
-    public static string ToCategory(ScenarioProtocol protocol) => protocol switch
-    {
-        ScenarioProtocol.PitchPull or ScenarioProtocol.PitchReversal => "pitch",
-        ScenarioProtocol.RollPulse => "roll",
-        ScenarioProtocol.YawDoublet => "yaw",
-        ScenarioProtocol.OppositeStickReversal => "opposite_stick",
-        ScenarioProtocol.LoadedRollingPull => "loaded_rolling_pull",
-        _ => throw new ArgumentOutOfRangeException(nameof(protocol)),
-    };
-
-    public static string ToFileStem(ScenarioProtocol protocol) => protocol switch
-    {
-        ScenarioProtocol.PitchPull => "pitch_pull",
-        ScenarioProtocol.PitchReversal => "pitch_reversal",
-        ScenarioProtocol.RollPulse => "roll_pulse",
-        ScenarioProtocol.YawDoublet => "yaw_doublet",
-        ScenarioProtocol.OppositeStickReversal => "opposite_stick_reversal",
-        ScenarioProtocol.LoadedRollingPull => "loaded_rolling_pull",
-        _ => throw new ArgumentOutOfRangeException(nameof(protocol)),
-    };
 }

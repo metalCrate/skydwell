@@ -112,7 +112,7 @@ public static class GateEngine
         var failures = new List<GateFailure>();
         if (error is not null)
         {
-            failures.Add(new GateFailure("validity.simulation", GateCategory.Envelope, conditionId, scenario.Id, "validity: " + error));
+            failures.Add(new GateFailure("validity.simulation", GateCategory.Validity, conditionId, scenario.Id, "validity: " + error));
             return Order(failures);
         }
 
@@ -120,19 +120,19 @@ public static class GateEngine
         {
             if (!metrics.TryGetValue(metric, out double value) || !double.IsFinite(value))
             {
-                failures.Add(new GateFailure("validity.finite_metrics", GateCategory.Envelope, conditionId, scenario.Id, $"metric '{metric}' is missing or non-finite"));
+                failures.Add(new GateFailure("validity.finite_metrics", GateCategory.Validity, conditionId, scenario.Id, $"metric '{metric}' is missing or non-finite"));
                 break;
             }
         }
 
         if (metrics.TryGetValue("state_finite", out double finite) && finite != 1.0)
         {
-            failures.Add(new GateFailure("validity.state_finite", GateCategory.Envelope, conditionId, scenario.Id, "flight state or kinematic telemetry is non-finite"));
+            failures.Add(new GateFailure("validity.state_finite", GateCategory.Validity, conditionId, scenario.Id, "flight state or kinematic telemetry is non-finite"));
         }
 
         if (metrics.TryGetValue("aero_flags_none", out double flags) && flags != 1.0)
         {
-            failures.Add(new GateFailure("validity.aero_flags", GateCategory.Envelope, conditionId, scenario.Id, "aerodynamic tables reported out-of-range flags"));
+            failures.Add(new GateFailure("validity.aero_flags", GateCategory.Validity, conditionId, scenario.Id, "aerodynamic tables reported out-of-range flags"));
         }
 
         IReadOnlyDictionary<string, double>? baseMetrics = null;
@@ -236,9 +236,10 @@ public static class GateEngine
 
     internal static int CategoryOrder(GateCategory category) => category switch
     {
-        GateCategory.Envelope => 0,
-        GateCategory.Handling => 1,
-        GateCategory.NonRegression => 2,
-        _ => 3,
+        GateCategory.Validity => 0,
+        GateCategory.Envelope => 1,
+        GateCategory.Handling => 2,
+        GateCategory.NonRegression => 3,
+        _ => 4,
     };
 }

@@ -224,7 +224,47 @@ public static class TuningSpecParser
             }
         }
 
+        var seeds = new Dictionary<ulong, (string Split, string Id)>();
+        foreach ((string split, IReadOnlyList<ScenarioSpec> set) in new[] { ("train", train), ("holdout", holdout) })
+        {
+            foreach (ScenarioSpec scenario in set)
+            {
+                if (seeds.TryGetValue(scenario.Seed, out (string Split, string Id) other))
+                {
+                    throw new TuningSpecException(
+                        $"scenarios.{split}[{scenario.Id}]: seed {scenario.Seed} is already used by scenarios.{other.Split}[{other.Id}]; train and held-out validation seeds must be distinct");
+                }
+
+                seeds[scenario.Seed] = (split, scenario.Id);
+            }
+        }
+
+        var trainConditions = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (ScenarioSpec scenario in train)
+        {
+            trainConditions.TryAdd(ConditionSignature(scenario), scenario.Id);
+        }
+
+        foreach (ScenarioSpec scenario in holdout)
+        {
+            if (trainConditions.TryGetValue(ConditionSignature(scenario), out string? trainId))
+            {
+                throw new TuningSpecException(
+                    $"scenarios.holdout[{scenario.Id}] duplicates the condition declared by scenarios.train[{trainId}] (protocol, altitude, Mach, trim, throttle, settle, duration, target load factor and stick history); held-out validation conditions must be independent of the search set");
+            }
+        }
+
         return new ScenarioSuite(train, holdout);
+    }
+
+    private static string ConditionSignature(ScenarioSpec scenario)
+    {
+        static string Number(double value) => value.ToString("R", CultureInfo.InvariantCulture);
+
+        string stick = string.Join(";", scenario.Stick.Select(segment =>
+            $"{Number(segment.FromS)},{Number(segment.ToS)},{Number(segment.Pitch)},{Number(segment.Roll)},{Number(segment.Yaw)}"));
+        string target = scenario.TargetLoadFactor is { } value ? Number(value) : "none";
+        return $"{scenario.Protocol}|{Number(scenario.AltitudeM)}|{Number(scenario.Mach)}|{scenario.Trim}|{Number(scenario.Throttle)}|{Number(scenario.SettleS)}|{Number(scenario.DurationS)}|{target}|{stick}";
     }
 
     private static IReadOnlyList<ScenarioSpec> ParseScenarioSet(SpecMapping parent, string key)

@@ -337,9 +337,20 @@ gates:
       max: 0.12
     - id: handling_loaded_pull_attains_target
       category: handling
-      metric: load_factor_max
+      metric: load_factor_target_attainment_ratio
       protocols: [loaded_rolling_pull]
-      min: 1.60
+      # Each loaded_rolling_pull scenario declares target_load_factor: 1.7 g.
+      # The metric is load_factor_max / target_load_factor, so 16/17 requires a peak >= 1.60 g.
+      min: 0.9411764705882353
+    - id: handling_surface_saturation
+      category: handling
+      metric: surface_saturation_fraction
+      # Slew/surface authority usage limits. Stick saturation is reported as a pilot-command diagnostic only.
+      max: 0.02
+    - id: handling_slew_saturation
+      category: handling
+      metric: slew_saturation_fraction
+      max: 0.20
     - id: nonregression_pitch_rate_peak
       category: non_regression
       metric: pitch_rate_dps_peak_abs

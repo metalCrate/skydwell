@@ -58,6 +58,17 @@ public static class ReportWriter
         builder.AppendLine($"- Airframe pack SHA-256: `{spec.Baseline.AirframePackSha256}`");
         builder.AppendLine($"- Atmosphere pack SHA-256: `{spec.Baseline.AtmospherePackSha256}`");
         builder.AppendLine($"- Controller adapter: `{spec.Controller.Adapter}`");
+        double[] targets = spec.Scenarios.Train.Concat(spec.Scenarios.Holdout)
+            .Where(scenario => scenario.TargetLoadFactor.HasValue)
+            .Select(scenario => scenario.TargetLoadFactor!.Value)
+            .Distinct()
+            .OrderBy(value => value)
+            .ToArray();
+        if (targets.Length > 0)
+        {
+            builder.AppendLine($"- Loaded rolling-pull target load factor(s): {string.Join(", ", targets.Select(value => "`" + value.ToString("R", CultureInfo.InvariantCulture) + " g`"))}; peak load factor is compared with the declared target through `load_factor_target_attainment_ratio = load_factor_max / target_load_factor`.");
+        }
+
         builder.AppendLine();
         builder.AppendLine("## Parameters");
         builder.AppendLine();
@@ -396,6 +407,7 @@ public static class ReportWriter
                         ["scenario"] = scenario.Id,
                         ["protocol"] = ProtocolNames.ToSpecName(scenario.Protocol),
                         ["seed"] = scenario.Seed,
+                        ["target_load_factor"] = scenario.TargetLoadFactor,
                         ["passed"] = evaluation.Passed,
                         ["aero_flags"] = evaluation.AeroFlags,
                         ["error"] = evaluation.Error,
@@ -415,7 +427,7 @@ public static class ReportWriter
         var header = new List<string>
         {
             "candidate", "candidate_index", "split", "condition", "perturbation", "scenario_id", "protocol", "trim",
-            "altitude_m", "mach", "seed", "passed", "aero_flags", "failure_count", "failures",
+            "altitude_m", "mach", "seed", "target_load_factor", "passed", "aero_flags", "failure_count", "failures",
         };
         header.AddRange(MetricCatalog.All);
         var builder = new StringBuilder();
@@ -446,6 +458,7 @@ public static class ReportWriter
                         FormatMetric(scenario.AltitudeM),
                         FormatMetric(scenario.Mach),
                         scenario.Seed.ToString(CultureInfo.InvariantCulture),
+                        scenario.TargetLoadFactor.HasValue ? FormatMetric(scenario.TargetLoadFactor.Value) : string.Empty,
                         evaluation.Passed ? "true" : "false",
                         Csv(evaluation.AeroFlags),
                         evaluation.Failures.Count.ToString(CultureInfo.InvariantCulture),
@@ -568,7 +581,7 @@ public static class ReportWriter
         ScenarioProtocol.OppositeStickReversal =>
             ["roll_rate_dps_peak_abs", "roll_rate_dps_settling_time_s", "roll_rate_dps_late_amplitude_ratio", "sideslip_deg_peak_abs", "yaw_rate_dps_peak_abs"],
         ScenarioProtocol.LoadedRollingPull =>
-            ["load_factor_max", "roll_rate_dps_peak_abs", "alpha_deg_peak_abs", "sideslip_deg_peak_abs", "pitch_rate_dps_settling_time_s"],
+            ["load_factor_max", "load_factor_target_attainment_ratio", "roll_rate_dps_peak_abs", "alpha_deg_peak_abs", "sideslip_deg_peak_abs", "pitch_rate_dps_settling_time_s"],
         _ => ["state_finite", "aero_flags_none"],
     };
 

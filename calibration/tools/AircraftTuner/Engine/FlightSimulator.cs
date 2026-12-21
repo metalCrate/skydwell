@@ -49,7 +49,6 @@ internal sealed record ScenarioRunResult(
 /// </summary>
 internal static class FlightSimulator
 {
-    private const double GravityMps2 = 9.80665;
     private const double Degree = Math.PI / 180.0;
 
     // FlightState.Control is internal to SimCore. Reading it keeps this tool from editing SimCore just to
@@ -143,7 +142,7 @@ internal static class FlightSimulator
             }
         }
 
-        samples.Add(Sample(world.AirframeState, atmosphere, 0.0, 1.0, basePitch, baseRoll, baseYaw));
+        samples.Add(Sample(world.AirframeState, atmosphere, 0.0, basePitch, baseRoll, baseYaw));
 
         for (int tick = 1; tick <= durationTicks; tick++)
         {
@@ -174,7 +173,7 @@ internal static class FlightSimulator
             };
             SimWorld.AdvanceSteps(ref world, in input, 1, dt);
             flags |= world.LastAerodynamicRanges;
-            samples.Add(Sample(world.AirframeState, atmosphere, time, dt, pitch, roll, yaw));
+            samples.Add(Sample(world.AirframeState, atmosphere, time, pitch, roll, yaw));
         }
 
         return new ScenarioRunResult(scenario, split, conditionId, perturbationId, samples, flags, flags.ToString(), dt);
@@ -184,7 +183,6 @@ internal static class FlightSimulator
         FlightState state,
         AtmosphereService atmosphere,
         double timeS,
-        double dt,
         double inputPitch,
         double inputRoll,
         double inputYaw)

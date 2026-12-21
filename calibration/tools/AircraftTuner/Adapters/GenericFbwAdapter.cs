@@ -30,7 +30,7 @@ public sealed class CandidateBuildException : Exception
 /// compatible airframe YAML and bakes the result in memory through ConfigBaker/SimDef. It never
 /// edits a file or a SimCore type.
 /// </summary>
-public sealed class GenericFbwAdapter
+public sealed class GenericFbwAdapter : IControllerAdapter
 {
     public const string AdapterName = "generic-fbw";
     public const string RollDampingTarget = "damping.roll_s";
@@ -47,6 +47,16 @@ public sealed class GenericFbwAdapter
     };
 
     public static IReadOnlyCollection<string> Targets => SupportedTargets;
+
+    public string Name => AdapterName;
+
+    void IControllerAdapter.Validate(TuningSpec spec, BaselineAssets baseline) => Validate(spec, baseline);
+
+    double[] IControllerAdapter.ComputeDefaultUnit(TuningSpec spec, BaselineAssets baseline) => ComputeDefaultUnit(spec, baseline);
+
+    double IControllerAdapter.RegularizationCost(TuningSpec spec, double[] unit) => RegularizationCost(spec, unit);
+
+    CandidateAsset IControllerAdapter.Build(TuningSpec spec, BaselineAssets baseline, double[] unit, PerturbationSpec? perturbation) => Build(spec, baseline, unit, perturbation);
 
     public static void Validate(TuningSpec spec, BaselineAssets baseline)
     {

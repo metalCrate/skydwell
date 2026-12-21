@@ -27,6 +27,18 @@ public sealed class ArchitectureSpecTests
             }
         }
 
+        // The engine depends only on the controller-adapter interface and registry in Adapters/.
+        // A future controller family adds an adapter plus a registry entry, not an Engine change.
+        foreach (string file in Directory.EnumerateFiles(engineDirectory, "*.cs"))
+        {
+            string source = File.ReadAllText(file);
+            Assert.DoesNotContain("GenericFbwAdapter", source, StringComparison.Ordinal);
+            Assert.DoesNotContain("new GenericFbw", source, StringComparison.Ordinal);
+        }
+
+        string candidateEvaluator = File.ReadAllText(Path.Combine(engineDirectory, "CandidateEvaluator.cs"));
+        Assert.Contains("ControllerAdapterCatalog.Resolve(spec.Controller.Adapter)", candidateEvaluator, StringComparison.Ordinal);
+
         string profileCatalog = File.ReadAllText(Path.Combine(TestSupport.TunerDirectory, "Profiles", "ProfileCatalog.cs"));
         Assert.Contains("f16-test", profileCatalog, StringComparison.Ordinal);
         Assert.Contains("synthetic-fbw", profileCatalog, StringComparison.Ordinal);
@@ -105,6 +117,10 @@ public sealed class ArchitectureSpecTests
     [InlineData("baseline hash mismatch")]
     [InlineData("unsupported adapter target")]
     [InlineData("out-of-range parameter default")]
+    [InlineData("unknown controller adapter")]
+    [InlineData("duplicate holdout seed")]
+    [InlineData("duplicate holdout condition")]
+    [InlineData("gross mass mismatch")]
     public void StrictSpecRejectsMalformedInputsWithActionableErrors(string mutation)
     {
         string original = TestSupport.ReadSpec(TestSupport.F16Spec);
@@ -120,6 +136,10 @@ public sealed class ArchitectureSpecTests
             "baseline hash mismatch" => original.Replace("a1a4d3e128b0f36e96efc25f59a8c8f96f869a74917040281ea6a3a45c703071", new string('0', 64), StringComparison.Ordinal),
             "unsupported adapter target" => original.Replace("target: damping.roll_s", "target: damping.warp_s", StringComparison.Ordinal),
             "out-of-range parameter default" => original.Replace("default: 0.35", "default: 0.99", StringComparison.Ordinal),
+            "unknown controller adapter" => original.Replace("adapter: generic-fbw", "adapter: unknown-fbw", StringComparison.Ordinal),
+            "duplicate holdout seed" => original.Replace("      seed: 201\n", "      seed: 101\n", StringComparison.Ordinal),
+            "duplicate holdout condition" => DuplicateFirstTrainAsFirstHoldout(original),
+            "gross mass mismatch" => original.Replace("gross_mass_kg: 9300", "gross_mass_kg: 9400", StringComparison.Ordinal),
             _ => throw new ArgumentOutOfRangeException(nameof(mutation)),
         };
         Assert.NotEqual(original, mutated);
@@ -160,6 +180,24 @@ public sealed class ArchitectureSpecTests
                     break;
                 case "out-of-range parameter default":
                     Assert.Contains("default", error.Message, StringComparison.OrdinalIgnoreCase);
+                    break;
+                case "unknown controller adapter":
+                    Assert.Contains("not registered", error.Message, StringComparison.OrdinalIgnoreCase);
+                    Assert.Contains("generic-fbw", error.Message, StringComparison.Ordinal);
+                    break;
+                case "duplicate holdout seed":
+                    Assert.Contains("seed 101", error.Message, StringComparison.Ordinal);
+                    Assert.Contains("already used", error.Message, StringComparison.Ordinal);
+                    Assert.Contains("distinct", error.Message, StringComparison.Ordinal);
+                    break;
+                case "duplicate holdout condition":
+                    Assert.Contains("duplicates", error.Message, StringComparison.OrdinalIgnoreCase);
+                    Assert.Contains("train_pitch_pull_trimmed", error.Message, StringComparison.Ordinal);
+                    Assert.Contains("independent", error.Message, StringComparison.OrdinalIgnoreCase);
+                    break;
+                case "gross mass mismatch":
+                    Assert.Contains("gross_mass_kg", error.Message, StringComparison.Ordinal);
+                    Assert.Contains("must match", error.Message, StringComparison.OrdinalIgnoreCase);
                     break;
             }
         }
@@ -242,5 +280,20 @@ public sealed class ArchitectureSpecTests
         int end = text.IndexOf("\nperturbations:", start, StringComparison.Ordinal);
         Assert.True(start > 0 && end > start);
         return text[..start] + "  holdout: []\n" + text[(end + 1)..];
+    }
+
+    private static string DuplicateFirstTrainAsFirstHoldout(string text)
+    {
+        const string trainMarker = "  train:\n";
+        int trainStart = text.IndexOf(trainMarker, StringComparison.Ordinal) + trainMarker.Length;
+        int trainEnd = text.IndexOf("\n    - id: train_pitch_pull_untrimmed", trainStart, StringComparison.Ordinal);
+        Assert.True(trainStart > 0 && trainEnd > trainStart);
+        string block = text[trainStart..trainEnd]
+            .Replace("    - id: train_pitch_pull_trimmed", "    - id: holdout_duplicate_of_train_pitch_pull", StringComparison.Ordinal)
+            .Replace("      seed: 101\n", "      seed: 991\n", StringComparison.Ordinal);
+        int holdStart = text.IndexOf("    - id: holdout_pitch_pull_trimmed", StringComparison.Ordinal);
+        int holdEnd = text.IndexOf("\n    - id: holdout_pitch_pull_untrimmed", holdStart, StringComparison.Ordinal);
+        Assert.True(holdStart > 0 && holdEnd > holdStart);
+        return text[..holdStart] + block + text[holdEnd..];
     }
 }

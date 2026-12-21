@@ -157,6 +157,17 @@ public static class BaselineLoader
             throw new TuningSpecException($"aircraft.atmosphere_key '{spec.Aircraft.AtmosphereKey}' is not present in the baked baseline pack set");
         }
 
+        if (definition.Fuel is null)
+        {
+            double authoredMass = definition.MassKg;
+            double tolerance = 1e-9 * Math.Max(1.0, Math.Abs(authoredMass));
+            if (!double.IsFinite(spec.Aircraft.GrossMassKg) || Math.Abs(spec.Aircraft.GrossMassKg - authoredMass) > tolerance)
+            {
+                throw new TuningSpecException(
+                    $"aircraft.gross_mass_kg ({Format(spec.Aircraft.GrossMassKg)}) must match the baked fixed-mass airframe's authored mass_kg ({Format(authoredMass)}); set it to the authored mass or use a fueled airframe whose gross mass is supplied by the spec");
+            }
+        }
+
         return new BaselineAssets(spec, rawAirframe, airframePack, atmospherePack, definition, airframeYamlSha, airframePackSha, atmospherePackSha);
     }
 

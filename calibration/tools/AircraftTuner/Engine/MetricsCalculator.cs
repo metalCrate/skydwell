@@ -147,6 +147,9 @@ internal static class MetricsCalculator
         metrics["yaw_surface_saturation_fraction"] = (double)yawSaturated / count;
         metrics["max_slew_usage_fraction"] = maxSlewUsage;
         metrics["slew_saturation_fraction"] = slewIntervals == 0 ? 0.0 : (double)slewSaturated / slewIntervals;
+        metrics["load_factor_target_attainment_ratio"] = run.Scenario.TargetLoadFactor is { } targetLoadFactor && targetLoadFactor > 0.0
+            ? metrics["load_factor_max"] / targetLoadFactor
+            : 1.0;
         metrics["mean_specific_excess_power_mps"] = psIntervals == 0 ? 0.0 : sumPs / psIntervals;
         metrics["final_specific_excess_power_mps"] = finalPs;
 
@@ -429,6 +432,4 @@ internal static class MetricsCalculator
         double.IsFinite(sample.PitchSurface) && double.IsFinite(sample.RollSurface) && double.IsFinite(sample.YawSurface) &&
         double.IsFinite(sample.InputPitch) && double.IsFinite(sample.InputRoll) && double.IsFinite(sample.InputYaw);
 
-    // Keep the degree constant referenced so channel unit conventions remain explicit in this file.
-    internal static double RadiansPerDegree => Degree;
 }

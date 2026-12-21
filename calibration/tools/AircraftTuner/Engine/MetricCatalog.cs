@@ -75,6 +75,7 @@ public static class MetricCatalog
         ("yaw_surface_saturation_fraction", "fraction"),
         ("max_slew_usage_fraction", "fraction"),
         ("slew_saturation_fraction", "fraction"),
+        ("load_factor_target_attainment_ratio", "ratio"),
         ("mean_specific_excess_power_mps", "m/s"),
         ("final_specific_excess_power_mps", "m/s"),
     ];

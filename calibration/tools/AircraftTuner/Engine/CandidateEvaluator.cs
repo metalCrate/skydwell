@@ -20,10 +20,10 @@ public sealed class CandidateEvaluator
 {
     private readonly TuningSpec spec;
     private readonly BaselineAssets baseline;
-    private readonly GenericFbwAdapter adapter;
+    private readonly IControllerAdapter adapter;
     private readonly BaselineReference reference;
 
-    private CandidateEvaluator(TuningSpec spec, BaselineAssets baseline, GenericFbwAdapter adapter, BaselineReference reference, double[] defaultUnit)
+    private CandidateEvaluator(TuningSpec spec, BaselineAssets baseline, IControllerAdapter adapter, BaselineReference reference, double[] defaultUnit)
     {
         this.spec = spec;
         this.baseline = baseline;
@@ -38,9 +38,9 @@ public sealed class CandidateEvaluator
     {
         AircraftProfile profile = Profiles.ProfileCatalog.Resolve(profileId);
         Profiles.ProfileCatalog.ValidatePerturbations(profile, spec.Perturbations);
-        var adapter = new GenericFbwAdapter();
-        GenericFbwAdapter.Validate(spec, baseline);
-        double[] defaultUnit = GenericFbwAdapter.ComputeDefaultUnit(spec, baseline);
+        IControllerAdapter adapter = ControllerAdapterCatalog.Resolve(spec.Controller.Adapter);
+        adapter.Validate(spec, baseline);
+        double[] defaultUnit = adapter.ComputeDefaultUnit(spec, baseline);
         BaselineReference reference = BuildBaselineReference(spec, baseline, adapter, defaultUnit);
         return new CandidateEvaluator(spec, baseline, adapter, reference, defaultUnit);
     }
@@ -55,7 +55,7 @@ public sealed class CandidateEvaluator
         IReadOnlyDictionary<string, double> parameters = MapParameters(copy);
         IReadOnlyList<string> boundHits = ComputeBoundHits(copy);
         double regularization = copy.Length == spec.Controller.Parameters.Count && copy.All(double.IsFinite) && copy.All(v => v >= 0.0 && v <= 1.0)
-            ? GenericFbwAdapter.RegularizationCost(spec, copy)
+            ? adapter.RegularizationCost(spec, copy)
             : 1.0;
 
         CandidateAsset asset;
@@ -65,7 +65,7 @@ public sealed class CandidateEvaluator
         }
         catch (CandidateBuildException error)
         {
-            var buildFailure = new GateFailure("validity.candidate_build", GateCategory.Envelope, "train", "-", "candidate build failed: " + error.Message);
+            var buildFailure = new GateFailure("validity.candidate_build", GateCategory.Validity, "train", "-", "candidate build failed: " + error.Message);
             return new CandidateEvaluation
             {
                 Index = index,
@@ -103,7 +103,7 @@ public sealed class CandidateEvaluator
             }
             catch (CandidateBuildException error)
             {
-                var cornerFailure = new GateFailure("validity.perturbation_build", GateCategory.Envelope, conditionId, "-", $"corner '{perturbation.Id}' build failed: {error.Message}");
+                var cornerFailure = new GateFailure("validity.perturbation_build", GateCategory.Validity, conditionId, "-", $"corner '{perturbation.Id}' build failed: {error.Message}");
                 failures.Add(cornerFailure);
                 conditions[conditionId + "\u001f-"] = new ScenarioEvaluation(
                     new ScenarioSpec("-", ScenarioProtocol.PitchPull, 0, 1, ScenarioTrim.Trimmed, 0, 0, 1, 0, Array.Empty<StickSegment>(), null),
@@ -156,7 +156,7 @@ public sealed class CandidateEvaluator
         var conditions = new Dictionary<string, ScenarioEvaluation>(candidate.Conditions, StringComparer.Ordinal);
         if (candidate.Asset is null)
         {
-            var failure = new GateFailure("validity.holdout_not_built", GateCategory.Envelope, "holdout", "-", "candidate could not be built, so holdout validation is unavailable");
+            var failure = new GateFailure("validity.holdout_not_built", GateCategory.Validity, "holdout", "-", "candidate could not be built, so holdout validation is unavailable");
             return candidate with
             {
                 Conditions = conditions,
@@ -344,7 +344,7 @@ public sealed class CandidateEvaluator
 
     public static string CornerCondition(string perturbationId) => "train@" + perturbationId;
 
-    private static BaselineReference BuildBaselineReference(TuningSpec spec, BaselineAssets baseline, GenericFbwAdapter adapter, double[] defaultUnit)
+    private static BaselineReference BuildBaselineReference(TuningSpec spec, BaselineAssets baseline, IControllerAdapter adapter, double[] defaultUnit)
     {
         var metrics = new Dictionary<string, IReadOnlyDictionary<string, double>>(StringComparer.Ordinal);
         foreach (PerturbationSpec? perturbation in new[] { (PerturbationSpec?)null }.Concat(spec.Perturbations))
