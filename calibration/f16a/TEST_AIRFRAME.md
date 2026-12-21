@@ -35,8 +35,8 @@ The aerodynamic declaration is alpha -10 to 30 deg, beta -30 to 30 deg, with rol
 The focused tests exercise sampled points, not every state in a flight envelope:
 
 - Hands-off FBW from 1,000 m at 150 m/s and 130 m/s, 3,000 m at 180 m/s, and 8,000 m at 200 m/s settled near 1 g with no aerodynamic flag. These are slow initial points from which positive throttle accelerates the aircraft.
-- At 3,000 m and 200 m/s, a 0.5 s full nose-up input produced a 3-4.3 g transient inside alpha -10 to 30 deg; a 0.25 s full nose-down input briefly approached slight negative g. Both returned to about 1 g without rate divergence. The generic loop overshoots its nominal 4 g soft ceiling slightly under the full pull.
-- At 3,000 m and 200 m/s, a 0.5 s full roll input produced a fast bank through tens of degrees; releasing the stick stopped the roll rate, and the generic FBW held the resulting bank rather than auto-levelling. At 3,000 m and 180 m/s, a 0.6 stick-unit yaw doublet excited bounded sideslip/roll-rate coupling that damped by the end of the 8 s run.
+- At 3,000 m and 200 m/s, a 0.5 s full nose-up input reached 3.747 g, a 17.4 deg/s peak pitch rate and alpha 0.00 to 7.19 deg; a 0.25 s full nose-down input reached a minimum of -0.029 g with alpha -0.57 to 1.46 deg. Both runs ended at 1.004 g with pitch rate magnitude below 0.1 deg/s.
+- At 3,000 m and 200 m/s, a 0.5 s full roll input reached a 129.2 deg/s roll-rate peak and 65.9 deg bank; releasing the stick left 0.39 deg/s residual roll rate and the generic FBW held 63.7 deg bank rather than auto-levelling. At 3,000 m and 180 m/s, a 0.6 stick-unit yaw doublet reached 6.35 deg sideslip, 24.9 deg/s yaw rate and 8.8 deg bank through coupling; it damped to 1.27 deg sideslip, 0.04 deg/s yaw rate and 1.005 g by the end of the 8 s run.
 - `PerformanceSolver.Climb` at 1,000/3,000/6,000/8,000 m and 150/180/200/230 m/s, and banked turns at 3,000 m/180 m/s at 1.5 and 2 g and 6,000 m/200 m/s at 1.5 g, returned finite trimmed states with no aerodynamic lookup flags and alpha inside the declared range.
 
 ## Diagnostic limits
