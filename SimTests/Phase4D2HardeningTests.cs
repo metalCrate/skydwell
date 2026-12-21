@@ -892,5 +892,9 @@ public sealed class Phase4D2HardeningTests
         DatalinkTrackPacket negativeState = coasted with { StateTimestampS = -1.0 };
         Assert.False(OosmPropagator.TryForwardPropagate(in nanState, 2.5, 250, out _));
         Assert.False(OosmPropagator.TryForwardPropagate(in negativeState, 2.5, 250, out _));
+        DatalinkTrackPacket legacyNanSource = legacy with { TimestampS = double.NaN, StateTimestampS = 0.0 };
+        DatalinkTrackPacket legacyNegativeSource = legacy with { TimestampS = -1.0, StateTimestampS = 0.0 };
+        Assert.False(OosmPropagator.TryForwardPropagate(in legacyNanSource, 2.5, 250, out _));
+        Assert.False(OosmPropagator.TryForwardPropagate(in legacyNegativeSource, 2.5, 250, out _));
     }
 }

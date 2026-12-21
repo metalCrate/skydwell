@@ -1,6 +1,6 @@
 # Phase 4D-2 Hardening — Honest IRST/LRF Tick Gating, Source Timestamps, OOSM Ordering and World Exit Gates
 
-Status: current — implementation and verification gates complete; independent Moldarium review round 3 pending after fixing round-2 findings.
+Status: current — implementation and verification gates complete; independent Moldarium review round 4 pending after fixing the round-3 finding.
 
 ## Scope and baseline
 
@@ -42,7 +42,7 @@ Status: current — implementation and verification gates complete; independent 
   - `RadarLessIrstFighterPromotesBearingTrackFromLink16Datalink`: radar-less IRST fighter receives a 3D Link16 packet and its unpromoted IRST bearing track becomes promoted with the datalink range while remaining radar-slot-less; it then originates Link16 packets from that promoted track to a second radar-less listener (asserting `PacketsSent > 0`, `PacketsReceived > 0`, pending-packet `StateTimestampS == TimestampS`, and that the sender's own contributor bit `1UL << receiver.Index` is set), with zero 3D fusion on either radar-less node.
   - `ColdWarGciLink4HubReachesRadarlessFightersButPeerFightersAreBlocked`: AWACS/GCI hub SA packets received by two radar-less fighters with zero fusion, plus radar-equipped peer fighters exchanging zero packets.
   - `NonLevelPitchedBankedIrstConvertsFrdToEnuAndCuesWorldBearing`: non-level yaw/pitch/roll IRST platform with a non-coplanar body target; asserts world bearing matches geometry, differs from body-frame detection angles, and generates matching `CrossDomainCueing` dwell requests.
-- `OosmPropagatesFromStateTimestampWhileStalenessAgesFromSourceTimestamp`: kernel-level proof that a packet with state at `t=2.0 s` and source at `t=0.0 s` propagates `0.5 s` to `t=2.5 s` (not `2.5 s`), that its source timestamp still expires at the 6 s fighter cutoff, that `StateTimestampS == 0` keeps legacy propagation, and that state time older than source time, negative, or NaN is rejected.
+- `OosmPropagatesFromStateTimestampWhileStalenessAgesFromSourceTimestamp`: kernel-level proof that a packet with state at `t=2.0 s` and source at `t=0.0 s` propagates `0.5 s` to `t=2.5 s` (not `2.5 s`), that its source timestamp still expires at the 6 s fighter cutoff, that `StateTimestampS == 0` keeps legacy propagation, and that state time older than source time, negative, or NaN is rejected; legacy-zero packets with NaN/negative `TimestampS` are also rejected.
 - `SimTests/Phase4D2TrackerLowLevelTests.cs`: `WriteTrack3D` tier axis zeroing plus state/source timestamp separation for `AlphaBeta`/`RawBlip` (including `Step` under `SIM_INVARIANTS`), and `ApplyBearingOnlyUpdate` elevation error `< 0.05 rad` after a large azimuth correction where stale `rel` would leave a large error, with radial variance preserved and covariance SPD.
 - `SimTests/Phase4D2CueingTrackerWorldTests.cs`: `WorldFusionEnforcesCoalitionConnectivityMadlForEraPayloadsEsmAndCueTargets` now makes mA/mB transmit real MADL packets, adds a Ku-band (15 GHz) RWR fixture, and asserts off-axis blindness vs. on-axis bearing-track detection and `EventCode.RwrDetected` events. Fixture tracker drop threshold is 9 s so the 6 s OOSM stale window is observable before expiry.
 - `SimTests/Phase4D2BearingTriangulationTests.cs`: direct `BearingTrackPool.TryPromoteFromTriangulation` test for promotion outputs, `TentativeGhostAmbiguous`/`Nominal` preservation, invalid/out-of-range/already-promoted rejection, and slot metadata.
@@ -53,9 +53,9 @@ Status: current — implementation and verification gates complete; independent 
 | --- | --- | --- |
 | Formatting | `dotnet format --verify-no-changes --no-restore` | exit 0 (workspace-load warning only) |
 | Release build | `dotnet build -c Release --nologo -v:minimal` | 0 warnings, 0 errors |
-| Release runner | `dotnet SimTests/bin/Release/net8.0/Skydwell.XunitRunner.dll SimTests/bin/Release/net8.0/SimTests.dll` | `RESULT total=1052 passed=1048 failed=0 skipped=4 xunit_seconds=53.755 wall_seconds=53.828` |
+| Release runner | `dotnet SimTests/bin/Release/net8.0/Skydwell.XunitRunner.dll SimTests/bin/Release/net8.0/SimTests.dll` | `RESULT total=1052 passed=1048 failed=0 skipped=4 xunit_seconds=53.364 wall_seconds=53.435` |
 | Invariants build | `dotnet build -c Release -p:SimInvariants=true --nologo -v:minimal` | 0 warnings, 0 errors |
-| Invariants runner | same runner after invariants build | `RESULT total=1058 passed=1054 failed=0 skipped=4 xunit_seconds=54.514 wall_seconds=54.602` |
+| Invariants runner | same runner after invariants build | `RESULT total=1058 passed=1054 failed=0 skipped=4 xunit_seconds=55.878 wall_seconds=55.973` |
 | Restore normal Release | `dotnet build -c Release --nologo -v:minimal` | 0 warnings, 0 errors |
 | Config gate | `dotnet run --project SimCli -c Release --no-build -- verify-configs configs/` | `atmospheres=1 terrains=1 config-set-hash=0x0e611e8b752f5590 airframes=3` |
 
@@ -67,7 +67,9 @@ The 4 skipped tests are the existing shared-table CSV reference tests (`SKYDWELL
 - Round 1: committed SHA `4387c4a645644204a6881fbeaf3036d1ad11ac0b`; request `1428`; run `b249347dec534a239c5bb5acbca02f77`; outcome `1430`; verdict **changes_requested** (4 findings: 1 high, 1 medium, 2 low); report preserved at `Docs/Handoffs/review-1428-b249347dec534a239c5bb5acbca02f77.md`.
 - Round-1 fixes: added `StateTimestampS` and state-time OOSM propagation; radar-less promoted-track origination; independent-ID LRF assertion using a prior RWR track; initial-azimuth geometry assertion.
 - Round 2: committed SHA `9767bad2c0a43cfcfed5ca98bdd66a50201e8a40`; request `1434`; run `6a70503b074748d2b1770cd291456591`; outcome `1435`; verdict **changes_requested** (3 findings: 1 high, 2 low); report preserved at `Docs/Handoffs/review-1434-6a70503b074748d2b1770cd291456591.md`.
-- Round-2 fixes: documented `WriteDatalinkPacketHash` as a hash-only stream with no reader/schema (and added a snapshot-roundtrip check for `StateTimestampS`); rejected NaN/negative `StateTimestampS` before the legacy-zero fallback; asserted the sender's own contributor bit in the radar-less origination test. Full gates rerun on the fixed working tree; round-3 independent review is pending the fix commit SHA.
+- Round-2 fixes: documented `WriteDatalinkPacketHash` as a hash-only stream with no reader/schema (and added a snapshot-roundtrip check for `StateTimestampS`); rejected NaN/negative `StateTimestampS` before the legacy-zero fallback; asserted the sender's own contributor bit in the radar-less origination test.
+- Round 3: committed SHA `272a2cbb4bbacde50b004d530c65e94f7b01e853`; request `1438`; run `de4994a987ff472699358d1957c18172`; outcome `1439`; verdict **changes_requested** (1 medium); report preserved at `Docs/Handoffs/review-1438-de4994a987ff472699358d1957c18172.md`. The round-2 findings were accepted as addressed.
+- Round-3 fix: revalidated the resolved `stateTimeS` for finite/non-negative values after the legacy-zero fallback (in addition to the existing early `TimestampS` guard) and added legacy-zero NaN/negative-`TimestampS` regression assertions; full gates rerun on the fixed working tree, with round-4 independent review pending the fix commit SHA.
 
 ## Knowledge to record
 

@@ -786,6 +786,14 @@ public static class OosmPropagator
             stateTimeS = packet.TimestampS;
         }
 
+        // Revalidate the resolved value as well as the raw StateTimestampS: the legacy-zero
+        // fallback must never let a non-finite or negative source timestamp into propagation.
+        if (!double.IsFinite(stateTimeS) || stateTimeS < 0.0)
+        {
+            propagated = default;
+            return false;
+        }
+
         if (stateTimeS < packet.TimestampS - StaleToleranceS)
         {
             propagated = default;
