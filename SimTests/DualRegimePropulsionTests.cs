@@ -699,6 +699,8 @@ public sealed class DualRegimePropulsionTests
         Assert.False(definition.DualRegimePropulsion!.HasAfterburnerTables);
         Assert.Equal(1.0, definition.DualRegimePropulsion.MilThrottle);
         Assert.Equal(0.0, definition.DualRegimePropulsion.AbMinFraction);
+        Assert.Equal(0.0, definition.DualRegimePropulsion.AbLagUpS);
+        Assert.Equal(0.0, definition.DualRegimePropulsion.AbLagDownS);
 
         var setup = new FlightSetup(definition, new TestAir(), "dry.simdef", "air.simdef");
         // Zero velocity at 1000 m: no aerodynamic force, so the body-X force is the dry thrust alone.
@@ -716,6 +718,42 @@ public sealed class DualRegimePropulsionTests
         Assert.Equal(dryFlow * Dt, state.FuelBurnedKg, 15);
         // The dry-only engine has no afterburner tables: tabMax = T_mil, so full throttle is military thrust.
         Assert.True(loads.ForceBodyN.X < Bilinear(AbMax, 1000, 0.0));
+    }
+
+    [Fact]
+    public void MillisecondLagAlternativesBakeIntoSameSecondsAndDriveTheRuntime()
+    {
+        string source = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "FlightFixtures", "synthetic-airframe.yaml"))
+            .Replace("maximum_thrust_n: 1800\n", string.Empty, StringComparison.Ordinal);
+        string dualMs = DualBlock
+            .Replace("dry_lag_up_s: 0.5", "dry_lag_up_ms: 500", StringComparison.Ordinal)
+            .Replace("dry_lag_down_s: 0.7", "dry_lag_down_ms: 700", StringComparison.Ordinal)
+            .Replace("ab_lag_up_s: 0.3", "ab_lag_up_ms: 300", StringComparison.Ordinal)
+            .Replace("ab_lag_down_s: 0.4", "ab_lag_down_ms: 400", StringComparison.Ordinal);
+        string yaml = source + "\n" + FuelBlock + dualMs;
+        byte[] pack = ConfigBaker.Bake(yaml);
+        AirframeDefinition definition = SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>>
+        {
+            ["ms.simdef"] = pack,
+            ["air.simdef"] = ConfigBaker.Bake(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "FlightFixtures", "air.yaml"))),
+        }).Airframes["ms.simdef"];
+        DualRegimePropulsion engine = definition.DualRegimePropulsion!;
+        Assert.True(engine.HasAfterburnerTables);
+        Assert.Equal(0.5, engine.DryLagUpS, 12);
+        Assert.Equal(0.7, engine.DryLagDownS, 12);
+        Assert.Equal(0.3, engine.AbLagUpS, 12);
+        Assert.Equal(0.4, engine.AbLagDownS, 12);
+
+        // u=0.8 (u_mil) commands dry=1 and AB=0. The first tick takes that command; a second tick at
+        // u=0.9 commands AB=0.5 and follows the 300 ms AB-up lag from the baked millisecond constants.
+        var setup = new FlightSetup(definition, new TestAir(), "ms.simdef", "air.simdef");
+        var military = new PlayerInput { ThrottleLin = 0.8 };
+        var aboveDetent = new PlayerInput { ThrottleLin = 0.9 };
+        FlightState first = FlightDynamics.Step(setup, State(new Vec3d(100, 0, 0), 1000), military, 0, Dt);
+        Assert.Equal(new DualRegimeState(true, 1.0, 0.0), first.Engine);
+        FlightState second = FlightDynamics.Step(setup, first, aboveDetent, Dt, Dt);
+        Assert.Equal(1.0, second.Engine.DryPowerFrac, 12);
+        Assert.Equal(0.5 * (1.0 - Math.Exp(-Dt / 0.3)), second.Engine.AbPowerFrac, 12);
     }
 
     [Fact]
@@ -977,8 +1015,6 @@ public sealed class DualRegimePropulsionTests
           mil_throttle: 1.0
           dry_lag_up_s: 0.5
           dry_lag_down_s: 0.7
-          ab_lag_up_s: 0.0
-          ab_lag_down_s: 0.0
           dry_idle_thrust_table:
             mach: [0.0, 1.0, 2.0]
             rows:

@@ -960,6 +960,28 @@ public sealed class B1ContractTests
         Assert.True(SimWorld.TryRestoreSnapshot(in emptyDualSnapshot, ref stickyRestore));
         Assert.Equal(20u, SimWorld.CaptureSnapshot(in stickyRestore).Header.SchemaVersion);
         Assert.Equal(Hex(Digest(in sticky)), Hex(Digest(in stickyRestore)));
+
+        // Dual-history destinations refuse legacy sources even when empty after despawn: restoring
+        // a schema-18 snapshot or cloning legacy state over sticky must not revert its schema.
+        SimWorld legacySource = SimWorld.CreateMultiBody(Dt, 3003UL, 8, 64, assets.ConfigSetHash);
+        legacySource.SpawnAirframe(assets, "legacy.simdef", "air.simdef", null, initial, faction: 1);
+        SimWorld.AdvanceSteps(ref legacySource, AbInput, 3, Dt);
+        SimSnapshot legacySnapshot = SimWorld.CaptureSnapshot(in legacySource);
+        Assert.Equal(18u, legacySnapshot.Header.SchemaVersion);
+        byte[] stickyBefore = Digest(in sticky);
+        Assert.False(SimWorld.TryRestoreSnapshot(in legacySnapshot, ref sticky));
+        Assert.Equal(20u, SimWorld.CaptureSnapshot(in sticky).Header.SchemaVersion);
+        Assert.Equal(stickyBefore, Digest(in sticky));
+        SimWorld stickyCloneTarget = sticky;
+        Assert.Throws<ArgumentException>(() => SimWorld.CloneForScratch(in legacySource, ref stickyCloneTarget));
+        Assert.Equal(20u, SimWorld.CaptureSnapshot(in stickyCloneTarget).Header.SchemaVersion);
+        Assert.Equal(stickyBefore, Digest(in stickyCloneTarget));
+
+        // A fresh empty schema-18 destination has no dual history and still adopts the legacy snapshot.
+        SimWorld freshLegacy = SimWorld.CreateMultiBody(Dt, 0UL, 8, 64, assets.ConfigSetHash);
+        Assert.True(SimWorld.TryRestoreSnapshot(in legacySnapshot, ref freshLegacy));
+        Assert.Equal(18u, SimWorld.CaptureSnapshot(in freshLegacy).Header.SchemaVersion);
+        Assert.Equal(Hex(Digest(in legacySource)), Hex(Digest(in freshLegacy)));
     }
 
     [Fact]

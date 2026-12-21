@@ -602,7 +602,9 @@ public sealed partial class SimWorld
     private bool IsCompatible(SimWorld other) =>
         isMultiBody == other.isMultiBody &&
         Dt == other.Dt && ConfigSetHash == other.ConfigSetHash &&
-        (isMultiBody || SnapshotSchemaVersion == other.SnapshotSchemaVersion) &&
+        (isMultiBody
+            ? hasDualRegimeAirframe || !other.hasDualRegimeAirframe
+            : SnapshotSchemaVersion == other.SnapshotSchemaVersion) &&
         Entities.Generations.Length == other.Entities.Generations.Length &&
         Events.Entries.Length == other.Events.Entries.Length &&
         TrackPoolCapacity == other.TrackPoolCapacity &&
