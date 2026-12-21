@@ -493,6 +493,12 @@ public sealed partial class SimWorld
                     continue;
                 }
 
+                if (!DatalinkKernel.CanExchange(senderSpec, relaySpec) ||
+                    !DatalinkKernel.CanExchange(relaySpec, receiverSpec))
+                {
+                    continue;
+                }
+
                 if (DatalinkKernel.HasLink(
                         senderSpec,
                         fusionSlotPositions[sender],
@@ -501,7 +507,7 @@ public sealed partial class SimWorld
                         fusionSlotOrientations[relay],
                         rfTerrain!) &&
                     DatalinkKernel.HasLink(
-                        senderSpec,
+                        relaySpec,
                         fusionSlotPositions[relay],
                         fusionSlotOrientations[relay],
                         fusionSlotPositions[receiver],
@@ -1017,6 +1023,7 @@ public sealed partial class SimWorld
                     packet.AccelerationMps2 = default;
                 }
 
+                senderTransmitted = true;
                 uint latencyTicks = senderSpec.LatencyS <= 0.0
                     ? 0u
                     : (uint)Math.Max(1.0, Math.Ceiling((senderSpec.LatencyS / Dt) - 1e-9));
@@ -1038,7 +1045,6 @@ public sealed partial class SimWorld
                     if (slotDatalinkRings![receiver]!.TryEnqueue(in queued))
                     {
                         senderState.PacketsSent++;
-                        senderTransmitted = true;
                     }
                 }
             }
@@ -1234,6 +1240,8 @@ public sealed partial class SimWorld
         byte senderFaction = slotFaction![senderSlot];
         RfBand band = ClassifyDatalinkBand(senderSpec.CenterFrequencyHz);
         double priS = senderSpec.CadenceS > 0.0 ? senderSpec.CadenceS : 1.0;
+        double wavelengthM = RfMath.SpeedOfLightMps / senderSpec.CenterFrequencyHz;
+        double txEirpW = senderSpec.Kind == DatalinkKind.Link16 ? 200.0 : 50.0;
 
         for (int rx = 0; rx < capacity; rx++)
         {
@@ -1245,12 +1253,23 @@ public sealed partial class SimWorld
             }
 
             if (slotKind![rx] == SimEntityKind.Airframe &&
-                (airframeKills![rx] & SubsystemKills.AirframeDestroyed) != 0)
+                (airframeKills![rx] & (SubsystemKills.AirframeDestroyed | SubsystemKills.EwOffline)) != 0)
             {
                 continue;
             }
 
-            Vec3d rxPos = fusionSlotPositions[rx];
+            RfReceiverSpec rwrRx = rwrDef.Receiver;
+            if ((rwrRx.Passband & band) == 0)
+            {
+                continue;
+            }
+
+            ComputeSensorPose(
+                fusionSlotPositions[rx],
+                fusionSlotOrientations![rx],
+                in slotRwrMounts![rx],
+                out Vec3d rxPos,
+                out Quatd rwrToWorld);
             if (!DatalinkKernel.IsEsmDetectable(senderSpec, senderPos, senderAtt, rxPos, rfTerrain!))
             {
                 continue;
@@ -1259,11 +1278,30 @@ public sealed partial class SimWorld
             double dx = senderPos.X - rxPos.X;
             double dy = senderPos.Y - rxPos.Y;
             double dz = senderPos.Z - rxPos.Z;
+            double distSq = (dx * dx) + (dy * dy) + (dz * dz);
+            if (!(distSq > 0.0) || !double.IsFinite(distSq))
+            {
+                continue;
+            }
+
             double horiz = Math.Sqrt((dx * dx) + (dy * dy));
             double az = Math.Atan2(dy, dx);
             double el = Math.Atan2(dz, horiz);
             if (rwrDef.Coverage.HasElevationMeasurement &&
                 (el < rwrDef.Coverage.MinElevationRad - 1e-12 || el > rwrDef.Coverage.MaxElevationRad + 1e-12))
+            {
+                continue;
+            }
+
+            double invDist = 1.0 / Math.Sqrt(distSq);
+            Vec3d toEmitter = new(dx * invDist, dy * invDist, dz * invDist);
+            Vec3d rwrBoresight = FrameRotation.Rotate(rwrToWorld, new Vec3d(1.0, 0.0, 0.0));
+            double cosAngle = (rwrBoresight.X * toEmitter.X) + (rwrBoresight.Y * toEmitter.Y) + (rwrBoresight.Z * toEmitter.Z);
+            RfAntennaPattern rwrAntenna = rwrRx.Antenna;
+            double rxGainLin = RfCulling.EvaluateAntennaGainLin(in rwrAntenna, cosAngle);
+            double pathGainLin = RfMath.ComputeOneWayPathGainLin(senderPos, rxPos, wavelengthM);
+            double rxPowerW = (txEirpW * rxGainLin * pathGainLin) / rwrRx.SystemLossLin;
+            if (!double.IsFinite(rxPowerW) || rxPowerW < rwrRx.MinDetectableSignalW)
             {
                 continue;
             }

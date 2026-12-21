@@ -363,6 +363,20 @@ public sealed class Phase4D2CueingTrackerWorldTests
                   profile: default_aircraft
                 sensor_mounts:
                   - kind: rwr
+                    asset: esm_lband.simdef
+                    offset_body_m: [-2.0, 0.0, 0.4]
+                """;
+
+            string esmXBandYaml = basePlane + """
+
+                rcs:
+                  nose_m2: 2.0
+                  beam_m2: 10.0
+                  tail_m2: 4.0
+                thermal_source:
+                  profile: default_aircraft
+                sensor_mounts:
+                  - kind: rwr
                     asset: rwr.simdef
                     offset_body_m: [-2.0, 0.0, 0.4]
                 """;
@@ -463,13 +477,35 @@ public sealed class Phase4D2CueingTrackerWorldTests
                     half_beamwidth_rad: 3.141592653589793
                 """;
 
+            const string esmLBandYaml = """
+                role: rwr
+                receiver:
+                  role: one_way_intercept
+                  passband: l
+                  coherence: non_coherent
+                  angle_tracker: monopulse
+                  steering: esa
+                  polarization: horizontal
+                  center_frequency_hz: 1000000000.0
+                  bandwidth_hz: 500000000.0
+                  noise_figure_lin: 3.0
+                  min_detectable_signal_w: 1e-11
+                  system_loss_lin: 1.2
+                  antenna:
+                    mainlobe_gain_lin: 4.0
+                    sidelobe_gain_lin: 1.0
+                    half_beamwidth_rad: 3.141592653589793
+                """;
+
             File.WriteAllText(Path.Combine(tempDir, "air.yaml"), airYaml);
             File.WriteAllText(Path.Combine(tempDir, "fighter.yaml"), fighterYaml);
             File.WriteAllText(Path.Combine(tempDir, "target.yaml"), targetYaml);
             File.WriteAllText(Path.Combine(tempDir, "esm.yaml"), esmYaml);
+            File.WriteAllText(Path.Combine(tempDir, "esm_x.yaml"), esmXBandYaml);
             File.WriteAllText(Path.Combine(tempDir, "radar.yaml"), radarYaml);
             File.WriteAllText(Path.Combine(tempDir, "irst.yaml"), irstYaml);
             File.WriteAllText(Path.Combine(tempDir, "rwr.yaml"), rwrYaml);
+            File.WriteAllText(Path.Combine(tempDir, "esm_lband.yaml"), esmLBandYaml);
             return ConfigBaker.VerifyDirectory(tempDir);
         }
         finally
@@ -739,22 +775,22 @@ public sealed class Phase4D2CueingTrackerWorldTests
         Assert.True(madlWorld.TryGetDatalinkState(mA, out DatalinkState mADs));
         Assert.Equal(0U, mADs.PacketsSent);
 
-        // Omni Link-16 transmission emits an opposing-faction RWR bearing track with L-band frequency (1 GHz).
+        // Lone omni Link-16 transmitter (no friendly receiver) still emits an opposing-faction
+        // ESM bearing track on a band-compatible L-band RWR, while an X-band-only RWR ignores it.
         SimWorld esmWorld = SimWorld.CreateMultiBody(dt, 101UL, 16, 128, assets.ConfigSetHash);
         EntityHandle lA = esmWorld.SpawnAirframe(assets, "fighter.simdef", "air.simdef", null,
             new FlightState(new Vec3d(-6_000, 0, 5_000), new Vec3d(0, 180, 0), faceNorth, default), faction: 1);
-        EntityHandle lB = esmWorld.SpawnAirframe(assets, "fighter.simdef", "air.simdef", null,
-            new FlightState(new Vec3d(6_000, 0, 5_000), new Vec3d(0, 180, 0), faceNorth, default), faction: 1);
         EntityHandle lTgt = esmWorld.SpawnAirframe(assets, "target.simdef", "air.simdef", null,
             new FlightState(new Vec3d(0, 15_000, 5_000), new Vec3d(0, -150, 0), faceSouth, default), faction: 2);
         EntityHandle lEsm = esmWorld.SpawnAirframe(assets, "esm.simdef", "air.simdef", null,
             new FlightState(new Vec3d(-6_000, 10_000, 5_000), new Vec3d(0, -150, 0), faceSouth, default), faction: 2);
+        EntityHandle lEsmX = esmWorld.SpawnAirframe(assets, "esm_x.simdef", "air.simdef", null,
+            new FlightState(new Vec3d(-6_000, 10_000, 5_000), new Vec3d(0, -150, 0), faceSouth, default), faction: 2);
         esmWorld.SetDatalink(lA, link16Fast);
-        esmWorld.SetDatalink(lB, link16Fast);
         esmWorld.SetRadarCommand(lA, new RadarCommand { PowerOn = true, Mode = RfRadarMode.Rws });
-        esmWorld.SetRadarCommand(lB, new RadarCommand { PowerOn = true, Mode = RfRadarMode.Rws });
         esmWorld.SetRadarCommand(lTgt, new RadarCommand { PowerOn = true, Mode = RfRadarMode.Rws });
         bool sawLBandDatalinkEsm = false;
+        bool sawLBandOnXBandRwr = false;
         for (int step = 0; step < 250; step++)
         {
             SimWorld.AdvanceSteps(ref esmWorld, in input, 1, dt);
@@ -769,6 +805,17 @@ public sealed class Phase4D2CueingTrackerWorldTests
                 }
             }
 
+            ReadOnlySpan<BearingTrack> esmXTracks = esmWorld.GetBearingTracks(lEsmX);
+            for (int i = 0; i < esmXTracks.Length; i++)
+            {
+                if (esmXTracks[i].State != TrackLifecycleState.Dropped &&
+                    esmXTracks[i].Domain == SensorDomain.Rwr &&
+                    Math.Abs(esmXTracks[i].FrequencyHz - link16Fast.CenterFrequencyHz) < 1e6)
+                {
+                    sawLBandOnXBandRwr = true;
+                }
+            }
+
             if (sawLBandDatalinkEsm)
             {
                 break;
@@ -776,8 +823,9 @@ public sealed class Phase4D2CueingTrackerWorldTests
         }
 
         Assert.True(esmWorld.TryGetDatalinkState(lA, out DatalinkState lADs));
-        Assert.True(lADs.PacketsSent > 0U, "Link-16 node must transmit at least one packet during ESM test.");
-        Assert.True(sawLBandDatalinkEsm, "Opposing RWR/ESM must intercept omni Link-16 datalink transmissions.");
+        Assert.Equal(0U, lADs.PacketsSent);
+        Assert.True(sawLBandDatalinkEsm, "Lone omni Link-16 transmitter must still emit to a band-compatible L-band RWR.");
+        Assert.False(sawLBandOnXBandRwr, "X-band-only RWR must not intercept L-band Link-16 transmissions.");
 
         // 3. BuildCuedDwellRequests passes default for blind BearingTrack cues and never self-handle.
         DwellRequest[] cued = new DwellRequest[8];
