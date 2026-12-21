@@ -1,6 +1,6 @@
 # F-16 lateral damping remediation
 
-Status: implemented and locally verified; independent project-bound Moldarium Pi review pending. This is the Track A follow-up only, not Track B/C, a production F-16 gain design or a structural-load clearance. The author does not self-approve.
+Status: independently **APPROVED** by project-bound Moldarium Pi review of commit `530a8186af02601e55deebb1c88c0aa63013b12f` (request **1613**, run `e4950152da004009b343f3bb404f6ad5`, outcome **1614**, findings none); awaiting user verification. This is the Track A follow-up only, not Track B/C, a production F-16 gain design or a structural-load clearance. The author does not self-approve.
 
 ## Objective, scope and approval
 
@@ -183,4 +183,8 @@ The focused suites were run through `dotnet SimTests/bin/Release/net8.0/Skydwell
 
 ## Independent review
 
-Pending. An uncommitted design consultation was provided by a read-only subagent; it is not the formal sign-off. The implementation commit will be submitted through the project-bound Moldarium Pi review tools (`review_request`, `review_run`, `review_wait`); the returned report, verdict, finding disposition and final user-verification state will be recorded here and in a follow-up commit. The author does not self-approve and no objective criterion is closed by this handoff alone.
+The implementation commit `530a8186af02601e55deebb1c88c0aa63013b12f` was submitted through the project-bound Moldarium Pi review tools: `review_request` request **1613** with batch **1612**, `review_run` run `e4950152da004009b343f3bb404f6ad5` (`openrouter/deepseek/deepseek-v4.1-flash-1214`, high thinking, tools enabled), and `review_wait`. It completed in `253.1 s` with outcome **1614** and verdict **APPROVED**, findings none. The reviewer's scope decision is `continue`: the change stays within `f16-lateral-damping-remediation` with no scope violations or deferred implementation items; it expressly does not self-approve the objective or replace user verification.
+
+The preserved report is [review-1613-e4950152da004009b343f3bb404f6ad5.md](review-1613-e4950152da004009b343f3bb404f6ad5.md), SHA-256 `b503455577b287a3e22249c42ce7f0b3660ccaf5db5cd0006ecc186f11763f07`. It records no concrete defects, order-dependent validation gaps, unwired helpers, contract divergences or misleading test assertions. The reviewer independently restored, built and ran in a disposable export: build 0 warnings/errors; config hash `0x9e3ec49cd3871533`; `ControlLawTests` 22/22; `F16LateralDampingTests` 6/6; `F16TestAirframeTests` plus `F16HighQScheduleTests` 50/50; full normal suite 1126 total / 1122 passed / 0 failed / 4 existing skips; `SIM_INVARIANTS` 1132 / 1128 / 0 / 4; and regenerated the baseline CSV, matching the committed file exactly after CRLF-to-LF normalization.
+
+Reviewer verification limits, recorded but not findings: the tracked-files-only export did not include the generated `Skydwell.XunitRunner.dll`, so it used the documented equivalent `dotnet test --no-build` route; the export also omitted the external ignored F-16 reference CSVs, so the reviewer could not rerun the generator and instead checked the committed YAML hash. The author's local generator reproducibility run and direct-runner verification above cover those two items on the same candidate commit. No code or documentation changes were requested; this follow-up only records the outcome and disposition in the handoff. No open findings remain. User verification of batches 1607-1612 is still required to close L1-L6; the author does not self-approve.
