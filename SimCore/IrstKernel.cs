@@ -59,6 +59,9 @@ public sealed class IrstSpec
     public double SearchAngleNoiseRad { get; init; } = 0.0005;
     public double SttAngleNoiseRad { get; init; } = 0.0002;
 
+    /// <summary>Opt-in modern Gen 4 own-ship passive ranging. Disabled by default for Cold War IRSTs.</summary>
+    public bool SupportsOwnShipPassiveRanging { get; init; }
+
     // Optional co-aligned Laser Rangefinder (LRF) parameters.
     public bool HasLrf { get; init; }
     public SpectralBand LrfBand { get; init; } = SpectralBand.Laser1540;

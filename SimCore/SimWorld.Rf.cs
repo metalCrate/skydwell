@@ -174,8 +174,8 @@ public sealed partial class SimWorld
         rfFilteredTargets = new RfTargetDescriptor[entityCapacity];
         rfFilteredTargetRcs = new double[entityCapacity];
         rfFilteredTargetLoss = new double[entityCapacity];
-        rfDwellScratch = new ScheduledDwell[MaxDwellsPerRadar];
-        rfDwellRequestScratch = new DwellRequest[1];
+        rfDwellScratch = new ScheduledDwell[Math.Max(MaxDwellsPerRadar, MaxFusionCueRequests)];
+        rfDwellRequestScratch = new DwellRequest[MaxFusionCueRequests];
         rfDetectionScratch = new RfDetection[Math.Max(busCap, entityCapacity)];
         rfCcmOutcomeScratch = new CcmOutcome[Math.Max(busCap, entityCapacity)];
         sarhTargetScratch = new RfTargetDescriptor[entityCapacity];
@@ -948,6 +948,17 @@ public sealed partial class SimWorld
                 reqCount = 1;
             }
 
+            if (slotFusionCueEnabled![i] && reqCount == 0)
+            {
+                reqCount = BuildCuedDwellRequests(
+                    i,
+                    radarPosM,
+                    radarToWorld,
+                    simTimeS,
+                    in apertureCfg,
+                    rfDwellRequestScratch!.AsSpan());
+            }
+
             Quatd scanFrameToWorld = reqCount == 0
                 ? MultiplyQuat(radarToWorld, QuatFromAzEl(cmd.AzimuthCenterRad, cmd.ElevationTiltRad))
                 : radarToWorld;
@@ -1053,7 +1064,7 @@ public sealed partial class SimWorld
                 continue;
             }
 
-            if (!TryGetSlotKinematics(i, out Vec3d posM, out _, out Quatd bodyToWorld))
+            if (!TryGetSlotKinematics(i, out Vec3d posM, out Vec3d platformVelMps, out Quatd bodyToWorld))
             {
                 continue;
             }
@@ -1138,6 +1149,7 @@ public sealed partial class SimWorld
                     coverage: rwrDef.Coverage,
                     rwrUpWorld: rwrUp,
                     quality: rwrDef.Quality);
+                FeedRwrDetectionsToBearingPool(i, detCount, rwrPosM, platformVelMps, simTimeS, in rwrDef);
                 for (int d = 0; d < detCount; d++)
                 {
                     var evt = new CausalEvent
@@ -1312,6 +1324,7 @@ public sealed partial class SimWorld
         // before RF Barrier 5. IR ordnances get their angle-rate track from IrSeekerKernel and
         // are skipped by the RF tracker loop below.
         UpdateDircmAndIrSeekers(simTimeS);
+        UpdateFusionAfterSensors(simTimeS);
 
         // Barrier 5: Update guided ordnance tracks strictly via TrackerAndFusion.QueryOrdnanceTrackEstimate.
         for (int w = 0; w < capacity; w++)
@@ -1875,6 +1888,16 @@ public sealed partial class SimWorld
                 {
                     writer.Write(trk.CvState.P[k]);
                     writer.Write(trk.CaState.P[k]);
+                }
+
+                bool extended = trk.Confidence != TrackConfidence.Nominal || trk.ContributorMask != 0UL ||
+                                trk.LastFusedTick != 0u || trk.HasValidRange != !trk.IsAngleOnly;
+                if (extended)
+                {
+                    writer.Write((byte)trk.Confidence);
+                    writer.Write(trk.HasValidRange);
+                    writer.Write(trk.ContributorMask);
+                    writer.Write(trk.LastFusedTick);
                 }
             }
         }

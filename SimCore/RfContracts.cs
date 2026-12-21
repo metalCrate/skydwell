@@ -344,6 +344,19 @@ public readonly struct DwellRequest
     public byte Priority { get; init; }
     public double DesiredRateHz { get; init; }
     public bool IsActiveTerminalSeeker { get; init; }
+
+    // Phase 4D-2 additive cue-basket descriptor. Legacy callers leave these at zero/false
+    // and retain the original beam/raster schedule.
+    public double AzimuthHalfWidthRad { get; init; }
+    public double ElevationHalfWidthRad { get; init; }
+    public double MinRangeM { get; init; }
+    public double MaxRangeM { get; init; }
+    public bool FullInstrumentedRange { get; init; }
+    public CueRangeGateM RangeGate { get; init; }
+
+    public bool HasCueBasket =>
+        AzimuthHalfWidthRad > 0.0 || ElevationHalfWidthRad > 0.0 ||
+        MaxRangeM > 0.0 || FullInstrumentedRange || RangeGate.MaxRangeM > 0.0;
 }
 
 public readonly struct ScheduledDwell
@@ -360,6 +373,14 @@ public readonly struct ScheduledDwell
     public uint ScheduleStep { get; init; }
     /// <summary>Sub-array beam broadening factor (1/sqrt(T/R fraction) for partitioned ESA dwells; 0 or 1 = full aperture).</summary>
     public double BeamwidthScale { get; init; }
+
+    /// <summary>Phase 4D-2 cue angular half-widths and range gate carried from the request (zero for legacy dwells).</summary>
+    public double AzimuthHalfWidthRad { get; init; }
+    public double ElevationHalfWidthRad { get; init; }
+    public double MinRangeM { get; init; }
+    public double MaxRangeM { get; init; }
+    public bool FullInstrumentedRange { get; init; }
+    public CueRangeGateM RangeGate { get; init; }
 }
 
 public enum RfMeasurementKind : byte
@@ -582,6 +603,14 @@ public struct TrackSlot
     public double ModeProbCa;
     public ImmFilterState CvState;
     public ImmFilterState CaState;
+
+    // Phase 4D-2 additive fusion metadata. Legacy radar tracks encode HasValidRange as
+    // !IsAngleOnly and carry Confidence=Nominal, ContributorMask=0, LastFusedTick=0, so
+    // their state-hash stream remains the legacy one (see WriteRfHash hash guard).
+    public TrackConfidence Confidence;
+    public bool HasValidRange;
+    public ulong ContributorMask;
+    public uint LastFusedTick;
 }
 
 public readonly struct RadarCommand

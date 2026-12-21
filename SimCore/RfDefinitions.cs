@@ -371,6 +371,9 @@ public sealed class RwrDefinition
     public RwrCoverage Coverage { get; }
     public RwrMeasurementQuality Quality { get; }
     public FrontEndConfig FrontEnd { get; }
+
+    /// <summary>Opt-in modern Gen 4 own-ship passive ranging for ESM. Disabled by default for RWRs.</summary>
+    public bool SupportsOwnShipPassiveRanging { get; init; }
 }
 
 /// <summary>

@@ -81,7 +81,12 @@ public static class ApertureScheduler
             ref readonly DwellRequest r = ref requests[i];
             if (!double.IsFinite(r.TargetPosM.X) || !double.IsFinite(r.TargetPosM.Y) || !double.IsFinite(r.TargetPosM.Z) ||
                 !double.IsFinite(r.DesiredRateHz) || r.DesiredRateHz < 0.0 ||
-                !Enum.IsDefined(r.RequestedMode))
+                !Enum.IsDefined(r.RequestedMode) ||
+                !double.IsFinite(r.AzimuthHalfWidthRad) || r.AzimuthHalfWidthRad < 0.0 || r.AzimuthHalfWidthRad > Math.PI ||
+                !double.IsFinite(r.ElevationHalfWidthRad) || r.ElevationHalfWidthRad < 0.0 || r.ElevationHalfWidthRad > Math.PI * 0.5 ||
+                !double.IsFinite(r.MinRangeM) || r.MinRangeM < 0.0 ||
+                !double.IsFinite(r.MaxRangeM) || r.MaxRangeM < 0.0 ||
+                (r.MaxRangeM > 0.0 && r.MinRangeM > r.MaxRangeM))
             {
                 throw new ArgumentOutOfRangeException(nameof(requests));
             }
@@ -148,11 +153,15 @@ public static class ApertureScheduler
             double dAz = WrapAnglePi(state.AzimuthLocalRad - sttTargetAz);
             double dEl = state.ElevationLocalRad - sttTargetEl;
             double angErr = Math.Sqrt((dAz * dAz) + (dEl * dEl));
+            double allowedAz = Math.Max(config.Antenna.HalfBeamwidthRad, stt.AzimuthHalfWidthRad > 0.0 ? Math.Min(stt.AzimuthHalfWidthRad, config.AzimuthHalfWidthRad > 0.0 ? config.AzimuthHalfWidthRad : Math.PI) : 0.0);
+            double allowedEl = Math.Max(config.Antenna.HalfBeamwidthRad, stt.ElevationHalfWidthRad > 0.0 ? Math.Min(stt.ElevationHalfWidthRad, config.ElevationHalfWidthRad > 0.0 ? config.ElevationHalfWidthRad : Math.PI * 0.5) : 0.0);
+            bool withinCueBasket = Math.Abs(dAz) <= allowedAz + 1e-12 && Math.Abs(dEl) <= allowedEl + 1e-12;
+            bool withinTrackBeam = stt.HasCueBasket ? withinCueBasket : angErr <= config.Antenna.HalfBeamwidthRad;
             Vec3d trackBeamWorld = FrameRotation.Rotate(platformBodyToWorld, LocalAnglesToUnitVec(state.AzimuthLocalRad, state.ElevationLocalRad));
             double rateHz = stt.DesiredRateHz > 0.0 ? stt.DesiredRateHz : config.TerminalSttRateHz;
             double periodS = 1.0 / Math.Max(1.0, rateHz);
             state.SttAccumS = Math.Min(state.SttAccumS + dt, periodS);
-            if (angErr <= config.Antenna.HalfBeamwidthRad && state.SttAccumS >= periodS - 1e-12)
+            if (withinTrackBeam && state.SttAccumS >= periodS - 1e-12)
             {
                 state.SttAccumS -= periodS;
                 double dwellS = stt.RequestedMode == RfRadarMode.Ram ? config.RamDwellS : config.NominalDwellS;
@@ -163,7 +172,9 @@ public static class ApertureScheduler
 
                 EmitDwell(outputDwells, 0, stt.Target, stt.RequestedMode, trackBeamWorld,
                     state.AzimuthLocalRad, state.ElevationLocalRad, dwellS, 1.0, config.Antenna.MainlobeGainLin,
-                    state.PrfScheduleStep, 1.0);
+                    state.PrfScheduleStep, 1.0,
+                    stt.AzimuthHalfWidthRad, stt.ElevationHalfWidthRad, stt.MinRangeM, stt.MaxRangeM,
+                    stt.FullInstrumentedRange, stt.RangeGate);
                 return 1;
             }
 
@@ -197,7 +208,9 @@ public static class ApertureScheduler
                     state.TrackAccumS -= samPeriodS;
                     EmitDwell(outputDwells, 0, sam.Target, RfRadarMode.Sam, trackBeamWorld,
                         state.AzimuthLocalRad, state.ElevationLocalRad, config.NominalDwellS, 1.0, config.Antenna.MainlobeGainLin,
-                        state.PrfScheduleStep, 1.0);
+                        state.PrfScheduleStep, 1.0,
+                        sam.AzimuthHalfWidthRad, sam.ElevationHalfWidthRad, sam.MinRangeM, sam.MaxRangeM,
+                        sam.FullInstrumentedRange, sam.RangeGate);
                     return 1;
                 }
 
@@ -389,7 +402,9 @@ public static class ApertureScheduler
             double gainLin = config.Antenna.MainlobeGainLin * trFraction;
             uint dwellSequence = state.PrfScheduleStep + (uint)count;
             EmitDwell(outputDwells, count++, req.Target, req.RequestedMode, worldDir, az, el, dwellS, trFraction, gainLin,
-                dwellSequence, 1.0 / Math.Sqrt(trFraction));
+                dwellSequence, 1.0 / Math.Sqrt(trFraction),
+                req.AzimuthHalfWidthRad, req.ElevationHalfWidthRad, req.MinRangeM, req.MaxRangeM,
+                req.FullInstrumentedRange, req.RangeGate);
         }
 
         // Emit background ESA search beam on search cadence if no explicit search request was scheduled and budget allows.
@@ -649,7 +664,13 @@ public static class ApertureScheduler
         double trFraction,
         double gainLin,
         uint scheduleStep,
-        double beamwidthScale)
+        double beamwidthScale,
+        double azimuthHalfWidthRad = 0.0,
+        double elevationHalfWidthRad = 0.0,
+        double minRangeM = 0.0,
+        double maxRangeM = 0.0,
+        bool fullInstrumentedRange = false,
+        CueRangeGateM rangeGate = default)
     {
         if (index >= output.Length)
         {
@@ -668,6 +689,12 @@ public static class ApertureScheduler
             EffectiveGainLin = gainLin,
             ScheduleStep = scheduleStep,
             BeamwidthScale = beamwidthScale,
+            AzimuthHalfWidthRad = azimuthHalfWidthRad,
+            ElevationHalfWidthRad = elevationHalfWidthRad,
+            MinRangeM = minRangeM,
+            MaxRangeM = maxRangeM,
+            FullInstrumentedRange = fullInstrumentedRange,
+            RangeGate = rangeGate,
         };
     }
 

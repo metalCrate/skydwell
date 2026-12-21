@@ -111,6 +111,7 @@ public sealed partial class SimWorld
 
             AllocateRfPools(entityCapacity, resolvedTrackPoolCapacity);
             AllocateEoIrPools(entityCapacity);
+            AllocateFusionPools(entityCapacity);
         }
     }
 
@@ -1122,6 +1123,7 @@ public sealed partial class SimWorld
         }
 
         CheckTrackArenaInvariants();
+        CheckFusionInvariants();
     }
 #endif
 
@@ -1175,6 +1177,7 @@ public sealed partial class SimWorld
 
         CopyEoIr4D1To(destination);
         CopyRfTo(destination);
+        CopyFusionTo(destination);
     }
 
     private static void WriteMultiBodyHash(in SimWorld world, BinaryWriter writer)
@@ -1366,6 +1369,8 @@ public sealed partial class SimWorld
             writer.Write(world.freeBlockOffsets![f]);
             writer.Write(world.freeBlockLengths![f]);
         }
+
+        WriteFusionHash(in world, writer);
     }
 
     private void ClearSoaSlot(uint idx)
@@ -1408,6 +1413,7 @@ public sealed partial class SimWorld
         ClearEoIr4D1Slot(idx);
 
         ClearRfSlot(idx);
+        ClearFusionSlot(idx);
     }
 
     private void EnsureMultiBody()

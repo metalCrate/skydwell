@@ -208,7 +208,8 @@ public static class TrackerAndFusion
         for (int i = 0; i < tracks.Length; i++)
         {
             ref readonly TrackSlot trk = ref tracks[i];
-            if (trk.TrackId != trackId || (trk.State != TrackLifecycleState.Firm && trk.State != TrackLifecycleState.Coasting))
+            if (trk.TrackId != trackId || (trk.State != TrackLifecycleState.Firm && trk.State != TrackLifecycleState.Coasting) ||
+                trk.Confidence == TrackConfidence.TentativeGhostAmbiguous)
             {
                 continue;
             }
@@ -359,6 +360,348 @@ public static class TrackerAndFusion
         return bestTrackId;
     }
 
+    /// <summary>
+    /// Builds the public Phase 4D-2 <see cref="Track3D"/> snapshot from a live
+    /// <see cref="TrackSlot"/> without mutating the slot. The combined IMM covariance
+    /// includes both mode covariances and the spread of the mode means.
+    /// </summary>
+    public static Track3D QueryTrack3D(in TrackSlot trk, in TrackerConfig config, double timestampS, uint timestampTick)
+    {
+        ValidateConfig(in config);
+        if (!double.IsFinite(timestampS) || timestampS < 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(timestampS));
+        }
+
+        Track3D result = default;
+        if (trk.TrackId == 0 || trk.State == TrackLifecycleState.Dropped)
+        {
+            return result;
+        }
+
+        if (!double.IsFinite(trk.LastUpdateTimeS) || !double.IsFinite(trk.LastDetectionTimeS) ||
+            trk.LastDetectionTimeS > trk.LastUpdateTimeS || !IsTrackStateFinite(in trk) || !AreModeProbsValid(in trk, config.Kind))
+        {
+            throw new ArgumentOutOfRangeException(nameof(trk), "Track state, mode probabilities, or timestamps are invalid.");
+        }
+
+        GetCombinedState(in trk, out Vec3d p, out Vec3d v, out Vec3d a);
+        double w0 = trk.ModeProbCv;
+        double w1 = trk.ModeProbCa;
+        Span<double> mean = stackalloc double[9];
+        mean[0] = p.X;
+        mean[1] = p.Y;
+        mean[2] = p.Z;
+        mean[3] = v.X;
+        mean[4] = v.Y;
+        mean[5] = v.Z;
+        mean[6] = a.X;
+        mean[7] = a.Y;
+        mean[8] = a.Z;
+        CovMatrix9 combined = default;
+        for (int r = 0; r < 9; r++)
+        {
+            double cvR = trk.CvState.X[r] - mean[r];
+            double caR = trk.CaState.X[r] - mean[r];
+            for (int c = 0; c < 9; c++)
+            {
+                double cvC = trk.CvState.X[c] - mean[c];
+                double caC = trk.CaState.X[c] - mean[c];
+                double value = (w0 * (trk.CvState.P[(r * 9) + c] + (cvR * cvC))) +
+                               (w1 * (trk.CaState.P[(r * 9) + c] + (caR * caC)));
+                combined[(r * 9) + c] = value;
+            }
+        }
+
+        Symmetrize9(ref combined);
+        bool hasRange = trk.HasValidRange || !trk.IsAngleOnly;
+        result.TrackId = trk.TrackId;
+        result.Valid = true;
+        result.State = trk.State;
+        result.Confidence = trk.Confidence;
+        result.SourceDomain = SensorDomain.Radar;
+        result.MeasurementMask = hasRange
+            ? MeasurementMask.Range | MeasurementMask.Azimuth | MeasurementMask.Elevation
+            : MeasurementMask.Azimuth | MeasurementMask.Elevation;
+        result.HasValidRange = hasRange;
+        result.HasAcceleration = config.Kind == RadarTrackerKind.ImmKalman;
+        result.PositionM = p;
+        result.VelocityMps = v;
+        result.AccelerationMps2 = a;
+        result.Covariance = combined;
+        result.ContributorMask = trk.ContributorMask;
+        result.LastFusedTick = trk.LastFusedTick;
+        result.TimestampTick = timestampTick;
+        result.TimestampS = timestampS;
+        return result;
+    }
+
+    /// <summary>
+    /// Overwrites a <see cref="TrackSlot"/> with a promoted/fused Phase 4D-2 estimate.
+    /// Used only by explicit promotion, datalink fusion and blind-triangulation import;
+    /// passive detections never call this directly.
+    /// </summary>
+    public static void WriteTrack3D(ref TrackSlot trk, in Track3D track, in TrackerConfig config, uint timestampTick)
+    {
+        ValidateConfig(in config);
+        _ = timestampTick;
+        if (!track.Valid || track.TrackId == 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(track), "Track3D must be valid with a nonzero track id.");
+        }
+
+        if (!double.IsFinite(track.TimestampS) || track.TimestampS < 0.0 ||
+            !IsFiniteVec(track.PositionM) || !IsFiniteVec(track.VelocityMps) || !IsFiniteVec(track.AccelerationMps2))
+        {
+            throw new ArgumentOutOfRangeException(nameof(track), "Track3D state and timestamp must be finite.");
+        }
+
+        for (int k = 0; k < 81; k++)
+        {
+            if (!double.IsFinite(track.Covariance[k]))
+            {
+                throw new ArgumentOutOfRangeException(nameof(track), "Track3D covariance must be finite.");
+            }
+        }
+
+#if SIM_INVARIANTS
+        AssertCovariancePd(track.Covariance);
+#endif
+        uint previousHitHistory = trk.HitHistoryMask;
+        byte previousHitCount = trk.HitCount;
+        byte previousWindowCount = trk.WindowCount;
+        EntityHandle previousHint = trk.LastTargetHint;
+        double previousAz = trk.LastAzRad;
+        double previousEl = trk.LastElRad;
+        NctrKind previousNctr = trk.Nctr;
+        trk = default;
+        trk.TrackId = track.TrackId;
+        trk.State = track.State == TrackLifecycleState.Dropped ? TrackLifecycleState.Firm : track.State;
+        trk.LastTargetHint = previousHint;
+        trk.LastUpdateTimeS = track.TimestampS;
+        trk.LastDetectionTimeS = track.TimestampS;
+        trk.HitHistoryMask = previousHitHistory == 0u ? 1u : previousHitHistory;
+        trk.HitCount = previousHitCount == 0 ? (byte)1 : previousHitCount;
+        trk.WindowCount = previousWindowCount == 0 ? (byte)1 : previousWindowCount;
+        trk.IsAngleOnly = !track.HasValidRange;
+        trk.HasValidRange = track.HasValidRange;
+        trk.Confidence = track.Confidence;
+        trk.ContributorMask = track.ContributorMask;
+        trk.LastFusedTick = track.LastFusedTick;
+        trk.Nctr = previousNctr;
+        trk.LastAzRad = previousAz;
+        trk.LastElRad = previousEl;
+        trk.LastRangeRateMps = 0.0;
+        trk.ModeProbCv = config.Kind == RadarTrackerKind.ImmKalman ? 0.5 : 1.0;
+        trk.ModeProbCa = config.Kind == RadarTrackerKind.ImmKalman ? 0.5 : 0.0;
+        Span<double> x = stackalloc double[9];
+        x[0] = track.PositionM.X;
+        x[1] = track.PositionM.Y;
+        x[2] = track.PositionM.Z;
+        x[3] = track.VelocityMps.X;
+        x[4] = track.VelocityMps.Y;
+        x[5] = track.VelocityMps.Z;
+        x[6] = track.AccelerationMps2.X;
+        x[7] = track.AccelerationMps2.Y;
+        x[8] = track.AccelerationMps2.Z;
+        for (int k = 0; k < 9; k++)
+        {
+            trk.CvState.X[k] = x[k];
+            trk.CaState.X[k] = x[k];
+        }
+
+        for (int k = 0; k < 81; k++)
+        {
+            trk.CvState.P[k] = track.Covariance[k];
+            trk.CaState.P[k] = track.Covariance[k];
+        }
+    }
+
+    /// <summary>
+    /// Sequential scalar Joseph-form bearing-only update on an already-promoted 3D IMM
+    /// track. Angular Jacobians H_psi and H_theta are orthogonal to the radial LOS, so the
+    /// radial range variance u^T P u is explicitly preserved while cross-range variance
+    /// contracts. Bearing-only detections never initialize a 3D track through this path.
+    /// </summary>
+    public static bool ApplyBearingOnlyUpdate(
+        ref TrackSlot trk,
+        Vec3d sensorPosM,
+        double azRad,
+        double elRad,
+        bool hasElevation,
+        double azSigmaRad,
+        double elSigmaRad,
+        double timeS,
+        in TrackerConfig config)
+    {
+        ValidateConfig(in config);
+        if (!IsFiniteVec(sensorPosM) || !double.IsFinite(azRad) || !double.IsFinite(elRad) ||
+            !double.IsFinite(timeS) || timeS < 0.0 ||
+            !double.IsFinite(azSigmaRad) || azSigmaRad <= 0.0 ||
+            (hasElevation && (!double.IsFinite(elSigmaRad) || elSigmaRad <= 0.0)))
+        {
+            throw new ArgumentOutOfRangeException(nameof(sensorPosM), "Bearing update inputs must be finite with nonnegative time and positive angular sigmas.");
+        }
+
+        if (trk.TrackId == 0 || trk.State == TrackLifecycleState.Dropped ||
+            !(trk.HasValidRange || !trk.IsAngleOnly) || config.Kind != RadarTrackerKind.ImmKalman)
+        {
+            return false;
+        }
+
+        if (!double.IsFinite(trk.LastUpdateTimeS) || !double.IsFinite(trk.LastDetectionTimeS) || !IsTrackStateFinite(in trk) ||
+            timeS < trk.LastUpdateTimeS - 1e-12)
+        {
+            throw new ArgumentOutOfRangeException(nameof(timeS), "Bearing update time is inconsistent with the promoted track state.");
+        }
+
+        double dt = Math.Max(0.0, timeS - trk.LastUpdateTimeS);
+        if (dt > 0.0)
+        {
+            PredictCv(ref trk.CvState, dt, config.Imm.CvProcessNoiseM2ps3);
+            PredictCa(ref trk.CaState, dt, config.Imm.CaProcessNoiseM2ps5);
+        }
+
+        ApplyAngularScalarUpdate(ref trk.CvState, sensorPosM, azRad, elRad, hasElevation, azSigmaRad, elSigmaRad);
+        ApplyAngularScalarUpdate(ref trk.CaState, sensorPosM, azRad, elRad, hasElevation, azSigmaRad, elSigmaRad);
+        trk.LastUpdateTimeS = timeS;
+        trk.LastDetectionTimeS = timeS;
+        trk.LastAzRad = azRad;
+        trk.LastElRad = hasElevation ? elRad : trk.LastElRad;
+        trk.HasValidRange = true;
+        trk.IsAngleOnly = false;
+        if (trk.State == TrackLifecycleState.Coasting)
+        {
+            trk.State = TrackLifecycleState.Firm;
+        }
+
+        return true;
+    }
+
+    private static void ApplyAngularScalarUpdate(
+        ref ImmFilterState s,
+        Vec3d sensorPosM,
+        double azRad,
+        double elRad,
+        bool hasElevation,
+        double azSigmaRad,
+        double elSigmaRad)
+    {
+        Vec3d rel = new(s.X[0] - sensorPosM.X, s.X[1] - sensorPosM.Y, s.X[2] - sensorPosM.Z);
+        double rSq = VecLengthSq(rel);
+        if (!(rSq > 1e-9))
+        {
+            return;
+        }
+
+        double r = Math.Sqrt(rSq);
+        Vec3d losUnit = VecScale(rel, 1.0 / r);
+        double oldRadialVar = ProjectRadialVariance(in s.P, losUnit);
+        double horizSq = (rel.X * rel.X) + (rel.Y * rel.Y);
+        double horiz = Math.Sqrt(horizSq);
+        double predAz = Math.Atan2(rel.Y, rel.X);
+
+        // H_psi = [-dy/rho^2, dx/rho^2, 0, 0, ...]
+        if (horizSq > 1e-12)
+        {
+            Span<double> hAz = stackalloc double[9];
+            hAz[0] = -rel.Y / horizSq;
+            hAz[1] = rel.X / horizSq;
+            double innovAz = WrapAnglePi(azRad - predAz);
+            ScalarJosephUpdate(ref s, hAz, innovAz, azSigmaRad * azSigmaRad);
+        }
+
+        if (hasElevation)
+        {
+            double predEl = Math.Atan2(rel.Z, horiz);
+            Span<double> hEl = stackalloc double[9];
+            double denom = rSq * Math.Max(horiz, 1e-6);
+            hEl[0] = -(rel.X * rel.Z) / denom;
+            hEl[1] = -(rel.Y * rel.Z) / denom;
+            hEl[2] = horiz / rSq;
+            double innovEl = elRad - predEl;
+            ScalarJosephUpdate(ref s, hEl, innovEl, elSigmaRad * elSigmaRad);
+        }
+
+        // Restore the exact radial variance along the LOS: angular updates alone must not
+        // manufacture or destroy range information on an already-promoted track.
+        double newRadialVar = ProjectRadialVariance(in s.P, losUnit);
+        double delta = oldRadialVar - newRadialVar;
+        if (delta > 0.0)
+        {
+            for (int row = 0; row < 3; row++)
+            {
+                double ur = row == 0 ? losUnit.X : (row == 1 ? losUnit.Y : losUnit.Z);
+                for (int col = 0; col < 3; col++)
+                {
+                    double uc = col == 0 ? losUnit.X : (col == 1 ? losUnit.Y : losUnit.Z);
+                    s.P[(row * 9) + col] += delta * ur * uc;
+                }
+            }
+
+            Symmetrize9(ref s.P);
+        }
+    }
+
+    private static double ProjectRadialVariance(in CovMatrix9 p, Vec3d u)
+    {
+        Span<double> uarr = stackalloc double[3];
+        uarr[0] = u.X;
+        uarr[1] = u.Y;
+        uarr[2] = u.Z;
+        double sum = 0.0;
+        for (int r = 0; r < 3; r++)
+        {
+            for (int c = 0; c < 3; c++)
+            {
+                sum += uarr[r] * p[(r * 9) + c] * uarr[c];
+            }
+        }
+
+        return sum;
+    }
+
+    private static void ScalarJosephUpdate(ref ImmFilterState s, ReadOnlySpan<double> h, double innovation, double rVariance)
+    {
+        Span<double> pH = stackalloc double[9];
+        double sInnov = rVariance;
+        for (int i = 0; i < 9; i++)
+        {
+            double sum = 0.0;
+            for (int j = 0; j < 9; j++)
+            {
+                sum += s.P[(i * 9) + j] * h[j];
+            }
+
+            pH[i] = sum;
+            sInnov += h[i] * sum;
+        }
+
+        if (!double.IsFinite(sInnov) || sInnov <= 1e-18)
+        {
+            return;
+        }
+
+        Span<double> k = stackalloc double[9];
+        for (int i = 0; i < 9; i++)
+        {
+            k[i] = pH[i] / sInnov;
+            s.X[i] += k[i] * innovation;
+        }
+
+        // Equivalent closed form of (I-KH)P(I-KH)^T + K R K^T for diagonal R and scalar H.
+        for (int i = 0; i < 9; i++)
+        {
+            for (int j = 0; j < 9; j++)
+            {
+                double value = s.P[(i * 9) + j] - (k[i] * pH[j]) - (pH[i] * k[j]) + (k[i] * sInnov * k[j]);
+                s.P[(i * 9) + j] = value;
+            }
+        }
+
+        Symmetrize9(ref s.P);
+    }
+
     private static void InitializeTrack(
         ref TrackSlot trk,
         in RfDetection det,
@@ -410,6 +753,10 @@ public static class TrackerAndFusion
         trk.HitCount = 1;
         trk.WindowCount = 1;
         trk.IsAngleOnly = (det.Mask & MeasurementMask.Range) == 0;
+        trk.HasValidRange = (det.Mask & MeasurementMask.Range) != 0;
+        trk.Confidence = TrackConfidence.Nominal;
+        trk.ContributorMask = 0UL;
+        trk.LastFusedTick = 0u;
         trk.Nctr = det.Nctr;
         trk.LastAzRad = det.AzRad;
         trk.LastElRad = det.ElRad;
@@ -495,6 +842,7 @@ public static class TrackerAndFusion
         if (hasRange && hasAngles)
         {
             trk.IsAngleOnly = false;
+            trk.HasValidRange = true;
             double range = Math.Max(1.0, det.RangeM);
             double rangeSigma = Math.Max(0.5, det.RangeSigmaM);
             SphericalToCartesian(sensorPosM, range, det.AzRad, det.ElRad, out Vec3d zCart, out _);
@@ -525,6 +873,7 @@ public static class TrackerAndFusion
             if (hasRange)
             {
                 trk.IsAngleOnly = false;
+                trk.HasValidRange = true;
                 GetCombinedState(in trk, out Vec3d predPos, out _, out _);
                 Vec3d losUnit = SimMath.SafeNormalize(VecSub(predPos, sensorPosM));
                 if (VecLengthSq(losUnit) > 0.5)
