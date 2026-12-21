@@ -723,9 +723,10 @@ public static class OosmPropagator
     /// TimestampTick = currentTick, TimestampS = currentTimeS and SourceDomain = Datalink.
     /// Staleness ages from <see cref="DatalinkTrackPacket.TimestampS"/> (the source measurement
     /// time); kinematic propagation advances from <see cref="DatalinkTrackPacket.StateTimestampS"/>
-    /// when it is positive, otherwise from <see cref="DatalinkTrackPacket.TimestampS"/>. This
-    /// keeps a coasted world packet whose state is already at the send time from being
-    /// propagated a second time from its older source timestamp.
+    /// when it is positive, or from <see cref="DatalinkTrackPacket.TimestampS"/> when it is the
+    /// legacy zero sentinel. Negative or non-finite state timestamps are rejected. This keeps a
+    /// coasted world packet whose state is already at the send time from being propagated a
+    /// second time from its older source timestamp.
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">
     /// <paramref name="currentTimeS"/> is non-finite or negative, or the packet kinematic state,
@@ -773,8 +774,19 @@ public static class OosmPropagator
             return false;
         }
 
-        double stateTimeS = packet.StateTimestampS > 0.0 ? packet.StateTimestampS : packet.TimestampS;
-        if (!double.IsFinite(stateTimeS) || stateTimeS < 0.0 || stateTimeS < packet.TimestampS - StaleToleranceS)
+        double stateTimeS = packet.StateTimestampS;
+        if (!double.IsFinite(stateTimeS) || stateTimeS < 0.0)
+        {
+            propagated = default;
+            return false;
+        }
+
+        if (stateTimeS == 0.0)
+        {
+            stateTimeS = packet.TimestampS;
+        }
+
+        if (stateTimeS < packet.TimestampS - StaleToleranceS)
         {
             propagated = default;
             return false;

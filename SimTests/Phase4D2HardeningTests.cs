@@ -244,6 +244,19 @@ public sealed class Phase4D2HardeningTests
         Assert.True(sawCoastedPacket,
             "Pending cyclic packets must carry both the frozen source timestamp and the current state timestamp.");
 
+        // StateTimestampS is an in-memory packet field (snapshots copy the packet ring), not a
+        // positional serialized stream field; a capture/restore round trip must preserve it.
+        SimSnapshot snapshot = SimWorld.CaptureSnapshot(in world);
+        SimWorld restored = SimWorld.CreateMultiBody(Dt, 700UL, 16, 256, assets.ConfigSetHash);
+        Assert.True(SimWorld.TryRestoreSnapshot(in snapshot, ref restored));
+        DatalinkTrackPacket[] restoredPending = new DatalinkTrackPacket[128];
+        int restoredCount = restored.GetDatalinkPackets(b, restoredPending);
+        Assert.Equal(pendingCount, restoredCount);
+        for (int i = 0; i < pendingCount; i++)
+        {
+            Assert.Equal(pending[i].StateTimestampS, restoredPending[i].StateTimestampS, 12);
+        }
+
         double traceMidA = MaxPositionTrace(world, a);
         double traceMidB = MaxPositionTrace(world, b);
         double traceMidC = MaxPositionTrace(world, c);
@@ -607,7 +620,9 @@ public sealed class Phase4D2HardeningTests
             Assert.Equal(DatalinkKind.Link16, packet.Kind);
             Assert.True(packet.StateTimestampS > 0.0);
             Assert.Equal(packet.TimestampS, packet.StateTimestampS, 9);
-            Assert.NotEqual(0UL, packet.ContributorMask);
+            ulong senderBit = 1UL << (int)receiver.Index;
+            Assert.True((packet.ContributorMask & senderBit) != 0UL,
+                "Radar-less originated packet must carry the sender's own contributor bit.");
         }
 
         Assert.True(sawRadarLessOrigin,
@@ -873,5 +888,9 @@ public sealed class Phase4D2HardeningTests
             StateTimestampS = 0.5,
         };
         Assert.False(OosmPropagator.TryForwardPropagate(in invalid, 2.0, 200, out _));
+        DatalinkTrackPacket nanState = coasted with { StateTimestampS = double.NaN };
+        DatalinkTrackPacket negativeState = coasted with { StateTimestampS = -1.0 };
+        Assert.False(OosmPropagator.TryForwardPropagate(in nanState, 2.5, 250, out _));
+        Assert.False(OosmPropagator.TryForwardPropagate(in negativeState, 2.5, 250, out _));
     }
 }

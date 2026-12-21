@@ -328,6 +328,10 @@ public sealed partial class SimWorld
         writer.Write(spec.QuantizedSaOnly);
     }
 
+    // Hash stream only: WriteFusionHash feeds this deterministically into ComputeStateHash.
+    // This is not a persisted snapshot/serialization format and has no reader counterpart;
+    // state snapshots copy DatalinkTrackPacket structs in memory, so adding fields here
+    // needs no reader or schema-version bump.
     private static void WriteDatalinkPacketHash(in DatalinkTrackPacket p, BinaryWriter writer)
     {
         writer.Write(p.PacketId);
