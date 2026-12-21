@@ -37,9 +37,11 @@ The keys `SimCli` accepts for `role: airframe`. [CONTRACTS.md](CONTRACTS.md) is 
 | `control` | Stick moves the surfaces directly, with no actuator limit |
 | `propulsion_kind` | Target radar class `Unknown` (no NCTR); root-only scalar `unknown`, `piston_propeller` (alias `piston`), `jet`, or `none`. Encoded as optional section id 11 (flags=0, version=1, one byte); `missile`, `chaff`, and unknown strings are rejected at bake. See [gated NCTR](design/R2D8_GATED_NCTR.md) and [CONTRACTS](CONTRACTS.md). |
 
-In `control`, `mode: direct` takes only `actuators`; `sas` adds `damping` and optional `gain_schedule`; `fbw` also requires `load_factor` and `angle_of_attack`.
+In `control`, `mode: direct` takes only `actuators`; `sas` adds `damping`, optional `gain_schedule` and optional `lateral_gain_schedule`; `fbw` also requires `load_factor` and `angle_of_attack`.
 
-A nonempty `gain_schedule` needs at least two knots with strictly increasing `dynamic_pressure_pa` and strictly decreasing `gain_multiplier_lin`. Both values must be finite and nonnegative. The last gain holds above the last knot.
+A nonempty `gain_schedule` needs at least two knots with strictly increasing `dynamic_pressure_pa` and strictly decreasing `gain_multiplier_lin`. Both values must be finite and nonnegative. The last gain holds above the last knot. The pitch schedule scales pitch damping and the fly-by-wire load-factor proportional and integral paths.
+
+Optional `lateral_gain_schedule` uses the same knot shape and validation rules and is emitted as optional airframe [section 28](CONTRACTS.md#phase-1j-control-laws). It scales only roll and yaw damping; the pitch tail and pitch damping stay on `gain_schedule`. Omit it to inherit the pitch multiplier for roll and yaw damping. An authored empty list or single knot is rejected. `sas` and `fbw` accept the key; `direct` rejects it. The last lateral gain holds above its last knot and is not an envelope claim.
 
 ## Not expressible yet
 

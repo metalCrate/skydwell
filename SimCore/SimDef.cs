@@ -282,7 +282,7 @@ public static class SimDef
                 out ReadOnlySpan<byte> radarModeProfilesSection, out ReadOnlySpan<byte> ballisticThermalSection,
                 out ReadOnlySpan<byte> gncExtensionSection, out ReadOnlySpan<byte> irSeekerSection,
                 out ReadOnlySpan<byte> thermalSourceSection, out ReadOnlySpan<byte> irSeekerDetectorSection,
-                out ReadOnlySpan<byte> iirSeekerSection);
+                out ReadOnlySpan<byte> iirSeekerSection, out ReadOnlySpan<byte> airframeLateralScheduleSection);
             try
             {
                 switch (role)
@@ -294,7 +294,7 @@ public static class SimDef
                         terrains.Add(pack.Key, ReadTerrain(payload));
                         break;
                     case SimDefRole.Airframe:
-                        AirframeDefinition airframe = ReadAirframe(payload, schema);
+                        AirframeDefinition airframe = ReadAirframe(payload, schema, airframeLateralScheduleSection);
                         if (!groundEffect.IsEmpty)
                         {
                             airframe = airframe.WithGroundEffect(new GroundEffect(ReadDouble(ref groundEffect),
@@ -841,7 +841,7 @@ public static class SimDef
         out ReadOnlySpan<byte> radarModeProfilesSection, out ReadOnlySpan<byte> ballisticThermalSection,
         out ReadOnlySpan<byte> gncExtensionSection, out ReadOnlySpan<byte> irSeekerSection,
         out ReadOnlySpan<byte> thermalSourceSection, out ReadOnlySpan<byte> irSeekerDetectorSection,
-        out ReadOnlySpan<byte> iirSeekerSection)
+        out ReadOnlySpan<byte> iirSeekerSection, out ReadOnlySpan<byte> airframeLateralScheduleSection)
     {
         gear = default;
         groundEffect = default;
@@ -869,6 +869,7 @@ public static class SimDef
         thermalSourceSection = default;
         irSeekerDetectorSection = default;
         iirSeekerSection = default;
+        airframeLateralScheduleSection = default;
         if (pack.Length < HeaderSize || pack.Length > MaxPackBytes || !pack[..8].SequenceEqual(Magic) ||
             BinaryPrimitives.ReadUInt16LittleEndian(pack[8..]) != 1 ||
             BinaryPrimitives.ReadUInt32LittleEndian(pack[16..]) != pack.Length - HeaderSize)
@@ -1254,6 +1255,23 @@ public static class SimDef
                 }
 
                 iirSeekerSection = payload;
+            }
+            else if (id == 28)
+            {
+                // Optional airframe section 28 (flags=0, version=1): independent
+                // roll/yaw damping gain schedule. Legacy packs omit it and use the
+                // pitch gain schedule for lateral damping as before.
+                if (role != SimDefRole.Airframe)
+                {
+                    throw new InvalidDataException("Lateral gain schedule section is only valid for airframe packs.");
+                }
+
+                if (flags != 0 || version != 1 || payload.Length < sizeof(uint))
+                {
+                    throw new InvalidDataException("Incompatible airframe lateral gain schedule section.");
+                }
+
+                airframeLateralScheduleSection = payload;
             }
             else if (flags == 1)
             {
@@ -1830,7 +1848,7 @@ public static class SimDef
         return new PlanarTerrainService(bounds, height, slopeX, slopeY, (Contracts.SurfaceMaterialId)payload[0], roughness);
     }
 
-    private static AirframeDefinition ReadTableAirframe(ReadOnlySpan<byte> payload)
+    private static AirframeDefinition ReadTableAirframe(ReadOnlySpan<byte> payload, ReadOnlySpan<byte> lateralSection)
     {
         if (payload.Length < (8 * sizeof(double)) + 1)
         {
@@ -1856,7 +1874,12 @@ public static class SimDef
 
         ThrustTable? thrustTable = ReadFlag(ref payload) ? ReadThrustTable(ref payload) : null;
         AerodynamicTables tables = AerodynamicTables.Read(ref payload);
-        ControlSystem? control = ReadFlag(ref payload) ? ReadControl(ref payload) : null;
+        ControlSystem? control = ReadFlag(ref payload) ? ReadControl(ref payload, lateralSection) : null;
+        if (control is null && !lateralSection.IsEmpty)
+        {
+            throw new InvalidDataException("Lateral gain schedule section requires a configured control system.");
+        }
+
         if (control is null && !payload.IsEmpty)
         {
             throw new InvalidDataException("Trailing data in the airframe definition.");
@@ -1878,11 +1901,17 @@ public static class SimDef
         return set;
     }
 
-    private static AirframeDefinition ReadAirframe(ReadOnlySpan<byte> payload, ushort schema)
+    private static AirframeDefinition ReadAirframe(ReadOnlySpan<byte> payload, ushort schema,
+        ReadOnlySpan<byte> lateralSection)
     {
         if (schema == 10)
         {
-            return ReadTableAirframe(payload);
+            return ReadTableAirframe(payload, lateralSection);
+        }
+
+        if (!lateralSection.IsEmpty && schema < 6)
+        {
+            throw new InvalidDataException("Lateral gain schedule section requires a configured control system.");
         }
 
         const int massAndThrustBytes = 5 * sizeof(double);
@@ -2024,7 +2053,11 @@ public static class SimDef
 
             if (hasControl)
             {
-                control = ReadControl(ref payload);
+                control = ReadControl(ref payload, lateralSection);
+            }
+            else if (!lateralSection.IsEmpty)
+            {
+                throw new InvalidDataException("Lateral gain schedule section requires a configured control system.");
             }
         }
 
@@ -2097,7 +2130,7 @@ public static class SimDef
         return new ThrustTable(altitudes, machs, multipliers);
     }
 
-    private static ControlSystem ReadControl(ref ReadOnlySpan<byte> bytes)
+    private static ControlSystem ReadControl(ref ReadOnlySpan<byte> bytes, ReadOnlySpan<byte> lateralSection)
     {
         const int prefixBytes = 1 + (6 * sizeof(double)) + sizeof(uint);
         if (bytes.Length < prefixBytes)
@@ -2132,7 +2165,49 @@ public static class SimDef
             alpha = new AlphaLimit(ReadDouble(ref bytes), ReadDouble(ref bytes), ReadDouble(ref bytes), ReadDouble(ref bytes));
         }
 
-        return new ControlSystem(mode, slew, damping, schedule, load, alpha);
+        GainKnot[]? lateral = ReadLateralGainSchedule(lateralSection);
+        if (lateral is null)
+        {
+            return new ControlSystem(mode, slew, damping, schedule, load, alpha);
+        }
+
+        try
+        {
+            return new ControlSystem(mode, slew, damping, schedule, load, alpha, lateral);
+        }
+        catch (ArgumentException error)
+        {
+            throw new InvalidDataException("Invalid lateral gain schedule.", error);
+        }
+    }
+
+    private static GainKnot[]? ReadLateralGainSchedule(ReadOnlySpan<byte> bytes)
+    {
+        if (bytes.IsEmpty)
+        {
+            return null;
+        }
+
+        if (bytes.Length < sizeof(uint))
+        {
+            throw new InvalidDataException("Invalid airframe lateral gain schedule section.");
+        }
+
+        uint count = BinaryPrimitives.ReadUInt32LittleEndian(bytes);
+        bytes = bytes[sizeof(uint)..];
+        long expected = 2L * sizeof(double) * count;
+        if (count < 2 || expected != bytes.Length)
+        {
+            throw new InvalidDataException("Invalid airframe lateral gain schedule length.");
+        }
+
+        var knots = new GainKnot[count];
+        for (int index = 0; index < knots.Length; index++)
+        {
+            knots[index] = new GainKnot(ReadDouble(ref bytes), ReadDouble(ref bytes));
+        }
+
+        return knots;
     }
 
     private static AeroStation ReadPolarExtension(ref ReadOnlySpan<byte> bytes, AeroStation station)

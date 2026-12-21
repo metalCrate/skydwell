@@ -18,9 +18,10 @@ public readonly record struct AlphaLimit(double MaximumRad, double MinimumRad, d
 public sealed class ControlSystem
 {
     private readonly GainKnot[] schedule;
+    private readonly GainKnot[]? lateralSchedule;
 
     public ControlSystem(ControlMode mode, Vec3d slewRadPerS, Vec3d dampingS, ReadOnlySpan<GainKnot> gainSchedule,
-        LoadFactorLaw? loadFactor = null, AlphaLimit? alpha = null)
+        LoadFactorLaw? loadFactor = null, AlphaLimit? alpha = null, ReadOnlySpan<GainKnot> lateralGainSchedule = default)
     {
         if (mode > ControlMode.Fbw || !Positive(slewRadPerS.X) || !Positive(slewRadPerS.Y) || !Positive(slewRadPerS.Z))
         {
@@ -28,7 +29,8 @@ public sealed class ControlSystem
         }
 
         if (!Nonnegative(dampingS.X) || !Nonnegative(dampingS.Y) || !Nonnegative(dampingS.Z) ||
-            (mode == ControlMode.Direct && (dampingS.X + dampingS.Y + dampingS.Z > 0 || gainSchedule.Length != 0)))
+            (mode == ControlMode.Direct && (dampingS.X + dampingS.Y + dampingS.Z > 0 || gainSchedule.Length != 0 ||
+                lateralGainSchedule.Length != 0)))
         {
             throw new ArgumentException("Damping is nonnegative, and direct control has no feedback gains.", nameof(dampingS));
         }
@@ -45,6 +47,24 @@ public sealed class ControlSystem
                 (index > 0 && knot.DynamicPressurePa <= gainSchedule[index - 1].DynamicPressurePa))
             {
                 throw new ArgumentException("Gain knots must be nonnegative and increase in dynamic pressure.", nameof(gainSchedule));
+            }
+        }
+
+        if (lateralGainSchedule.Length == 1)
+        {
+            throw new ArgumentException("A lateral gain schedule needs no knots or at least two.", nameof(lateralGainSchedule));
+        }
+
+        for (int index = 0; index < lateralGainSchedule.Length; index++)
+        {
+            GainKnot knot = lateralGainSchedule[index];
+            if (!Nonnegative(knot.DynamicPressurePa) || !Nonnegative(knot.GainMultiplierLin) ||
+                (index > 0 && (knot.DynamicPressurePa <= lateralGainSchedule[index - 1].DynamicPressurePa ||
+                    knot.GainMultiplierLin >= lateralGainSchedule[index - 1].GainMultiplierLin)))
+            {
+                throw new ArgumentException(
+                    "Lateral gain knots must be finite and nonnegative, rise in dynamic pressure and strictly fall in gain.",
+                    nameof(lateralGainSchedule));
             }
         }
 
@@ -72,6 +92,7 @@ public sealed class ControlSystem
         SlewRadPerS = slewRadPerS;
         DampingS = dampingS;
         schedule = gainSchedule.ToArray();
+        lateralSchedule = lateralGainSchedule.Length == 0 ? null : lateralGainSchedule.ToArray();
         LoadFactor = loadFactor;
         Alpha = alpha;
     }
@@ -82,17 +103,24 @@ public sealed class ControlSystem
     public LoadFactorLaw? LoadFactor { get; }
     public AlphaLimit? Alpha { get; }
     public ReadOnlySpan<GainKnot> GainSchedule => schedule;
+    public bool HasLateralGainSchedule => lateralSchedule is not null;
+    public ReadOnlySpan<GainKnot> LateralGainSchedule => lateralSchedule ?? Array.Empty<GainKnot>();
 
-    internal double Multiplier(double dynamicPressurePa)
+    internal double Multiplier(double dynamicPressurePa) => Interpolate(schedule, dynamicPressurePa);
+
+    internal double LateralMultiplier(double dynamicPressurePa) =>
+        lateralSchedule is null ? Multiplier(dynamicPressurePa) : Interpolate(lateralSchedule, dynamicPressurePa);
+
+    private static double Interpolate(GainKnot[] knots, double dynamicPressurePa)
     {
-        if (schedule.Length == 0)
+        if (knots.Length == 0)
         {
             return 1;
         }
 
-        for (int index = 0; index < schedule.Length; index++)
+        for (int index = 0; index < knots.Length; index++)
         {
-            GainKnot upper = schedule[index];
+            GainKnot upper = knots[index];
             if (dynamicPressurePa <= upper.DynamicPressurePa)
             {
                 if (index == 0)
@@ -100,13 +128,13 @@ public sealed class ControlSystem
                     return upper.GainMultiplierLin;
                 }
 
-                GainKnot lower = schedule[index - 1];
+                GainKnot lower = knots[index - 1];
                 return double.Lerp(lower.GainMultiplierLin, upper.GainMultiplierLin,
                     (dynamicPressurePa - lower.DynamicPressurePa) / (upper.DynamicPressurePa - lower.DynamicPressurePa));
             }
         }
 
-        return schedule[^1].GainMultiplierLin;
+        return knots[^1].GainMultiplierLin;
     }
 
     private static bool Positive(double value) => double.IsFinite(value) && value > 0;
@@ -128,7 +156,9 @@ internal static class ControlLaws
             state.VelocityMps.Z - air.WindMps.Z);
         Vec3d flow = FrameRotation.Rotate(FrameRotation.Inverse(state.BodyToWorld), relative);
         double speedSquared = (flow.X * flow.X) + (flow.Y * flow.Y) + (flow.Z * flow.Z);
-        double gain = law.Multiplier(0.5 * air.DensityKgM3 * speedSquared);
+        double dynamicPressurePa = 0.5 * air.DensityKgM3 * speedSquared;
+        double gain = law.Multiplier(dynamicPressurePa);
+        double lateralGain = law.HasLateralGainSchedule ? law.LateralMultiplier(dynamicPressurePa) : gain;
 
         double pitch = Math.Clamp(input.PitchLin, -1, 1);
         double roll = Math.Clamp(input.RollLin, -1, 1);
@@ -137,8 +167,8 @@ internal static class ControlLaws
         Vec3d rates = state.BodyRatesRadps;
         if (law.Mode != ControlMode.Direct)
         {
-            roll -= gain * law.DampingS.Y * rates.X;
-            yaw -= gain * law.DampingS.Z * rates.Z;
+            roll -= lateralGain * law.DampingS.Y * rates.X;
+            yaw -= lateralGain * law.DampingS.Z * rates.Z;
         }
 
         if (law.Mode == ControlMode.Sas)

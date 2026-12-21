@@ -452,6 +452,7 @@ public static class ConfigBaker
         ThermalSourceProfile? thermalSource = null;
         DircmSpec? dircmSpec = null;
         IrSeekerSpec? irSeekerSpec = null;
+        GainKnot[]? lateralGainSchedule = null;
         int? radarMaxTracks = null;
         RadarTrackerKind radarTrackerKind = RadarTrackerKind.ImmKalman;
         double radarAlphaGain = 0.0;
@@ -473,7 +474,7 @@ public static class ConfigBaker
                 mountSeq = fields.OptionalSequence("sensor_mounts");
                 propulsionKind = ReadOptionalAirframePropulsionKind(fields);
                 thermalSource = ReadOptionalThermalSource(fields, defaultRocket: false);
-                schema = WriteAirframe(encoding, fields);
+                schema = WriteAirframe(encoding, fields, out lateralGainSchedule);
                 break;
             case "ordnance":
                 rcsFields = fields.OptionalMapping("rcs");
@@ -1124,6 +1125,29 @@ public static class ConfigBaker
             encoding.Write((ushort)0);
             encoding.Write((uint)IirSeekerPersistence.PayloadBytes);
             IirSeekerPersistence.Write(encoding, iirSpec);
+            sectionCount++;
+            pack.Position = 14;
+            encoding.Write(sectionCount);
+            encoding.Write(checked((uint)pack.Length) - SimDef.HeaderSize);
+        }
+
+        if (role == "airframe" && lateralGainSchedule is { Length: > 0 })
+        {
+            // Optional airframe section 28 (flags=0, version=1): u32 knot count
+            // followed by LE f64 dynamic pressure and gain multiplier pairs.
+            pack.Position = pack.Length;
+            encoding.Write((ushort)28);
+            encoding.Write((ushort)0);
+            encoding.Write((ushort)1);
+            encoding.Write((ushort)0);
+            encoding.Write((uint)(sizeof(uint) + (lateralGainSchedule.Length * 2 * sizeof(double))));
+            encoding.Write((uint)lateralGainSchedule.Length);
+            foreach (GainKnot knot in lateralGainSchedule)
+            {
+                encoding.Write(knot.DynamicPressurePa);
+                encoding.Write(knot.GainMultiplierLin);
+            }
+
             sectionCount++;
             pack.Position = 14;
             encoding.Write(sectionCount);
@@ -1851,14 +1875,15 @@ public static class ConfigBaker
         return effect;
     }
 
-    private static ushort WriteAirframe(BinaryWriter writer, Fields fields)
+    private static ushort WriteAirframe(BinaryWriter writer, Fields fields, out GainKnot[]? lateralGainSchedule)
     {
         // A table airframe takes no station keys: any that are present stay unread and are rejected.
         if (fields.OptionalMapping("aerodynamics") is { } aerodynamics)
         {
-            return WriteTableAirframe(writer, fields, aerodynamics);
+            return WriteTableAirframe(writer, fields, aerodynamics, out lateralGainSchedule);
         }
 
+        lateralGainSchedule = null;
         writer.Write(fields.Number("mass_kg"));
         Fields inertia = fields.Mapping("inertia");
         writer.Write(inertia.Number("x_kg_m2"));
@@ -1946,7 +1971,7 @@ public static class ConfigBaker
             writer.Write((byte)(control is null ? 0 : 1));
             if (control is not null)
             {
-                WriteControl(writer, control);
+                WriteControl(writer, control, out lateralGainSchedule);
             }
 
             if (coupled)
@@ -1970,7 +1995,7 @@ public static class ConfigBaker
                 WriteFuel(writer, fuel);
             }
 
-            WriteControl(writer, control);
+            WriteControl(writer, control, out lateralGainSchedule);
             return 6;
         }
 
@@ -2003,7 +2028,8 @@ public static class ConfigBaker
 
     // Payload schema 10: mass, inertia, thrust and its lag, the two products of inertia, optional fuel and thrust
     // table, the aerodynamic tables and the optional control block.
-    private static ushort WriteTableAirframe(BinaryWriter writer, Fields fields, Fields aerodynamics)
+    private static ushort WriteTableAirframe(BinaryWriter writer, Fields fields, Fields aerodynamics,
+        out GainKnot[]? lateralGainSchedule)
     {
         writer.Write(fields.Number("mass_kg"));
         Fields inertia = fields.Mapping("inertia");
@@ -2045,9 +2071,10 @@ public static class ConfigBaker
 
         Aerodynamics(aerodynamics).Write(writer);
         writer.Write((byte)(control is null ? 0 : 1));
+        lateralGainSchedule = null;
         if (control is not null)
         {
-            WriteControl(writer, control);
+            WriteControl(writer, control, out lateralGainSchedule);
         }
 
         return 10;
@@ -2191,8 +2218,9 @@ public static class ConfigBaker
         }
     }
 
-    private static void WriteControl(BinaryWriter writer, Fields control)
+    private static void WriteControl(BinaryWriter writer, Fields control, out GainKnot[]? lateralGainSchedule)
     {
+        lateralGainSchedule = null;
         string mode = control.Text("mode");
         int id = Array.IndexOf(ControlModes, mode);
         if (id < 0)
@@ -2235,6 +2263,38 @@ public static class ConfigBaker
             previousPressure = pressure;
             previousGain = gain;
             knot.Finish();
+        }
+
+        YamlSequenceNode? lateral = id == 0 ? null : control.OptionalSequence("lateral_gain_schedule");
+        if (lateral is not null && lateral.Children.Count < 2)
+        {
+            throw new InvalidDataException(
+                "A lateral gain schedule needs at least two knots; omit it to inherit the pitch schedule.");
+        }
+
+        if (lateral is not null)
+        {
+            var knots = new List<GainKnot>(lateral.Children.Count);
+            double previousLateralPressure = -1;
+            double previousLateralGain = double.PositiveInfinity;
+            foreach (YamlNode node in lateral.Children)
+            {
+                var knot = new Fields(node);
+                double pressure = knot.Number("dynamic_pressure_pa");
+                double gain = knot.Number("gain_multiplier_lin");
+                if (pressure < 0 || pressure <= previousLateralPressure || gain < 0 || gain >= previousLateralGain)
+                {
+                    throw new InvalidDataException(
+                        "Lateral gain schedule requires nonnegative values, rising pressure and strictly falling gain.");
+                }
+
+                knots.Add(new GainKnot(pressure, gain));
+                previousLateralPressure = pressure;
+                previousLateralGain = gain;
+                knot.Finish();
+            }
+
+            lateralGainSchedule = knots.ToArray();
         }
 
         if (id == 2)

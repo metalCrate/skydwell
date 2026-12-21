@@ -117,6 +117,23 @@ public sealed class F16TestAirframeTests
             Assert.Equal(expectedSchedule[index].Gain, control.GainSchedule[index].GainMultiplierLin, 11);
         }
 
+        // Roll/yaw damping opts into the original two-knot schedule. Above 50 kPa the
+        // last knot holds at 0.35, so lateral damping no longer follows the reciprocal
+        // pitch tail; the pitch tail itself above is unchanged.
+        Assert.True(control.HasLateralGainSchedule);
+        (double PressurePa, double Gain)[] expectedLateral = [(1000.0, 1.0), (50000.0, 0.35)];
+        Assert.Equal(expectedLateral.Length, control.LateralGainSchedule.Length);
+        for (int index = 0; index < expectedLateral.Length; index++)
+        {
+            Assert.Equal(expectedLateral[index].PressurePa, control.LateralGainSchedule[index].DynamicPressurePa);
+            Assert.Equal(expectedLateral[index].Gain, control.LateralGainSchedule[index].GainMultiplierLin, 12);
+        }
+
+        Assert.Equal(0.175, control.Multiplier(100000.0), 12);
+        Assert.Equal(0.35, control.LateralMultiplier(70000.0), 12);
+        Assert.Equal(0.35, control.LateralMultiplier(100000.0), 12);
+        Assert.Equal(0.35, control.LateralMultiplier(300000.0), 12);
+
         LoadFactorLaw load = Assert.IsType<LoadFactorLaw>(control.LoadFactor);
         Assert.Equal(new LoadFactorLaw(4.0, -1.0, 0.5, 0.18, 0.8), load);
         AlphaLimit alpha = Assert.IsType<AlphaLimit>(control.Alpha);
