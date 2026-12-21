@@ -139,3 +139,76 @@ I did not run a new arbitrary `dotnet test` invocation; the direct runner is the
 ## Knowledge to record (proposed, for the lead to include/promote)
 
 - **Finding:** Since B1, `PerformanceSolver`'s legacy `Solve` speed guard is `900 m/s` (was `600`) and `MaximumLevelSpeed` searches new high-speed guesses; on existing Mach-independent draft configs this makes >600 m/s branches reachable, so `performance`/`em`/ceiling reports for `f16-test-airframe`, `mprf-fighter` and `aesa-fighter` change without any config or legacy-state change. Any pinned performance expectations for those fixtures (or downstream tuning) must be rebaselined with that in mind. Files: `Docs/CONTRACTS.md`, `SimCli/PerformanceSolver.cs`.
+
+---
+
+# Round 2 addendum — independent re-review of the finding-response delta
+
+**Commit re-reviewed:** `2282ff9e59b984ead8f7eb82793723ef17232247` ("Address Track B1 review findings and record independent review")
+**Delta base:** `dd5c811b68afdc18de92f1bcc26b9f5808741d45`; legacy baseline remains `40dc7560db366da917297e710ef3e07e5b9beaaf`.
+**Reviewer:** `independent-reviewer`, the same fresh, non-author reviewer/session as Round 1; manual independent re-review, not a Moldarium Pi `review_run` outcome. Round 1 above is preserved unchanged; only this addendum was appended.
+**Moldarium ticket:** request `1682`; objective `track-b1-supersonic-aero-propulsion-semantics` (approved event `1674`), batch `1681`.
+**Round 2 verdict:** **APPROVED** — the delta resolves all seven Round 1 findings; no new findings and no blocking/major issues. All of `F1`–`F7` are **RESOLVED**.
+
+## Round 2 scope
+
+`git diff --name-only dd5c811 2282ff9` is exactly six files: `Docs/CONTRACTS.md`, `SimCore/SimWorld.cs`, `SimTests/B1ContractTests.cs`, `SimTests/DualRegimePropulsionTests.cs`, `SimTests/EoIrLiveCouplingTests.cs` and the Round 1 report itself. There is no change to `configs/`, `SimCli/`, `SimCore` aero/propulsion/trim/EO-IR code, or any other source/test/doc. The only production-code change in the delta is the multi-body compatibility predicate in `SimCore/SimWorld.cs:602-607`; the rest is documentation, tests and file-ending hygiene. The working tree shows only the pre-existing unrelated `M AGENTS.md` and `?? tools/radar-viewer/`; nothing was staged or committed by me.
+
+## Finding status
+
+| ID | Round 2 status | What was verified |
+|----|----------------|-------------------|
+| F1 | **RESOLVED** | `Docs/CONTRACTS.md:2058` now discloses that the approved `Solve` bound / guess extension changes existing production-config reports, gives the measured baseline→candidate figures, notes the draft airframes have no Mach-dependent axis and are not supersonic-calibrated, and preserves the legacy-identity statement. I rechecked every quoted number against the saved Round 1 baseline/candidate outputs in `artifacts/review-b1-perf/` (no solver code changed in the delta, so those measurements remain current): F-16 12,000 kg service ceiling `2734 → 20312 m`, 5,000 m level none→`619.6 m/s`, 11,000 m `131.8 → 632.0 m/s`, `em 11000` `1,016 → 93,114` bytes; mprf-fighter 11,000 kg ceiling `9961 → 15332 m`, 11,000 m none→`639.8 m/s`; aesa-fighter 15,000 kg ceiling `7227 → 13257 m`, 11,000 m none→`752.7 m/s`; synthetic `performance` identical and `em` differing only by the signed-zero turn-rate rendering. All match. The final handoff must carry the same disclosure (the uncommitted draft's "legacy results are unchanged" must not survive). |
+| F2 | **RESOLVED** | `Docs/CONTRACTS.md:2014` now reads "`T_ab_max` with afterburner tables fitted, `T_mil` for a dry-only engine, `0` for an empty tank", matching `SimCli/PerformanceSolver.cs:1456-1462` and `TrimEquilibriumTests.cs:1373-1378`. |
+| F3 | **RESOLVED** | `Docs/CONTRACTS.md:2081` now says trimmed M 0.2–2.1 at 11 km, saturated-high M 2.2 at 11 km at full fuel, and trimmed M 2.05–2.2 at 15 km (11 km `MaximumLevelSpeed` about M 2.159). Verified against `TrimEquilibriumTests.cs:347-367` (M 0.2…2.1 trimmed at 11 km), `:464-474` (M 2.2 at 11 km saturated high with `FuelKg = 800 == capacity_kg`), and `:480-495` (M 2.05/2.1/2.2 trimmed at 15 km); the `MaximumLevelSpeed` test at `:1386-1397` spans M 2.05–2.2. |
+| F4 | **RESOLVED** | Option (a) implemented in `SimCore/SimWorld.cs:602-607`: for multi-body worlds `IsCompatible` now requires `hasDualRegimeAirframe(source) || !hasDualRegimeAirframe(destination)`. All call sites are `TryRestoreSnapshot` (`snapshot.State.IsCompatible(world)`) and `CloneForScratch` (`src.IsCompatible(dst)`), so the flag is directional: a legacy/schema-18 source cannot be restored into or cloned over a dual-history destination, while a schema-20 source may upgrade a fresh legacy destination. `Docs/CONTRACTS.md:2064` documents exactly this, and the extended assertions in `B1ContractTests.MachOnlyAddsNoSnapshotStateAndMultiBodyDualUsesSchemaTwenty` (`SimTests/B1ContractTests.cs:964-984`) cover the key cases. My independent probe (below) confirms both the newly rejected paths and the paths that must remain allowed. |
+| F5 | **RESOLVED** | `Docs/CONTRACTS.md:2062` now says gear, control and tail-flow lag may accompany the dual engine, fuel is mandatory, and nonzero thrust lag, thrust tables and legacy maximum-thrust/max-flow placeholders are forbidden. This matches `AirframeDefinition.ValidateFeatures` (`SimCore/AirframeDefinition.cs:305-313`). |
+| F6 | **RESOLVED** | `DualRegimePropulsionTests.DryOnlyDualBlock` (`SimTests/DualRegimePropulsionTests.cs:1015` region) now omits `ab_lag_up_s`/`ab_lag_down_s`; `DryOnlyYamlBakesWithoutAfterburnerTables` asserts baked `AbLagUpS == 0` and `AbLagDownS == 0`. New `MillisecondLagAlternativesBakeIntoSameSecondsAndDriveTheRuntime` uses all four `_ms` keys, checks baked seconds to 12 decimals, checks the first tick at `u = 0.8` gives `(1, 0)` and the second tick at `u = 0.9` follows `0.5*(1-exp(-Dt/0.3))` for AB. Normal suite total rose by exactly one to 1304, consistent with the added fact; the changed dry-only fixture is exercised. |
+| F7 | **RESOLVED** | `git diff --check dd5c811 2282ff9` exits 0. The committed blob `2282ff9:SimTests/EoIrLiveCouplingTests.cs` is 49,149 bytes with `CR=0`, `LF=792` (was 49,156 bytes, 7 CRs); `git diff -w dd5c811 2282ff9 -- SimTests/EoIrLiveCouplingTests.cs` is empty, i.e. the 14-line diff is line-ending-only. |
+
+**New findings:** none.
+
+### F4 independent probe on the Round 2 build
+
+I rebuilt the scratch probe under `artifacts/review-b1-probe/` against the Round 2 `SimCore`/`SimCli` assemblies and extended it with the compatibility matrix below. Selected lines from `artifacts/review-b1-r2-probe.log` (all entities use a legacy glider or a dual airframe over `configs/standard-atmosphere.yaml`; "sticky" = a multi-body world that spawned a dual airframe and then despawned it, so it is empty with flag true/schema 20):
+
+```
+L1 after despawn: schema=20
+L2 legacy snapshot schema=18
+L3 restore schema-18 snapshot into empty despawned-dual world: accepted=False schemaAfter=20
+L4 restore schema-18 snapshot into empty despawned-dual world: accepted=False schema=20 digestUnchanged=True
+M1 fresh empty schema-18 dest + schema-18 snapshot: accepted=True schema=18 digestMatches=True
+M2 fresh empty schema-18 dest + schema-20 empty snapshot: accepted=True schema=20 digestMatches=True
+M3 fresh legacy dest clone from dual-history source: allowed=True schema=20 digestMatches=True
+N1 clone legacy over dual-history sticky dest: threw=True schema=20 digestUnchanged=True
+N2 clone legacy into fresh legacy dest: schema=18 digestMatches=True
+N3 clone dual-history source over nonempty legacy dest: allowed schema=20 digestMatches=True
+O1 nonempty legacy dest + schema-20 snapshot: accepted=False schema=18 digestUnchanged=True
+P1 nonempty dual-history dest + schema-18 snapshot: accepted=False schema=20 digestUnchanged=True
+P2 nonempty dual-history dest + its own schema-20 snapshot: accepted=True schema=20 digestMatches=True
+```
+
+This is exactly the documented Round 2 contract: legacy→dual-history is rejected for restore and clone even when the destination is empty after despawn, with schema and digest untouched on failure; fresh legacy→legacy and fresh legacy→dual work and adopt the source flag; dual→dual works; schema-20 restore still requires an empty destination when the destination is legacy (`O1`), while clone overwrites any compatible destination of the same multi-body layout (`N3`). Existing Round 1 probe cases A–K for optional/`_ms` lag YAML still print the same documented results. `TryRestoreSnapshot`/`CloneForScratch` have no callers outside `SimCore/SimWorld.cs` and tests; the full suites below are green, including all legacy multi-body snapshot/clone goldens.
+
+## Round 2 evidence actually run
+
+| Gate / probe | Command (abridged) | Observed |
+|---|---|---|
+| Delta scope | `git show --stat 2282ff9`; `git diff --name-only dd5c811 2282ff9`; `git diff dd5c811 2282ff9 -- configs` | six files as listed; no `configs/`, `SimCli/`, other `SimCore` or existing test changes; configs diff empty |
+| Release build | `dotnet build -c Release --no-incremental --nologo -v:minimal` | Build succeeded; **0 Warning(s), 0 Error(s)**; exit 0 (`artifacts/review-b1-r2-build.log`) |
+| Format | `dotnet format --verify-no-changes` | exit 0 (`artifacts/review-b1-r2-format.log`; workspace-load warnings on stderr only) |
+| Normal full suite | direct runner command (`Skydwell.XunitRunner.dll SimTests.dll`) | **total=1304 passed=1300 failed=0 skipped=4**, `xunit_seconds=64.586`; exit 0 (`artifacts/review-b1-r2-tests.log`). Matches the lead-reported count. |
+| `SIM_INVARIANTS=true` build + suite | `dotnet build -c Release --no-incremental -p:SimInvariants=true ...`; direct runner | build succeeded, 0 warnings / 0 errors (`artifacts/review-b1-r2-invariants-build.log`); suite **total=1310 passed=1306 failed=0 skipped=4**, `xunit_seconds=60.237`; exit 0 (`artifacts/review-b1-r2-invariants-tests.log`). Matches the lead-reported count. |
+| Config gate | `verify-configs configs/` | `config-set-hash=0x9e3ec49cd3871533 airframes=4`, exit 0 (`artifacts/review-b1-r2-verify.log`); re-run after restoring the normal Release build: same hash, exit 0 |
+| Whitespace / EoIR endings | `git diff --check dd5c811 2282ff9`; raw blob byte count; `git diff -w` | exit 0; 49,149 bytes, `CR=0`, `LF=792`; whitespace-ignoring diff empty |
+| Round 2 probe | scratch probe rebuilt and run (`artifacts/review-b1-r2-probe.log`) | outputs L3–P2 above; YAML cases A–K unchanged |
+
+After the invariants run I rebuilt normal Release (`0 Warning(s), 0 Error(s)`) and re-ran `verify-configs` (hash unchanged) so the workspace binaries are left in the normal configuration. I did not re-extract `40dc756`: the Round 1 extraction already proved the frozen goldens against the real baseline, the delta changes no legacy flight/hash path except the multi-body compatibility predicate exercised by the passing new tests and legacy multi-body golden tests, and the lead asked not to repeat baseline extraction unnecessarily.
+
+## Round 2 verification limits
+
+- **Manual re-review only.** No Moldarium Pi `review_run`/`review_record_outcome` was called and nothing was staged or committed by me. Ticket `1682` and the manual outcome remain for the lead to record/close with this report.
+- **One run per suite.** My normal suite (1304/1300/0/4) and `SIM_INVARIANTS` suite (1310/1306/0/4) both passed on their single runs. I did not reproduce the lead's reported intermediate allocation flakes in `FlareBallisticTests` / `Apg66ConfigTests`; they are in the same transient current-thread allocation class I saw once in Round 1 on `MultiBodySoaTests` (and which passed on every rerun), and the Round 2 delta touches no runtime allocation path. They remain an environment/harness note, not a B1 finding; the final handoff should report the green rerun evidence rather than a bare "all suites passed".
+- **Performance figures carried forward.** Solver code and `configs/` are unchanged in this delta, so the F1 baseline→candidate measurements are the Round 1 outputs saved in `artifacts/review-b1-perf/`; I did not re-run the baseline CLI.
+- **Scope of probe.** The F4 probe exercises the listed restore/clone matrix and digest/schema invariants against two synthetic airframes; it is not an exhaustive fuzzer of every `IsCompatible` field. The committed tests and both full suites cover the existing compatibility rules.
+- **Residual non-findings, no action requested.** Optional partial AB lag keys at `mil_throttle == 1` (e.g. only `ab_lag_up_ms`) remain probe-only rather than committed-test covered; the main documented forms (all omitted / all `_ms` / required when AB fitted / invalid units and missing keys) are now covered. The final handoff wording from the uncommitted draft still needs the F1 correction before it is committed.
