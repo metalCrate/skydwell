@@ -283,6 +283,56 @@ public sealed class Phase4CIirTrackerFixTests
     }
 
     [Fact]
+    public void StrongColdTargetCenteredInLargeHotPatchIsNotClassifiedAsRingingHalo()
+    {
+        IrSeekerSpec spec = IrSeekerSpec.Default(IrSeekerKind.Gen4Iir) with
+        {
+            IirCapabilityFlags = IirCapabilityFlags.LocalBackgroundFilter,
+        };
+        OpticalEnvironment env = NightEnvironment();
+        Vec3d sensor = new(0.0, 0.0, 5000.0);
+        Quatd identity = new(0.0, 0.0, 0.0, 1.0);
+        const double dt = 1.0 / 30.0;
+        var rasterizer = new CpuIirRasterizer();
+        var frame = new float[CpuIirRasterizer.PixelCount];
+        var hotPatch = MakePrimitive(new Vec3d(3000.0, 0.0, 5000.0), 4000.0, 400000.0, opaque: true);
+        var coldTarget = MakePrimitive(new Vec3d(1500.0, 0.0, 5000.0), 60.0, 0.0, opaque: true);
+        Gen4IirState state = Gen4IirKernel.InitializeState(in spec, 17UL, 0);
+        Gen4IirDiagnostics diag = default;
+        bool sawNonRingingCold = false;
+        for (int t = 0; t < 12; t++)
+        {
+            rasterizer.Rasterize(in spec, in state, new[] { hotPatch, coldTarget }, ReadOnlySpan<DircmBeam>.Empty, in env, sensor, default, identity, t * dt, dt, true, true, frame, out state, out diag);
+            if (t == 0)
+            {
+                CpuIirRasterizer.IirBlob[] firstBlobs = ReadBlobs(rasterizer);
+                for (int b = 0; b < diag.CclBlobCount; b++)
+                {
+                    if (firstBlobs[b].Polarity < 0 && !firstBlobs[b].IsRingingHalo && firstBlobs[b].Magnitude > 0.0f)
+                    {
+                        sawNonRingingCold = true;
+                    }
+                }
+            }
+        }
+
+        CpuIirRasterizer.IirBlob[] blobs = ReadBlobs(rasterizer);
+        bool sawHardColdBlob = false;
+        for (int b = 0; b < diag.CclBlobCount; b++)
+        {
+            if (blobs[b].Polarity < 0 && blobs[b].Magnitude > 0.0f &&
+                Math.Abs(blobs[b].U - 31.5) < 2.0 && Math.Abs(blobs[b].V - 31.5) < 2.0 && blobs[b].Area < 100)
+            {
+                sawHardColdBlob = true;
+                Assert.False(blobs[b].IsRingingHalo, $"Genuine cold target centered in a large hot patch must not be misclassified as ringing halo (area={blobs[b].Area}, u={blobs[b].U:F2}, v={blobs[b].V:F2}).");
+            }
+        }
+
+        Assert.True(sawHardColdBlob, "Strong hot-background cold target must produce a negative blob.");
+        Assert.True(sawNonRingingCold, "Strong hot-background cold target must remain non-ringing on the first rendered frame as well.");
+    }
+
+    [Fact]
     public void BrokenSingleSidedLobeAdjacentToBrightCoreIsRingingHalo()
     {
         IrSeekerSpec spec = IrSeekerSpec.Default(IrSeekerKind.Gen4Iir) with

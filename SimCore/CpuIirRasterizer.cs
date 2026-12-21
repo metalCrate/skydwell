@@ -2770,6 +2770,7 @@ public sealed class CpuIirRasterizer : IIirRasterizer
                             int bgCount = 0;
                             double positiveOutlierLevel = median + (2.0 * sigma);
                             float[] boundarySamples = _blurScratch;
+                            double blobMean = rawMedian + (rawSignedSum / Math.Max(1, area));
                             for (int py = bgMinY; py <= bgMaxY; py++)
                             {
                                 int row = py * N;
@@ -2825,13 +2826,8 @@ public sealed class CpuIirRasterizer : IIirRasterizer
                                 }
                             }
 
-                            if (bgCount == 0)
-                            {
-                                // No local background sample exists; fail closed rather than
-                                // comparing against the global median with a fake n=1 annulus.
-                                ringingHalo = true;
-                            }
-                            else
+                            bool genuineColdTarget = false;
+                            if (bgCount > 0)
                             {
                                 float q1Low = SelectKth(boundarySamples, bgCount, (bgCount - 1) / 4);
                                 float q1High = SelectKth(boundarySamples, bgCount, bgCount / 4);
@@ -2848,12 +2844,87 @@ public sealed class CpuIirRasterizer : IIirRasterizer
                                 float madHigh = SelectKth(boundarySamples, bgCount, bgCount / 2);
                                 double localSigma = MadToSigma * 0.5 * (madLow + madHigh);
                                 double noiseSigma = Math.Max(sigma, localSigma);
-                                double blobMean = rawMedian + (rawSignedSum / Math.Max(1, area));
                                 double contrast = localBg - blobMean;
                                 double contrastSigma = noiseSigma * Math.Sqrt((1.0 / Math.Max(1, area)) + (1.0 / bgCount));
-                                bool genuineColdTarget = contrast > (4.0 * contrastSigma);
-                                ringingHalo = !genuineColdTarget;
+                                genuineColdTarget = contrast > (4.0 * contrastSigma);
                             }
+
+                            if (!genuineColdTarget)
+                            {
+                                // A genuine cold target on a hot background can have its
+                                // entire immediate surround either thresholded positive or
+                                // above the high-pass outlier level because the 9x9 box mean
+                                // includes the cold target itself. Recover that hot ambient
+                                // surround with a lower-quartile raw check that includes
+                                // positive-mask pixels; halo/step rings still surround the
+                                // lobe with cold sky on enough sides to keep Q1 at cold sky.
+                                int ambientCount = 0;
+                                for (int py = bgMinY; py <= bgMaxY; py++)
+                                {
+                                    int row = py * N;
+                                    ulong positiveBits = _mask[py];
+                                    for (int px = bgMinX; px <= bgMaxX; px++)
+                                    {
+                                        int p = row + px;
+                                        if (_labels[p] >= 0 && (positiveBits & (1UL << px)) == 0UL)
+                                        {
+                                            continue;
+                                        }
+
+                                        bool nearBlob = false;
+                                        for (int oy = -BoundaryMargin; oy <= BoundaryMargin && !nearBlob; oy++)
+                                        {
+                                            int ny = py + oy;
+                                            if ((uint)ny >= N)
+                                            {
+                                                continue;
+                                            }
+
+                                            int nrow = ny * N;
+                                            for (int ox = -BoundaryMargin; ox <= BoundaryMargin; ox++)
+                                            {
+                                                int nx = px + ox;
+                                                if ((uint)nx < N && _labels[nrow + nx] == blobIndex)
+                                                {
+                                                    nearBlob = true;
+                                                    break;
+                                                }
+                                            }
+                                        }
+
+                                        if (!nearBlob)
+                                        {
+                                            continue;
+                                        }
+
+                                        boundarySamples[ambientCount++] = rawFrame[p];
+                                    }
+                                }
+
+                                if (ambientCount > 0)
+                                {
+                                    float q1Low = SelectKth(boundarySamples, ambientCount, (ambientCount - 1) / 4);
+                                    float q1High = SelectKth(boundarySamples, ambientCount, ambientCount / 4);
+                                    double localBg = 0.5 * (q1Low + q1High);
+                                    float medLow = SelectKth(boundarySamples, ambientCount, (ambientCount - 1) / 2);
+                                    float medHigh = SelectKth(boundarySamples, ambientCount, ambientCount / 2);
+                                    double localMedian = 0.5 * (medLow + medHigh);
+                                    for (int i = 0; i < ambientCount; i++)
+                                    {
+                                        boundarySamples[i] = Math.Abs(boundarySamples[i] - (float)localMedian);
+                                    }
+
+                                    float madLow = SelectKth(boundarySamples, ambientCount, (ambientCount - 1) / 2);
+                                    float madHigh = SelectKth(boundarySamples, ambientCount, ambientCount / 2);
+                                    double localSigma = MadToSigma * 0.5 * (madLow + madHigh);
+                                    double noiseSigma = Math.Max(sigma, localSigma);
+                                    double contrast = localBg - blobMean;
+                                    double contrastSigma = noiseSigma * Math.Sqrt((1.0 / Math.Max(1, area)) + (1.0 / ambientCount));
+                                    genuineColdTarget = contrast > (4.0 * contrastSigma);
+                                }
+                            }
+
+                            ringingHalo = !genuineColdTarget;
                         }
                     }
 
