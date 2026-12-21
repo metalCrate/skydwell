@@ -1,6 +1,6 @@
 using System;
 
-namespace RadarFitter;
+namespace Calibration.Optimization;
 
 /// <summary>
 /// Selects the deterministic bounded minimization strategy used by <see cref="Optimizer.Fit"/>.

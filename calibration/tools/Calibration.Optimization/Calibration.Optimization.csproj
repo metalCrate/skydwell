@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <AssemblyName>Calibration.Optimization</AssemblyName>
+    <RootNamespace>Calibration.Optimization</RootNamespace>
+  </PropertyGroup>
+
+</Project>

@@ -3,6 +3,7 @@ using System.Globalization;
 using System.IO;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Calibration.Optimization;
 using Xunit;
 
 namespace RadarFitter.Tests;

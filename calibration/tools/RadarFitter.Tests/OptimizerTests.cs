@@ -1,4 +1,5 @@
 using System;
+using Calibration.Optimization;
 using Xunit;
 
 namespace RadarFitter.Tests;

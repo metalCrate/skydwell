@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text.RegularExpressions;
+using Calibration.Optimization;
 using SimCore.Contracts;
 using YamlDotNet.Core;
 using YamlDotNet.RepresentationModel;
