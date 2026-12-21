@@ -54,9 +54,6 @@ public sealed class Phase4CIirTrackerFixTests
         IrSeekerSpec spec = IrSeekerSpec.Default(IrSeekerKind.Gen4Iir) with
         {
             IirCapabilityFlags = IirCapabilityFlags.LocalBackgroundFilter,
-            NoiseEquivalentIrradianceWm2 = 1e-9,
-            MwirBlipNoiseCoefficientWm2 = 0.0,
-            SwirBlipNoiseCoefficientWm2 = 0.0,
         };
         OpticalEnvironment env = NightEnvironment();
         Vec3d sensor = new(0.0, 0.0, 5000.0);
@@ -70,34 +67,80 @@ public sealed class Phase4CIirTrackerFixTests
         double dy = 3.0 * 1500.0 * spec.IfovRad;
         var brightCoreA = MakePrimitive(new Vec3d(1500.0, dy, 5000.0), 1.0, 20000.0, opaque: false);
         var brightCoreB = MakePrimitive(new Vec3d(1500.0, -dy, 5000.0), 1.0, 20000.0, opaque: false);
-        Gen4IirState brightState = default;
-        Gen4IirDiagnostics brightDiag = default;
-        for (int t = 0; t < 8; t++)
+        var brightCoreSet = new[] { brightCoreA, brightCoreB };
+        for (int seed = 0; seed < 8; seed++)
         {
-            rasterizer.Rasterize(
-                in spec,
-                in brightState,
-                new[] { brightCoreA, brightCoreB },
-                ReadOnlySpan<DircmBeam>.Empty,
-                in env,
-                sensor,
-                default,
-                identity,
-                t * dt,
-                dt,
-                true,
-                true,
-                frame,
-                out brightState,
-                out brightDiag);
+            Gen4IirState seedState = Gen4IirKernel.InitializeState(in spec, (ulong)seed, 0);
+            CpuIirRasterizer.IirBlob lastHalo = default;
+            bool hasLastHalo = false;
+            for (int t = 0; t < 4; t++)
+            {
+                rasterizer.Rasterize(
+                    in spec,
+                    in seedState,
+                    brightCoreSet,
+                    ReadOnlySpan<DircmBeam>.Empty,
+                    in env,
+                    sensor,
+                    default,
+                    identity,
+                    t * dt,
+                    dt,
+                    true,
+                    true,
+                    frame,
+                    out seedState,
+                    out Gen4IirDiagnostics seedDiag);
+
+                CpuIirRasterizer.IirBlob[] seedBlobs = ReadBlobs(rasterizer);
+                bool seedHalo = false;
+                for (int b = 0; b < seedDiag.CclBlobCount; b++)
+                {
+                    if (seedBlobs[b].Polarity < 0 && seedBlobs[b].IsRingingHalo)
+                    {
+                        seedHalo = true;
+                        lastHalo = seedBlobs[b];
+                        hasLastHalo = true;
+                        break;
+                    }
+                }
+
+                Assert.True(seedHalo, $"Noisy negative halo must be classified as ringing (seed {seed}, frame {t}).");
+            }
+
+            if (seedState.Phase == IrSeekerPhase.Locked)
+            {
+                Assert.True(seedState.TrackFluxWm2 > 0.0, "Acquisition must select a positive core, never the negative ringing halo.");
+                Assert.True(hasLastHalo);
+                Assert.True(Math.Abs(seedState.LastCentroidU - lastHalo.U) > 1.5, $"Acquisition centroid {seedState.LastCentroidU:F2} must be on a bright core, not the merged halo center {lastHalo.U:F2}.");
+            }
         }
 
-        CpuIirRasterizer.IirBlob[] brightBlobs = ReadBlobs(rasterizer);
+        // The merged halo still has larger sumAbs than either positive core under the
+        // nominal-noise fixture, so magnitude-only selection would prefer it without c1.
+        Gen4IirState magnitudeState = Gen4IirKernel.InitializeState(in spec, 0UL, 0);
+        rasterizer.Rasterize(
+            in spec,
+            in magnitudeState,
+            brightCoreSet,
+            ReadOnlySpan<DircmBeam>.Empty,
+            in env,
+            sensor,
+            default,
+            identity,
+            0.0,
+            dt,
+            true,
+            true,
+            frame,
+            out _,
+            out Gen4IirDiagnostics magnitudeDiag);
+        CpuIirRasterizer.IirBlob[] magnitudeBlobs = ReadBlobs(rasterizer);
         int haloIndex = -1;
         double strongestPositiveCore = 0.0;
-        for (int b = 0; b < brightDiag.CclBlobCount; b++)
+        for (int b = 0; b < magnitudeDiag.CclBlobCount; b++)
         {
-            CpuIirRasterizer.IirBlob blob = brightBlobs[b];
+            CpuIirRasterizer.IirBlob blob = magnitudeBlobs[b];
             if (blob.Polarity > 0 && blob.Magnitude > strongestPositiveCore)
             {
                 strongestPositiveCore = blob.Magnitude;
@@ -110,27 +153,22 @@ public sealed class Phase4CIirTrackerFixTests
         }
 
         Assert.True(haloIndex >= 0, "LocalBackgroundFilter should label the negative halo around the bright cores as ringing.");
-        Assert.True(brightBlobs[haloIndex].Polarity < 0);
-        Assert.True(brightBlobs[haloIndex].Magnitude > strongestPositiveCore, "Fixture must make the negative halo larger in sumAbs than any positive core.");
-        Assert.True(brightState.Phase is IrSeekerPhase.Searching or IrSeekerPhase.Locked);
-        if (brightState.Phase == IrSeekerPhase.Locked)
-        {
-            Assert.True(brightState.TrackFluxWm2 > 0.0, "Acquisition must select a positive core, never the negative ringing halo.");
-            Assert.True(Math.Abs(brightState.LastCentroidU - 31.5) > 1.5, $"Acquisition centroid {brightState.LastCentroidU:F2} must be on a bright core, not the merged halo center.");
-        }
+        Assert.True(magnitudeBlobs[haloIndex].Polarity < 0);
+        Assert.True(magnitudeBlobs[haloIndex].Magnitude > strongestPositiveCore, "Fixture must make the negative halo larger in sumAbs than any positive core.");
 
-        // A genuine cold target (opaque zero-intensity solid) on a hot opaque background
-        // keeps its negative raw contrast and remains trackable with negative polarity.
-        var hotPlate = MakePrimitive(new Vec3d(3000.0, 0.0, 5000.0), 90000.0, 60000.0, opaque: true);
+        // A genuine cold target (opaque zero-intensity solid) on a localized hot opaque patch
+        // keeps negative raw contrast against its local annulus even though the patch is
+        // smaller than half the frame and does not dominate the global raw median.
+        var hotPatch = MakePrimitive(new Vec3d(3000.0, 0.0, 5000.0), 4000.0, 4000.0, opaque: true);
         var coldTarget = MakePrimitive(new Vec3d(1500.0, 0.0, 5000.0), 60.0, 0.0, opaque: true);
-        Gen4IirState coldState = default;
+        Gen4IirState coldState = Gen4IirKernel.InitializeState(in spec, 17UL, 0);
         Gen4IirDiagnostics coldDiag = default;
-        for (int t = 0; t < 8; t++)
+        for (int t = 0; t < 12; t++)
         {
             rasterizer.Rasterize(
                 in spec,
                 in coldState,
-                new[] { hotPlate, coldTarget },
+                new[] { hotPatch, coldTarget },
                 ReadOnlySpan<DircmBeam>.Empty,
                 in env,
                 sensor,
@@ -156,7 +194,7 @@ public sealed class Phase4CIirTrackerFixTests
             }
         }
 
-        Assert.True(sawGenuineNegative, "Cold target on a hot background must remain a non-ringing negative blob.");
+        Assert.True(sawGenuineNegative, "Cold target on a localized hot background must remain a non-ringing negative blob.");
         Assert.Equal(IrSeekerPhase.Locked, coldState.Phase);
         Assert.True(coldDiag.Tone);
         Assert.True(coldState.TrackFluxWm2 < 0.0, $"Cold target should acquire with negative polarity, flux={coldState.TrackFluxWm2:E3}.");
@@ -314,6 +352,9 @@ public sealed class Phase4CIirTrackerFixTests
             MwirBlipNoiseCoefficientWm2 = 0.0,
             SwirBlipNoiseCoefficientWm2 = 0.0,
         };
+        IrSeekerSpec defaultSpec = IrSeekerSpec.Default(IrSeekerKind.Gen4Iir);
+        Assert.Equal(CpuIirRasterizer.KinematicGatePx, CpuIirRasterizer.CoastReacquisitionGateRadiusPx(in defaultSpec, wasCoasting: false, coastElapsedS: 1.0), 6);
+        Assert.Equal(CpuIirRasterizer.KinematicGatePx + 6.0, CpuIirRasterizer.CoastReacquisitionGateRadiusPx(in defaultSpec, wasCoasting: true, coastElapsedS: 1.0), 6);
         OpticalEnvironment env = NightEnvironment();
         Vec3d sensor = new(0.0, 0.0, 5000.0);
         Quatd identity = new(0.0, 0.0, 0.0, 1.0);

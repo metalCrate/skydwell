@@ -38,7 +38,7 @@ public sealed class CpuIirRasterizer : IIirRasterizer
     public const double MadToSigma = 1.4826;
     public const double KinematicGatePx = 4.0;
     public const double PointTrackGatePx = 5.0;
-    public const double CoastReacquisitionUncertaintyFovFraction = 3.0 / 16.0;
+    public const double CoastReacquisitionUncertaintyHalfFovFraction = 3.0 / 16.0;
     public const double MinTgoS = 0.05;
     public const double MaxTgoS = 30.0;
     public const double MaxInertialCoastS = 10.0;
@@ -1534,7 +1534,7 @@ public sealed class CpuIirRasterizer : IIirRasterizer
         return true;
     }
 
-    private static double CoastReacquisitionGateRadiusPx(in IrSeekerSpec spec, bool wasCoasting, double coastElapsedS)
+    internal static double CoastReacquisitionGateRadiusPx(in IrSeekerSpec spec, bool wasCoasting, double coastElapsedS)
     {
         if (!wasCoasting || !(coastElapsedS > 0.0) || !(spec.IfovRad > 0.0) || !(spec.MaxLosRateRadps > 0.0))
         {
@@ -1545,7 +1545,9 @@ public sealed class CpuIirRasterizer : IIirRasterizer
         // seeker's LOS-rate clamp. Convert that angular displacement to pixels and bound
         // it to 3/16 of the scan half-FOV so coast search remains bounded.
         double angularUncertainty = 0.5 * spec.MaxLosRateRadps * coastElapsedS * coastElapsedS;
-        double angularCap = spec.FieldOfViewRad * CoastReacquisitionUncertaintyFovFraction;
+        // FieldOfViewRad is the scan half-angle (full FOV = 2*FieldOfViewRad; default
+        // IfovRad = 2*FieldOfViewRad/64), so 3/16 of it is 6 px of extra gate at default.
+        double angularCap = spec.FieldOfViewRad * CoastReacquisitionUncertaintyHalfFovFraction;
         angularUncertainty = Math.Min(angularUncertainty, angularCap);
         if (!double.IsFinite(angularUncertainty) || !(angularUncertainty > 0.0))
         {
@@ -2708,39 +2710,92 @@ public sealed class CpuIirRasterizer : IIirRasterizer
                     double inv = sumAbs > 1e-20 ? 1.0 / sumAbs : 0.0;
                     int polarity = peakSigned >= 0.0 ? 1 : -1;
                     double diameter = 2.0 * Math.Sqrt(area / Pi);
-                    bool touchesPositiveCore = false;
+                    bool ringingHalo = false;
                     if (localFilter && polarity < 0)
                     {
-                        for (int q = 0; q < tail && !touchesPositiveCore; q++)
+                        double centerU = sumU * inv;
+                        double centerV = sumV * inv;
+                        double maxRadiusSq = 0.0;
+                        bool touchesPositiveCore = false;
+                        for (int q = 0; q < tail; q++)
                         {
                             int p = queue[q];
                             int py = p / N;
                             int px = p - (py * N);
-                            for (int ny = py - 1; ny <= py + 1 && !touchesPositiveCore; ny++)
+                            double du = px - centerU;
+                            double dv = py - centerV;
+                            double radiusSq = (du * du) + (dv * dv);
+                            if (radiusSq > maxRadiusSq)
                             {
-                                if ((uint)ny >= N)
-                                {
-                                    continue;
-                                }
+                                maxRadiusSq = radiusSq;
+                            }
 
-                                ulong rowBits = _mask[ny];
-                                for (int nx = px - 1; nx <= px + 1; nx++)
+                            if (!touchesPositiveCore)
+                            {
+                                for (int ny = py - 1; ny <= py + 1 && !touchesPositiveCore; ny++)
                                 {
-                                    if ((uint)nx < N && (rowBits & (1UL << nx)) != 0UL)
+                                    if ((uint)ny >= N)
                                     {
-                                        touchesPositiveCore = true;
-                                        break;
+                                        continue;
+                                    }
+
+                                    ulong rowBits = _mask[ny];
+                                    for (int nx = px - 1; nx <= px + 1; nx++)
+                                    {
+                                        if ((uint)nx < N && (rowBits & (1UL << nx)) != 0UL)
+                                        {
+                                            touchesPositiveCore = true;
+                                            break;
+                                        }
                                     }
                                 }
                             }
                         }
+
+                        // A negative high-pass lobe touching a positive core is the ringing
+                        // overshoot around that hot core unless its raw pixels are
+                        // statistically darker than the local raw background annulus outside
+                        // the halo. Compare local means with the residual noise sigma so a
+                        // zero-mean noisy halo is not mistaken for a cold target, and a
+                        // genuine cold target on a localized hot patch is not rejected by the
+                        // global frame median.
+                        if (touchesPositiveCore)
+                        {
+                            double innerRadius = Math.Sqrt(maxRadiusSq) + 1.5;
+                            double outerRadius = innerRadius + 6.0;
+                            double innerSq = innerRadius * innerRadius;
+                            double outerSq = outerRadius * outerRadius;
+                            int bgMinX = Math.Max(0, (int)Math.Floor(centerU - outerRadius));
+                            int bgMaxX = Math.Min(N - 1, (int)Math.Ceiling(centerU + outerRadius));
+                            int bgMinY = Math.Max(0, (int)Math.Floor(centerV - outerRadius));
+                            int bgMaxY = Math.Min(N - 1, (int)Math.Ceiling(centerV + outerRadius));
+                            double bgSum = 0.0;
+                            int bgCount = 0;
+                            for (int py = bgMinY; py <= bgMaxY; py++)
+                            {
+                                double dv = py - centerV;
+                                int row = py * N;
+                                for (int px = bgMinX; px <= bgMaxX; px++)
+                                {
+                                    double du = px - centerU;
+                                    double radiusSq = (du * du) + (dv * dv);
+                                    if (radiusSq >= innerSq && radiusSq <= outerSq)
+                                    {
+                                        bgSum += rawFrame[row + px];
+                                        bgCount++;
+                                    }
+                                }
+                            }
+
+                            double localBg = bgCount > 0 ? bgSum / bgCount : rawMedian;
+                            double blobMean = rawMedian + (rawSignedSum / Math.Max(1, area));
+                            double contrast = localBg - blobMean;
+                            double contrastSigma = sigma * Math.Sqrt((1.0 / Math.Max(1, area)) + (1.0 / Math.Max(1, bgCount)));
+                            bool genuineColdTarget = contrast > (4.0 * contrastSigma);
+                            ringingHalo = !genuineColdTarget;
+                        }
                     }
 
-                    // A negative high-pass lobe touching a positive core is the ringing
-                    // overshoot around that hot core unless its own raw pixels are genuinely
-                    // darker than the raw frame background. Genuine cold targets on hot
-                    // backgrounds keep their negative raw contrast and remain trackable.
-                    bool ringingHalo = localFilter && polarity < 0 && touchesPositiveCore && rawSignedSum >= 0.0;
                     double momentR2 = 0.0;
                     double rawWeightSum = polarity > 0 ? rawSum : rawNegSum;
                     double rawWeightX = polarity > 0 ? rawSumX : rawNegSumX;
@@ -2805,7 +2860,6 @@ public sealed class CpuIirRasterizer : IIirRasterizer
             }
         }
 
-        _ = sigma;
     }
 
     // =====================================================================================
