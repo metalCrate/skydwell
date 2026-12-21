@@ -101,11 +101,21 @@ public sealed class F16TestAirframeTests
         Assert.Equal(ControlMode.Fbw, control.Mode);
         Assert.Equal(new Vec3d(1.0472, 1.3963, 2.0944), control.SlewRadPerS);
         Assert.Equal(new Vec3d(2.4, 0.35, 1.2), control.DampingS);
-        Assert.Equal(2, control.GainSchedule.Length);
-        Assert.Equal(1000.0, control.GainSchedule[0].DynamicPressurePa);
-        Assert.Equal(1.0, control.GainSchedule[0].GainMultiplierLin);
-        Assert.Equal(50000.0, control.GainSchedule[1].DynamicPressurePa);
-        Assert.Equal(0.35, control.GainSchedule[1].GainMultiplierLin);
+        // The original two knots stay anchored. Above 50 kPa the generic law now falls as
+        // 0.35 * 50000 / q to keep high-q loop gain bounded; this is not an F-16 FLCS schedule.
+        (double PressurePa, double Gain)[] expectedSchedule =
+        [
+            (1000.0, 1.0), (50000.0, 0.35), (75000.0, 0.35 * 50000.0 / 75000.0),
+            (100000.0, 0.35 * 50000.0 / 100000.0), (150000.0, 0.35 * 50000.0 / 150000.0),
+            (200000.0, 0.35 * 50000.0 / 200000.0), (250000.0, 0.35 * 50000.0 / 250000.0),
+            (300000.0, 0.35 * 50000.0 / 300000.0),
+        ];
+        Assert.Equal(expectedSchedule.Length, control.GainSchedule.Length);
+        for (int index = 0; index < expectedSchedule.Length; index++)
+        {
+            Assert.Equal(expectedSchedule[index].PressurePa, control.GainSchedule[index].DynamicPressurePa);
+            Assert.Equal(expectedSchedule[index].Gain, control.GainSchedule[index].GainMultiplierLin, 11);
+        }
 
         LoadFactorLaw load = Assert.IsType<LoadFactorLaw>(control.LoadFactor);
         Assert.Equal(new LoadFactorLaw(4.0, -1.0, 0.5, 0.18, 0.8), load);

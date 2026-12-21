@@ -17,7 +17,7 @@ meta:
     - "Actuator slew rates pitch=1.0472 rad/s, roll=1.3963 rad/s, yaw=2.0944 rad/s are rounded values from the UMN low-fidelity research model, not the DAVE-ML aero source or a production F-16 actuator model; first-order actuator lag is omitted."
     - "Surface limits roll=20 deg, pitch=24 deg, yaw=30 deg are the DAVE-ML normalization/table limits used by the fixture; they are not claimed as production F-16 travel limits."
     - "The beta-squared normal-force factor in DAVE-ML CZ is approximated by multilinear interpolation of its sampled half-degree beta grid; all other tabulated terms use the source breakpoints."
-    - "Generic FBW damping seconds pitch=2.4, roll=0.35, yaw=1.2; gain schedule [(1000.0, 1.0), (50000.0, 0.35)]; load-factor law {'maximum_lin': 4.0, 'minimum_lin': -1.0, 'knee_lin': 0.5, 'proportional_lin': 0.18, 'integral_per_s': 0.8}; angle-of-attack limiter {'maximum_deg': 25.0, 'minimum_deg': -8.0, 'knee_lin': 0.2, 'gain_per_rad': 8.0}. These are guessed/tuned test gains for SimCore's generic FBW, not F-16 FLCS laws or verified gain schedules."
+    - "Generic FBW damping seconds pitch=2.4, roll=0.35, yaw=1.2; gain schedule [(1000.0, 1.0), (50000.0, 0.35), (75000.0, 0.23333333333333334), (100000.0, 0.175), (150000.0, 0.11666666666666667), (200000.0, 0.0875), (250000.0, 0.07), (300000.0, 0.058333333333333334)]; load-factor law {'maximum_lin': 4.0, 'minimum_lin': -1.0, 'knee_lin': 0.5, 'proportional_lin': 0.18, 'integral_per_s': 0.8}; angle-of-attack limiter {'maximum_deg': 25.0, 'minimum_deg': -8.0, 'knee_lin': 0.2, 'gain_per_rad': 8.0}. These are guessed/tuned test gains for SimCore's generic FBW, not F-16 FLCS laws or verified gain schedules."
     - "Fixed mass 9300 kg and fixed inertia at the NESC reference; no fuel burn, fuel-dependent inertia, CG schedule, stores or landing gear are modelled."
     - "The DAVE-ML aerodynamic coefficients are low-speed, gear-retracted, no-stores research data with no Mach dependence. The fixture uses them only as a subsonic test approximation and makes no transonic, supersonic or high-alpha departure-fidelity claim."
 mass_kg: 9300
@@ -389,5 +389,11 @@ control:
   gain_schedule:
       - { dynamic_pressure_pa: 1000, gain_multiplier_lin: 1 }
       - { dynamic_pressure_pa: 50000, gain_multiplier_lin: 0.35 }
+      - { dynamic_pressure_pa: 75000, gain_multiplier_lin: 0.233333333333 }
+      - { dynamic_pressure_pa: 100000, gain_multiplier_lin: 0.175 }
+      - { dynamic_pressure_pa: 150000, gain_multiplier_lin: 0.116666666667 }
+      - { dynamic_pressure_pa: 200000, gain_multiplier_lin: 0.0875 }
+      - { dynamic_pressure_pa: 250000, gain_multiplier_lin: 0.07 }
+      - { dynamic_pressure_pa: 300000, gain_multiplier_lin: 0.0583333333333 }
   load_factor: { maximum_lin: 4, minimum_lin: -1, knee_lin: 0.5, proportional_lin: 0.18, integral_per_s: 0.8 }
   angle_of_attack: { maximum_deg: 25, minimum_deg: -8, knee_lin: 0.2, gain_per_rad: 8 }

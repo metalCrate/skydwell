@@ -28,10 +28,23 @@ CG_MAC = 0.25
 AERO_MRC_MAC = 0.35
 
 # Generic FBW settings: engineering guesses tuned for this fixture, not F-16 gains.
+# The two low-q knots stay anchored to the original fixture. Above 50 kPa the
+# multiplier falls as 0.35 * 50000 / q so the closed loop does not get more
+# aggressive in high-energy dives. This is generic test-law robustness, not an
+# F-16 FLCS schedule or evidence of supersonic aero/propulsion fidelity.
 THRUST_LAG_S = 0.5
 ACTUATORS_RAD_PER_S = {"pitch": 1.0472, "roll": 1.3963, "yaw": 2.0944}
 DAMPING_S = {"pitch": 2.4, "roll": 0.35, "yaw": 1.2}
-GAIN_SCHEDULE = [(1000.0, 1.0), (50000.0, 0.35)]
+GAIN_SCHEDULE = [
+    (1000.0, 1.0),
+    (50000.0, 0.35),
+    (75000.0, 0.35 * 50000.0 / 75000.0),
+    (100000.0, 0.35 * 50000.0 / 100000.0),
+    (150000.0, 0.35 * 50000.0 / 150000.0),
+    (200000.0, 0.35 * 50000.0 / 200000.0),
+    (250000.0, 0.35 * 50000.0 / 250000.0),
+    (300000.0, 0.35 * 50000.0 / 300000.0),
+]
 LOAD_FACTOR = {
     "maximum_lin": 4.0,
     "minimum_lin": -1.0,
