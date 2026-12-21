@@ -43,3 +43,19 @@ Promotion does not contradict event 1584: the accepted conditions expressly perm
 Full-stick high-q runs bleed energy: q falls from initial 181.6-283.7 kPa to **82.9-118.6 kPa** by 20 s. High-q stress is the early transient; late windows exercise the tail around 83-119 kPa, not sustained >150 kPa. Nothing directly exercises the >300 kPa hold plateau. This is consistent with stated limits, but “20 s at q = …” should be read as initial q.
 
 These are sampled robustness tests of an approximate, Mach-independent draft fixture, not supersonic aero/propulsion validation or handling-qualities certification. No blocking code, scope, schema or acceptance defect was found. Follow-up disposition of F1-F4 is recorded in the addendum after the fixes.
+
+## Addendum — focused recheck of findings
+
+**Reviewer:** `track-a-reviewer`, independent read-only subagent; model `deepseek/deepseek-v4.1-flash-1214`.
+**Original reviewed commit:** `36c8490dbc8d15837a354879839aedb46d67295d`.
+**Remediation commit checked:** `de2ff0117ab82026cabcf580dd93a5a9a2fb11e5` (parent `36c8490db`).
+**Verdict:** **APPROVED — all four Low findings resolved; no new blocking issue in the delta.**
+
+The delta adds the handoff and review report, updates `PHASE_F16_TEST_AIRFRAME.md` status, and changes only test wording/bounds and fixture documentation. No runtime, generator, generated YAML, hash or schedule change was introduced. The reviewer inspected the full delta, ran the rebuilt `F16HighQScheduleTests` assembly (**24 passed, 0 failed, 0 skipped**) and independently recomputed the four trim seeds with a temporary harness outside the repository. Temporary files were removed; no repository file was edited by the reviewer.
+
+- **F1 — resolved.** Elevator travel now reports `-0.031 to +0.113`, matching reproduced extrema `-0.03129` and `+0.1127`. Full-up-untrimmed rate range is `5.34-7.43 deg/s`, matching `5.341-7.430`. Overshoot wording now states that untrimmed full-up rises slightly from `0.16-1.23%` to `0.30-1.31%`, while the other three protocols are equal or lower; peak rates are lower in every reversal case. These statements agree with reproduced metrics.
+- **F2 — resolved.** The peak bound is now `CommandedG * 1.15` (4.462 g), consistent with the 15% overshoot assertion. New worst case 4.1243 g has about 0.338 g margin. Old Mach 1.2 reversal peaks 4.6735/4.7675 g still fail; new 24/24 cases pass.
+- **F3 — resolved.** The trim-seed table is numerically correct. Independent recomputation returned exactly: SL M1.6 `PsMps=+82.455932`; SL M1.8 `-111.947567`; SL M2.0 `-378.884290`; 3 km M2.0 `-143.241782`, with pitch fractions and alpha values matching and `flags=None`. The handoff explains these are fixed-speed normal/lateral/moment trim seeds, that along-track residual is not zeroed, and that tangential acceleration is not small. It also records q falls to about 83-119 kPa by 20 s, with high-q stress concentrated early.
+- **F4 — resolved.** Authority test renamed `SeaLevelStickAuthorityAndDampingArePreserved`. Test comments, handoff and fixture documentation now call it sea-level/low-altitude authority, explicitly note Mach 0.9-1.2 crosses Mach 1 numerically and disclaim supersonic validation. No stale old-name references remain.
+
+The responsive documentation and robustness-bound changes address all Low findings without weakening the tests' ability to reject the original high-q limit cycle or unscheduled Mach 1.2 reversal overshoot. No further remediation is required for this scope.

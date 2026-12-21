@@ -1,6 +1,6 @@
 # F-16 high-q generic FBW gain-tail remediation
 
-Status: implemented candidate `36c8490dbc8d15837a354879839aedb46d67295d`; independent review pending. The author does not self-approve.
+Status: independent manual review **APPROVED** implementation commit `36c8490dbc8d15837a354879839aedb46d67295d`; four Low evidence/bound improvements were made in child `de2ff0117ab82026cabcf580dd93a5a9a2fb11e5` and the focused recheck **APPROVED** that remediation with all four resolved. Reports: [round 1](review-track-a-36c8490.md) and its addendum. The reviewer was `track-a-reviewer`, an independent read-only OpenRouter DeepSeek subagent, not a Moldarium Pi run. The author does not self-approve.
 
 ## Objective, scope and approval
 
@@ -121,6 +121,7 @@ All commands ran on Windows, 2026-12-21, from the repository root with temporary
 | `ControlLawTests`, `StepResponseTests`, `EngineResponseTests`, `FuelMassTests` | 12, 44, 3 and 9 passed. |
 | Full standard suite, normal Release | 1110 total, 1106 passed, 0 failed, 4 existing local-CSV reference skips. |
 | Build with `-p:SimInvariants=true`, full suite | 0 warnings/errors; 1116 total, 1112 passed, 0 failed, same 4 skips. Normal Release rebuilt afterward. |
+| Review follow-up `de2ff01`: format, normal rebuild and focused tests | 0 warnings/errors; `F16HighQScheduleTests` 24/24 passed. Only test bounds/wording and docs changed after the full-suite evidence above. |
 
 ## Residual limits and review
 
@@ -128,4 +129,4 @@ All commands ran on Windows, 2026-12-21, from the repository root with temporary
 - The extension is a generic closed-loop robustness fix at high dynamic pressure. It does not make the NESC max-power thrust edge-hold realistic, add wave drag or AC shift, satisfy F-16 performance claims, or replace Track B/C work.
 - The 300 kPa final knot is held above its pressure; sharp overspeed dives beyond the sampled region are not certified by this change.
 - Untrimmed full stick still applies the initial alpha=0 lift load before the actuator moves. Trimming eliminates that launch transient; no runtime trim solver or spawn behavior change was made here.
-- Author tests and this handoff are not independent sign-off. The review outcome is recorded separately under `Docs/Handoffs/` when available.
+- Independent review outcome and finding disposition are recorded in [review-track-a-36c8490.md](review-track-a-36c8490.md): approved at `36c8490`, all four Low follow-ups resolved and approved at `de2ff01`. This is a manual subagent review, not a claim of Pi review or user verification of every objective batch.
