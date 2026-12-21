@@ -353,6 +353,20 @@ public sealed class Phase4D2CueingTrackerWorldTests
                     offset_body_m: [4.0, 0.0, 0.0]
                 """;
 
+            string esmYaml = basePlane + """
+
+                rcs:
+                  nose_m2: 2.0
+                  beam_m2: 10.0
+                  tail_m2: 4.0
+                thermal_source:
+                  profile: default_aircraft
+                sensor_mounts:
+                  - kind: rwr
+                    asset: rwr.simdef
+                    offset_body_m: [-2.0, 0.0, 0.4]
+                """;
+
             const string radarYaml = """
                 role: radar
                 aperture:
@@ -405,8 +419,8 @@ public sealed class Phase4D2CueingTrackerWorldTests
                     sidelobe_gain_lin: 0.5
                     half_beamwidth_rad: 0.6
                 tracker:
-                  init_m: 2
-                  init_n: 3
+                  init_m: 1
+                  init_n: 1
                   coast_threshold_s: 2.0
                   drop_threshold_s: 5.0
                   gate_gamma: 500.0
@@ -452,6 +466,7 @@ public sealed class Phase4D2CueingTrackerWorldTests
             File.WriteAllText(Path.Combine(tempDir, "air.yaml"), airYaml);
             File.WriteAllText(Path.Combine(tempDir, "fighter.yaml"), fighterYaml);
             File.WriteAllText(Path.Combine(tempDir, "target.yaml"), targetYaml);
+            File.WriteAllText(Path.Combine(tempDir, "esm.yaml"), esmYaml);
             File.WriteAllText(Path.Combine(tempDir, "radar.yaml"), radarYaml);
             File.WriteAllText(Path.Combine(tempDir, "irst.yaml"), irstYaml);
             File.WriteAllText(Path.Combine(tempDir, "rwr.yaml"), rwrYaml);
@@ -630,5 +645,186 @@ public sealed class Phase4D2CueingTrackerWorldTests
         world.ClearDatalink(fighter);
         Assert.False(world.TryGetDatalinkState(fighter, out _));
         Assert.Equal(0, world.GetDatalinkPackets(fighter, new DatalinkTrackPacket[4]));
+    }
+
+    [Fact]
+    public void ApertureSchedulerRejectsInconsistentCueRangeGates()
+    {
+        ApertureConfig aperture = MakeMsaAperture();
+        ApertureState state = default;
+        ScheduledDwell[] dwells = new ScheduledDwell[2];
+        DwellRequest baseReq = new()
+        {
+            TargetPosM = new Vec3d(10_000.0, 0.0, 0.0),
+            RequestedMode = RfRadarMode.Stt,
+            Priority = 200,
+            DesiredRateHz = 20.0,
+        };
+
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            ApertureScheduler.Step(in aperture, ref state, [baseReq with { MinRangeM = 500.0, MaxRangeM = 0.0 }], default, IdentityQuat, 0.05, dwells));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            ApertureScheduler.Step(in aperture, ref state, [baseReq with { FullInstrumentedRange = true, MaxRangeM = 0.0 }], default, IdentityQuat, 0.05, dwells));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            ApertureScheduler.Step(in aperture, ref state, [baseReq with { RangeGate = new CueRangeGateM(false, 5000.0, 1000.0, 3000.0, 2000.0) }], default, IdentityQuat, 0.05, dwells));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            ApertureScheduler.Step(in aperture, ref state, [baseReq with { RangeGate = new CueRangeGateM(true, 0.0, 0.0, 0.0, 0.0) }], default, IdentityQuat, 0.05, dwells));
+    }
+
+    [Fact]
+    public void WorldFusionEnforcesCoalitionConnectivityMadlForEraPayloadsEsmAndCueTargets()
+    {
+        SimDefSet assets = BuildFusionWorldAssets();
+        const double dt = 0.01;
+        Quatd faceNorth = FrameRotation.BodyToWorld(Math.PI * 0.5, 0.0, 0.0);
+        Quatd faceSouth = FrameRotation.BodyToWorld(-Math.PI * 0.5, 0.0, 0.0);
+        PlayerInput input = new() { ThrottleLin = 0.5 };
+
+        // 1. Cross-faction Link-16 nodes must not exchange packets or share bearing strobes.
+        SimWorld crossFaction = SimWorld.CreateMultiBody(dt, 99UL, 16, 128, assets.ConfigSetHash);
+        EntityHandle blue = crossFaction.SpawnAirframe(assets, "fighter.simdef", "air.simdef", null,
+            new FlightState(new Vec3d(-6_000, 0, 5_000), new Vec3d(0, 180, 0), faceNorth, default), faction: 1);
+        EntityHandle red = crossFaction.SpawnAirframe(assets, "fighter.simdef", "air.simdef", null,
+            new FlightState(new Vec3d(6_000, 0, 5_000), new Vec3d(0, 180, 0), faceNorth, default), faction: 2);
+        EntityHandle target = crossFaction.SpawnAirframe(assets, "target.simdef", "air.simdef", null,
+            new FlightState(new Vec3d(0, 15_000, 5_000), new Vec3d(0, -150, 0), faceSouth, default), faction: 3);
+        DatalinkSpec link16Fast = DatalinkKernel.ForKind(DatalinkKind.Link16) with { CadenceS = 0.1, LatencyS = 0.05 };
+        crossFaction.SetDatalink(blue, link16Fast);
+        crossFaction.SetDatalink(red, link16Fast);
+        crossFaction.SetRadarCommand(blue, new RadarCommand { PowerOn = true, Mode = RfRadarMode.Rws });
+        crossFaction.SetRadarCommand(red, new RadarCommand { PowerOn = true, Mode = RfRadarMode.Rws });
+        crossFaction.SetRadarCommand(target, new RadarCommand { PowerOn = true, Mode = RfRadarMode.Rws });
+        crossFaction.SetIrstCommand(blue, new IrstCommand { Mode = IrstMode.Stt, CueDirectionWorld = SimMath.SafeNormalize(new Vec3d(6_000, 15_000, 0)) });
+        crossFaction.SetIrstCommand(red, new IrstCommand { Mode = IrstMode.Stt, CueDirectionWorld = SimMath.SafeNormalize(new Vec3d(-6_000, 15_000, 0)) });
+
+        Track3D[] tri = new Track3D[8];
+        bool sawCrossTri = false;
+        for (int i = 0; i < 80; i++)
+        {
+            SimWorld.AdvanceSteps(ref crossFaction, in input, 1, dt);
+            if (crossFaction.GetTriangulatedTracks(tri) > 0)
+            {
+                sawCrossTri = true;
+            }
+        }
+
+        Assert.False(sawCrossTri, "Opposing factions must never cooperatively triangulate.");
+        Assert.True(crossFaction.TryGetDatalinkState(blue, out DatalinkState blueDs));
+        Assert.True(crossFaction.TryGetDatalinkState(red, out DatalinkState redDs));
+        Assert.Equal(0U, blueDs.PacketsSent);
+        Assert.Equal(0U, redDs.PacketsSent);
+
+        // 2. MADL/IFDL facing away blocks strobe sharing & packets; off-axis enemy RWR stays blind to MADL
+        //    while seeing omni Link-16 emissions.
+        SimWorld madlWorld = SimWorld.CreateMultiBody(dt, 100UL, 16, 128, assets.ConfigSetHash);
+        EntityHandle mA = madlWorld.SpawnAirframe(assets, "fighter.simdef", "air.simdef", null,
+            new FlightState(new Vec3d(-6_000, 0, 5_000), new Vec3d(0, 180, 0), faceNorth, default), faction: 1);
+        EntityHandle mB = madlWorld.SpawnAirframe(assets, "fighter.simdef", "air.simdef", null,
+            new FlightState(new Vec3d(6_000, 0, 5_000), new Vec3d(0, 180, 0), faceNorth, default), faction: 1);
+        EntityHandle mEnemy = madlWorld.SpawnAirframe(assets, "fighter.simdef", "air.simdef", null,
+            new FlightState(new Vec3d(0, 20_000, 5_000), new Vec3d(0, -150, 0), faceSouth, default), faction: 2);
+        DatalinkSpec madlFast = DatalinkKernel.ForKind(DatalinkKind.MadlIfdl) with { CadenceS = 0.1, LatencyS = 0.05 };
+        madlWorld.SetDatalink(mA, madlFast);
+        madlWorld.SetDatalink(mB, madlFast);
+        madlWorld.SetRadarCommand(mA, new RadarCommand { PowerOn = true, Mode = RfRadarMode.Rws });
+        madlWorld.SetRadarCommand(mB, new RadarCommand { PowerOn = true, Mode = RfRadarMode.Rws });
+        madlWorld.SetIrstCommand(mA, new IrstCommand { Mode = IrstMode.Stt, CueDirectionWorld = new Vec3d(0, 1, 0) });
+        madlWorld.SetIrstCommand(mB, new IrstCommand { Mode = IrstMode.Stt, CueDirectionWorld = new Vec3d(0, 1, 0) });
+        for (int i = 0; i < 60; i++)
+        {
+            SimWorld.AdvanceSteps(ref madlWorld, in input, 1, dt);
+            Assert.Equal(0, madlWorld.GetTriangulatedTracks(tri));
+        }
+
+        Assert.True(madlWorld.TryGetDatalinkState(mA, out DatalinkState mADs));
+        Assert.Equal(0U, mADs.PacketsSent);
+
+        // Omni Link-16 transmission emits an opposing-faction RWR bearing track with L-band frequency (1 GHz).
+        SimWorld esmWorld = SimWorld.CreateMultiBody(dt, 101UL, 16, 128, assets.ConfigSetHash);
+        EntityHandle lA = esmWorld.SpawnAirframe(assets, "fighter.simdef", "air.simdef", null,
+            new FlightState(new Vec3d(-6_000, 0, 5_000), new Vec3d(0, 180, 0), faceNorth, default), faction: 1);
+        EntityHandle lB = esmWorld.SpawnAirframe(assets, "fighter.simdef", "air.simdef", null,
+            new FlightState(new Vec3d(6_000, 0, 5_000), new Vec3d(0, 180, 0), faceNorth, default), faction: 1);
+        EntityHandle lTgt = esmWorld.SpawnAirframe(assets, "target.simdef", "air.simdef", null,
+            new FlightState(new Vec3d(0, 15_000, 5_000), new Vec3d(0, -150, 0), faceSouth, default), faction: 2);
+        EntityHandle lEsm = esmWorld.SpawnAirframe(assets, "esm.simdef", "air.simdef", null,
+            new FlightState(new Vec3d(-6_000, 10_000, 5_000), new Vec3d(0, -150, 0), faceSouth, default), faction: 2);
+        esmWorld.SetDatalink(lA, link16Fast);
+        esmWorld.SetDatalink(lB, link16Fast);
+        esmWorld.SetRadarCommand(lA, new RadarCommand { PowerOn = true, Mode = RfRadarMode.Rws });
+        esmWorld.SetRadarCommand(lB, new RadarCommand { PowerOn = true, Mode = RfRadarMode.Rws });
+        esmWorld.SetRadarCommand(lTgt, new RadarCommand { PowerOn = true, Mode = RfRadarMode.Rws });
+        bool sawLBandDatalinkEsm = false;
+        for (int step = 0; step < 250; step++)
+        {
+            SimWorld.AdvanceSteps(ref esmWorld, in input, 1, dt);
+            ReadOnlySpan<BearingTrack> esmTracks = esmWorld.GetBearingTracks(lEsm);
+            for (int i = 0; i < esmTracks.Length; i++)
+            {
+                if (esmTracks[i].State != TrackLifecycleState.Dropped &&
+                    esmTracks[i].Domain == SensorDomain.Rwr &&
+                    Math.Abs(esmTracks[i].FrequencyHz - link16Fast.CenterFrequencyHz) < 1e6)
+                {
+                    sawLBandDatalinkEsm = true;
+                }
+            }
+
+            if (sawLBandDatalinkEsm)
+            {
+                break;
+            }
+        }
+
+        Assert.True(esmWorld.TryGetDatalinkState(lA, out DatalinkState lADs));
+        Assert.True(lADs.PacketsSent > 0U, "Link-16 node must transmit at least one packet during ESM test.");
+        Assert.True(sawLBandDatalinkEsm, "Opposing RWR/ESM must intercept omni Link-16 datalink transmissions.");
+
+        // 3. BuildCuedDwellRequests passes default for blind BearingTrack cues and never self-handle.
+        DwellRequest[] cued = new DwellRequest[8];
+        int cueCount = esmWorld.BuildCuedDwellRequests(
+            (int)lA.Index,
+            new Vec3d(-6_000, 0, 5_000),
+            faceNorth,
+            esmWorld.Tick * dt,
+            MakeMsaAperture(),
+            cued);
+        for (int i = 0; i < cueCount; i++)
+        {
+            Assert.NotEqual(lA, cued[i].Target);
+        }
+
+        // 4. VoiceGciWw2 sends quantized SA-only packets (HasValidRange=false, zero vel/acc) and never fuses into 3D IMM.
+        SimWorld voiceWorld = SimWorld.CreateMultiBody(dt, 102UL, 16, 128, assets.ConfigSetHash);
+        EntityHandle gci = voiceWorld.SpawnAirframe(assets, "fighter.simdef", "air.simdef", null,
+            new FlightState(new Vec3d(0, 0, 5_000), new Vec3d(0, 150, 0), faceNorth, default), faction: 1);
+        EntityHandle ftr = voiceWorld.SpawnAirframe(assets, "fighter.simdef", "air.simdef", null,
+            new FlightState(new Vec3d(5_000, 0, 5_000), new Vec3d(0, 150, 0), faceNorth, default), faction: 1);
+        EntityHandle bogey = voiceWorld.SpawnAirframe(assets, "target.simdef", "air.simdef", null,
+            new FlightState(new Vec3d(0, 15_000, 5_000), new Vec3d(0, -150, 0), faceSouth, default), faction: 2);
+        DatalinkSpec voiceHub = DatalinkKernel.ForKind(DatalinkKind.VoiceGciWw2, DatalinkNodeRole.AwacsGci) with { CadenceS = 0.2, LatencyS = 0.5 };
+        DatalinkSpec voiceFtr = DatalinkKernel.ForKind(DatalinkKind.VoiceGciWw2, DatalinkNodeRole.Fighter);
+        voiceWorld.SetDatalink(gci, voiceHub);
+        voiceWorld.SetDatalink(ftr, voiceFtr);
+        voiceWorld.SetRadarCommand(gci, new RadarCommand { PowerOn = true, Mode = RfRadarMode.Rws });
+        voiceWorld.SetRadarCommand(bogey, new RadarCommand { PowerOn = true, Mode = RfRadarMode.Rws });
+        DatalinkTrackPacket[] pending = new DatalinkTrackPacket[8];
+        bool sawVoicePacket = false;
+        for (int i = 0; i < 80; i++)
+        {
+            SimWorld.AdvanceSteps(ref voiceWorld, in input, 1, dt);
+            int pc = voiceWorld.GetDatalinkPackets(ftr, pending);
+            if (pc > 0)
+            {
+                sawVoicePacket = true;
+                Assert.False(pending[0].HasValidRange);
+                Assert.False(pending[0].HasAcceleration);
+                Assert.Equal(default, pending[0].VelocityMps);
+                Assert.Equal(default, pending[0].AccelerationMps2);
+            }
+        }
+
+        Assert.True(sawVoicePacket, "AWACS/GCI should queue era-limited VoiceGciWw2 SA packets.");
+        Assert.True(voiceWorld.TryGetDatalinkState(ftr, out DatalinkState ftrDs));
+        Assert.Equal(0U, ftrDs.PacketsFused);
     }
 }

@@ -505,4 +505,34 @@ public sealed class Phase4D2BearingTriangulationTests
         Assert.Equal(1000, totalCandidates);
         Assert.Equal(0L, delta);
     }
+
+    [Fact]
+    public void PromotedBearingTrackReusesSlotAcrossRepeatedUpdatesWithoutExhaustingPool()
+    {
+        var pool = new BearingTrackPool(4);
+        Vec3d observer = new(0.0, 0.0, 5_000.0);
+        Vec3d target = new(20_000.0, 0.0, 5_000.0);
+        int idx = pool.Update(MakeStrobe(1, observer, target, SensorDomain.Irst, 0x0C, 0.0005, 0.0005, true, 1.0), 100U);
+        Assert.True(idx >= 0);
+        Assert.True(pool.TryPromoteWithActiveRange(idx, 20_000.0, 25.0, 1.0, 100U, 55U, out _));
+
+        double initialPsi = pool.AsSpan()[idx].PsiRad;
+        for (int step = 1; step <= 30; step++)
+        {
+            double y = step * 10.0;
+            BearingStrobeObservation next = MakeStrobe(
+                1, observer, new Vec3d(20_000.0, y, 5_000.0), SensorDomain.Irst, 0x0C, 0.0005, 0.0005, true, 1.0 + (step * 0.1));
+            int updatedIdx = pool.Update(in next, (uint)(100 + step));
+            Assert.Equal(idx, updatedIdx);
+        }
+
+        Assert.Equal(1, pool.ActiveCount);
+        BearingTrack finalTrack = pool.AsSpan()[idx];
+        Assert.True(finalTrack.Promoted);
+        Assert.True(finalTrack.HasValidRange);
+        Assert.Equal(20_000.0, finalTrack.RangeM);
+        Assert.Equal(25.0, finalTrack.RangeSigmaM);
+        Assert.True(finalTrack.PsiRad > initialPsi);
+        AssertCov4Spd(in finalTrack.Covariance);
+    }
 }

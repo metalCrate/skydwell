@@ -153,7 +153,7 @@ public sealed class BearingTrackPool
         for (int i = 0; i < tracks.Length; i++)
         {
             ref readonly BearingTrack trk = ref tracks[i];
-            if (trk.State == TrackLifecycleState.Dropped || trk.Promoted)
+            if (trk.State == TrackLifecycleState.Dropped)
             {
                 continue;
             }
@@ -762,9 +762,14 @@ public sealed class BearingTrackPool
         trk.LastUpdateTimeS = obs.TimestampS;
         trk.UpdateCount++;
         trk.State = TrackLifecycleState.Firm;
-        trk.HasValidRange = false;
-        trk.RangeM = 0.0;
-        trk.RangeSigmaM = 0.0;
+        // Preserve promotion/range state on already-promoted tracks so repeated passive
+        // updates associate into the existing slot instead of exhausting the fixed pool.
+        if (!trk.Promoted)
+        {
+            trk.HasValidRange = false;
+            trk.RangeM = 0.0;
+            trk.RangeSigmaM = 0.0;
+        }
     }
 
     private static void PredictCovariance(ref CovMatrix4 p, double dt, double qPsd)

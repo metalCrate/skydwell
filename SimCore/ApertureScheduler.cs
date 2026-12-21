@@ -86,7 +86,16 @@ public static class ApertureScheduler
                 !double.IsFinite(r.ElevationHalfWidthRad) || r.ElevationHalfWidthRad < 0.0 || r.ElevationHalfWidthRad > Math.PI * 0.5 ||
                 !double.IsFinite(r.MinRangeM) || r.MinRangeM < 0.0 ||
                 !double.IsFinite(r.MaxRangeM) || r.MaxRangeM < 0.0 ||
-                (r.MaxRangeM > 0.0 && r.MinRangeM > r.MaxRangeM))
+                (r.MinRangeM > 0.0 && r.MaxRangeM == 0.0) ||
+                (r.MaxRangeM > 0.0 && r.MinRangeM > r.MaxRangeM) ||
+                (r.FullInstrumentedRange && r.MaxRangeM <= 0.0) ||
+                !double.IsFinite(r.RangeGate.MinRangeM) || r.RangeGate.MinRangeM < 0.0 ||
+                !double.IsFinite(r.RangeGate.MaxRangeM) || r.RangeGate.MaxRangeM < 0.0 ||
+                !double.IsFinite(r.RangeGate.CenterRangeM) || r.RangeGate.CenterRangeM < 0.0 ||
+                !double.IsFinite(r.RangeGate.HalfWidthM) || r.RangeGate.HalfWidthM < 0.0 ||
+                (r.RangeGate.MinRangeM > 0.0 && r.RangeGate.MaxRangeM == 0.0) ||
+                (r.RangeGate.MaxRangeM > 0.0 && r.RangeGate.MinRangeM > r.RangeGate.MaxRangeM) ||
+                (r.RangeGate.FullInstrumentedRange && r.RangeGate.MaxRangeM <= 0.0))
             {
                 throw new ArgumentOutOfRangeException(nameof(requests));
             }

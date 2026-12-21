@@ -426,10 +426,95 @@ public sealed partial class SimWorld
 
     private void UpdateFusionAfterSensors(double simTimeS)
     {
+        RefreshFusionPoses();
         FeedIrstToBearingPools(simTimeS);
         FeedMawsToBearingPools(simTimeS);
         RunFusionTriangulation(simTimeS);
         StepFusionDatalinks(simTimeS);
+    }
+
+    private void RefreshFusionPoses()
+    {
+        int capacity = Entities.Generations.Length;
+        for (int i = 0; i < capacity; i++)
+        {
+            fusionSlotPoseValid![i] = false;
+            if (Entities.Occupied[i] && !pendingDespawn![i] &&
+                TryGetSlotKinematics(i, out Vec3d pos, out Vec3d vel, out Quatd att))
+            {
+                fusionSlotPositions![i] = pos;
+                fusionSlotVelocities![i] = vel;
+                fusionSlotOrientations![i] = att;
+                fusionSlotPoseValid[i] = true;
+            }
+        }
+    }
+
+    private bool CanShareDatalinkLink(int sender, int receiver, out uint hops)
+    {
+        hops = 0u;
+        if (sender == receiver ||
+            slotFaction![sender] != slotFaction[receiver] ||
+            !fusionSlotPoseValid![sender] || !fusionSlotPoseValid[receiver] ||
+            slotDatalinkSpecs![sender] is not { } senderSpec ||
+            slotDatalinkSpecs[receiver] is not { } receiverSpec)
+        {
+            return false;
+        }
+
+        if (!DatalinkKernel.CanExchange(senderSpec, receiverSpec))
+        {
+            return false;
+        }
+
+        if (DatalinkKernel.HasLink(
+                senderSpec,
+                fusionSlotPositions![sender],
+                fusionSlotOrientations![sender],
+                fusionSlotPositions![receiver],
+                fusionSlotOrientations![receiver],
+                rfTerrain!))
+        {
+            hops = 1u;
+            return true;
+        }
+
+        if (senderSpec.SupportsRelay)
+        {
+            int capacity = Entities.Generations.Length;
+            for (int relay = 0; relay < capacity; relay++)
+            {
+                if (relay == sender || relay == receiver ||
+                    slotFaction[relay] != slotFaction[sender] ||
+                    !fusionSlotPoseValid[relay] ||
+                    slotDatalinkSpecs[relay] is not { } relaySpec ||
+                    !relaySpec.SupportsRelay)
+                {
+                    continue;
+                }
+
+                if (DatalinkKernel.HasLink(
+                        senderSpec,
+                        fusionSlotPositions[sender],
+                        fusionSlotOrientations[sender],
+                        fusionSlotPositions[relay],
+                        fusionSlotOrientations[relay],
+                        rfTerrain!) &&
+                    DatalinkKernel.HasLink(
+                        senderSpec,
+                        fusionSlotPositions[relay],
+                        fusionSlotOrientations[relay],
+                        fusionSlotPositions[receiver],
+                        fusionSlotOrientations[receiver],
+                        rfTerrain!))
+                {
+                    hops = 2u;
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     private void FeedIrstToBearingPools(double simTimeS)
@@ -696,7 +781,7 @@ public sealed partial class SimWorld
                 ElSigmaRad = hasEl ? sigma : 0.0,
                 Mask = det.Mask & (MeasurementMask.Azimuth | MeasurementMask.Elevation),
                 Domain = SensorDomain.Rwr,
-                BandMask = 1u << (int)det.Band,
+                BandMask = (uint)det.Band,
                 FrequencyHz = freq,
                 FrequencySigmaHz = freqSigma,
                 PriS = pri,
@@ -711,73 +796,124 @@ public sealed partial class SimWorld
     private void RunFusionTriangulation(double simTimeS)
     {
         int capacity = Entities.Generations.Length;
-        int strobeCount = 0;
-        for (int i = 0; i < capacity && strobeCount < fusionStrobeScratch!.Length; i++)
+        fusionTriangulatedTrackCount = 0;
+        Span<ulong> seenClusters = stackalloc ulong[64];
+        int seenCount = 0;
+        int maxNodes = Math.Min(capacity, 64);
+
+        for (int anchor = 0; anchor < maxNodes; anchor++)
         {
-            if (!Entities.Occupied[i] || pendingDespawn![i] || slotDatalinkSpecs![i] is not { SharesBearingStrobes: true })
+            if (!Entities.Occupied[anchor] || pendingDespawn![anchor] || !fusionSlotPoseValid![anchor] ||
+                slotDatalinkSpecs![anchor] is not { SharesBearingStrobes: true })
             {
                 continue;
             }
 
-            ReadOnlySpan<BearingTrack> tracks = slotBearingPools![i]!.AsSpan();
-            for (int t = 0; t < tracks.Length && strobeCount < fusionStrobeScratch.Length; t++)
+            ulong clusterMask = 1UL << anchor;
+            int nodeCount = 1;
+            for (int peer = 0; peer < maxNodes; peer++)
             {
-                ref readonly BearingTrack trk = ref tracks[t];
-                if (trk.State == TrackLifecycleState.Dropped || trk.Promoted)
+                if (peer == anchor || !Entities.Occupied[peer] || pendingDespawn![peer] || !fusionSlotPoseValid[peer] ||
+                    slotDatalinkSpecs[peer] is not { SharesBearingStrobes: true })
                 {
                     continue;
                 }
 
-                bool hasEl = (trk.MeasurementMask & MeasurementMask.Elevation) != 0;
-                double varAz = trk.Covariance[0];
-                double varEl = hasEl ? trk.Covariance[5] : 0.0;
-                if (!(varAz > 0.0) || (hasEl && !(varEl > 0.0)))
+                if (CanShareDatalinkLink(anchor, peer, out _) && CanShareDatalinkLink(peer, anchor, out _))
                 {
-                    continue;
+                    clusterMask |= 1UL << peer;
+                    nodeCount++;
                 }
-
-                fusionStrobeScratch[strobeCount++] = new BearingStrobeObservation
-                {
-                    ShipId = (uint)i + 1u,
-                    ShipPosM = trk.ObserverPosM,
-                    ShipVelMps = trk.ObserverVelMps,
-                    AzRad = trk.PsiRad,
-                    ElRad = hasEl ? trk.ThetaRad : 0.0,
-                    AzSigmaRad = Math.Sqrt(varAz),
-                    ElSigmaRad = hasEl ? Math.Sqrt(varEl) : 0.0,
-                    Mask = trk.MeasurementMask & (MeasurementMask.Azimuth | MeasurementMask.Elevation),
-                    Domain = trk.Domain,
-                    BandMask = trk.BandMask,
-                    FrequencyHz = trk.FrequencyHz,
-                    FrequencySigmaHz = trk.FrequencySigmaHz,
-                    PriS = trk.PriS,
-                    HasAngularRate = trk.UpdateCount >= 2u,
-                    AzRateRadps = trk.PsiDotRadps,
-                    ElRateRadps = trk.ThetaDotRadps,
-                    TimestampS = trk.LastUpdateTimeS,
-                    TimestampTick = (uint)Tick,
-                    SupportsOwnShipPassiveRanging = trk.SupportsOwnShipPassiveRanging,
-                };
             }
-        }
 
-        fusionTriangulatedTrackCount = 0;
-        if (strobeCount < 2)
-        {
-            return;
-        }
-
-        ReadOnlySpan<BearingStrobeObservation> strobes = fusionStrobeScratch.AsSpan(0, strobeCount);
-        int candidateCount = TriangulationKernel.TriangulateStrobes(strobes, fusionCandidateScratch!);
-        for (int c = 0; c < candidateCount && fusionTriangulatedTrackCount < fusionTriangulatedScratch!.Length; c++)
-        {
-            TriangulationCandidate cand = fusionCandidateScratch![c];
-            uint id = 0x80000000u | (uint)(c + 1);
-            if (TriangulationKernel.TryPromoteCandidate(in cand, id, out Track3D promoted))
+            if (nodeCount < 2)
             {
-                promoted.TimestampS = simTimeS;
-                promoted.TimestampTick = (uint)Tick;
-                fusionTriangulatedScratch[fusionTriangulatedTrackCount++] = promoted;
+                continue;
+            }
+
+            bool duplicateCluster = false;
+            for (int s = 0; s < seenCount; s++)
+            {
+                if (seenClusters[s] == clusterMask)
+                {
+                    duplicateCluster = true;
+                    break;
+                }
+            }
+
+            if (duplicateCluster)
+            {
+                continue;
+            }
+
+            seenClusters[seenCount++] = clusterMask;
+            int strobeCount = 0;
+            for (int i = 0; i < maxNodes && strobeCount < fusionStrobeScratch!.Length; i++)
+            {
+                if ((clusterMask & (1UL << i)) == 0UL)
+                {
+                    continue;
+                }
+
+                ReadOnlySpan<BearingTrack> tracks = slotBearingPools![i]!.AsSpan();
+                for (int t = 0; t < tracks.Length && strobeCount < fusionStrobeScratch.Length; t++)
+                {
+                    ref readonly BearingTrack trk = ref tracks[t];
+                    if (trk.State == TrackLifecycleState.Dropped)
+                    {
+                        continue;
+                    }
+
+                    bool hasEl = (trk.MeasurementMask & MeasurementMask.Elevation) != 0;
+                    double varAz = trk.Covariance[0];
+                    double varEl = hasEl ? trk.Covariance[5] : 0.0;
+                    if (!(varAz > 0.0) || (hasEl && !(varEl > 0.0)))
+                    {
+                        continue;
+                    }
+
+                    fusionStrobeScratch[strobeCount++] = new BearingStrobeObservation
+                    {
+                        ShipId = (uint)i + 1u,
+                        ShipPosM = trk.ObserverPosM,
+                        ShipVelMps = trk.ObserverVelMps,
+                        AzRad = trk.PsiRad,
+                        ElRad = hasEl ? trk.ThetaRad : 0.0,
+                        AzSigmaRad = Math.Sqrt(varAz),
+                        ElSigmaRad = hasEl ? Math.Sqrt(varEl) : 0.0,
+                        Mask = trk.MeasurementMask & (MeasurementMask.Azimuth | MeasurementMask.Elevation),
+                        Domain = trk.Domain,
+                        BandMask = trk.BandMask,
+                        FrequencyHz = trk.FrequencyHz,
+                        FrequencySigmaHz = trk.FrequencySigmaHz,
+                        PriS = trk.PriS,
+                        HasAngularRate = trk.UpdateCount >= 2u,
+                        AzRateRadps = trk.PsiDotRadps,
+                        ElRateRadps = trk.ThetaDotRadps,
+                        TimestampS = trk.LastUpdateTimeS,
+                        TimestampTick = (uint)Tick,
+                        SupportsOwnShipPassiveRanging = trk.SupportsOwnShipPassiveRanging,
+                    };
+                }
+            }
+
+            if (strobeCount < 2)
+            {
+                continue;
+            }
+
+            ReadOnlySpan<BearingStrobeObservation> strobes = fusionStrobeScratch.AsSpan(0, strobeCount);
+            int candidateCount = TriangulationKernel.TriangulateStrobes(strobes, fusionCandidateScratch!);
+            for (int c = 0; c < candidateCount && fusionTriangulatedTrackCount < fusionTriangulatedScratch!.Length; c++)
+            {
+                TriangulationCandidate cand = fusionCandidateScratch![c];
+                uint id = 0x80000000u | (uint)(fusionTriangulatedTrackCount + 1);
+                if (TriangulationKernel.TryPromoteCandidate(in cand, id, out Track3D promoted))
+                {
+                    promoted.TimestampS = simTimeS;
+                    promoted.TimestampTick = (uint)Tick;
+                    fusionTriangulatedScratch[fusionTriangulatedTrackCount++] = promoted;
+                }
             }
         }
     }
@@ -785,19 +921,6 @@ public sealed partial class SimWorld
     private void StepFusionDatalinks(double simTimeS)
     {
         int capacity = Entities.Generations.Length;
-        for (int i = 0; i < capacity; i++)
-        {
-            fusionSlotPoseValid![i] = false;
-            if (Entities.Occupied[i] && !pendingDespawn![i] &&
-                TryGetSlotKinematics(i, out Vec3d pos, out Vec3d vel, out Quatd att))
-            {
-                fusionSlotPositions![i] = pos;
-                fusionSlotVelocities![i] = vel;
-                fusionSlotOrientations![i] = att;
-                fusionSlotPoseValid[i] = true;
-            }
-        }
-
         uint tick = (uint)Tick;
         for (int sender = 0; sender < capacity; sender++)
         {
@@ -825,6 +948,7 @@ public sealed partial class SimWorld
                 senderState.TxAccumulatorS = 0.0;
             }
 
+            bool senderTransmitted = false;
             ulong senderBit = 1UL << sender;
             TrackerConfig trackerCfg = radar.Tracker;
             Span<TrackSlot> tracks = GetRadarTrackSpan(sender);
@@ -846,6 +970,25 @@ public sealed partial class SimWorld
                 uint sourceTick = trk.LastUpdateTimeS >= 0.0 && double.IsFinite(trk.LastUpdateTimeS)
                     ? (uint)Math.Round(trk.LastUpdateTimeS / Dt)
                     : tick;
+                bool eraLimited = senderSpec.QuantizedSaOnly || senderSpec.SteeringVectorOnly ||
+                                  !senderSpec.SupportsThreeDimensionalFusion;
+                CovMatrix9 packetCov = snap.Covariance;
+                if (eraLimited)
+                {
+                    double grid = Math.Max(1.0, senderSpec.QuantizationM);
+                    double pVar = (grid * grid) / 12.0;
+                    packetCov = default;
+                    packetCov[0] = pVar;
+                    packetCov[(1 * 9) + 1] = pVar;
+                    packetCov[(2 * 9) + 2] = pVar;
+                    packetCov[(3 * 9) + 3] = 1e4;
+                    packetCov[(4 * 9) + 4] = 1e4;
+                    packetCov[(5 * 9) + 5] = 1e4;
+                    packetCov[(6 * 9) + 6] = 1e2;
+                    packetCov[(7 * 9) + 7] = 1e2;
+                    packetCov[(8 * 9) + 8] = 1e2;
+                }
+
                 DatalinkTrackPacket packet = new()
                 {
                     PacketId = senderState.NextPacketId++,
@@ -855,78 +998,37 @@ public sealed partial class SimWorld
                     TimestampTick = sourceTick,
                     TimestampS = trk.LastUpdateTimeS,
                     PositionM = snap.PositionM,
-                    VelocityMps = snap.VelocityMps,
-                    AccelerationMps2 = snap.AccelerationMps2,
-                    Covariance = snap.Covariance,
+                    VelocityMps = eraLimited ? default : snap.VelocityMps,
+                    AccelerationMps2 = eraLimited ? default : snap.AccelerationMps2,
+                    Covariance = packetCov,
                     ContributorMask = trk.ContributorMask | senderBit,
                     LastFusedTick = trk.LastFusedTick,
-                    HasAcceleration = snap.HasAcceleration,
-                    HasValidRange = true,
+                    HasAcceleration = !eraLimited && snap.HasAcceleration,
+                    HasValidRange = !eraLimited,
                     Confidence = TrackConfidence.Nominal,
                     TrackId = trk.TrackId,
                     QuantizationM = senderSpec.QuantizationM,
                 };
                 packet = DatalinkKernel.Quantize(in packet, senderSpec.QuantizationM);
+                if (eraLimited)
+                {
+                    // Keep non-3D legacy packets free of velocity/acceleration content after quantization.
+                    packet.VelocityMps = default;
+                    packet.AccelerationMps2 = default;
+                }
+
                 uint latencyTicks = senderSpec.LatencyS <= 0.0
                     ? 0u
                     : (uint)Math.Max(1.0, Math.Ceiling((senderSpec.LatencyS / Dt) - 1e-9));
 
                 for (int receiver = 0; receiver < capacity; receiver++)
                 {
-                    if (receiver == sender || slotDatalinkSpecs![receiver] is not { } receiverSpec ||
-                        !fusionSlotPoseValid![receiver] || slotRadars![receiver] is null)
+                    if (receiver == sender || slotRadars![receiver] is null)
                     {
                         continue;
                     }
 
-                    if (!DatalinkKernel.CanExchange(senderSpec, receiverSpec))
-                    {
-                        continue;
-                    }
-
-                    uint hops = 0u;
-                    if (DatalinkKernel.HasLink(
-                            senderSpec,
-                            fusionSlotPositions![sender],
-                            fusionSlotOrientations![sender],
-                            fusionSlotPositions![receiver],
-                            fusionSlotOrientations![receiver],
-                            rfTerrain!))
-                    {
-                        hops = 1u;
-                    }
-                    else if (senderSpec.SupportsRelay)
-                    {
-                        for (int relay = 0; relay < capacity; relay++)
-                        {
-                            if (relay == sender || relay == receiver || !fusionSlotPoseValid![relay] ||
-                                slotDatalinkSpecs![relay] is not { } relaySpec || !relaySpec.SupportsRelay)
-                            {
-                                continue;
-                            }
-
-                            if (DatalinkKernel.HasLink(
-                                    senderSpec,
-                                    fusionSlotPositions![sender],
-                                    fusionSlotOrientations![sender],
-                                    fusionSlotPositions![relay],
-                                    fusionSlotOrientations![relay],
-                                    rfTerrain!) &&
-                                DatalinkKernel.HasLink(
-                                    senderSpec,
-                                    fusionSlotPositions![relay],
-                                    fusionSlotOrientations![relay],
-                                    fusionSlotPositions![receiver],
-                                    fusionSlotOrientations![receiver],
-                                    rfTerrain!))
-                            {
-                                hops = 2u;
-                                break;
-                            }
-                        }
-                    }
-
-                    if (hops == 0u)
+                    if (!CanShareDatalinkLink(sender, receiver, out uint hops))
                     {
                         continue;
                     }
@@ -936,8 +1038,14 @@ public sealed partial class SimWorld
                     if (slotDatalinkRings![receiver]!.TryEnqueue(in queued))
                     {
                         senderState.PacketsSent++;
+                        senderTransmitted = true;
                     }
                 }
+            }
+
+            if (senderTransmitted)
+            {
+                EmitDatalinkEsmIntercepts(sender, senderSpec, simTimeS, tick);
             }
         }
 
@@ -1117,7 +1225,113 @@ public sealed partial class SimWorld
         }
     }
 
-    private int BuildCuedDwellRequests(
+    private void EmitDatalinkEsmIntercepts(int senderSlot, DatalinkSpec senderSpec, double simTimeS, uint tick)
+    {
+        int capacity = Entities.Generations.Length;
+        Vec3d senderPos = fusionSlotPositions![senderSlot];
+        Quatd senderAtt = fusionSlotOrientations![senderSlot];
+        EntityHandle senderHandle = EntityHandle.Create((uint)senderSlot, Entities.Generations[senderSlot]);
+        byte senderFaction = slotFaction![senderSlot];
+        RfBand band = ClassifyDatalinkBand(senderSpec.CenterFrequencyHz);
+        double priS = senderSpec.CadenceS > 0.0 ? senderSpec.CadenceS : 1.0;
+
+        for (int rx = 0; rx < capacity; rx++)
+        {
+            if (rx == senderSlot || !Entities.Occupied[rx] || pendingDespawn![rx] ||
+                !fusionSlotPoseValid![rx] || slotFaction[rx] == senderFaction ||
+                slotRwrs![rx] is not { } rwrDef)
+            {
+                continue;
+            }
+
+            if (slotKind![rx] == SimEntityKind.Airframe &&
+                (airframeKills![rx] & SubsystemKills.AirframeDestroyed) != 0)
+            {
+                continue;
+            }
+
+            Vec3d rxPos = fusionSlotPositions[rx];
+            if (!DatalinkKernel.IsEsmDetectable(senderSpec, senderPos, senderAtt, rxPos, rfTerrain!))
+            {
+                continue;
+            }
+
+            double dx = senderPos.X - rxPos.X;
+            double dy = senderPos.Y - rxPos.Y;
+            double dz = senderPos.Z - rxPos.Z;
+            double horiz = Math.Sqrt((dx * dx) + (dy * dy));
+            double az = Math.Atan2(dy, dx);
+            double el = Math.Atan2(dz, horiz);
+            if (rwrDef.Coverage.HasElevationMeasurement &&
+                (el < rwrDef.Coverage.MinElevationRad - 1e-12 || el > rwrDef.Coverage.MaxElevationRad + 1e-12))
+            {
+                continue;
+            }
+
+            bool hasEl = rwrDef.Coverage.HasElevationMeasurement;
+            double freqSigma = rwrDef.Quality.FrequencySigmaHz > 0.0
+                ? rwrDef.Quality.FrequencySigmaHz
+                : Math.Max(1.0, senderSpec.CenterFrequencyHz * 1e-6);
+            const double EsmAngleSigmaRad = 0.05;
+            BearingStrobeObservation obs = new()
+            {
+                ShipId = (uint)rx + 1u,
+                ShipPosM = rxPos,
+                ShipVelMps = fusionSlotVelocities![rx],
+                AzRad = az,
+                ElRad = hasEl ? el : 0.0,
+                AzSigmaRad = EsmAngleSigmaRad,
+                ElSigmaRad = hasEl ? EsmAngleSigmaRad : 0.0,
+                Mask = hasEl ? (MeasurementMask.Azimuth | MeasurementMask.Elevation) : MeasurementMask.Azimuth,
+                Domain = SensorDomain.Rwr,
+                BandMask = (uint)band,
+                FrequencyHz = senderSpec.CenterFrequencyHz,
+                FrequencySigmaHz = freqSigma,
+                PriS = priS,
+                TimestampS = simTimeS,
+                TimestampTick = tick,
+                SupportsOwnShipPassiveRanging = rwrDef.SupportsOwnShipPassiveRanging,
+            };
+            slotBearingPools![rx]!.Update(in obs, tick);
+
+            var evt = new CausalEvent
+            {
+                Tick = Tick,
+                Code = EventCode.RwrDetected,
+                Reason = ReasonCode.None,
+                Subject = EntityHandle.Create((uint)rx, Entities.Generations[rx]),
+                Target = senderHandle,
+            };
+            StagePendingEvent(in evt);
+        }
+    }
+
+    private static RfBand ClassifyDatalinkBand(double frequencyHz)
+    {
+        if (frequencyHz >= 12.0e9)
+        {
+            return RfBand.Ku;
+        }
+
+        if (frequencyHz >= 8.0e9)
+        {
+            return RfBand.X;
+        }
+
+        if (frequencyHz >= 2.0e9)
+        {
+            return RfBand.S;
+        }
+
+        if (frequencyHz >= 1.0e9)
+        {
+            return RfBand.L;
+        }
+
+        return RfBand.Vhf;
+    }
+
+    internal int BuildCuedDwellRequests(
         int radarSlot,
         Vec3d radarPosM,
         Quatd radarToWorld,
@@ -1131,7 +1345,6 @@ public sealed partial class SimWorld
             return 0;
         }
 
-        EntityHandle selfHint = EntityHandle.Create((uint)radarSlot, Entities.Generations[radarSlot]);
         ReadOnlySpan<BearingTrack> bearing = pool.AsSpan();
         for (int t = 0; t < bearing.Length && count < destination.Length; t++)
         {
@@ -1149,7 +1362,7 @@ public sealed partial class SimWorld
                 RfRadarMode.Stt,
                 priority: 220,
                 desiredRateHz: aperture.TerminalSttRateHz,
-                target: selfHint);
+                target: default);
         }
 
         if (slotRadars![radarSlot] is { } radar)
@@ -1178,7 +1391,7 @@ public sealed partial class SimWorld
                     RfRadarMode.Stt,
                     priority: 210,
                     desiredRateHz: aperture.TerminalSttRateHz,
-                    target: selfHint);
+                    target: trk.LastTargetHint);
             }
         }
 

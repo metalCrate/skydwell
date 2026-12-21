@@ -142,9 +142,12 @@ internal static class DatalinkValidation
 /// The scaling matrix is S = diag(100, 100, 100, 20, 20, 20, 5, 5, 5) in SI units
 /// (m, m/s, m/s^2). Regularization adds eps * S_i^2 to diagonal entry i with eps = 1e-6, so
 /// the jitter is unit-consistent (0.01 m^2 for position, 4e-4 m^2/s^2 for velocity,
-/// 2.5e-5 m^2/s^4 for acceleration). Regularizing the information matrix Yf with the same
-/// S^2 jitter is intentionally conservative: it can only weaken confidence, never manufacture
-/// information.
+/// 2.5e-5 m^2/s^4 for acceleration) when inverting input covariances P1 and P2 (slightly
+/// weakening confidence before inversion). When inverting the fused information matrix
+/// Yf = omega * P1^-1 + (1 - omega) * P2^-1, the guard uses the dimensionally consistent inverse
+/// scaling eps / S_i^2 (1e-10 m^-2 for position, 2.5e-9 s^2/m^2 for velocity, 4e-8 s^4/m^2 for
+/// acceleration) purely for Cholesky conditioning; adding positive jitter to an information
+/// matrix slightly increases the information diagonal rather than weakening confidence.
 /// </para>
 /// </remarks>
 public static class FastCi
