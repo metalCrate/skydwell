@@ -54,7 +54,7 @@ public sealed class F16HighQScheduleTests
         return data;
     }
 
-    // Full nose-up stick for 20 s at q = 181.6-283.7 kPa. With the extended tail the untrimmed
+    // Full nose-up stick for 20 s from initial q = 181.6-283.7 kPa. With the extended tail the untrimmed
     // starts bounce once from their excessive spawn lift into the band; trimmed starts have no
     // overshoot. Before the extension all eight cases sustained ~2 Hz, 11-26 g oscillations.
     [Theory]
@@ -98,12 +98,13 @@ public sealed class F16HighQScheduleTests
         }
     }
 
-    // Sea-level q = 57.5-102.1 kPa: the new tail starts reducing gain above 50 kPa, so these
-    // checks guard against making the normal subsonic envelope sluggish while fixing high q.
+    // Sea-level Mach 0.9-1.2 from initial q = 57.5-102.1 kPa: the new tail starts reducing gain
+    // above 50 kPa, so these checks guard against making the ordinary low-altitude stick response
+    // sluggish while fixing high q. The band crosses Mach 1; this is not a supersonic aero test.
     // Step-pull rise time to 3.5 g, reversal response, overshoot and damping are bounded broadly.
     [Theory]
     [MemberData(nameof(AuthorityCases))]
-    public void SubsonicStickAuthorityAndDampingArePreserved(string protocol, double mach)
+    public void SeaLevelStickAuthorityAndDampingArePreserved(string protocol, double mach)
     {
         Run run = protocol switch
         {
@@ -126,7 +127,7 @@ public sealed class F16HighQScheduleTests
         Assert.Equal(AeroRanges.None, run.Flags);
         Assert.All(rows, r => Assert.True(double.IsFinite(r.QKPa) && double.IsFinite(r.AlphaDeg) &&
             double.IsFinite(r.PitchRateDps) && double.IsFinite(r.G) && double.IsFinite(r.Elev)));
-        Assert.InRange(peak.G, 3.85, 4.13);
+        Assert.InRange(peak.G, 3.85, CommandedG * 1.15);
         Assert.True(overshoot <= 15.0, $"overshoot {overshoot:F2}%");
         Assert.InRange(late.Min(r => r.G), 3.78, 3.86);
         Assert.InRange(late.Max(r => r.G), 3.84, 3.92);

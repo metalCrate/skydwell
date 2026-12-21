@@ -1,6 +1,6 @@
 # Approximate F-16 subsonic test airframe handoff
 
-Status: current
+Status: historical for implementation candidate `168a8755fe995983ad0c606658c297113d67bed0` and docs baseline `01fb795c068ea3b1d6ae814c14452aa9fa7fbbc0`. The original tuned two-knot FBW schedule described below was extended above 50 kPa by [F16_HIGH_Q_SCHEDULE_REMEDIATION.md](F16_HIGH_Q_SCHEDULE_REMEDIATION.md); the original aero, propulsion and low-q knots remain unchanged.
 
 ## Objective and scope
 
