@@ -1,0 +1,58 @@
+# Synthetic generic-FBW trainer fixture for AircraftTuner transferability checks.
+# Not a real aircraft and not a fidelity model. Every value is invented test data.
+role: airframe
+meta:
+  schema_version: 1
+  status: draft
+  sources: []
+  estimates:
+    - "Every mass, aerodynamic, propulsion and control value is synthetic test data for the offline tuning harness; it describes no real aircraft."
+    - "Pitch tail gain is anchored at (500 Pa, 1.0) and (2000 Pa, 0.5), then follows 0.5*(2000/q) at higher dynamic pressure. Lateral damping holds 0.5 after its second knot unless the anchored lateral exponent is moved."
+mass_kg: 1000
+inertia: { x_kg_m2: 1600, y_kg_m2: 2100, z_kg_m2: 3200 }
+maximum_thrust_n: 1800
+right_wing:
+  offset: { x_m: 0, y_m: 3, z_m: 0 }
+  area_m2: 8
+  lift_zero_lin: 0.25
+  lift_slope_per_rad: 4.5
+  drag_zero_lin: 0.03
+  induced_drag_lin: 0.05
+  incidence_limit_deg: 15
+  control_limit_rad: 0.2
+horizontal_tail:
+  offset: { x_m: -4, y_m: 0, z_m: 0 }
+  area_m2: 2
+  lift_zero_lin: 0
+  lift_slope_per_rad: 2.8
+  drag_zero_lin: 0.02
+  induced_drag_lin: 0.05
+  incidence_limit_rad: 0.25
+  control_limit_rad: 0.25
+vertical_tail:
+  offset: { x_m: -4, y_m: 0, z_m: -0.5 }
+  area_m2: 1.5
+  lift_zero_lin: 0
+  lift_slope_per_rad: 2.8
+  drag_zero_lin: 0.02
+  induced_drag_lin: 0.05
+  incidence_limit_rad: 0.35
+  control_limit_rad: 0.2
+fuselage:
+  offset: { x_m: 0, y_m: 0, z_m: 0 }
+  area_m2: 1
+  drag_zero_lin: 0.3
+control:
+  mode: fbw
+  actuators: { pitch_slew_rad_per_s: 1.0, roll_slew_rad_per_s: 2.0, yaw_slew_rad_per_s: 0.8 }
+  damping: { pitch_s: 0.6, roll_s: 0.4, yaw_s: 0.6 }
+  gain_schedule:
+    - { dynamic_pressure_pa: 500, gain_multiplier_lin: 1.0 }
+    - { dynamic_pressure_pa: 2000, gain_multiplier_lin: 0.5 }
+    - { dynamic_pressure_pa: 4000, gain_multiplier_lin: 0.25 }
+    - { dynamic_pressure_pa: 8000, gain_multiplier_lin: 0.125 }
+  lateral_gain_schedule:
+    - { dynamic_pressure_pa: 500, gain_multiplier_lin: 1.0 }
+    - { dynamic_pressure_pa: 2000, gain_multiplier_lin: 0.5 }
+  load_factor: { maximum_lin: 3.0, minimum_lin: -1.0, knee_lin: 0.5, proportional_lin: 0.15, integral_per_s: 0.8 }
+  angle_of_attack: { maximum_deg: 15.0, minimum_deg: -6.0, knee_lin: 0.2, gain_per_rad: 8.0 }

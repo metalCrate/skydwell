@@ -1,0 +1,55 @@
+# Aircraft tuning harness design
+
+Status: current
+
+`calibration/tools/AircraftTuner` is an offline, deterministic aircraft control-tuning and handling-evaluation harness. It exists to explore a small number of bounded, physically meaningful control-shape parameters against explicit train scenarios, plant-perturbation corners and held-out validation cases without changing `SimCore` or any file under `configs/`. The practical CLI and schema guide is [calibration/tools/AircraftTuner/README.md](../../calibration/tools/AircraftTuner/README.md); [calibration/tools/README.md](../../calibration/tools/README.md) holds the shared calibration-tool conventions.
+
+## Generic engine, profiles and adapters
+
+The engine under `Engine/` contains no aircraft names, aircraft constants, file paths or controller-law assumptions. It consumes a strict versioned tuning spec (`schema_version: 1`), a profile id and a controller adapter id. `Profiles/ProfileCatalog.cs` is the only source that names the F-16 fixture and the synthetic trainer; it declares each profile's supported perturbation kinds. All thresholds, bounds, scenario cases, cost terms and report paths live in the strict spec, not in C# profile classes.
+
+Aircraft specifics enter through three places: the authored airframe YAML/config tree, the profile declaration and an adapter. `GenericFbwAdapter` serves both current profiles through configuration. A future controller law adds an adapter that maps its own bounded shape parameters onto its existing public/config fields, without changing `Evaluation`, `GateEngine`, `TuningSearch`, `FlightSimulator` or report formatting. A future aircraft that is compatible with the existing generic-FBW law needs only its own fixture, frozen identity and spec.
+
+Candidates never bypass the real toolchain. The adapter rewrites an in-memory YAML representation, calls `ConfigBaker.Bake`, loads the resulting pack plus the frozen atmosphere through `SimDef.Load`, and requires the baked `AirframeDefinition` to match the requested mapping. Baseline evaluation uses the same candidate evaluator with the authored/default vector. The default vector returns the authored raw YAML and baked pack byte-for-byte, so the baseline path is identity-equivalent to evaluating the authored asset.
+
+## Anchored shape parameters over free knots
+
+The F-16 problem tunes four parameters: `roll_damping_s`, `yaw_damping_s`, `pitch_tail_exponent` and `lateral_tail_exponent`. The first two map directly to existing `control.damping` fields. The exponents shape existing dynamic-pressure schedules while keeping the authored low-pressure anchors fixed. They are bounded regularized shapes, not independent knots, so the search cannot invent a non-monotone or jagged gain table.
+
+The pitch tail anchors are the authored first two knots `(q0, g0)` and `(q1, g1)`. For exponent `e > 0`, each authored knot above `q1` is recomputed as `g1 * (q1 / q)^e`; `e = 1` reproduces the reciprocal high-q tail and `e = 0` rebuilds the legacy two-knot flat tail whose second gain holds above its knot. The lateral shape keeps the authored two-knot lateral schedule at `e = 0`. For `e > 0`, it takes the first two lateral anchors and adds the pitch-tail pressures above the second anchor with gains `g1 * (q1 / q)^e`; `e = 1` makes roll/yaw damping follow the reciprocal pitch tail, which is the Track A under-damped lateral shape. These endpoint interpretations are tested for both profiles, which lets the harness reproduce the two historical problem shapes as ordinary in-bounds candidates rather than special-case code.
+
+Regularization is quadratic in unit-normalized distance from the authored defaults; total objective is train performance cost plus regularization. At the default vector regularization is zero. The anchored parameterization is the primary regularization; the quadratic term breaks ties toward the authored values and makes movement cost visible in the report.
+
+## Scenarios, trim and telemetry without core edits
+
+Each scenario executes in a fresh `SimWorld` created through the public `SimWorld.CreateFlight` path. Trimmed cases use the existing `PerformanceSolver` level-trim solution and a short trim pre-roll before the recorded manoeuvre. Untrimmed cases start from the trim kinematics with zero sticks and uninitialized controls, then apply the stick history; this reproduces launch transients instead of silently trimming them away. Stick history is piecewise constant increments relative to the trim stick solution (or zero for untrimmed), so the same scenario format applies to every protocol. Held-out cases use distinct conditions and seeds and are never passed to the scorer or feasibility check during search.
+
+`SimCore` exposes `FlightState` kinematics publicly, but `FlightState.Control` (surface positions and measured load factor) is internal. The harness needs surface saturation/slew usage and the measured load factor for the declared handling metrics. Rather than editing `SimCore` to expose a telemetry hook, `FlightSimulator` reads those existing fields reflectively as a strictly read-only diagnostic. Reflectively read values are never written back or used to form a command. `SimCli.csproj` adds an `InternalsVisibleTo Include="AircraftTuner"` entry so the tool reuses `PerformanceSolver` trim logic; no runtime project references a calibration tool. `SimCore/` has zero edits against the approved base.
+
+Metrics are deterministic functions of the trace. Per-channel response metrics include onset and rise, overshoot, settling time, late-window peak-to-peak, late amplitude ratio, late quadratic residual ratio and late zero crossings. Control metrics include stick/surface saturation fractions, maximum slew usage as a fraction of the actuator's per-tick slew limit, and slew-saturation fraction. Specific excess power is reported as a diagnostic only; the shipped specs do not reference it in gates or soft cost, and tests assert that. Envelope/handling/non-regression rules decide feasibility.
+
+## Lexicographic gates, train and held-out semantics
+
+Validity is lexicographically first: build/bake/load success, finite states and metrics, and no aerodynamic table range flags. Declared rules follow in category order `envelope`, `handling`, `non_regression`. A rule can set absolute `min`/`max`, a baseline-relative maximum regression fraction or a baseline-relative minimum retention fraction. Relative rules compare the candidate against the frozen baseline under the same condition, including the same plant corner, so a corner is not judged against an incompatible nominal baseline.
+
+Any hard failure makes the candidate infeasible and gives it objective `+inf`; soft cost cannot compensate. Retention rules on peak rates stop the search from driving damping to its upper bounds and making the aircraft sluggish while cross-coupling cost falls. Absolute handling rules catch sustained oscillation and poor settling; non-regression rules catch loss of baseline responsiveness or increased coupling.
+
+Search feasibility and soft cost use only train nominal cases plus every configured plant-perturbation corner. Holdout is evaluated after the winner is fixed, never inside the optimizer objective, and never changes ranking or feasibility. If the train winner fails held-out gates, the run reports `train_feasible_holdout_failed_no_promotion` and marks the candidate not accepted or recommended. This separation keeps holdout independent while still preventing an unvalidated candidate from being presented for promotion.
+
+The first F-16 spec enables two symmetric ±20% `actuator_slew_scale` corners using existing `control.actuators.*_slew_rad_per_s` fields. `mass_scale` is supported through `mass_kg` alone for fixed-mass airframes, documented as ballast at the reference CG, and rejects fueled airframes; it is not enabled in the first fixed-budget F-16 spec. CG shift and other unexposed plant changes are not faked. Thresholds are profile-specific test-side engineering limits, not universal MIL or structural standards.
+
+## Deterministic bounded search and optional parallelism
+
+The search budget is a hard total of candidate evaluations. `screen_candidates` includes the baseline at candidate index 0 followed by deterministic Halton points. The screening batch assigns results by candidate index, then the remaining budget is passed to the shared `Calibration.Optimization` hybrid/pattern/Nelder–Mead optimizer, seeded deterministically, starting from the best screening point. Each objective call is assigned the next candidate index in call order. The winner is the feasible candidate with strictly lower total objective, with ties broken by lower candidate index.
+
+When `workers > 1`, candidate evaluations in the screening batch run concurrently. Each candidate builds its own YAML document, baked pack, immutable `SimDefSet` and fresh `SimWorld`s per condition; there is no shared mutable simulation or scratch state. Results are stored by candidate index, so completion order and worker count cannot affect scores, warnings, ordering, tie-breaking or the winner. Sensitivity and holdout evaluation are deterministic ordered operations after search. Reports deliberately omit wall-clock timings and worker counts, making the five output files bit-identical across repeated runs and worker counts.
+
+## Shared optimizer extraction (G10)
+
+`Optimizer.cs` started private to `RadarFitter`. It now lives in the standalone `calibration/tools/Calibration.Optimization` library with namespace `Calibration.Optimization`, and both `RadarFitter` and `AircraftTuner` reference it. The only source diff in the moved file is the namespace line; arithmetic, seeds, restart allocation, budgets, tie-breaking and iteration order are untouched. Pre-extraction RadarFitter sample fit outputs (stdout, Markdown, JSON) are preserved under `artifacts/optimizer-extraction/before/` and matched post-extraction after normalizing only elapsed timing; a simulator-free golden over 15 analytic cases records identical result bits and objective digests before and after. The library references no SimCore, SimCli or other project.
+
+## Promotion boundary and known limits
+
+The harness is an experiment. It writes only user-named reports outside `config_root`, any `configs/` directory and its inputs; it never applies a candidate to production configs, commits, or self-approves. Promotion of any tuned value requires a separate approved objective, a reviewed diff to the authored YAML, independent review and user verification. Candidate reports are evidence for that future decision, not a promotion.
+
+The F-16 fixture's aerodynamic tables are approximate low-speed research data; high-speed cases are software robustness probes of the fixture, not validated supersonic handling. The synthetic trainer is invented test data. Test-side gate values do not establish structural clearance, control margins, store carriage, CG limits, engine behaviour or operational suitability. Only perturbations explicitly declared by the profile and configured in the spec are evaluated and gated.

@@ -1,0 +1,8 @@
+role: atmosphere
+origin_altitude_m: 0
+seed: 42
+wind:
+  - altitude_m: 0
+    velocity: { x_mps: 0, y_mps: 0, z_mps: 0 }
+  - altitude_m: 2000
+    velocity: { x_mps: 5, y_mps: 0, z_mps: 0 }

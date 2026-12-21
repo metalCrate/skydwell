@@ -1,0 +1,420 @@
+# AircraftTuner specification: minimal synthetic generic-FBW trainer fixture.
+# Transferability exercise only; every aircraft value is invented and no real-aircraft claim is made.
+schema_version: 1
+profile: synthetic-fbw
+
+aircraft:
+  config_root: calibration/tools/AircraftTuner/Fixtures
+  airframe_yaml: calibration/tools/AircraftTuner/Fixtures/synthetic-trainer.yaml
+  atmosphere_yaml: calibration/tools/AircraftTuner/Fixtures/standard-atmosphere.yaml
+  airframe_key: synthetic-trainer.simdef
+  atmosphere_key: standard-atmosphere.simdef
+  gross_mass_kg: 1000
+
+baseline:
+  id: synthetic-trainer-authored
+  airframe_yaml_sha256: 4dc05f60f661635fb4dccd2696e92dc9cec216929efe80407415780cc7790cea
+  airframe_pack_sha256: 25f3eba4215b4aee9dc3ea0d1faf289eda29fe41e76d12c42ded4c68721142c7
+  atmosphere_pack_sha256: 9a805b4b2ac760697a8f6f1d212c1020402dc23b4f91b05a42fac1d130837824
+
+controller:
+  adapter: generic-fbw
+  parameters:
+    - id: roll_damping_s
+      target: damping.roll_s
+      min: 0.25
+      max: 0.75
+      default: 0.40
+      scale: linear
+      regularization_weight: 0.50
+    - id: yaw_damping_s
+      target: damping.yaw_s
+      min: 0.40
+      max: 1.20
+      default: 0.60
+      scale: linear
+      regularization_weight: 0.50
+    - id: pitch_tail_exponent
+      target: gain_schedule.exponent
+      min: 0.0
+      max: 1.20
+      default: 1.0
+      scale: linear
+      regularization_weight: 0.75
+    - id: lateral_tail_exponent
+      target: lateral_gain_schedule.exponent
+      min: 0.0
+      max: 1.00
+      default: 0.0
+      scale: linear
+      regularization_weight: 0.75
+
+scenarios:
+  train:
+    - id: train_pitch_pull_trimmed
+      protocol: pitch_pull
+      altitude_m: 1500
+      mach: 0.30
+      trim: trimmed
+      throttle: 1.0
+      settle_s: 0.4
+      duration_s: 3.5
+      seed: 301
+      stick:
+        - { from_s: 0.0, to_s: 3.5, pitch: 0.35 }
+    - id: train_pitch_pull_untrimmed
+      protocol: pitch_pull
+      altitude_m: 1500
+      mach: 0.30
+      trim: untrimmed
+      throttle: 1.0
+      settle_s: 0.0
+      duration_s: 3.0
+      seed: 302
+      stick:
+        - { from_s: 0.0, to_s: 3.0, pitch: 0.40 }
+    - id: train_pitch_reversal
+      protocol: pitch_reversal
+      altitude_m: 1500
+      mach: 0.32
+      trim: trimmed
+      throttle: 1.0
+      settle_s: 0.4
+      duration_s: 4.0
+      seed: 303
+      stick:
+        - { from_s: 0.0, to_s: 0.6, pitch: 0.40 }
+        - { from_s: 0.6, to_s: 1.5, pitch: -0.30 }
+        - { from_s: 1.5, to_s: 4.0, pitch: -0.12 }
+    - id: train_pitch_pull_high_q
+      protocol: pitch_pull
+      altitude_m: 0
+      mach: 0.34
+      trim: trimmed
+      throttle: 1.0
+      settle_s: 0.4
+      duration_s: 4.0
+      seed: 304
+      stick:
+        - { from_s: 0.0, to_s: 4.0, pitch: 1.0 }
+    - id: train_roll_pulse
+      protocol: roll_pulse
+      altitude_m: 1500
+      mach: 0.30
+      trim: trimmed
+      throttle: 1.0
+      settle_s: 0.4
+      duration_s: 3.5
+      seed: 305
+      stick:
+        - { from_s: 0.0, to_s: 0.8, roll: 0.45 }
+    - id: train_roll_pulse_high_q
+      protocol: roll_pulse
+      altitude_m: 0
+      mach: 0.34
+      trim: trimmed
+      throttle: 1.0
+      settle_s: 0.4
+      duration_s: 4.0
+      seed: 306
+      stick:
+        - { from_s: 0.0, to_s: 0.7, roll: 0.40 }
+    - id: train_yaw_doublet
+      protocol: yaw_doublet
+      altitude_m: 1500
+      mach: 0.30
+      trim: trimmed
+      throttle: 1.0
+      settle_s: 0.4
+      duration_s: 4.0
+      seed: 307
+      stick:
+        - { from_s: 0.0, to_s: 0.5, yaw: 0.6 }
+        - { from_s: 0.5, to_s: 1.0, yaw: -0.6 }
+    - id: train_opposite_stick_reversal
+      protocol: opposite_stick_reversal
+      altitude_m: 1500
+      mach: 0.31
+      trim: trimmed
+      throttle: 1.0
+      settle_s: 0.4
+      duration_s: 3.5
+      seed: 308
+      stick:
+        - { from_s: 0.0, to_s: 0.7, roll: 0.55 }
+        - { from_s: 0.7, to_s: 1.4, roll: -0.55 }
+    - id: train_loaded_rolling_pull
+      protocol: loaded_rolling_pull
+      altitude_m: 1500
+      mach: 0.31
+      trim: trimmed
+      throttle: 1.0
+      settle_s: 0.4
+      duration_s: 3.5
+      seed: 309
+      target_load_factor: 1.7
+      stick:
+        - { from_s: 0.0, to_s: 1.0, pitch: 0.45, roll: 0.30 }
+        - { from_s: 1.0, to_s: 3.5, pitch: 0.45, roll: 0.0 }
+
+  holdout:
+    - id: holdout_pitch_pull_trimmed
+      protocol: pitch_pull
+      altitude_m: 800
+      mach: 0.31
+      trim: trimmed
+      throttle: 1.0
+      settle_s: 0.4
+      duration_s: 3.6
+      seed: 401
+      stick:
+        - { from_s: 0.0, to_s: 3.6, pitch: 0.32 }
+    - id: holdout_pitch_reversal
+      protocol: pitch_reversal
+      altitude_m: 800
+      mach: 0.32
+      trim: trimmed
+      throttle: 1.0
+      settle_s: 0.4
+      duration_s: 4.0
+      seed: 402
+      stick:
+        - { from_s: 0.0, to_s: 0.55, pitch: 0.38 }
+        - { from_s: 0.55, to_s: 1.4, pitch: -0.28 }
+        - { from_s: 1.4, to_s: 4.0, pitch: -0.10 }
+    - id: holdout_roll_pulse
+      protocol: roll_pulse
+      altitude_m: 1000
+      mach: 0.32
+      trim: trimmed
+      throttle: 1.0
+      settle_s: 0.4
+      duration_s: 3.6
+      seed: 403
+      stick:
+        - { from_s: 0.0, to_s: 0.75, roll: 0.42 }
+    - id: holdout_yaw_doublet
+      protocol: yaw_doublet
+      altitude_m: 500
+      mach: 0.33
+      trim: trimmed
+      throttle: 1.0
+      settle_s: 0.4
+      duration_s: 4.0
+      seed: 404
+      stick:
+        - { from_s: 0.0, to_s: 0.52, yaw: 0.55 }
+        - { from_s: 0.52, to_s: 1.04, yaw: -0.55 }
+    - id: holdout_loaded_rolling_pull
+      protocol: loaded_rolling_pull
+      altitude_m: 1000
+      mach: 0.31
+      trim: trimmed
+      throttle: 1.0
+      settle_s: 0.4
+      duration_s: 3.5
+      seed: 405
+      target_load_factor: 1.7
+      stick:
+        - { from_s: 0.0, to_s: 0.9, pitch: 0.45, roll: 0.28 }
+        - { from_s: 0.9, to_s: 3.5, pitch: 0.45, roll: 0.0 }
+
+perturbations:
+  - id: slew_reduced_20pct
+    kind: actuator_slew_scale
+    multiplier: 0.80
+  - id: slew_increased_20pct
+    kind: actuator_slew_scale
+    multiplier: 1.20
+
+evaluation:
+  dt_s: 0.008333333333333333
+  late_window_s: 0.8
+  settle_band_fraction: 0.05
+
+gates:
+  rules:
+    - id: envelope_alpha_peak
+      category: envelope
+      metric: alpha_deg_peak_abs
+      max: 14.0
+    - id: envelope_beta_peak
+      category: envelope
+      metric: sideslip_deg_peak_abs
+      max: 30.0
+    - id: envelope_load_factor_max
+      category: envelope
+      metric: load_factor_max
+      max: 3.50
+    - id: envelope_load_factor_min
+      category: envelope
+      metric: load_factor_min
+      min: -1.30
+    - id: envelope_pitch_rate_peak
+      category: envelope
+      metric: pitch_rate_dps_peak_abs
+      max: 80.0
+    - id: envelope_roll_rate_peak
+      category: envelope
+      metric: roll_rate_dps_peak_abs
+      max: 260.0
+    - id: envelope_yaw_rate_peak
+      category: envelope
+      metric: yaw_rate_dps_peak_abs
+      max: 80.0
+
+    # The minimal fixture uses looser test-side handling expectations than the F-16 profile,
+    # but exercises the same lexicographic gate engine and relative non-regression rules.
+    - id: handling_pitch_load_overshoot
+      category: handling
+      metric: load_factor_overshoot_ratio
+      protocols: [pitch_pull, pitch_reversal, loaded_rolling_pull]
+      max: 0.85
+    - id: handling_pitch_rate_settling
+      category: handling
+      metric: pitch_rate_dps_settling_time_s
+      protocols: [pitch_pull, pitch_reversal, loaded_rolling_pull]
+      max: 4.0
+    - id: handling_pitch_load_late_oscillation
+      category: handling
+      metric: load_factor_late_zero_crossings
+      protocols: [pitch_pull, pitch_reversal, loaded_rolling_pull]
+      max: 2
+    - id: handling_pitch_rate_late_oscillation
+      category: handling
+      metric: pitch_rate_dps_late_zero_crossings
+      protocols: [pitch_pull, pitch_reversal, loaded_rolling_pull]
+      max: 2
+    - id: handling_pitch_load_late_amplitude
+      category: handling
+      metric: load_factor_late_amplitude_ratio
+      protocols: [pitch_pull, pitch_reversal, loaded_rolling_pull]
+      max: 0.12
+    - id: handling_pitch_rate_late_amplitude
+      category: handling
+      metric: pitch_rate_dps_late_amplitude_ratio
+      protocols: [pitch_pull, pitch_reversal, loaded_rolling_pull]
+      max: 0.15
+    - id: handling_roll_rate_settling
+      category: handling
+      metric: roll_rate_dps_settling_time_s
+      protocols: [roll_pulse, opposite_stick_reversal, loaded_rolling_pull]
+      max: 2.0
+    - id: handling_roll_rate_late_oscillation
+      category: handling
+      metric: roll_rate_dps_late_zero_crossings
+      protocols: [roll_pulse, opposite_stick_reversal, loaded_rolling_pull]
+      max: 2
+    - id: handling_roll_rate_late_amplitude
+      category: handling
+      metric: roll_rate_dps_late_amplitude_ratio
+      protocols: [roll_pulse, opposite_stick_reversal, loaded_rolling_pull]
+      max: 0.01
+    - id: handling_yaw_sideslip_settling
+      category: handling
+      metric: sideslip_deg_settling_time_s
+      protocols: [yaw_doublet]
+      max: 4.0
+    - id: handling_yaw_rate_late_oscillation
+      category: handling
+      metric: yaw_rate_dps_late_zero_crossings
+      protocols: [roll_pulse, opposite_stick_reversal, yaw_doublet, loaded_rolling_pull]
+      max: 2
+    - id: handling_sideslip_late_oscillation
+      category: handling
+      metric: sideslip_deg_late_zero_crossings
+      protocols: [roll_pulse, opposite_stick_reversal, yaw_doublet, loaded_rolling_pull]
+      max: 2
+    - id: handling_yaw_rate_late_amplitude
+      category: handling
+      metric: yaw_rate_dps_late_amplitude_ratio
+      protocols: [roll_pulse, opposite_stick_reversal, yaw_doublet, loaded_rolling_pull]
+      max: 0.08
+    - id: handling_sideslip_late_amplitude
+      category: handling
+      metric: sideslip_deg_late_amplitude_ratio
+      protocols: [roll_pulse, opposite_stick_reversal, yaw_doublet, loaded_rolling_pull]
+      max: 0.12
+    - id: handling_loaded_pull_attains_target
+      category: handling
+      metric: load_factor_max
+      protocols: [loaded_rolling_pull]
+      min: 1.60
+    - id: nonregression_pitch_rate_peak
+      category: non_regression
+      metric: pitch_rate_dps_peak_abs
+      protocols: [pitch_pull, pitch_reversal, loaded_rolling_pull]
+      baseline_max_regression_fraction: 0.30
+    - id: nonregression_pitch_rate_settling
+      category: non_regression
+      metric: pitch_rate_dps_settling_time_s
+      protocols: [pitch_pull, pitch_reversal, loaded_rolling_pull]
+      baseline_max_regression_fraction: 0.25
+    - id: nonregression_roll_rate_peak
+      category: non_regression
+      metric: roll_rate_dps_peak_abs
+      protocols: [roll_pulse, opposite_stick_reversal, yaw_doublet, loaded_rolling_pull]
+      baseline_max_regression_fraction: 0.25
+    - id: nonregression_roll_rate_settling
+      category: non_regression
+      metric: roll_rate_dps_settling_time_s
+      protocols: [roll_pulse, opposite_stick_reversal, yaw_doublet, loaded_rolling_pull]
+      baseline_max_regression_fraction: 0.25
+    - id: nonregression_yaw_rate_peak
+      category: non_regression
+      metric: yaw_rate_dps_peak_abs
+      protocols: [roll_pulse, opposite_stick_reversal, yaw_doublet, loaded_rolling_pull]
+      baseline_max_regression_fraction: 0.25
+    - id: nonregression_sideslip_peak
+      category: non_regression
+      metric: sideslip_deg_peak_abs
+      protocols: [roll_pulse, opposite_stick_reversal, yaw_doublet, loaded_rolling_pull]
+      baseline_max_regression_fraction: 0.30
+    - id: nonregression_sideslip_settling
+      category: non_regression
+      metric: sideslip_deg_settling_time_s
+      protocols: [roll_pulse, opposite_stick_reversal, yaw_doublet, loaded_rolling_pull]
+      baseline_max_regression_fraction: 0.25
+    - id: nonregression_pitch_rate_peak_retention
+      category: non_regression
+      metric: pitch_rate_dps_peak_abs
+      protocols: [pitch_pull, pitch_reversal]
+      baseline_min_retention_fraction: 0.15
+    - id: nonregression_roll_rate_peak_retention
+      category: non_regression
+      metric: roll_rate_dps_peak_abs
+      protocols: [roll_pulse, opposite_stick_reversal]
+      baseline_min_retention_fraction: 0.25
+    - id: nonregression_yaw_rate_peak_retention
+      category: non_regression
+      metric: yaw_rate_dps_peak_abs
+      protocols: [yaw_doublet]
+      baseline_min_retention_fraction: 0.20
+
+soft_cost:
+  terms:
+    - { metric: load_factor_overshoot_ratio, protocols: [pitch_pull, pitch_reversal, loaded_rolling_pull], scale: 0.15, weight: 1.0 }
+    - { metric: pitch_rate_dps_settling_time_s, protocols: [pitch_pull, pitch_reversal, loaded_rolling_pull], scale: 1.0, weight: 0.5 }
+    - { metric: pitch_rate_dps_late_amplitude_ratio, protocols: [pitch_pull, pitch_reversal, loaded_rolling_pull], scale: 0.02, weight: 1.0 }
+    - { metric: load_factor_late_amplitude_ratio, protocols: [pitch_pull, pitch_reversal, loaded_rolling_pull], scale: 0.02, weight: 0.5 }
+    - { metric: roll_rate_dps_settling_time_s, protocols: [roll_pulse, opposite_stick_reversal, loaded_rolling_pull], scale: 1.0, weight: 0.5 }
+    - { metric: roll_rate_dps_late_amplitude_ratio, protocols: [roll_pulse, opposite_stick_reversal, loaded_rolling_pull], scale: 0.02, weight: 1.0 }
+    - { metric: sideslip_deg_peak_abs, protocols: [roll_pulse, loaded_rolling_pull], scale: 4.0, weight: 0.3 }
+    - { metric: yaw_rate_dps_peak_abs, protocols: [roll_pulse, opposite_stick_reversal], scale: 10.0, weight: 0.2 }
+    - { metric: sideslip_deg_settling_time_s, protocols: [yaw_doublet], scale: 1.0, weight: 0.5 }
+    - { metric: sideslip_deg_late_amplitude_ratio, protocols: [yaw_doublet], scale: 0.03, weight: 1.0 }
+    - { metric: yaw_rate_dps_late_amplitude_ratio, protocols: [yaw_doublet], scale: 0.03, weight: 1.0 }
+    - { metric: roll_rate_dps_peak_abs, protocols: [yaw_doublet], scale: 15.0, weight: 0.3 }
+    - { metric: alpha_deg_peak_abs, protocols: [loaded_rolling_pull], scale: 10.0, weight: 0.2 }
+
+search:
+  method: hybrid
+  max_evaluations: 24
+  restarts: 2
+  tolerance: 0.005
+  seed: 20261222
+  screen_candidates: 5
+  workers: 1
+
+output:
+  directory: artifacts/aircraft-tuning/synthetic-generic-fbw

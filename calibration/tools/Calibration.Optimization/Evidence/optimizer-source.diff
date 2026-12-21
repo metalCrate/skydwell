@@ -1,0 +1,12 @@
+diff --git a/artifacts/optimizer-extraction/before/Optimizer.cs.orig b/calibration/tools/Calibration.Optimization/Optimizer.cs
+index 5c48bba..f2463fc 100644
+--- a/artifacts/optimizer-extraction/before/Optimizer.cs.orig
++++ b/calibration/tools/Calibration.Optimization/Optimizer.cs
+@@ -1,6 +1,6 @@
+ using System;
+ 
+-namespace RadarFitter;
++namespace Calibration.Optimization;
+ 
+ /// <summary>
+ /// Selects the deterministic bounded minimization strategy used by <see cref="Optimizer.Fit"/>.

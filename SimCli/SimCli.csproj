@@ -4,6 +4,8 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="SimTests" />
+    <!-- Offline calibration tooling reuses the existing trim solver and does not add runtime hooks. -->
+    <InternalsVisibleTo Include="AircraftTuner" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../SimCore/SimCore.csproj" />

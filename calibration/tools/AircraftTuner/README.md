@@ -1,0 +1,111 @@
+# AircraftTuner
+
+`AircraftTuner` is a standalone offline aircraft control-tuning and handling-evaluation harness under `calibration/tools/`. It builds candidate control assets in memory, flies deterministic handling protocols through `SimCore`, applies lexicographic hard gates, searches a small set of bounded anchored shape parameters, and writes reports for human review. It never edits `configs/`, never promotes a gain, and is not referenced by production projects or `SimTests`.
+
+The first profile is the approximate F-16 subsonic research/test fixture. A minimal synthetic generic-FBW trainer profile uses the same engine, adapter, gates, search and reports. All thresholds are test-side engineering limits declared in the specs; they are not MIL-STD, structural, gain/phase-margin, store, CG or production F-16 claims.
+
+For the architecture and design rationale see [the aircraft tuning harness design](../../../Docs/design/AIRCRAFT_TUNING_HARNESS.md). The shared calibration conventions are in [Offline calibration tools](../../../Docs/CALIBRATION_TOOLS.md) and [calibration/tools/README.md](../README.md).
+
+## Quick start
+
+Run from the repository root with the .NET 8 SDK:
+
+```text
+dotnet build calibration/tools/AircraftTuner/AircraftTuner.csproj -c Release -m:1 -nodeReuse:false
+dotnet build calibration/tools/AircraftTuner.Tests/AircraftTuner.Tests.csproj -c Release -m:1 -nodeReuse:false
+dotnet SimTests/bin/Release/net8.0/Skydwell.XunitRunner.dll calibration/tools/AircraftTuner.Tests/bin/Release/net8.0/AircraftTuner.Tests.dll
+
+dotnet calibration/tools/AircraftTuner/bin/Release/net8.0/AircraftTuner.dll validate-spec calibration/tools/AircraftTuner/Samples/f16-generic-fbw.tune.yaml
+dotnet calibration/tools/AircraftTuner/bin/Release/net8.0/AircraftTuner.dll eval calibration/tools/AircraftTuner/Samples/f16-generic-fbw.tune.yaml
+dotnet calibration/tools/AircraftTuner/bin/Release/net8.0/AircraftTuner.dll tune calibration/tools/AircraftTuner/Samples/f16-generic-fbw.tune.yaml --workers 4
+dotnet calibration/tools/AircraftTuner/bin/Release/net8.0/AircraftTuner.dll tune calibration/tools/AircraftTuner/Samples/synthetic-generic-fbw.tune.yaml --workers 4
+```
+
+`dotnet test` may abort at VSTest host startup in the desktop sandbox (`Win32Exception (5)`); the repository's in-process `Skydwell.XunitRunner.dll` runs the same compiled test assembly as documented in `AGENTS.md`.
+
+`tune` writes five files to the spec's `output.directory` (or `--out-dir`):
+
+| File | Purpose |
+| --- | --- |
+| `report.md` | Human-readable baseline identity, parameters, search, winner, gate declarations, per-scenario baseline/winner summary, sensitivity, top and worst candidates, held-out detail and limits. |
+| `summary.json` | Machine-readable baseline, search settings, winner, top candidates, sensitivity, worst cases, gate-failure counts and scenario results. |
+| `scenarios.csv` | One row per baseline/winner condition and scenario with pass/fail, failures and all metrics. |
+| `trials.csv` | Every search candidate in deterministic candidate-index order with costs, feasibility, first failure, bounds hits and parameter values. |
+| `sensitivity.csv` | One-at-a-time parameter perturbations around the frozen baseline. |
+
+Reports contain no wall-clock timings or worker counts. The same spec, runtime and inputs produce bit-identical report files across repeated runs and `--workers` counts.
+
+## CLI commands
+
+```text
+AircraftTuner validate-spec <spec.tune.yaml>
+AircraftTuner eval <spec.tune.yaml> [--set <parameter_id>=<physical_value>]...
+AircraftTuner tune <spec.tune.yaml> [--out-dir <directory>] [--workers <1..32>]
+AircraftTuner bake-identity <airframe_yaml> <atmosphere_yaml> <config_root>
+```
+
+- `validate-spec` strictly parses the spec, verifies frozen YAML/pack hashes and raw bakes, builds and evaluates the default candidate, and requires the baseline to pass every train, configured-corner and held-out gate. It writes nothing.
+- `eval` runs the frozen baseline, or physical parameter overrides, through the same candidate path and prints scenario pass/fail, first failures and selected telemetry. It writes nothing. `--set` is how known-bad configurations are reproduced for evidence (for example `--set pitch_tail_exponent=0.0` for the original flat pitch tail and `--set lateral_tail_exponent=1.0` for the Track A reciprocal lateral tail).
+- `tune` runs the bounded search, then held-out validation for reporting only, then sensitivity diagnostics. It validates the output directory and every staged write before producing all five files. Exit codes: 0 success, 1 validation/runtime failure, 2 usage error.
+- `bake-identity` prints the three SHA-256 identities required by `baseline` when authoring a new profile after a reviewed asset change.
+
+## Strict spec overview
+
+The schema is `schema_version: 1` and rejects unknown keys, duplicate keys, non-finite numbers, out-of-range values and missing assets. `aircraft` names `config_root`, `airframe_yaml`, `atmosphere_yaml`, `airframe_key`, `atmosphere_key` and `gross_mass_kg`. `baseline` freezes `id` and the raw airframe YAML, baked airframe pack and baked atmosphere pack hashes. `controller` names an adapter and 3–5 bounded parameters. `scenarios.train` and `scenarios.holdout` are both required and non-empty. `perturbations` is optional (absent means none); configured corners are hard gates. `evaluation` sets `dt_s`, `late_window_s` and `settle_band_fraction`. `gates.rules`, `soft_cost.terms`, `search` and `output` are explicit.
+
+See the two sample specs under [Samples](Samples/) for complete commented examples. `spec/` files are not a separate directory: specs live in `Samples/` and are ordinary user inputs; `output.directory` may be overridden with `--out-dir`.
+
+### Generic-FBW anchored parameter mapping
+
+The `generic-fbw` adapter validates that the baseline is an authored `control.mode: fbw` airframe and maps only onto existing fields:
+
+| Target | Meaning | Anchor / default behaviour |
+| --- | --- | --- |
+| `damping.roll_s` | YAML `control.damping.roll_s` | Authored value. |
+| `damping.yaw_s` | YAML `control.damping.yaw_s` | Authored value. |
+| `gain_schedule.exponent` | Recomputes pitch-tail knot gains above the second knot: `g1 * (q1 / q)^exponent`. | Default `1.0` reproduces the authored reciprocal tail; `0.0` rebuilds the legacy two-knot flat tail with only the two authored anchors. |
+| `lateral_gain_schedule.exponent` | Rebuilds the lateral schedule from its first two anchors, then adds pitch-tail pressures above the second anchor with gain `g1 * (q1 / q)^exponent`. | Default `0.0` preserves the authored two-knot hold exactly; `1.0` makes roll/yaw damping inherit the reciprocal pitch tail (the Track A under-damped lateral shape). |
+
+The default parameter vector returns the authored YAML and baked pack byte-for-byte with zero regularization. Parameter bounds are inclusive finite numbers; linear or log10 scaling maps to/from the unit cube. Regularization is `sum(weight_i * (unit_i - default_unit_i)^2)`.
+
+### Plant perturbation corners
+
+Perturbations use existing airframe fields and are schema-supported by the engine and both profiles; only corners listed in a spec are evaluated and gated:
+
+| Kind | Existing field(s) | Honest interpretation |
+| --- | --- | --- |
+| `actuator_slew_scale` | `control.actuators.*_slew_rad_per_s` | Scales actuator-rate authority symmetrically. The F-16 spec enables ±20% corners. |
+| `mass_scale` | `mass_kg` only, fixed-mass airframes | Ballast at the reference CG; inertia and CG stay unchanged. Fueled airframes reject it rather than fake a mass/CG model. Not enabled in the first fixed-budget F-16 spec. |
+
+CG shift, stores, delay, aerodynamic control-power scaling and other unexposed perturbations are not claimed or simulated. Every configured corner is evaluated on all train scenarios and any failure makes the candidate infeasible.
+
+### Scenarios and metrics
+
+Protocols: `pitch_pull` (trimmed and untrimmed), `pitch_reversal`, `roll_pulse`, `yaw_doublet`, `opposite_stick_reversal`, and `loaded_rolling_pull` with a declared `target_load_factor`. A case declares altitude, Mach, trim mode, throttle, settle time, duration, seed and non-overlapping stick-increment segments; stick history is applied relative to trimmed sticks (or zero sticks when untrimmed). Trimmed starts use the existing `PerformanceSolver` level-trim path and a pre-roll; untrimmed starts launch from the trim kinematics with uninitialized controls. Each scenario runs in a fresh `SimWorld` with its own baked candidate pack and immutable `SimDefSet`.
+
+Channels are `load_factor`, `pitch_rate_dps`, `roll_rate_dps`, `yaw_rate_dps`, `sideslip_deg` and `alpha_deg`. Per-channel metrics cover initial/min/max/peak/final, amplitude, peak-to-peak, late-window peak-to-peak, late amplitude ratio, late quadratic residual ratio, settling time, overshoot ratio, onset/rise time and late zero crossings. Control metrics cover stick/surface saturation fractions, maximum slew usage, slew saturation fraction and specific excess power (diagnostic only). `state_finite` and `aero_flags_none` are validity metrics.
+
+### Lexicographic gates and soft cost
+
+Validity is checked first: the candidate must build, every flight state and metric must be finite, and aerodynamic table flags must be none. Then declared rules run in category order `envelope`, `handling`, `non_regression`; any failure is recorded with rule, condition and scenario, and makes the candidate infeasible regardless of soft cost. Rules support absolute `min`/`max` and baseline-relative `baseline_max_regression_fraction`/`baseline_min_retention_fraction`. Relative rules compare candidate and baseline under the same condition (nominal or the same corner).
+
+Soft cost is a sum of squared normalized deviations declared in `soft_cost.terms`, computed from nominal train scenarios only. `total_cost = performance_cost + regularization_cost`. An infeasible or invalid candidate has objective `+inf`; it can never be selected. Held-out scenarios are not part of cost, feasibility or ranking. They are evaluated only after the train winner is fixed; a winner that fails held-out gates is reported as `train_feasible_holdout_failed_no_promotion`, not accepted or recommended.
+
+### Deterministic search and parallelism
+
+`search` declares `method` (`pattern_search`, `nelder_mead`, `hybrid`), `max_evaluations`, `restarts`, `tolerance`, `seed`, `screen_candidates` and default `workers`. `screen_candidates` includes the frozen baseline at index 0 followed by deterministic Halton points. Screening is evaluated as a candidate batch; `--workers N` runs candidates concurrently, each with isolated state, and stores results by candidate index. The remaining budget is passed to the shared deterministic optimizer (`Calibration.Optimization`), which starts from the best screening point and uses deterministic SplitMix64 restarts. Ties keep the lower candidate index. Sensitivity runs one-at-a-time ±0.10 unit steps around the baseline (skipping a clamped no-op) as diagnostics outside the search budget; holdout validation runs for the top five train-feasible candidates.
+
+## Profiles and fixtures
+
+- `f16-test`: spec [Samples/f16-generic-fbw.tune.yaml](Samples/f16-generic-fbw.tune.yaml), targeting [configs/f16-test-airframe.yaml](../../../configs/f16-test-airframe.yaml) and [configs/standard-atmosphere.yaml](../../../configs/standard-atmosphere.yaml). Frozen baseline `f16-post-lateral-remediation-530a818`; 9 train cases, 8 held-out cases, ±20% actuator-slew corners, 29 hard rules, 17 soft cost terms, hybrid search budget 32 with 6 screening candidates and 2 restarts.
+- `synthetic-fbw`: spec [Samples/synthetic-generic-fbw.tune.yaml](Samples/synthetic-generic-fbw.tune.yaml), targeting [Fixtures/synthetic-trainer.yaml](Fixtures/synthetic-trainer.yaml) and [Fixtures/standard-atmosphere.yaml](Fixtures/standard-atmosphere.yaml). Frozen baseline `synthetic-trainer-authored`; 9 train cases, 5 held-out cases, the same two kinds of corners, 32 hard rules, 13 soft cost terms, hybrid budget 24 with 5 screening candidates and 2 restarts.
+
+The F-16 profile applies test-side PIO/oscillation, settling, overshoot, saturation/slew and response-retention limits. It rejects the original flat pitch tail through envelope, handling and non-regression categories, and rejects the Track A under-damped lateral shape through envelope/non-regression and held-out oscillation gates. Committed evidence is under [calibration/f16a/aircraft_tuning_evidence](../../f16a/aircraft_tuning_evidence/) and [Evidence](Evidence/).
+
+## Zero SimCore edits and diagnostics
+
+No file under `SimCore/` changes. Candidate building uses existing YAML/pack/`ControlSystem` fields only. `SimCli.csproj` grants `InternalsVisibleTo` to `AircraftTuner` only so the tool can reuse the existing `PerformanceSolver` trim path without duplicating trim physics or adding a runtime API. Telemetry that `SimCore` keeps internal (`FlightState.Control` surface positions and measured load factor) is read reflectively as a read-only diagnostic; it never feeds a command or changes simulator state. Tests assert zero `SimCore` diff against the approved base, no production/`SimTests` project references to tooling, and only allowed YAML paths changed by the adapter.
+
+## Output safety and promotion boundary
+
+The tool never writes under `config_root`, any `configs/` directory, or over its inputs. Output paths are resolved through links/junctions, fixed report file targets are checked, and all five files are staged and committed with rollback on failure. Reports are review artifacts only; no candidate is applied to `configs/`. Any promotion needs a separate approved objective, reviewed config diff, independent review and user verification.

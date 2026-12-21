@@ -2,7 +2,7 @@
 
 `calibration/tools/` is the shared home for offline calibration and fitting utilities. A tool here fits uncertain values of a simulator asset to real-life (RL) performance anchors, runs the simulator's own deterministic kernels in process, and prints a report plus a YAML patch for a human to review and apply. Nothing in this directory is part of the simulator runtime or its test suite, and nothing here edits `configs/`.
 
-`RadarFitter` is the first tool: it fits `role: radar` YAML assets. For the architecture, the reasoning behind the hardware freeze, determinism guarantees and calibration limits, read [Offline calibration tools](../../Docs/CALIBRATION_TOOLS.md). This README is the practical guide.
+`RadarFitter` fits `role: radar` YAML assets against real-life anchors. `AircraftTuner` is the aircraft control-tuning and handling-evaluation harness; it tunes bounded anchored FWBs and evaluates lexicographic handling gates without writing configs. For the architecture, the reasoning behind the hardware freeze, determinism guarantees and calibration limits, read [Offline calibration tools](../../Docs/CALIBRATION_TOOLS.md). This README is the practical guide.
 
 ## Layout
 
@@ -11,6 +11,9 @@
 | [RadarFitter/](RadarFitter/) | Standalone .NET 8 console app. It references [SimCore](../../SimCore/SimCore.csproj) and [SimCli](../../SimCli/SimCli.csproj) as libraries and uses YamlDotNet 16.3.0. |
 | [RadarFitter/Samples/cold-war-mprf-sample.fit.yaml](RadarFitter/Samples/cold-war-mprf-sample.fit.yaml) | Sample fit specification for the illustrative [Cold War reference radar](../../configs/reference/cold-war/mprf-fighter-radar.yaml): three tuned parameters, five RL anchors. |
 | [RadarFitter.Tests/](RadarFitter.Tests/) | Separate test project for `RadarFitter`: spec validation, hardware freeze, modular configs, optimizer, report writer, scenario/CLI behaviour, the sample spec and `ReviewFixTests` (review regressions for auto-created patch blocks, raw authored-asset and YAML/component validation, and output-path guards). |
+| [AircraftTuner/](AircraftTuner/) | Standalone offline .NET 8 aircraft control-tuning/handling harness. Its [README](AircraftTuner/README.md), [samples](AircraftTuner/Samples/), synthetic [fixture](AircraftTuner/Fixtures/synthetic-trainer.yaml) and [evidence](AircraftTuner/Evidence/) cover the strict spec, generic-FBW adapter, scenarios, gates, search and reports. |
+| [AircraftTuner.Tests/](AircraftTuner.Tests/) | Separate test project for `AircraftTuner`: architecture/zero-SimCore-edit checks, strict spec rejection, adapter field mapping and default/legacy shapes, known-bad gate rejection, train/corner/holdout semantics, deterministic search across worker counts, output guards and report contents. |
+| [Calibration.Optimization/](Calibration.Optimization/) | Shared deterministic pattern-search/Nelder–Mead/hybrid optimizer library used by both `RadarFitter` and `AircraftTuner`; references no simulator project. Extracted behavior-preservingly from `RadarFitter` with golden before/after evidence. |
 
 Other directories under `calibration/` (`f16a/`, `p51d/`) hold aircraft-specific calibration material (reference data, targets and helper scripts). They are not part of `calibration/tools/`.
 
@@ -193,6 +196,22 @@ The tool never edits a config. After a fit:
 ## Adding a new fitter
 
 `calibration/tools/` is intended to grow to EO/IR seekers, airframes and ordnance. Add a fitter as its own project under `calibration/tools/<Fitter>/`, with its own tests (`calibration/tools/<Fitter>.Tests/`) and samples. Follow the shared conventions in [Extending calibration tools to other assets](../../Docs/CALIBRATION_TOOLS.md#extending-calibration-tools-to-other-assets): standalone offline project that references SimCore/SimCli as libraries; strict spec with explicit bounds and frozen keys; per-asset freeze list with an explicit, reported override; deterministic per-trial seeds with an honestly documented common-random-number scope; candidates scored through the real baker, loader and SimCore kernels; reports plus a copy-paste patch; never write inside `config_root`, any `configs/` directory or over the asset YAML; never auto-commit.
+
+## AircraftTuner quick start
+
+`AircraftTuner` is a second, independent tool, not a RadarFitter mode. It reads a strict `schema_version: 1` tuning spec, maps a few bounded anchored shape parameters in memory through `ConfigBaker.Bake`/`SimDef.Load`, flies deterministic handling protocols in fresh `SimWorld`s and writes deterministic reports for review. See [AircraftTuner/README.md](AircraftTuner/README.md) for the full CLI/spec guide and [the design note](../../Docs/design/AIRCRAFT_TUNING_HARNESS.md) for architecture and limits.
+
+```text
+dotnet build calibration/tools/AircraftTuner/AircraftTuner.csproj -c Release -m:1 -nodeReuse:false
+dotnet build calibration/tools/AircraftTuner.Tests/AircraftTuner.Tests.csproj -c Release -m:1 -nodeReuse:false
+dotnet SimTests/bin/Release/net8.0/Skydwell.XunitRunner.dll calibration/tools/AircraftTuner.Tests/bin/Release/net8.0/AircraftTuner.Tests.dll
+
+dotnet calibration/tools/AircraftTuner/bin/Release/net8.0/AircraftTuner.dll validate-spec calibration/tools/AircraftTuner/Samples/f16-generic-fbw.tune.yaml
+dotnet calibration/tools/AircraftTuner/bin/Release/net8.0/AircraftTuner.dll eval calibration/tools/AircraftTuner/Samples/f16-generic-fbw.tune.yaml
+dotnet calibration/tools/AircraftTuner/bin/Release/net8.0/AircraftTuner.dll tune calibration/tools/AircraftTuner/Samples/f16-generic-fbw.tune.yaml --workers 4
+```
+
+`tune` writes `report.md`, `summary.json`, `scenarios.csv`, `trials.csv` and `sensitivity.csv` to the spec's `output.directory` (or `--out-dir`). Train nominal and every configured plant-perturbation corner form hard feasibility; held-out cases are evaluated only after the winner is fixed and never pick it. No `SimCore` file changes, no config is written and no gain is promoted. Any promotion remains a separate approved objective with a reviewed config diff.
 
 ## Independent review
 

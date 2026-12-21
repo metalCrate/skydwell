@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>AircraftTuner</AssemblyName>
+    <RootNamespace>AircraftTuner</RootNamespace>
+    <!-- Tool project keeps warnings-as-errors; these are style/perf-only recommendations that do not affect deterministic behavior. -->
+    <NoWarn>$(NoWarn);CA1305;CA1822;CA1859;CA1865;CA1869</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../../SimCore/SimCore.csproj" />
+    <ProjectReference Include="../../../SimCli/SimCli.csproj" />
+    <ProjectReference Include="../Calibration.Optimization/Calibration.Optimization.csproj" />
+    <PackageReference Include="YamlDotNet" Version="16.3.0" />
+  </ItemGroup>
+
+</Project>

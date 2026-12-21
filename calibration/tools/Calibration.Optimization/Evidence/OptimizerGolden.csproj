@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>OptimizerGolden</AssemblyName>
+    <RootNamespace>OptimizerGolden</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Post-extraction reference: the optimizer lives in its own shared class library. -->
+    <ProjectReference Include="../../../../calibration/tools/Calibration.Optimization/Calibration.Optimization.csproj" />
+  </ItemGroup>
+
+</Project>
