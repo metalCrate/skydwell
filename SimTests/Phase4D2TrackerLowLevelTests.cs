@@ -229,11 +229,11 @@ public sealed class Phase4D2TrackerLowLevelTests
 
         Track3D after = TrackerAndFusion.QueryTrack3D(in slot, in cfg, 0.0, 0U);
         Vec3d rel = after.PositionM;
-        double actualAz = Math.Atan2(rel.Y, rel.X);
         double actualEl = Math.Atan2(rel.Z, Math.Sqrt((rel.X * rel.X) + (rel.Y * rel.Y)));
+        double initialAz = Math.Atan2(before.PositionM.Y, before.PositionM.X);
+        Assert.True(Math.Abs(TriangulationKernel.WrapAngle(initialAz - measuredAzRad)) > 0.1,
+            "Geometry must start with a large azimuth correction so the elevation relinearization is non-trivial.");
         Assert.InRange(Math.Abs(TriangulationKernel.WrapAngle(actualEl - measuredElRad)), 0.0, 0.05);
-        Assert.True(Math.Abs(actualAz - measuredAzRad) > 0.1,
-            "Geometry must exercise a large azimuth correction so the elevation relinearization is non-trivial.");
 
         double radialAfter = ProjectPos(in after.Covariance, initialLos);
         Assert.True(Math.Abs(radialAfter - radialBefore) <= 1e-8 * Math.Max(1.0, radialBefore),

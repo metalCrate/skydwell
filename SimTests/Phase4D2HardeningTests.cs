@@ -219,6 +219,31 @@ public sealed class Phase4D2HardeningTests
         Assert.True(updMidA > detMidA + 1.0 && updMidB > detMidB + 1.0 && updMidC > detMidC + 1.0,
             "State time LastUpdateTimeS should advance while LastDetectionTimeS stays the source measurement time.");
 
+        // A coasted packet carries state predicted to the send time, so its state timestamp
+        // must be distinct from and newer than its frozen source measurement timestamp.
+        DatalinkTrackPacket[] pending = new DatalinkTrackPacket[128];
+        int pendingCount = world.GetDatalinkPackets(b, pending);
+        bool sawCoastedPacket = false;
+        for (int i = 0; i < pendingCount; i++)
+        {
+            DatalinkTrackPacket packet = pending[i];
+            if (packet.SenderId == b.Index + 1u)
+            {
+                continue;
+            }
+
+            if (packet.TimestampS <= silenceTimeS + 1e-6 && packet.StateTimestampS > 2.0)
+            {
+                sawCoastedPacket = true;
+                Assert.True(packet.StateTimestampS > packet.TimestampS + 0.5,
+                    "Coasted packet state timestamp must describe the predicted send-time state, not the old source time.");
+                Assert.True(packet.HasValidRange);
+            }
+        }
+
+        Assert.True(sawCoastedPacket,
+            "Pending cyclic packets must carry both the frozen source timestamp and the current state timestamp.");
+
         double traceMidA = MaxPositionTrace(world, a);
         double traceMidB = MaxPositionTrace(world, b);
         double traceMidC = MaxPositionTrace(world, c);
@@ -270,11 +295,22 @@ public sealed class Phase4D2HardeningTests
         SimWorld world = SimWorld.CreateMultiBody(Dt, 711UL, 16, 128, assets.ConfigSetHash);
         EntityHandle ship = world.SpawnAirframe(assets, "fighter_lrf.simdef", "air.simdef", null,
             new FlightState(new Vec3d(-6_000, 0, 5_000), default, East, default), faction: 1);
-        _ = world.SpawnAirframe(assets, "target.simdef", "air.simdef", null,
-            new FlightState(new Vec3d(6_000, 0, 5_000), default, West, default), faction: 2);
+        // An off-axis radar emitter gives the LRF ship's RWR an independent first bearing track.
+        // The IRST track therefore gets a later bearing ID, while the new radar TrackSlot must
+        // allocate ID 1 from the radar slot counter rather than copying the bearing track ID.
+        EntityHandle emitter = world.SpawnAirframe(assets, "target.simdef", "air.simdef", null,
+            new FlightState(new Vec3d(0, 9_000, 5_000), default, West, default), faction: 2);
+        world.SetRadarCommand(emitter, new RadarCommand { PowerOn = true, Mode = RfRadarMode.Rws });
 
         // Keep the radar silent so any TrackSlot must come from the LRF promotion path.
         world.SetRadarCommand(ship, new RadarCommand { PowerOn = false, Mode = RfRadarMode.Rws });
+        for (int i = 0; i < 20; i++)
+        {
+            SimWorld.AdvanceSteps(ref world, in IdleInput, 1, Dt);
+        }
+
+        _ = world.SpawnAirframe(assets, "target.simdef", "air.simdef", null,
+            new FlightState(new Vec3d(6_000, 0, 5_000), default, West, default), faction: 2);
         world.SetIrstCommand(ship, new IrstCommand
         {
             Mode = IrstMode.Stt,
@@ -303,13 +339,16 @@ public sealed class Phase4D2HardeningTests
         Assert.True(promotedBearing.HasValidRange);
         Assert.InRange(promotedBearing.RangeM, 11_900.0, 12_100.0);
         uint promotedBearingId = promotedBearing.TrackId;
+        Assert.True(promotedBearingId > 1u,
+            "The RWR track should consume bearing ID 1 so the LRF track has an independent ID.");
 
         TrackSlot[] slots = new TrackSlot[16];
         int slotCount = world.GetActiveRadarTracks(ship, slots);
         Assert.Equal(1, slotCount);
         Assert.Equal(TrackLifecycleState.Firm, slots[0].State);
         Assert.True(slots[0].HasValidRange);
-        Assert.Equal(promotedBearingId, slots[0].TrackId);
+        Assert.Equal(1u, slots[0].TrackId);
+        Assert.NotEqual(promotedBearingId, slots[0].TrackId);
         Assert.Equal(frameTimeS, slots[0].LastDetectionTimeS, 9);
         Assert.Equal(frameTimeS, slots[0].LastUpdateTimeS, 9);
         AssertCov9Spd(in slots[0].CvState.P);
@@ -521,12 +560,15 @@ public sealed class Phase4D2HardeningTests
             new FlightState(new Vec3d(-6_000, 0, 5_000), default, East, default), faction: 1);
         EntityHandle sender = world.SpawnAirframe(assets, "target.simdef", "air.simdef", null,
             new FlightState(new Vec3d(0, 6_000, 5_000), default, East, default), faction: 1);
+        EntityHandle listener = world.SpawnAirframe(assets, "relay.simdef", "air.simdef", null,
+            new FlightState(new Vec3d(-3_000, 9_000, 5_000), default, East, default), faction: 1);
         _ = world.SpawnAirframe(assets, "target.simdef", "air.simdef", null,
             new FlightState(new Vec3d(6_000, 0, 5_000), new Vec3d(-150, 0, 0), West, default), faction: 2);
 
         DatalinkSpec link16 = DatalinkKernel.ForKind(DatalinkKind.Link16) with { CadenceS = 0.1, LatencyS = 0.05 };
         world.SetDatalink(sender, link16);
         world.SetDatalink(receiver, link16);
+        world.SetDatalink(listener, link16);
         world.SetRadarCommand(sender, new RadarCommand { PowerOn = true, Mode = RfRadarMode.Rws });
         world.SetIrstCommand(receiver, new IrstCommand { Mode = IrstMode.Stt, CueDirectionWorld = new Vec3d(1, 0, 0) });
 
@@ -539,8 +581,37 @@ public sealed class Phase4D2HardeningTests
         Assert.True(senderState.PacketsSent > 0, "Radar-equipped sender must emit Link-16 3D packets.");
         Assert.True(world.TryGetDatalinkState(receiver, out DatalinkState receiverState));
         Assert.True(receiverState.PacketsReceived > 0, "Radar-less Link-16 receiver must receive the sender's packets.");
+        Assert.True(world.TryGetDatalinkState(listener, out DatalinkState listenerState));
         Assert.Equal(0, world.GetRadarTrackCapacity(receiver));
         Assert.Equal(0, world.GetActiveRadarTracks(receiver, new TrackSlot[16]));
+        Assert.True(receiverState.PacketsSent > 0,
+            "A radar-less platform must originate packets once its bearing track has a promoted range.");
+        Assert.True(listenerState.PacketsReceived > 0,
+            "A radar-less listener must receive packets originated by the promoted bearing track of a radar-less sender.");
+        Assert.Equal(0U, receiverState.PacketsFused);
+        Assert.Equal(0U, listenerState.PacketsFused);
+
+        DatalinkTrackPacket[] pending = new DatalinkTrackPacket[128];
+        int pendingCount = world.GetDatalinkPackets(listener, pending);
+        bool sawRadarLessOrigin = false;
+        for (int i = 0; i < pendingCount; i++)
+        {
+            DatalinkTrackPacket packet = pending[i];
+            if (packet.SenderId != receiver.Index + 1u)
+            {
+                continue;
+            }
+
+            sawRadarLessOrigin = true;
+            Assert.True(packet.HasValidRange);
+            Assert.Equal(DatalinkKind.Link16, packet.Kind);
+            Assert.True(packet.StateTimestampS > 0.0);
+            Assert.Equal(packet.TimestampS, packet.StateTimestampS, 9);
+            Assert.NotEqual(0UL, packet.ContributorMask);
+        }
+
+        Assert.True(sawRadarLessOrigin,
+            "Pending packets queued by the radar-less sender must carry its promoted 3D bearing-track state.");
 
         ReadOnlySpan<BearingTrack> tracks = world.GetBearingTracks(receiver);
         bool sawPromoted = false;
@@ -737,5 +808,70 @@ public sealed class Phase4D2HardeningTests
         }
 
         Assert.True(matchedCue, "CrossDomainCueing dwell request must aim along the FRD->ENU world bearing.");
+    }
+
+    [Fact]
+    public void OosmPropagatesFromStateTimestampWhileStalenessAgesFromSourceTimestamp()
+    {
+        CovMatrix9 covariance = default;
+        for (int axis = 0; axis < 3; axis++)
+        {
+            covariance[(axis * 9) + axis] = 100.0;
+            covariance[((3 + axis) * 9) + 3 + axis] = 25.0;
+            covariance[((6 + axis) * 9) + 6 + axis] = 4.0;
+        }
+
+        // State is at t=2.0 s (send time), while the source measurement is at t=0.0 s.
+        // Receiving at t=2.5 s must propagate only 0.5 s from the state time, not 2.5 s from
+        // the source timestamp. Staleness still ages from the source timestamp.
+        DatalinkTrackPacket coasted = new()
+        {
+            PacketId = 1,
+            SenderId = 1,
+            Kind = DatalinkKind.Link16,
+            SenderRole = DatalinkNodeRole.Fighter,
+            TimestampTick = 0,
+            TimestampS = 0.0,
+            StateTimestampS = 2.0,
+            DeliveryTick = 250,
+            PositionM = default,
+            VelocityMps = new Vec3d(100.0, 0.0, 0.0),
+            AccelerationMps2 = default,
+            Covariance = covariance,
+            ContributorMask = 1UL,
+            LastFusedTick = 0,
+            HasAcceleration = false,
+            HasValidRange = true,
+            Confidence = TrackConfidence.Nominal,
+            TrackId = 1,
+            QuantizationM = 0.0,
+        };
+
+        Assert.True(OosmPropagator.TryForwardPropagate(in coasted, 2.5, 250, out Track3D propagated));
+        Assert.Equal(50.0, propagated.PositionM.X, 6);
+        Assert.Equal(100.0, propagated.VelocityMps.X, 6);
+        Assert.True(propagated.HasAcceleration);
+
+        // Source timestamp is 0: at current time 6.5 s the measurement is older than the 6 s
+        // fighter cutoff even though its state timestamp is only 2.0 s old.
+        Assert.False(OosmPropagator.TryForwardPropagate(in coasted, 6.5, 650, out _));
+
+        // Legacy/kernel packets with StateTimestampS == 0 continue to propagate from TimestampS.
+        DatalinkTrackPacket legacy = coasted with
+        {
+            TimestampTick = 200,
+            TimestampS = 2.0,
+            StateTimestampS = 0.0,
+        };
+        Assert.True(OosmPropagator.TryForwardPropagate(in legacy, 2.5, 250, out Track3D legacyPropagated));
+        Assert.Equal(50.0, legacyPropagated.PositionM.X, 6);
+
+        // A state timestamp older than the source measurement is inconsistent and rejected.
+        DatalinkTrackPacket invalid = coasted with
+        {
+            TimestampS = 1.0,
+            StateTimestampS = 0.5,
+        };
+        Assert.False(OosmPropagator.TryForwardPropagate(in invalid, 2.0, 200, out _));
     }
 }

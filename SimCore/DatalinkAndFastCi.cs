@@ -710,17 +710,22 @@ public static class OosmPropagator
     /// <param name="propagated">The propagated 3D track when accepted; default when rejected.</param>
     /// <returns>
     /// False (with <paramref name="propagated"/> set to default) when the packet is not a
-    /// Link16/MADL-IFDL packet, its sender role is undefined, its timestamp is non-finite or
-    /// negative, it is future-dated relative to current time (dt &lt; 0), or it is stale
-    /// (dt &gt; role cutoff + 1e-9). Otherwise true.
+    /// Link16/MADL-IFDL packet, its sender role is undefined, its source or state timestamp is
+    /// non-finite/negative or inconsistent, it is future-dated relative to current time (age
+    /// dt &lt; 0), or its source measurement is stale (age dt &gt; role cutoff + 1e-9). Otherwise true.
     /// </returns>
     /// <remarks>
     /// The propagated track has: TrackId from the packet, Valid = true, State = Firm,
     /// Confidence/SourceDomain/ContributorMask from the packet/domain, MeasurementMask =
     /// Range | Azimuth | Elevation, HasValidRange = true, HasAcceleration =
-    /// packet.HasAcceleration || dt &gt; 0 (any positive delay adds acceleration maneuver noise,
-    /// making acceleration measured), LastFusedTick = packet.LastFusedTick, TimestampTick =
-    /// currentTick, TimestampS = currentTimeS and SourceDomain = Datalink.
+    /// packet.HasAcceleration || stateDt &gt; 0 (any positive state delay adds acceleration
+    /// maneuver noise, making acceleration measured), LastFusedTick = packet.LastFusedTick,
+    /// TimestampTick = currentTick, TimestampS = currentTimeS and SourceDomain = Datalink.
+    /// Staleness ages from <see cref="DatalinkTrackPacket.TimestampS"/> (the source measurement
+    /// time); kinematic propagation advances from <see cref="DatalinkTrackPacket.StateTimestampS"/>
+    /// when it is positive, otherwise from <see cref="DatalinkTrackPacket.TimestampS"/>. This
+    /// keeps a coasted world packet whose state is already at the send time from being
+    /// propagated a second time from its older source timestamp.
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">
     /// <paramref name="currentTimeS"/> is non-finite or negative, or the packet kinematic state,
@@ -754,15 +759,29 @@ public static class OosmPropagator
             return false;
         }
 
-        double dt = currentTimeS - packet.TimestampS;
-        if (dt < 0.0)
+        double ageDt = currentTimeS - packet.TimestampS;
+        if (ageDt < 0.0)
         {
             propagated = default;
             return false;
         }
 
         double cutoffS = ResolveStaleCutoffS(in packet);
-        if (dt > cutoffS + StaleToleranceS)
+        if (ageDt > cutoffS + StaleToleranceS)
+        {
+            propagated = default;
+            return false;
+        }
+
+        double stateTimeS = packet.StateTimestampS > 0.0 ? packet.StateTimestampS : packet.TimestampS;
+        if (!double.IsFinite(stateTimeS) || stateTimeS < 0.0 || stateTimeS < packet.TimestampS - StaleToleranceS)
+        {
+            propagated = default;
+            return false;
+        }
+
+        double dt = currentTimeS - stateTimeS;
+        if (dt < 0.0)
         {
             propagated = default;
             return false;

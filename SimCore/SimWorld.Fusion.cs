@@ -336,6 +336,7 @@ public sealed partial class SimWorld
         writer.Write((byte)p.SenderRole);
         writer.Write(p.TimestampTick);
         writer.Write(p.TimestampS);
+        writer.Write(p.StateTimestampS);
         writer.Write(p.DeliveryTick);
         writer.Write(p.PositionM.X);
         writer.Write(p.PositionM.Y);
@@ -1083,10 +1084,11 @@ public sealed partial class SimWorld
                         continue;
                     }
 
-                    // LastUpdateTimeS advances on every coast prediction, so it is not a source
-                    // timestamp. LastDetectionTimeS is the last true measurement (onboard radar or
-                    // a datalink source that has not been superseded), which is what OOSM age,
-                    // rumor suppression, and receivers' coast expiry must observe.
+                    // The state is predicted to simTimeS, while LastDetectionTimeS is the last
+                    // true measurement (onboard radar or a datalink source that has not been
+                    // superseded). Send both: StateTimestampS tells the receiver where OOSM
+                    // propagation starts, TimestampS/Tick keep rumor suppression, stale aging
+                    // and coast-to-drop provenance honest.
                     double sourceTimeS = trk.LastDetectionTimeS;
                     if (!double.IsFinite(sourceTimeS) || sourceTimeS < 0.0 || sourceTimeS > simTimeS + 1e-9)
                     {
@@ -1094,78 +1096,69 @@ public sealed partial class SimWorld
                     }
 
                     uint sourceTick = SourceTickFor(sourceTimeS, tick);
-                    bool eraLimited = senderSpec.QuantizedSaOnly || senderSpec.SteeringVectorOnly ||
-                                      !senderSpec.SupportsThreeDimensionalFusion;
-                    CovMatrix9 packetCov = snap.Covariance;
-                    if (eraLimited)
+                    if (TransmitDatalinkTrack(
+                            sender,
+                            senderSpec,
+                            ref senderState,
+                            in snap,
+                            trk.ContributorMask | senderBit,
+                            trk.TrackId,
+                            trk.LastFusedTick,
+                            sourceTimeS,
+                            simTimeS,
+                            sourceTick,
+                            tick))
                     {
-                        double grid = Math.Max(1.0, senderSpec.QuantizationM);
-                        double pVar = (grid * grid) / 12.0;
-                        packetCov = default;
-                        packetCov[0] = pVar;
-                        packetCov[(1 * 9) + 1] = pVar;
-                        packetCov[(2 * 9) + 2] = pVar;
-                        packetCov[(3 * 9) + 3] = 1e4;
-                        packetCov[(4 * 9) + 4] = 1e4;
-                        packetCov[(5 * 9) + 5] = 1e4;
-                        packetCov[(6 * 9) + 6] = 1e2;
-                        packetCov[(7 * 9) + 7] = 1e2;
-                        packetCov[(8 * 9) + 8] = 1e2;
+                        senderTransmitted = true;
+                    }
+                }
+            }
+            else
+            {
+                // A radar-less platform has no TrackSlot storage, but a promoted bearing track
+                // with range (LRF or datalink promotion) is a sendable 3D track. Its promoted
+                // state is anchored at LastUpdateTimeS, so that time is both the source and
+                // state timestamp; receivers OOSM-propagate from there to the current time.
+                ulong senderBit = 1UL << sender;
+                BearingTrackPool pool = slotBearingPools![sender]!;
+                ReadOnlySpan<BearingTrack> bearingTracks = pool.AsSpan();
+                for (int t = 0; t < bearingTracks.Length; t++)
+                {
+                    ref readonly BearingTrack btrk = ref bearingTracks[t];
+                    if (btrk.State is not (TrackLifecycleState.Firm or TrackLifecycleState.Coasting) ||
+                        !btrk.Promoted || !btrk.HasValidRange ||
+                        btrk.Confidence != TrackConfidence.Nominal)
+                    {
+                        continue;
                     }
 
-                    DatalinkTrackPacket packet = new()
+                    double sourceTimeS = btrk.LastUpdateTimeS;
+                    if (!double.IsFinite(sourceTimeS) || sourceTimeS < 0.0 || sourceTimeS > simTimeS + 1e-9)
                     {
-                        PacketId = senderState.NextPacketId++,
-                        SenderId = (uint)sender + 1u,
-                        Kind = senderSpec.Kind,
-                        SenderRole = senderSpec.Role,
-                        TimestampTick = sourceTick,
-                        TimestampS = sourceTimeS,
-                        PositionM = snap.PositionM,
-                        VelocityMps = eraLimited ? default : snap.VelocityMps,
-                        AccelerationMps2 = eraLimited ? default : snap.AccelerationMps2,
-                        Covariance = packetCov,
-                        ContributorMask = trk.ContributorMask | senderBit,
-                        LastFusedTick = trk.LastFusedTick,
-                        HasAcceleration = !eraLimited && snap.HasAcceleration,
-                        HasValidRange = !eraLimited,
-                        Confidence = TrackConfidence.Nominal,
-                        TrackId = trk.TrackId,
-                        QuantizationM = senderSpec.QuantizationM,
-                    };
-                    packet = DatalinkKernel.Quantize(in packet, senderSpec.QuantizationM);
-                    if (eraLimited)
-                    {
-                        // Keep non-3D legacy packets free of velocity/acceleration content after quantization.
-                        packet.VelocityMps = default;
-                        packet.AccelerationMps2 = default;
+                        sourceTimeS = simTimeS;
                     }
 
-                    senderTransmitted = true;
-                    uint latencyTicks = senderSpec.LatencyS <= 0.0
-                        ? 0u
-                        : (uint)Math.Max(1.0, Math.Ceiling((senderSpec.LatencyS / Dt) - 1e-9));
-
-                    for (int receiver = 0; receiver < capacity; receiver++)
+                    uint sourceTick = SourceTickFor(sourceTimeS, tick);
+                    if (!pool.TryGetPromotedTrack3D(t, sourceTick, out Track3D snap) ||
+                        !snap.Valid || !snap.HasValidRange)
                     {
-                        // Radar-less platforms can still receive era-appropriate SA/bearing links;
-                        // the receiver's own link spec decides whether it fuses or only consumes SA.
-                        if (receiver == sender || slotDatalinkSpecs![receiver] is null)
-                        {
-                            continue;
-                        }
+                        continue;
+                    }
 
-                        if (!CanShareDatalinkLink(sender, receiver, out uint hops))
-                        {
-                            continue;
-                        }
-
-                        DatalinkTrackPacket queued = packet;
-                        queued.DeliveryTick = tick + (latencyTicks * hops);
-                        if (slotDatalinkRings![receiver]!.TryEnqueue(in queued))
-                        {
-                            senderState.PacketsSent++;
-                        }
+                    if (TransmitDatalinkTrack(
+                            sender,
+                            senderSpec,
+                            ref senderState,
+                            in snap,
+                            snap.ContributorMask | senderBit,
+                            snap.TrackId,
+                            snap.LastFusedTick,
+                            sourceTimeS,
+                            sourceTimeS,
+                            sourceTick,
+                            tick))
+                    {
+                        senderTransmitted = true;
                     }
                 }
             }
@@ -1191,6 +1184,101 @@ public sealed partial class SimWorld
 
             ReceiveDatalinkPackets(simTimeS, receiver, ref receiverState);
         }
+    }
+
+    private bool TransmitDatalinkTrack(
+        int sender,
+        DatalinkSpec senderSpec,
+        ref DatalinkState senderState,
+        in Track3D snap,
+        ulong contributorMask,
+        uint trackId,
+        uint lastFusedTick,
+        double sourceTimeS,
+        double stateTimeS,
+        uint sourceTick,
+        uint tick)
+    {
+        if (!snap.Valid || !snap.HasValidRange || snap.Confidence != TrackConfidence.Nominal)
+        {
+            return false;
+        }
+
+        bool eraLimited = senderSpec.QuantizedSaOnly || senderSpec.SteeringVectorOnly ||
+                          !senderSpec.SupportsThreeDimensionalFusion;
+        CovMatrix9 packetCov = snap.Covariance;
+        if (eraLimited)
+        {
+            double grid = Math.Max(1.0, senderSpec.QuantizationM);
+            double pVar = (grid * grid) / 12.0;
+            packetCov = default;
+            packetCov[0] = pVar;
+            packetCov[(1 * 9) + 1] = pVar;
+            packetCov[(2 * 9) + 2] = pVar;
+            packetCov[(3 * 9) + 3] = 1e4;
+            packetCov[(4 * 9) + 4] = 1e4;
+            packetCov[(5 * 9) + 5] = 1e4;
+            packetCov[(6 * 9) + 6] = 1e2;
+            packetCov[(7 * 9) + 7] = 1e2;
+            packetCov[(8 * 9) + 8] = 1e2;
+        }
+
+        DatalinkTrackPacket packet = new()
+        {
+            PacketId = senderState.NextPacketId++,
+            SenderId = (uint)sender + 1u,
+            Kind = senderSpec.Kind,
+            SenderRole = senderSpec.Role,
+            TimestampTick = sourceTick,
+            TimestampS = sourceTimeS,
+            StateTimestampS = stateTimeS,
+            PositionM = snap.PositionM,
+            VelocityMps = eraLimited ? default : snap.VelocityMps,
+            AccelerationMps2 = eraLimited ? default : snap.AccelerationMps2,
+            Covariance = packetCov,
+            ContributorMask = contributorMask,
+            LastFusedTick = lastFusedTick,
+            HasAcceleration = !eraLimited && snap.HasAcceleration,
+            HasValidRange = !eraLimited,
+            Confidence = TrackConfidence.Nominal,
+            TrackId = trackId,
+            QuantizationM = senderSpec.QuantizationM,
+        };
+        packet = DatalinkKernel.Quantize(in packet, senderSpec.QuantizationM);
+        if (eraLimited)
+        {
+            // Keep non-3D legacy packets free of velocity/acceleration content after quantization.
+            packet.VelocityMps = default;
+            packet.AccelerationMps2 = default;
+        }
+
+        uint latencyTicks = senderSpec.LatencyS <= 0.0
+            ? 0u
+            : (uint)Math.Max(1.0, Math.Ceiling((senderSpec.LatencyS / Dt) - 1e-9));
+        int capacity = Entities.Generations.Length;
+        for (int receiver = 0; receiver < capacity; receiver++)
+        {
+            // Radar-less platforms can still receive era-appropriate SA/bearing links; the
+            // receiver's own link spec decides whether it fuses or only consumes SA.
+            if (receiver == sender || slotDatalinkSpecs![receiver] is null)
+            {
+                continue;
+            }
+
+            if (!CanShareDatalinkLink(sender, receiver, out uint hops))
+            {
+                continue;
+            }
+
+            DatalinkTrackPacket queued = packet;
+            queued.DeliveryTick = tick + (latencyTicks * hops);
+            if (slotDatalinkRings![receiver]!.TryEnqueue(in queued))
+            {
+                senderState.PacketsSent++;
+            }
+        }
+
+        return true;
     }
 
     private uint SourceTickFor(double sourceTimeS, uint fallbackTick)
@@ -1432,6 +1520,7 @@ public sealed partial class SimWorld
         {
             TimestampS = simTimeS,
             TimestampTick = tick,
+            StateTimestampS = simTimeS,
             PositionM = propagated.PositionM,
             VelocityMps = propagated.VelocityMps,
             AccelerationMps2 = propagated.AccelerationMps2,

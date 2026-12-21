@@ -289,10 +289,12 @@ public struct DatalinkState
 #pragma warning restore CA1051
 
 /// <summary>
-/// Offboard 3D track packet carried by <see cref="DatalinkPacketRing"/>. Timestamps are
-/// simulation time/tick at the original measurement source; <see cref="DeliveryTick"/> is
-/// the scheduled arrival tick at the receiver. The payload is purely kinematic plus
-/// network metadata (no target identity handle).
+/// Offboard 3D track packet carried by <see cref="DatalinkPacketRing"/>. TimestampS/TimestampTick
+/// are the original measurement source time/tick; <see cref="StateTimestampS"/> is the time at
+/// which the kinematic payload was valid (equal to TimestampS for legacy/kernel packets, and the
+/// sender's current time for a coasted world packet whose source measurement is older).
+/// <see cref="DeliveryTick"/> is the scheduled arrival tick at the receiver. The payload is purely
+/// kinematic plus network metadata (no target identity handle).
 /// </summary>
 #pragma warning disable CA1051
 public struct DatalinkTrackPacket
@@ -303,6 +305,7 @@ public struct DatalinkTrackPacket
     public DatalinkNodeRole SenderRole;
     public uint TimestampTick;
     public double TimestampS;
+    public double StateTimestampS;
     public uint DeliveryTick;
     public Vec3d PositionM;
     public Vec3d VelocityMps;

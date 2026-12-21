@@ -305,6 +305,40 @@ public sealed class BearingTrackPool
     }
 
     /// <summary>
+    /// Rebuilds the 3D track view of an already-promoted bearing track for a radar-less
+    /// platform that has no <c>TrackSlot</c> storage. The returned state is anchored at
+    /// <see cref="BearingTrack.LastUpdateTimeS"/> (the last bearing/range measurement); callers
+    /// must not relabel it as current state without propagating it.
+    /// </summary>
+    public bool TryGetPromotedTrack3D(int trackIndex, uint timestampTick, out Track3D track)
+    {
+        track = default;
+        if (trackIndex < 0 || trackIndex >= tracks.Length)
+        {
+            return false;
+        }
+
+        ref readonly BearingTrack trk = ref tracks[trackIndex];
+        if (trk.State == TrackLifecycleState.Dropped || !trk.Promoted || !trk.HasValidRange ||
+            trk.TrackId == 0u || !double.IsFinite(trk.RangeM) || !(trk.RangeM > 0.0) ||
+            !double.IsFinite(trk.RangeSigmaM) || trk.RangeSigmaM < 0.0 || !double.IsFinite(trk.LastUpdateTimeS))
+        {
+            return false;
+        }
+
+        BuildPromotedTrackFromRange(
+            in trk,
+            trk.RangeM,
+            trk.RangeSigmaM,
+            trk.LastUpdateTimeS,
+            timestampTick,
+            trk.TrackId,
+            out track);
+        track.Confidence = trk.Confidence;
+        return true;
+    }
+
+    /// <summary>
     /// Opt-in single-ship passive ranging promotion (modern Gen 4 IRST/ESM only). Permitted
     /// strictly when <see cref="BearingTrack.SupportsOwnShipPassiveRanging"/> is true,
     /// <see cref="BearingTrack.DeltaSPerpM"/> is at least 1500 m, bearing progression is
