@@ -74,8 +74,9 @@ dotnet calibration/tools/AircraftTuner/bin/Release/net8.0/AircraftTuner.dll tune
   window unchanged). The numeric pure-pull ceilings were confirmed by the user during B2R_5
   review and recorded as clarification event 1753: peaks roll 3.0 dps / yaw 2.5 dps / sideslip
   0.60 deg and late peak-to-peak 0.25/0.25/0.10; event 1744's initial 1.0/1.0/0.25 peaks are
-  superseded (a max-damping probe still leaves pure pulls peaking at roll 0.77 dps, yaw 1.403 dps
-  and sideslip 0.565 deg). Under that scope the 80-evaluation hybrid
+  superseded (a max-damping probe still leaves pure-pull train peaks at roll 0.77 dps, yaw 1.403
+  dps and sideslip 0.565 deg; holdout 13 km pull 0.942/1.310/0.601). Under that scope the
+  80-evaluation hybrid
   search returned winner index 22:
   `roll_damping_s=0.35` (authored), `yaw_damping_s=1.50`, `pitch_damping_s=2.49`,
   `pitch_tail_exponent=1.0` (authored reciprocal tail), `lateral_tail_exponent=0.0` (authored),

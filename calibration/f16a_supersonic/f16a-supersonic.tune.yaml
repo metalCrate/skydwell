@@ -809,8 +809,9 @@ gates:
     # Scope amendment (user-approved 2026-12-22, Moldarium amendment event 1744; finding 1743;
     # numeric ceilings confirmed by the user during B2R_5 review, recorded as clarification event
     # 1753): event 1744's initial text proposed peaks 1.0/1.0/0.25, but even maximum roll/yaw
-    # damping at the tuned pitch law still leaves pure pulls peaking at roll 0.77 dps, yaw 1.403
-    # dps and sideslip 0.565 deg (above 1.0/1.0/0.25). The approved scope is the physical ceilings
+    # damping at the tuned pitch law still leaves pure-pull train peaks at roll 0.77 dps, yaw
+    # 1.403 dps and sideslip 0.565 deg (holdout 13 km pull: 0.942/1.310/0.601), with yaw and
+    # sideslip above 1.0/1.0/0.25. The approved scope is the physical ceilings
     # implemented below: peaks 3.0/2.5/0.60 and late p2p 0.25/0.25/0.10; no excited-axis ratio or
     # longitudinal gate is changed by this clarification.
     # the SL Vmax full-stick pull is a pure longitudinal command with zero roll/yaw stick input.

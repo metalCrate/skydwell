@@ -174,8 +174,9 @@ ceilings (roll 3.0 dps, yaw 2.5 dps, sideslip 0.60 deg peaks; late peak-to-peak 
 0.10) because unexcited cross-axis motion makes a ratio meaningless. The numeric pure-pull
 ceilings were confirmed by the user during B2R_5 review and recorded as Moldarium clarification
 event 1753: event 1744's initial text proposed tighter peaks 1.0/1.0/0.25, but a max-damping probe
-still leaves pure pulls peaking at roll 0.77 dps, yaw 1.403 dps and sideslip 0.565 deg at
-roll 0.90/yaw 3.00 s (above 1.0/1.0/0.25); the approved implemented scope is 3.0/2.5/0.60 with
+at roll 0.90/yaw 3.00 s still leaves pure-pull train peaks at roll 0.77 dps, yaw 1.403 dps and
+sideslip 0.565 deg (holdout 13 km pull: 0.942/1.310/0.601; yaw and sideslip above 1.0/1.0/0.25);
+the approved implemented scope is 3.0/2.5/0.60 with
 late p2p 0.25/0.25/0.10, and no excited-axis ratio or longitudinal gate changed with that
 clarification. All six corners are
 evaluated on all 29 train cases.
@@ -208,27 +209,27 @@ promoted). Highlights:
 
 | Candidate (overrides) | Result | Gate evidence |
 | --- | --- | --- |
-| `old_b2_winner` (roll .5375, yaw 1.95, pitch 2.40/.07/.30) | rejected | 2 handling rules, 6 conditions: low-q k-delta-e+ overshoot worst 0.720512 > 0.70 and load-factor late zero crossings 3 > 2 at 1 km M1.32 (nominal + five corners); holdout passes. Old B2 winner is rejected longitudinally, not by lateral ratios. |
+| `old_b2_winner` (roll .5375, yaw 1.95, pitch 2.40/.07/.30) | rejected | 2 handling rules, 6 conditions: target-corner low-q k-delta-e+ overshoot 0.720512 > 0.70 (one condition) and load-factor late zero crossings 3 > 2 at 1 km M1.32 on the nominal case plus the four aileron-power/slew corners; the elevator-increased corner fails only the overshoot; holdout passes. Old B2 winner is rejected longitudinally, not by lateral ratios. |
 | `old_b2_lateral_gains_only` (roll .5375, yaw 1.95 only) | passes | 0 rules, holdout passed, P 15.697, R 0.190; old lateral gains alone are not what fails; the old longitudinal defaults are. |
 | `f1_authored_defaults` (roll .35, yaw 1.20, pitch 2.40/.07/.30) | rejected | Same 2 handling rules and 6 conditions as old B2 winner; overshoot 0.720630 > 0.70, load late ZC 3 > 2. Confirms the final asset needed the tuned gains. |
 | `target_corner_over_070` (pitch damping 2.40 only) | rejected | 1 condition: only the approved low-q k-delta-e+ corner exceeds its 0.70 ceiling, 0.702232 > 0.70; all other conditions pass. Proves the relaxed bound is active. |
 | `base_non_target_over_065` (damping 2.5807, P .08929, I .3292) | rejected | Target corner 0.749711 > 0.70 **and** the same scenario's slew-increased corner 0.650519 > unchanged base 0.65; 2 conditions. Shows the base .65 limit still applies outside the single override. |
-| `track_a_lateral_tail` (lateral exponent 1.0) | rejected | 4 rules, 32 conditions; envelope roll peak 240.11 > 240 on SL opposite stick; high-q roll/sideslip peak non-regression; yaw late oscillation. |
-| `low_roll_damping` (roll 0.16 s) | rejected | 5 rules, 55 conditions; envelope roll peak 247.04 > 240; high-q roll/sideslip peak and pitch-rate non-regression; absolute pitch-pull roll-rate peak. |
+| `track_a_lateral_tail` (lateral exponent 1.0) | rejected | 4 rules, 32 conditions; worst roll-rate peak 265.94 dps (nominal first failure 240.11 > 240 on SL opposite stick); high-q roll/sideslip peak non-regression; yaw late oscillation. |
+| `low_roll_damping` (roll 0.16 s) | rejected | 5 rules, 55 conditions; worst roll-rate peak 333.15 dps (nominal first failure 247.04 > 240); high-q roll/sideslip peak and pitch-rate non-regression; absolute pitch-pull roll-rate peak. |
 | `low_yaw_damping` (yaw 0.52 s) | rejected | 8 rules, 72 conditions; unmodified excited lateral late-amplitude ratios fail (roll 0.04 on 15 conditions, sideslip 0.08 on 8), plus absolute pitch-pull yaw/roll peaks, high-q sideslip-peak non-regression and late oscillation/settling. |
-| `high_yaw_damping` (yaw 2.95 s) | rejected | 1 rule, 15 conditions; sideslip-peak non-regression on high-q probes and loaded pulls. |
-| `lateral_underdamped_triple` (lateral 1.0, roll 0.15, yaw 0.50) | rejected | 14 rules, 145 conditions; envelope roll peak 324.92 > 240; all three excited lateral ratios and absolute cross-axis gates fail; high-q peak non-regression. |
-| `low_roll_low_yaw` (roll 0.15, yaw 0.50, lateral 0) | rejected | 13 rules, 122 conditions; fails all three unmodified excited lateral ratios (roll, yaw, sideslip late amplitude), envelope roll peak 260.69 > 240, absolute cross-axis ceilings, high-q peak non-regression and late oscillation. |
-| `high_proportional_only` (P .24) | rejected | 9 rules, 161 conditions; validity aero flags, overshoot ratio up to 1.036, reversal/oscillation and non-regression failures. |
+| `high_yaw_damping` (yaw 2.95 s) | rejected | 1 rule, 15 conditions; sideslip-peak non-regression on loaded rolling pulls only (11 km M1.95, 4.6 km M1.10, holdout 11 km M2.02 and their corners); no `probe_sl_*` row fails. |
+| `lateral_underdamped_triple` (lateral 1.0, roll 0.15, yaw 0.50) | rejected | 14 rules, 145 conditions; worst roll-rate peak 393.05 dps (nominal first failure 324.92 > 240); all three excited lateral ratios and absolute cross-axis gates fail; high-q peak non-regression. |
+| `low_roll_low_yaw` (roll 0.15, yaw 0.50, lateral 0) | rejected | 13 rules, 122 conditions; fails all three unmodified excited lateral ratios (roll, yaw, sideslip late amplitude), worst roll-rate peak 356.17 dps (nominal first failure 260.69 > 240), absolute cross-axis ceilings, high-q peak non-regression and late oscillation. |
+| `high_proportional_only` (P .24) | rejected | 9 rules, 161 conditions; worst overshoot ratio 1.064 at the k-delta-e+ corner (nominal max 1.036); validity aero flags, envelope pitch-rate peak, reversal count/settle, surface/slew saturation, and load-factor-retention/pitch-rate non-regression. |
 | `low_proportional_only` (P .025) | rejected | 5 rules, 25 conditions; reversal elevator count 3 > 2, reversal settle/overshoot and non-regression. |
-| `high_integral_only` (I 1.45) | rejected | 11 rules, 161 conditions; envelope load max 10.811 > 10.30, aero/overshoot/oscillation and non-regression. |
+| `high_integral_only` (I 1.45) | rejected | 11 rules, 161 conditions; worst envelope load max 11.161 g > 10.30 at the k-delta-e+ corner (nominal 10.811), envelope load min/pitch-rate, overshoot, load late amplitude, reversal settling/step overshoot and non-regression; no validity or zero-crossing rule fails. |
 | `low_integral_only` (I .06) | rejected | 8 rules, 214 conditions; loaded-pull attainment 0.7397 < 1.08, load late amplitude, reversal settle and retention. |
-| `low_pitch_damping_only` (damping 0.80 s) | rejected | 11 rules, 106 conditions; validity aero flags, overshoot, pitch-rate/oscillation and non-regression. |
+| `low_pitch_damping_only` (damping 0.80 s) | rejected | 11 rules, 106 conditions; validity aero flags, envelope pitch-rate peak, load late amplitude, overshoot, pitch-rate late amplitude, reversal step overshoot, surface/slew saturation and pitch-rate/sideslip non-regression. |
 | `low_pitch_damping_high_gains` (damping 0.85, P .22, I 1.40) | rejected | 19 rules, 171 conditions; validity aero flags/departure-like excursion, overshoot, reversal, oscillation and non-regression. |
-| `high_pitch_damping_low_gains` (damping 5.80, P .025, I .06) | rejected | 7 rules, all 217 conditions fail; load late amplitude 0.1649 > 0.12, reversal settle, loaded-pull non-regression/attainment. |
+| `high_pitch_damping_low_gains` (damping 5.80, P .025, I .06) | rejected | 7 rules, all 217 conditions fail; load late amplitude up to 0.4568 > 0.12 (nominal max 0.4355; first failure `probe_sl_loaded_rolling_pull_m1176`), alpha late amplitude, reversal settle, loaded-pull attainment/retention and sideslip-peak non-regression. |
 | `pio_extreme` (damping 0.80, P .25, I 1.50) | rejected | 23 rules, 171 conditions; validity aero flags, envelope, reversal, overshoot, slew saturation and non-regression. |
-| `pio_flat_tail` (tail 0.0, P .24, I 1.40) | rejected | 14 rules, 171 conditions; validity aero flags, overshoot, reversal, oscillation and non-regression. |
-| `sluggish_pitch_triple` (damping 5.90, P .02, I .05, tail 1.20) | rejected | 7 rules, all 217 conditions fail; load late amplitude 0.1349 > 0.12, loaded-pull attainment/retention and reversal settle. |
+| `pio_flat_tail` (tail 0.0, P .24, I 1.40) | rejected | 14 rules, 171 conditions; validity aero flags, envelope load-factor/pitch-rate peaks, pitch-pull and reversal overshoots, reversal elevator count/settling/step overshoot, surface/slew saturation, and pitch-rate/sideslip non-regression. |
+| `sluggish_pitch_triple` (damping 5.90, P .02, I .05, tail 1.20) | rejected | 7 rules, all 217 conditions fail; load late amplitude up to 0.5029 > 0.12 (nominal max 0.4785; first failure `probe_overspeed_1km_pull_m110` at 0.1349), alpha late amplitude, loaded-pull attainment/retention, reversal settle and sideslip-peak non-regression. |
 | `flat_pitch_tail` (tail 0.0 only) | passes, not selected | 0 rules, holdout passed; P 19.680, R 2.778, total 22.457 (dominated by baseline 16.534). |
 | `over_steep_pitch_tail` (tail 1.20 only) | passes, not selected | 0 rules, holdout passed; P 17.317, R 0.111, total 17.428 (dominated). |
 | `high_roll_damping` (roll 0.88 only) | passes, not selected | 0 rules, holdout passed; P 17.199, R 0.999, total 18.197 (dominated). |
@@ -241,6 +242,14 @@ cross-axis ceilings, while the unmodified late-amplitude ratios still reject bri
 on the retained excited protocols. This is a coverage observation, not a waived gate.
 (b) The three passing single-parameter alternatives are gate-feasible but dominated in total cost
 and not promoted; flat/steep pitch-tail changes alone remain feasible within the planted envelope.
+(c) Four matrix columns are blank by design: `worst_alpha_late_zero_crossings`,
+`worst_alpha_late_amplitude_ratio`, `worst_surface_saturation_fraction` and
+`worst_slew_saturation_fraction`. `eval` key-metrics stdout does not emit those metrics, so an
+earlier version of the runner defaulted them to zero, which was wrong; blank now means "not
+captured", not zero. Their exact values are printed in raw `failure:` lines when the corresponding
+rule fails (for example `pio_extreme`: alpha late amplitude 0.62830, slew saturation 0.98957;
+`pio_flat_tail`: surface saturation 0.09817, slew saturation 0.21610) and baseline/winner values
+are in `tuning/scenarios.csv`. Outcomes and all other columns are parsed from raw logs.
 
 ## Residual issues, margins and findings
 
@@ -252,7 +261,8 @@ and not promoted; flat/steep pitch-tail changes alone remain feasible within the
 2. **Corner bound scope.** The only relaxed overshoot ceiling is the single train scenario
    `train_lowq_aoa_pull_11km_m090` under `elevator_power_increased_20pct`: max 0.70 instead of
    0.65 (user-approved event 1747). Baked baseline target overshoot is 0.681491 (margin 0.018509
-   to 0.70, pass under old 0.65 by +0.031491), every non-target `pitch_pull` overshoot is at most
+   to 0.70; it exceeds the old 0.65 ceiling by +0.031491 and passes only under the approved 0.70
+   override), every non-target `pitch_pull` overshoot is at most
    0.575505 (margin 0.074495 to 0.65), and all other corners/scenarios/holdout keep 0.65.
    `target_corner_over_070` (0.702232) and `base_non_target_over_065` (0.750/0.6505) show both
    limits are enforced.

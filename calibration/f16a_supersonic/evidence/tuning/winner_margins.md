@@ -110,7 +110,7 @@ All values below are measured on the winner; tightest normalized slacks are from
 | Gate | Worst winner value | Limit | Relative slack |
 | --- | ---: | ---: | ---: |
 | `handling_pitch_pull_load_overshoot` (target corner) | 0.681491 | max 0.70 | 2.644% |
-| `handling_loaded_pull_attains_target` | 1.142592 | min 1.08 | 5.795% |
+| `handling_loaded_pull_attains_target` | 1.142590 | min 1.08 | 5.795% |
 | `handling_reversal_settling` | 1.8500 s | max 2.0 | 7.500% |
 | `envelope_load_factor_max` | 9.48149 g | max 10.30 | 7.947% |
 | `handling_load_factor_late_amplitude` | 0.10529 | max 0.12 | 12.26% |
@@ -197,8 +197,9 @@ Authorization clarification (B2R_5 review, 2026-12-22): the pure-`pitch_pull` ab
 implemented for B2R_3 are peaks roll 3.0 dps / yaw 2.5 dps / sideslip 0.60 deg and late p2p
 0.25/0.25/0.10. The user confirmed these values during independent review and they are recorded
 as Moldarium clarification event **1753**. Event 1744's initial text listed tighter peaks
-1.0/1.0/0.25, but a max-damping probe still leaves pure pulls peaking at roll 0.77 dps, yaw
-1.403 dps and sideslip 0.565 deg at roll 0.90/yaw 3.00 s (above 1.0/1.0/0.25); the
+1.0/1.0/0.25, but a max-damping probe (roll 0.90/yaw 3.00 s) still leaves pure-pull train peaks
+at roll 0.77 dps, yaw 1.403 dps and sideslip 0.565 deg (holdout 13 km pull: 0.942/1.310/0.601),
+with yaw and sideslip above 1.0/1.0/0.25; the
 user-confirmed 3.0/2.5/0.60 values are the approved scope and no excited-axis ratio or
 longitudinal gate changed with that clarification. The excited-protocol 0.04/0.08/0.08 ratios and
 all longitudinal gates in this note are unchanged.
