@@ -111,8 +111,20 @@ AB_LAPSE_EXPONENT = 0.50
 # Ram-recovery / inlet total-pressure multiplier on both regimes.  It rises
 # through transonic Mach, peaks around M 1.8-1.9, and rolls off above M 2.0.
 RAM_MACH = [0.0, 0.2, 0.4, 0.6, 0.8, 0.9, 1.0, 1.2, 1.4, 1.6, 1.8, 1.9, 2.0, 2.1, 2.2]
-RAM_FACTOR = [1.000, 1.015, 1.050, 1.120, 1.300, 1.370, 1.420, 1.460, 1.490, 1.520, 1.550, 1.550,
-              1.520, 1.460, 1.380]
+# Calibrated in B2_2 against the static envelope bands: the low-Mach rise is
+# gentler (1.200 at M 0.8) so the 4.6 km sustained turn lands in the lower half
+# of 14-17 deg/s, while the 1.8-2.1 supersonic peak/roll-off preserves the
+# 11 km top-speed band.
+RAM_FACTOR = [1.000, 1.015, 1.050, 1.100, 1.200, 1.270, 1.345, 1.445, 1.490, 1.520, 1.565, 1.570,
+              1.545, 1.480, 1.385]
+# Additional dry-only transonic ram-recovery boost on ENGINE_MACH.  The super-
+# sonic dry branch benefits from inlet pressure recovery more than the common
+# ram curve captures; this calibrated bump keeps 10 km level trim at the dense
+# transonic knots on a smooth dry branch (T_mil above required thrust at
+# M 1.15-1.25) instead of inside the AB light-off gap, while leaving the AB
+# decks, top speeds, sustained turn and full-throttle transonic Ps unchanged.
+MIL_RAM_BOOST = [1.000, 1.000, 1.000, 1.000, 1.000, 1.000, 1.000, 1.070, 1.165, 1.140, 1.070, 1.020,
+                 1.000, 1.000, 1.000, 1.000, 1.000]
 
 # ---------------------------------------------------------------------------
 # Generic 9 g / -3 g FBW baseline.  [engineering_estimate_calibrated]
@@ -213,7 +225,7 @@ def dry_idle_thrust(h_m: float, mach: float) -> float:
 
 
 def dry_mil_thrust(h_m: float, mach: float) -> float:
-    return thrust_regime(h_m, mach, INSTALLED_MIL_SLS_N, MIL_LAPSE_EXPONENT)
+    return thrust_regime(h_m, mach, INSTALLED_MIL_SLS_N, MIL_LAPSE_EXPONENT) * interp(ENGINE_MACH, MIL_RAM_BOOST, mach)
 
 
 def ab_max_thrust(h_m: float, mach: float) -> float:

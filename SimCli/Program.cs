@@ -35,6 +35,10 @@ internal static class Program
                 case ["em", string packs, string airframe, string mass, string altitude]:
                     PrintEnergy(packs, airframe, mass, altitude);
                     return 0;
+                case ["envelope", string packs, string airframe, string mass, string spec]:
+                    return EnvelopeAcceptance.RunCommand(packs, airframe, mass, spec, reportPath: null);
+                case ["envelope", string packs, string airframe, string mass, string spec, string report]:
+                    return EnvelopeAcceptance.RunCommand(packs, airframe, mass, spec, report);
                 case ["roll", string packs, string airframe, string mass, string altitude, string cas, string load, string angle]:
                     PrintRoll(packs, airframe, mass, altitude, cas, load, angle, trace: false);
                     return 0;
@@ -54,7 +58,7 @@ internal static class Program
 
                     return RunMonteCarloPk(new PkRunOptions { Trials = trialCount });
                 default:
-                    Console.Error.WriteLine("Usage: SimCli [verify-configs <yaml-directory> | bake-configs <yaml-directory> <new-output-directory> | run-airframe <pack-directory> <airframe> <atmosphere> <terrain> <steps> | performance <pack-directory> <airframe> <gross_mass_kg> <altitude_m[@climb_cas_mps]>... | em <pack-directory> <airframe> <gross_mass_kg> <altitude_m> | roll <pack-directory> <airframe> <gross_mass_kg> <altitude_m> <cas_mps> <load_factor> <angle_deg> [trace] | bake-dlz <pack-directory> <ordnance> <atmosphere> <grid-yaml> <output-simdef> | monte-carlo-pk [trials]]");
+                    Console.Error.WriteLine("Usage: SimCli [verify-configs <yaml-directory> | bake-configs <yaml-directory> <new-output-directory> | run-airframe <pack-directory> <airframe> <atmosphere> <terrain> <steps> | performance <pack-directory> <airframe> <gross_mass_kg> <altitude_m[@climb_cas_mps]>... | em <pack-directory> <airframe> <gross_mass_kg> <altitude_m> | envelope <pack-directory> <airframe> <gross_mass_kg> <spec.yaml> [report.md] | roll <pack-directory> <airframe> <gross_mass_kg> <altitude_m> <cas_mps> <load_factor> <angle_deg> [trace] | bake-dlz <pack-directory> <ordnance> <atmosphere> <grid-yaml> <output-simdef> | monte-carlo-pk [trials]]");
                     return 2;
             }
         }

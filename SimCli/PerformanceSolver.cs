@@ -690,9 +690,35 @@ internal sealed class PerformanceSolver
         return new EnergyPoint(point, loadFactor, (residual[0] * along.X) + (residual[1] * along.Y));
     }
 
+    // Load-factor ceiling of the turn searches. A structural cap above it changes nothing.
+    private const double MaximumTurnLoadFactor = 30;
+
+    // Validates an optional structural load-factor cap and returns the effective search ceiling.
+    private static double TurnLoadFactorCeiling(double? maxLoadFactor)
+    {
+        if (maxLoadFactor is not { } cap)
+        {
+            return MaximumTurnLoadFactor;
+        }
+
+        if (!double.IsFinite(cap) || cap < 1)
+        {
+            throw new ArgumentOutOfRangeException(nameof(maxLoadFactor), "Load factor cap must be finite and at least 1.");
+        }
+
+        return Math.Min(cap, MaximumTurnLoadFactor);
+    }
+
     // The largest load factor that trims within surface travel and the alpha range. Structural and control-law
-    // limits are not applied.
-    internal EnergyPoint? InstantaneousTurn(double altitudeM, double speedMps)
+    // limits are not applied unless a cap is given. A cap only bounds the search: with one the search never steps
+    // past min(cap, 30), tests the cap itself when it falls between grid steps, and returns that point when it trims.
+    internal EnergyPoint? InstantaneousTurn(double altitudeM, double speedMps, double? maxLoadFactor = null) =>
+        maxLoadFactor is null
+            ? UncappedInstantaneousTurn(altitudeM, speedMps)
+            : CappedInstantaneousTurn(altitudeM, speedMps, TurnLoadFactorCeiling(maxLoadFactor));
+
+    // Legacy search, unchanged.
+    private EnergyPoint? UncappedInstantaneousTurn(double altitudeM, double speedMps)
     {
         const double step = 0.25;
         const double ceiling = 30;
@@ -729,9 +755,71 @@ internal sealed class PerformanceSolver
         return best;
     }
 
-    // The load factor at which specific excess power reaches zero, or the instantaneous limit if power is left over.
-    // Null when even level flight loses energy.
-    internal EnergyPoint? SustainedTurn(double altitudeM, double speedMps)
+    // Legacy grid walk bounded by the effective ceiling. When the walk reaches the ceiling without failing and the
+    // ceiling is not a multiple of the step, the ceiling itself is tested. If it trims it is the answer and no
+    // bisection is left to do. If it fails, the bracket opens at the first untested grid load above the ceiling, which
+    // is where the uncapped walk would have failed, so a cap above the trimmable limit leaves the legacy answer as is.
+    private EnergyPoint? CappedInstantaneousTurn(double altitudeM, double speedMps, double ceiling)
+    {
+        const double step = 0.25;
+        if (Turning(altitudeM, speedMps, 1) is not { } best)
+        {
+            return null;
+        }
+
+        double above = ceiling;
+        bool stopped = false;
+        for (double load = 1 + step; load <= ceiling; load += step)
+        {
+            if (Turning(altitudeM, speedMps, load, best.Point) is not { } next)
+            {
+                above = load;
+                stopped = true;
+                break;
+            }
+
+            best = next;
+        }
+
+        if (!stopped && best.LoadFactor < ceiling)
+        {
+            if (Turning(altitudeM, speedMps, ceiling, best.Point) is { } capped)
+            {
+                best = capped;
+            }
+            else
+            {
+                // The ceiling itself fails, so it lies above the trimmable limit. The uncapped walk would reject the
+                // next grid load above the ceiling; bracketing from there keeps its result when the cap does not bind.
+                above = best.LoadFactor + step;
+            }
+        }
+
+        for (int i = 0; i < 20 && above - best.LoadFactor > 1e-4; i++)
+        {
+            double middle = (best.LoadFactor + above) / 2;
+            if (Turning(altitudeM, speedMps, middle, best.Point) is { } found)
+            {
+                best = found;
+            }
+            else
+            {
+                above = middle;
+            }
+        }
+
+        return best;
+    }
+
+    // The load factor at which specific excess power reaches zero, or the instantaneous limit (the capped one when a
+    // cap is given) if power is left over. Null when even level flight loses energy.
+    internal EnergyPoint? SustainedTurn(double altitudeM, double speedMps, double? maxLoadFactor = null) =>
+        maxLoadFactor is null
+            ? UncappedSustainedTurn(altitudeM, speedMps)
+            : CappedSustainedTurn(altitudeM, speedMps, TurnLoadFactorCeiling(maxLoadFactor));
+
+    // Legacy search, unchanged.
+    private EnergyPoint? UncappedSustainedTurn(double altitudeM, double speedMps)
     {
         if (Turning(altitudeM, speedMps, 1) is not { PsMps: >= 0 } low ||
             InstantaneousTurn(altitudeM, speedMps) is not { } limit)
@@ -761,8 +849,100 @@ internal sealed class PerformanceSolver
         return low;
     }
 
-    // Fastest sustained level turn at full throttle.
-    internal Point? BestSustainedTurn(double altitudeM)
+    // Capped search: the capped instantaneous limit is the top of the bracket. When it still has excess power the cap
+    // binds and it is returned as is (positive Ps); otherwise the zero-Ps root is bisected from level flight up to it.
+    private EnergyPoint? CappedSustainedTurn(double altitudeM, double speedMps, double ceiling)
+    {
+        if (Turning(altitudeM, speedMps, 1) is not { PsMps: >= 0 } low ||
+            CappedInstantaneousTurn(altitudeM, speedMps, ceiling) is not { } limit)
+        {
+            return null;
+        }
+
+        if (limit.PsMps >= 0)
+        {
+            return limit;
+        }
+
+        double above = limit.LoadFactor;
+        for (int i = 0; i < 30 && above - low.LoadFactor > 1e-4; i++)
+        {
+            double middle = (low.LoadFactor + above) / 2;
+            if (Turning(altitudeM, speedMps, middle, low.Point) is { PsMps: >= 0 } found)
+            {
+                low = found;
+            }
+            else
+            {
+                above = middle;
+            }
+        }
+
+        return low;
+    }
+
+    // Fastest sustained level turn at full throttle, optionally limited to a structural load factor.
+    internal Point? BestSustainedTurn(double altitudeM, double? maxLoadFactor = null) =>
+        BestSustainedTurnResult(altitudeM, maxLoadFactor)?.Point;
+
+    // Full energy point of the fastest sustained level turn. Without a cap this wraps the legacy bank-seeded search;
+    // with a cap it sweeps SustainedTurn over speed instead, so the load-factor corner is found directly rather than
+    // by filtering the legacy bank seeds. The sweep walks the same stall+2..top-2 range and refines locally around
+    // its best speed.
+    internal EnergyPoint? BestSustainedTurnResult(double altitudeM, double? maxLoadFactor = null)
+    {
+        if (maxLoadFactor is null)
+        {
+            return UncappedBestSustainedTurn(altitudeM) is { } point ? EnergyPointOf(altitudeM, point) : null;
+        }
+
+        double cap = TurnLoadFactorCeiling(maxLoadFactor);
+        if (MaximumLevelSpeed(altitudeM) is not { } top || MinimumSpeed(altitudeM) is not { } stall)
+        {
+            return null;
+        }
+
+        const double step = 2;
+        const double refineStep = 0.1;
+        const int refineSteps = 20;
+        EnergyPoint? best = null;
+        double bestSpeed = 0;
+        for (double speed = stall.Point.SpeedMps + 2; speed < top.SpeedMps; speed += step)
+        {
+            if (SustainedTurn(altitudeM, speed, cap) is { } held &&
+                (best is not { } current || held.Point.TurnRateRadps > current.Point.TurnRateRadps))
+            {
+                best = held;
+                bestSpeed = speed;
+            }
+        }
+
+        if (best is null)
+        {
+            return null;
+        }
+
+        // Local refinement around the best grid speed. Candidates stay inside the coarse sweep's speed range.
+        for (int i = -refineSteps; i <= refineSteps; i++)
+        {
+            double speed = bestSpeed + (i * refineStep);
+            if (speed < stall.Point.SpeedMps + 2 || !(speed < top.SpeedMps))
+            {
+                continue;
+            }
+
+            if (SustainedTurn(altitudeM, speed, cap) is { } held &&
+                (best is not { } current || held.Point.TurnRateRadps > current.Point.TurnRateRadps))
+            {
+                best = held;
+            }
+        }
+
+        return best;
+    }
+
+    // Legacy fastest sustained level turn at full throttle, unchanged.
+    private Point? UncappedBestSustainedTurn(double altitudeM)
     {
         if (MaximumLevelSpeed(altitudeM) is not { } top || MinimumSpeed(altitudeM) is not { } stall)
         {
@@ -785,6 +965,16 @@ internal sealed class PerformanceSolver
         }
 
         return best;
+    }
+
+    // Energy point of an already solved full-throttle turn: its load factor follows from the bank, and specific
+    // excess power is the along-velocity force residual through the same projection TrimTurn uses.
+    private EnergyPoint EnergyPointOf(double altitudeM, in Point point)
+    {
+        Span<double> residual = stackalloc double[6];
+        Residual(altitudeM, 1, point, residual);
+        Vec3d along = State(altitudeM, point).VelocityMps;
+        return new EnergyPoint(point, 1 / Math.Cos(point.BankRad), (residual[0] * along.X) + (residual[1] * along.Y));
     }
 
     // ------------------------------------------------------------------------------------------------------------

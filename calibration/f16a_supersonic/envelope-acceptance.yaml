@@ -1,0 +1,52 @@
+# Track B2 envelope acceptance gates (B2_2).  Run with:
+#   dotnet SimCli/bin/Release/net8.0/SimCli.dll envelope <packs-dir> f16a_supersonic.simdef 9300 \
+#     calibration/f16a_supersonic/envelope-acceptance.yaml calibration/f16a_supersonic/ENVELOPE_ACCEPTANCE.md
+# Bands are the user-approved B2_2 locked gates; the advisory online-check note's
+# extra sea-level turn band is reported separately in the run summary, not gated here.
+schema_version: 1
+max_load_factor: 9.0
+
+top_speed:
+  sea_level:
+    altitude_m: 0.0
+    mach_min: 1.15
+    mach_max: 1.25
+    q_kpa_min: 93.8
+    q_kpa_max: 110.8
+    q_tolerance_kpa: 0.25
+    ps_tolerance_mps: 0.001
+  high:
+    altitude_m: 11000.0
+    mach_min: 1.90
+    mach_max: 2.05
+    tas_mps_min: 560.6
+    tas_mps_max: 604.9
+    tas_tolerance_mps: 0.2
+    ps_tolerance_mps: 0.001
+
+transonic:
+  altitude_m: 10000.0
+  from_mach: 0.90
+  to_mach: 1.20
+  mach_step: 0.01
+  min_ps_mps: 0.0
+  trim_knots: [0.80, 0.85, 0.90, 0.95, 1.00, 1.05, 1.10, 1.15, 1.20, 1.25]
+  max_trim_residual: 1.0e-8
+
+sustained_turn:
+  altitude_m: 4600.0
+  max_load_factor: 9.0
+  turn_rate_deg_s_min: 14.0
+  turn_rate_deg_s_max: 17.0
+
+trim_sanity:
+  max_residual: 1.0e-8
+  level_probes:
+    - { altitude_m: 10000.0, mach: 0.90, branch: dry }
+    - { altitude_m: 10000.0, mach: 1.50, branch: ab }
+  turn_probes:
+    - { altitude_m: 4600.0, mach: 0.80, load_factor: 3.0, branch: dry }
+    - { altitude_m: 4600.0, mach: 0.80, load_factor: 7.0, branch: ab }
+  gap_probe:
+    altitude_m: 10000.0
+    mach: 1.00

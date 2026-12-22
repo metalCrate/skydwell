@@ -123,14 +123,21 @@ YAML inherits the same tags through its comments and `meta.estimates`.
   loss): `engineering_estimate_calibrated`.
 - `dry_idle_thrust_table`: `0.055 * dry_mil_thrust(M,h)` at every knot:
   `engineering_estimate_calibrated`.
-- `dry_mil_thrust_table`: `61000 * sigma(h)^0.80 * RAM_FACTOR(M)`:
+- `dry_mil_thrust_table`: `61000 * sigma(h)^0.80 * RAM_FACTOR(M) * MIL_RAM_BOOST(M)`:
   `engineering_estimate_calibrated`; SLS anchor from the user-supplied class.
+  `MIL_RAM_BOOST` is a dry-only transonic ram-recovery factor on `ENGINE_MACH`
+  (1.000 below M 1.0, 1.070 at M 1.1, peaking 1.165 at M 1.2, 1.140 at M 1.35,
+  1.070 at M 1.5, 1.020 at M 1.65, 1.000 from M 1.8); it was calibrated in
+  B2_2 so 10 km level trim at M 1.15-1.25 stays on a smooth dry branch above
+  the light-off gap. It does not affect the AB decks, top speed, sustained
+  turn or full-throttle transonic Ps.
 - `ab_max_thrust_table` (TOTAL max AB thrust): `100000 * sigma(h)^0.50 *
   RAM_FACTOR(M)`: `engineering_estimate_calibrated`; SLS anchor from the
   user-supplied class.
-- `RAM_FACTOR`: 1.000 at M 0, 1.120 at M 0.6, 1.300 at M 0.8, 1.420 at M 1.0,
-  rising to a plateau 1.550 at M 1.8-1.9, rolling off to 1.520 at M 2.0 and
-  1.380 at M 2.2 (`RAM_MACH` / `RAM_FACTOR`): `engineering_estimate_calibrated`.
+- `RAM_FACTOR`: 1.000 at M 0, 1.100 at M 0.6, 1.200 at M 0.8, 1.345 at M 1.0,
+  rising to a peak 1.570 at M 1.9, rolling off to 1.545 at M 2.0 and 1.385 at
+  M 2.2 (`RAM_MACH` / `RAM_FACTOR`): `engineering_estimate_calibrated`,
+  calibrated in B2_2 against the static envelope bands.
 - `tsfc_dry_kg_per_n_s_table`: `2.08e-5 * (1 + 0.06 M) * (1 + 0.03 (1 - sigma(h)))`
   kg/(N·s): `engineering_estimate_calibrated`; SLS static value 2.08e-5 is
   inside the user-supplied dry class range.
