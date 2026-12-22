@@ -3,8 +3,8 @@
 ## Configuration
 
 - airframe pack: `f16a_supersonic.simdef`
-- airframe pack sha256: `ea4b9f8b272608b60bd01c60f61aff998e050f8597bd8e5030adf614138150dc`
-- config-set hash: `0xabb752e25aeeb6b8`
+- airframe pack sha256: `ba060206657b120a60ddb7132a1e41d5824114012c472fe38a1dd36f10d37555`
+- config-set hash: `0xc4d3d55151847384`
 - gross mass kg: 9300.00
 - fuel kg: 2000.00 (tank capacity kg: 3162.00; fuel = clamp(gross - declared empty mass, 0, capacity))
 - ballast kg: 0.00 (mass-only loading outside the tank: negative means mass removed from the declared empty airframe)

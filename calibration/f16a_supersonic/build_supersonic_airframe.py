@@ -138,14 +138,19 @@ MIL_RAM_BOOST = [1.000, 1.000, 1.000, 1.000, 1.000, 1.000, 1.000, 1.070, 1.180, 
                  1.000, 1.000, 1.000, 1.000, 1.000]
 
 # ---------------------------------------------------------------------------
-# Generic 9 g / -3 g FBW baseline.  [engineering_estimate_calibrated]
+# Generic 9 g / -3 g FBW law.  [engineering_estimate_calibrated]
 # Only existing SimCore fields; explicitly generic FBW, not an F-16 FLCS law.
+# B2R_4 bakes the reviewed B2R_3 winner (c1c7aae): yaw damping 1.20 -> 1.50 s,
+# pitch damping 2.40 -> 2.49 s, load-factor proportional 0.07 -> 0.0635 and
+# integral 0.30 -> 0.3155 /s. Roll damping 0.35 s, pitch tail exponent 1.0 and
+# lateral tail exponent 0.0 stay at the authored values, so both gain schedules
+# below are unchanged. No SimCore/configs promotion is implied.
 # ---------------------------------------------------------------------------
 # 60 / 80 / 120 deg/s pitch/roll/yaw slew rates; rounded legacy research values.
 ACTUATORS_RAD_PER_S = {"pitch": 1.0472, "roll": 1.3963, "yaw": 2.0944}
 # Generic FBW damping and reciprocal gain schedule compatible with the tuner's
 # generic-fbw adapter (pitch schedule >= 3 reciprocal knots; two lateral knots).
-DAMPING_S = {"pitch": 2.4, "roll": 0.35, "yaw": 1.2}
+DAMPING_S = {"pitch": 2.49, "roll": 0.35, "yaw": 1.50}
 PITCH_GAIN_SCHEDULE = [
     (1000.0, 1.0),
     (50000.0, 0.35),
@@ -160,7 +165,7 @@ LATERAL_GAIN_SCHEDULE = [(1000.0, 1.0), (50000.0, 0.35)]
 # Soft load-factor command law.  A small knee (0.10 g) keeps full-stick shaped
 # targets close to the nominal 9.0 / -3.0 g limits (~8.976 / -2.976 g).
 LOAD_FACTOR = {"maximum_lin": 9.0, "minimum_lin": -3.0, "knee_lin": 0.10,
-               "proportional_lin": 0.07, "integral_per_s": 0.30}
+               "proportional_lin": 0.0635, "integral_per_s": 0.3155}
 ANGLE_OF_ATTACK = {"maximum_deg": 25.0, "minimum_deg": -8.0, "knee_lin": 0.2, "gain_per_rad": 8.0}
 
 # ---------------------------------------------------------------------------
@@ -407,7 +412,7 @@ meta:
     - "B2R_1 F1 propulsion recalibration: AB and dry MIL density lapse both use sigma_geom^0.80 at geometric altitude with SimCore's geopotential ISA conversion; ram factor rises from 1.000 at M0 through 1.250 at M1.0 to 2.160 at M2.0 (2.150/2.050 at M2.1/M2.2); dry MIL has a small transonic ram boost peaking 1.180 at M1.2 to keep 10 km trim on the dry branch. This removes the old AB sigma^0.50 flat lapse (+49.5% at 10 km M1.0 vs ICAS). ICAS/NESC are provisional repo-held comparative references, not flight-test validation; high-Mach ram recovery is an engineering estimate calibrated to retain the approved top-speed band."
     - "Mass model: 7300 kg dry operating mass at 25% MAC plus 3162 kg internal fuel; combat loading pinned at 2000 kg fuel (63.25% tank) = 9300 kg gross, burned initialization 1162 kg. Empty/full inertia scale the inherited NESC inertia so combat loading exactly reproduces 12874.8/75673.6/85552.1 kg*m2 with Ixz=1331.4 kg*m2; full_cg_shift_x_m=0.0 keeps the 25% MAC CG. This fuel-dependent mass/inertia split is an engineering estimate, not NESC-sourced."
     - "Whole-aircraft Mach AC shift rises to 0.155-0.18 MAC aft supersonically with zero delta_cm0; wave drag is zero at M<=0.80, peaks near M1.15 and tapers supersonically with a C_L^2 dependence. C0 piecewise-linear/bilinear evaluation only (B1 semantics); no per-term Mach axes are added."
-    - "Generic 9 g / -3 g FBW baseline: actuators 1.0472/1.3963/2.0944 rad/s, damping 2.4/0.35/1.2 s, reciprocal pitch gain schedule with 300 kPa tail, two-knot lateral schedule, soft load-factor law (max 9, min -3, knee 0.10, proportional 0.07, integral 0.30/s) and 25/-8 deg alpha limiter. This is a tuned generic FBW test law, not a measured F-16 FLCS CAT I law; full-stick shaped targets are about +8.976/-2.976 g."
+    - "Generic 9 g / -3 g FBW (B2R_4 tuned, reviewed B2R_3 winner c1c7aae): actuators 1.0472/1.3963/2.0944 rad/s, damping pitch/roll/yaw 2.49/0.35/1.50 s, reciprocal pitch gain schedule with exponent 1.0 and 300 kPa tail, two-knot lateral schedule with exponent 0.0, soft load-factor law (max 9, min -3, knee 0.10, proportional 0.0635, integral 0.3155/s) and 25/-8 deg alpha limiter. This is a tuned generic FBW test law, not a measured F-16 FLCS CAT I law; full-stick shaped targets are about +8.976/-2.976 g."
     - "Thermal template: SimCore default_aircraft generic preset with nozzle exit area 0.65 m2 and nozzle idle/MIL/AB temperatures 480/700/1050 K; authored afterburner_on is ignored on the dual-regime path. Generic engine-backed estimate only, not a measured F-16/F100 IR signature."
     - "Pinned clean air-to-air configuration: clean drag index 0, no pylons, tanks, stores or landing gear; ISA still air; no Track C structural/fatigue/G-LOC mechanics."
 mass_kg: {n(DRY_OPERATING_MASS_KG)}

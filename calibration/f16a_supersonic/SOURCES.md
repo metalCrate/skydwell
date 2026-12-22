@@ -312,23 +312,30 @@ flight-test or validated supersonic thrust claim is made.
   (ignored at runtime because B1 drives dual-regime airframes from post-lag
   engine fractions). Not a measured F-16/F100 IR signature.
 
-### `control` (generic 9 g / -3 g FBW baseline)
+### `control` (generic 9 g / -3 g FBW, B2R_4 tuned)
 
 - `actuators` pitch 1.0472 rad/s (60°/s), roll 1.3963 rad/s (80°/s), yaw
-  2.0944 rad/s (120°/s); `damping` pitch 2.4 s, roll 0.35 s, yaw 1.2 s;
-  `gain_schedule` (1000 Pa,1.0), (50000 Pa,0.35), reciprocal tail at
-  75/100/150/200/250/300 kPa; `lateral_gain_schedule` (1000 Pa,1.0),
-  (50000 Pa,0.35); `angle_of_attack` maximum +25°, minimum -8°, knee 0.2,
+  2.0944 rad/s (120°/s); `angle_of_attack` maximum +25°, minimum -8°, knee 0.2,
   gain 8/rad: `sourced_in_repo_daveml_base` (same values and shape as the base
   draft's generic test law). These base values were themselves guessed/tuned
   test settings, not F-16 FLCS laws.
-- `load_factor`: `maximum_lin: 9.0`, `minimum_lin: -3.0`, `knee_lin: 0.10`,
-  `proportional_lin: 0.07`, `integral_per_s: 0.30`: `engineering_estimate_calibrated`.
-  Full-stick shaped command targets are approximately +8.976 / -2.976 g
+- B2R_4 (2026-12-22, reviewed B2R_3 winner at commit `c1c7aae`) bakes the
+  generic-FBW gains selected on the F1 propulsion asset: `damping` pitch
+  **2.49 s**, roll **0.35 s**, yaw **1.50 s**; `load_factor` `maximum_lin: 9.0`,
+  `minimum_lin: -3.0`, `knee_lin: 0.10`, `proportional_lin: 0.0635`,
+  `integral_per_s: 0.3155`: `engineering_estimate_calibrated` (the pitch
+  damping, yaw damping and load-factor P/I values are tuned; roll damping and
+  the actuator/alpha limits are unchanged from the inherited generic test law).
+- The pitch gain shape is unchanged from B2: `gain_schedule` (1000 Pa, 1.0),
+  (50000 Pa, 0.35) and the reciprocal exponent-1.0 tail at
+  75/100/150/200/250/300 kPa; `lateral_gain_schedule` remains the two-knot
+  (1000 Pa, 1.0), (50000 Pa, 0.35) hold at exponent 0.0. B2R_3 confirmed the
+  reviewed winner keeps both tail exponents at these authored values.
+- Full-stick shaped command targets are approximately +8.976 / -2.976 g
   because the tanh knee keeps a 0.10 g soft margin inside the nominal limits.
-- The whole law is explicitly generic FBW, not measured FLCS CAT I. The B2
-  revision may adjust these estimates in the generator with evidence; this
-  manifest's tag classification continues to apply.
+- The whole law is explicitly generic FBW, not measured FLCS CAT I. B2R_4
+  bakes the reviewed winning estimates into the out-of-tree asset only; it does
+  not promote them into `configs/` or claim flight-test validation.
 
 ## Inherited provenance record (verbatim, unchanged)
 

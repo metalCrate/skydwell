@@ -1,6 +1,13 @@
 # B2 revision — B2R_3 high-q lateral stop report
 
-Status: current — stop report; **B2R_3 blocked by mandatory stop condition 2**, B2R_4/B2R_5 not started.
+Status: superseded
+superseded_by: "Docs/Handoffs/B2R_TUNING_AND_ASSET_FINALIZATION.md"
+
+Superseded by the user-approved scope amendment (Moldarium event 1744: strict absolute physical
+ceilings for pure `pitch_pull` lateral gates, unmodified ratios on excited lateral protocols) and
+the completed B2R_3 retune (`c1c7aae`) / B2R_4 out-of-tree asset finalization. This report is kept
+for provenance of the original mandatory stop condition 2 and its traces; the statements below
+describe the state before that amendment, when B2R_3 was blocked and B2R_4/B2R_5 had not started.
 
 ## Outcome
 

@@ -607,18 +607,18 @@ public sealed class ControlPowerPerturbationTests
         ControlSystem baseLaw = baseline.Definition.Control!;
         ControlSystem law = identity.Definition.Control!;
         AssertNearlyEqual("authored pitch damping", baseLaw.DampingS.X, law.DampingS.X);
-        AssertNearlyEqual("authored pitch damping value", 2.4, law.DampingS.X);
+        AssertNearlyEqual("authored pitch damping value", 2.49, law.DampingS.X);
         AssertNearlyEqual("authored roll damping value", 0.35, law.DampingS.Y);
-        AssertNearlyEqual("authored yaw damping value", 1.2, law.DampingS.Z);
+        AssertNearlyEqual("authored yaw damping value", 1.50, law.DampingS.Z);
         Assert.True(law.LoadFactor.HasValue);
-        AssertNearlyEqual("authored load-factor proportional gain", 0.07, law.LoadFactor!.Value.ProportionalLin);
-        AssertNearlyEqual("authored load-factor integral gain", 0.3, law.LoadFactor.Value.IntegralPerS);
+        AssertNearlyEqual("authored load-factor proportional gain", 0.0635, law.LoadFactor!.Value.ProportionalLin);
+        AssertNearlyEqual("authored load-factor integral gain", 0.3155, law.LoadFactor.Value.IntegralPerS);
         AssertNearlyEqual("authored maximum load factor", 9.0, law.LoadFactor.Value.MaximumLin);
         AssertNearlyEqual("authored minimum load factor", -3.0, law.LoadFactor.Value.MinimumLin);
         AssertNearlyEqual("authored load-factor knee", 0.1, law.LoadFactor.Value.KneeLin);
-        AssertNearlyEqual("default parameter value pitch_damping_s", 2.4, identity.ParameterValues["pitch_damping_s"]);
-        AssertNearlyEqual("default parameter value lf_proportional", 0.07, identity.ParameterValues["lf_proportional"]);
-        AssertNearlyEqual("default parameter value lf_integral", 0.3, identity.ParameterValues["lf_integral"]);
+        AssertNearlyEqual("default parameter value pitch_damping_s", 2.49, identity.ParameterValues["pitch_damping_s"]);
+        AssertNearlyEqual("default parameter value lf_proportional", 0.0635, identity.ParameterValues["lf_proportional"]);
+        AssertNearlyEqual("default parameter value lf_integral", 0.3155, identity.ParameterValues["lf_integral"]);
     }
 
     [Fact]
@@ -742,7 +742,7 @@ public sealed class ControlPowerPerturbationTests
         string specText = File.ReadAllText(fixture.SpecPath);
 
         // Existing strict-parser bounds still apply to the new parameters: default outside [min, max].
-        string invalidDefault = ReplaceOnce(specText, "default: 2.4", "default: 7.0");
+        string invalidDefault = ReplaceOnce(specText, "default: 2.49", "default: 7.0");
         string invalidDefaultPath = TestSupport.WriteTempFile(invalidDefault, ".tune.yaml");
         try
         {
@@ -759,9 +759,9 @@ public sealed class ControlPowerPerturbationTests
         // A default inside the declared bounds but different from the authored field is rejected by the adapter.
         var mismatches = new (string OldText, string NewText, string Target)[]
         {
-            ("default: 2.4", "default: 2.3", "damping.pitch_s"),
-            ("default: 0.07", "default: 0.08", "load_factor.proportional_lin"),
-            ("default: 0.3\n", "default: 0.4\n", "load_factor.integral_per_s"),
+            ("default: 2.49", "default: 2.48", "damping.pitch_s"),
+            ("default: 0.0635", "default: 0.064", "load_factor.proportional_lin"),
+            ("default: 0.3155\n", "default: 0.3156\n", "load_factor.integral_per_s"),
         };
         foreach ((string oldText, string newText, string target) in mismatches)
         {
@@ -949,11 +949,11 @@ public sealed class ControlPowerPerturbationTests
     }
 
     private static string AuthorityParameters() => ParametersYaml(
-        ("roll_damping_s", GenericFbwAdapter.RollDampingTarget, 0.22, 0.75, 0.35, 0.50),
-        ("yaw_damping_s", GenericFbwAdapter.YawDampingTarget, 0.80, 2.40, 1.20, 0.50),
-        ("pitch_damping_s", GenericFbwAdapter.PitchDampingTarget, 0.80, 6.00, 2.40, 0.50),
-        ("lf_proportional", GenericFbwAdapter.LoadFactorProportionalTarget, 0.03, 0.20, 0.07, 0.50),
-        ("lf_integral", GenericFbwAdapter.LoadFactorIntegralTarget, 0.10, 1.00, 0.30, 0.50));
+        ("roll_damping_s", GenericFbwAdapter.RollDampingTarget, 0.15, 0.90, 0.35, 0.50),
+        ("yaw_damping_s", GenericFbwAdapter.YawDampingTarget, 0.50, 3.00, 1.50, 0.50),
+        ("pitch_damping_s", GenericFbwAdapter.PitchDampingTarget, 0.80, 6.00, 2.49, 0.50),
+        ("lf_proportional", GenericFbwAdapter.LoadFactorProportionalTarget, 0.02, 0.25, 0.0635, 0.50),
+        ("lf_integral", GenericFbwAdapter.LoadFactorIntegralTarget, 0.05, 1.50, 0.3155, 0.50));
 
     private static string ParametersYaml(params (string Id, string Target, double Min, double Max, double Default, double Weight)[] parameters)
     {
@@ -987,6 +987,10 @@ public sealed class ControlPowerPerturbationTests
 
     private static Fixture LoadB2Fixture(string? parametersYaml = null, Func<string, string>? transform = null)
     {
+        // The supersonic asset bakes the reviewed B2R_3 winner, so its authored defaults no longer
+        // equal the generic subsonic template's three defaults. Always supply the current B2
+        // defaults/bounds unless a test overrides the parameter block explicitly.
+        parametersYaml ??= AuthorityParameters();
         string assetPath = Path.Combine(TestSupport.Root, B2AssetRelativePath.Replace('/', Path.DirectorySeparatorChar));
         Assert.True(File.Exists(assetPath), $"Track B2 generated airframe is missing: {assetPath}");
         string yaml = File.ReadAllText(assetPath);

@@ -181,7 +181,7 @@ public sealed class F16aSupersonicTests
     }
 
     [Fact]
-    public void GenericFbwBaselineAuthorsNineByNegativeThreeLimitsAndEngineBackedThermalTemplate()
+    public void GenericFbwFinalAssetAuthorsNineByNegativeThreeLimitsAndEngineBackedThermalTemplate()
     {
         (AirframeDefinition definition, _, _) = LoadB2();
         ControlSystem control = definition.Control!;
@@ -189,14 +189,15 @@ public sealed class F16aSupersonicTests
         Assert.Equal(9.0, law.MaximumLin);
         Assert.Equal(-3.0, law.MinimumLin);
         Assert.Equal(0.10, law.KneeLin);
-        Assert.Equal(0.07, law.ProportionalLin);
-        Assert.Equal(0.30, law.IntegralPerS);
+        // B2R_4 baked the reviewed B2R_3 winner gains into the out-of-tree generic FBW.
+        Assert.Equal(0.0635, law.ProportionalLin);
+        Assert.Equal(0.3155, law.IntegralPerS);
         Assert.Equal(1.0472, control.SlewRadPerS.X, 9);
         Assert.Equal(1.3963, control.SlewRadPerS.Y, 9);
         Assert.Equal(2.0944, control.SlewRadPerS.Z, 9);
-        Assert.Equal(2.4, control.DampingS.X, 9);
+        Assert.Equal(2.49, control.DampingS.X, 9);
         Assert.Equal(0.35, control.DampingS.Y, 9);
-        Assert.Equal(1.2, control.DampingS.Z, 9);
+        Assert.Equal(1.5, control.DampingS.Z, 9);
         AlphaLimit alpha = control.Alpha!.Value;
         Assert.Equal(25.0 * Math.PI / 180.0, alpha.MaximumRad, 9);
         Assert.Equal(-8.0 * Math.PI / 180.0, alpha.MinimumRad, 9);

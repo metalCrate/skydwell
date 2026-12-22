@@ -1,6 +1,6 @@
 [
   {
-    "candidate": "baseline",
+    "candidate": "baseline_tuned",
     "train_feasible": "True",
     "holdout_passed": "True",
     "rules": 0,
@@ -11,7 +11,18 @@
     "first_train_failure": ""
   },
   {
-    "candidate": "tuned_winner",
+    "candidate": "old_b2_winner",
+    "train_feasible": "False",
+    "holdout_passed": "True",
+    "rules": 2,
+    "cats": "handling",
+    "nominal_train_failed": 1,
+    "corner_failed": 5,
+    "holdout_failed": 0,
+    "first_train_failure": "handling_load_factor_late_oscillation: load_factor_late_zero_crossings=3 exceeds max 2"
+  },
+  {
+    "candidate": "old_b2_lateral_gains_only",
     "train_feasible": "True",
     "holdout_passed": "True",
     "rules": 0,
@@ -22,26 +33,37 @@
     "first_train_failure": ""
   },
   {
-    "candidate": "low_pitch_damping_high_gains",
+    "candidate": "f1_authored_defaults",
     "train_feasible": "False",
-    "holdout_passed": "False",
-    "rules": 21,
-    "cats": "envelope;handling;non_regression;validity",
-    "nominal_train_failed": 14,
-    "corner_failed": 84,
-    "holdout_failed": 10,
-    "first_train_failure": "validity.aero_flags: aerodynamic tables reported out-of-range flags"
+    "holdout_passed": "True",
+    "rules": 2,
+    "cats": "handling",
+    "nominal_train_failed": 1,
+    "corner_failed": 5,
+    "holdout_failed": 0,
+    "first_train_failure": "handling_load_factor_late_oscillation: load_factor_late_zero_crossings=3 exceeds max 2"
   },
   {
-    "candidate": "high_pitch_damping_low_gains",
+    "candidate": "target_corner_over_070",
     "train_feasible": "False",
-    "holdout_passed": "False",
-    "rules": 7,
-    "cats": "handling;non_regression",
-    "nominal_train_failed": 17,
-    "corner_failed": 100,
-    "holdout_failed": 12,
-    "first_train_failure": "handling_load_factor_late_amplitude: load_factor_late_amplitude_ratio=0.16900002824591084 exceeds max 0.12"
+    "holdout_passed": "True",
+    "rules": 1,
+    "cats": "handling",
+    "nominal_train_failed": 0,
+    "corner_failed": 1,
+    "holdout_failed": 0,
+    "first_train_failure": "handling_pitch_pull_load_overshoot: load_factor_overshoot_ratio=0.7022321425839432 exceeds max 0.7"
+  },
+  {
+    "candidate": "base_non_target_over_065",
+    "train_feasible": "False",
+    "holdout_passed": "True",
+    "rules": 1,
+    "cats": "handling",
+    "nominal_train_failed": 0,
+    "corner_failed": 2,
+    "holdout_failed": 0,
+    "first_train_failure": "handling_pitch_pull_load_overshoot: load_factor_overshoot_ratio=0.7497106525238135 exceeds max 0.7"
   },
   {
     "candidate": "flat_pitch_tail",
@@ -66,28 +88,6 @@
     "first_train_failure": ""
   },
   {
-    "candidate": "track_a_lateral_tail",
-    "train_feasible": "False",
-    "holdout_passed": "False",
-    "rules": 1,
-    "cats": "non_regression",
-    "nominal_train_failed": 1,
-    "corner_failed": 7,
-    "holdout_failed": 1,
-    "first_train_failure": "nonregression_roll_rate_peak: roll_rate_dps_peak_abs=224.31408811862968 regresses beyond baseline 195.7957501145262 + 0.1 relative allowance (215.3753251259788)"
-  },
-  {
-    "candidate": "low_roll_damping",
-    "train_feasible": "False",
-    "holdout_passed": "False",
-    "rules": 4,
-    "cats": "envelope;non_regression",
-    "nominal_train_failed": 4,
-    "corner_failed": 24,
-    "holdout_failed": 3,
-    "first_train_failure": "envelope_roll_rate_peak: roll_rate_dps_peak_abs=305.5256635816192 exceeds max 240"
-  },
-  {
     "candidate": "high_roll_damping",
     "train_feasible": "True",
     "holdout_passed": "True",
@@ -99,15 +99,37 @@
     "first_train_failure": ""
   },
   {
-    "candidate": "low_yaw_damping",
+    "candidate": "track_a_lateral_tail",
     "train_feasible": "False",
     "holdout_passed": "False",
     "rules": 4,
-    "cats": "handling",
-    "nominal_train_failed": 3,
-    "corner_failed": 18,
+    "cats": "envelope;handling;non_regression",
+    "nominal_train_failed": 4,
+    "corner_failed": 26,
     "holdout_failed": 2,
-    "first_train_failure": "handling_sideslip_late_amplitude: sideslip_deg_late_amplitude_ratio=0.10067004258302735 exceeds max 0.08"
+    "first_train_failure": "envelope_roll_rate_peak: roll_rate_dps_peak_abs=240.1103218335912 exceeds max 240"
+  },
+  {
+    "candidate": "low_roll_damping",
+    "train_feasible": "False",
+    "holdout_passed": "False",
+    "rules": 5,
+    "cats": "envelope;handling;non_regression",
+    "nominal_train_failed": 7,
+    "corner_failed": 43,
+    "holdout_failed": 5,
+    "first_train_failure": "envelope_roll_rate_peak: roll_rate_dps_peak_abs=247.04439406202985 exceeds max 240"
+  },
+  {
+    "candidate": "low_yaw_damping",
+    "train_feasible": "False",
+    "holdout_passed": "False",
+    "rules": 8,
+    "cats": "handling;non_regression",
+    "nominal_train_failed": 9,
+    "corner_failed": 58,
+    "holdout_failed": 5,
+    "first_train_failure": "handling_pitch_pull_roll_rate_peak: roll_rate_dps_peak_abs=3.653260843862191 exceeds max 3"
   },
   {
     "candidate": "high_yaw_damping",
@@ -115,10 +137,32 @@
     "holdout_passed": "False",
     "rules": 1,
     "cats": "non_regression",
-    "nominal_train_failed": 3,
-    "corner_failed": 18,
-    "holdout_failed": 2,
-    "first_train_failure": "nonregression_sideslip_peak: sideslip_deg_peak_abs=1.9466585375886571 regresses beyond baseline 1.0419781149668408 + 0.3 relative allowance (1.354571549456893)"
+    "nominal_train_failed": 2,
+    "corner_failed": 12,
+    "holdout_failed": 1,
+    "first_train_failure": "nonregression_sideslip_peak: sideslip_deg_peak_abs=2.0020292104724335 regresses beyond baseline 1.2605950798026524 + 0.3 relative allowance (1.6387736037434482)"
+  },
+  {
+    "candidate": "lateral_underdamped_triple",
+    "train_feasible": "False",
+    "holdout_passed": "False",
+    "rules": 14,
+    "cats": "envelope;handling;non_regression",
+    "nominal_train_failed": 19,
+    "corner_failed": 114,
+    "holdout_failed": 12,
+    "first_train_failure": "envelope_roll_rate_peak: roll_rate_dps_peak_abs=324.9204086066965 exceeds max 240"
+  },
+  {
+    "candidate": "low_roll_low_yaw",
+    "train_feasible": "False",
+    "holdout_passed": "False",
+    "rules": 13,
+    "cats": "envelope;handling;non_regression",
+    "nominal_train_failed": 16,
+    "corner_failed": 95,
+    "holdout_failed": 11,
+    "first_train_failure": "envelope_roll_rate_peak: roll_rate_dps_peak_abs=260.6908899810256 exceeds max 240"
   },
   {
     "candidate": "high_proportional_only",
@@ -126,10 +170,10 @@
     "holdout_passed": "False",
     "rules": 9,
     "cats": "envelope;handling;non_regression;validity",
-    "nominal_train_failed": 13,
-    "corner_failed": 78,
+    "nominal_train_failed": 22,
+    "corner_failed": 130,
     "holdout_failed": 9,
-    "first_train_failure": "validity.aero_flags: aerodynamic tables reported out-of-range flags"
+    "first_train_failure": "handling_pitch_pull_load_overshoot: load_factor_overshoot_ratio=1.0362823781036095 exceeds max 0.65"
   },
   {
     "candidate": "low_proportional_only",
@@ -146,12 +190,12 @@
     "candidate": "high_integral_only",
     "train_feasible": "False",
     "holdout_passed": "False",
-    "rules": 9,
+    "rules": 11,
     "cats": "envelope;handling;non_regression",
-    "nominal_train_failed": 12,
-    "corner_failed": 73,
+    "nominal_train_failed": 22,
+    "corner_failed": 131,
     "holdout_failed": 8,
-    "first_train_failure": "envelope_load_factor_max: load_factor_max=10.935779452798071 exceeds max 10.3"
+    "first_train_failure": "envelope_load_factor_max: load_factor_max=10.811368748654786 exceeds max 10.3"
   },
   {
     "candidate": "low_integral_only",
@@ -159,21 +203,43 @@
     "holdout_passed": "False",
     "rules": 8,
     "cats": "handling;non_regression",
-    "nominal_train_failed": 15,
-    "corner_failed": 92,
-    "holdout_failed": 11,
-    "first_train_failure": "handling_loaded_pull_attains_target: load_factor_target_attainment_ratio=1.0491429441200246 is below min 1.08"
+    "nominal_train_failed": 29,
+    "corner_failed": 172,
+    "holdout_failed": 13,
+    "first_train_failure": "handling_loaded_pull_attains_target: load_factor_target_attainment_ratio=0.7396774755761578 is below min 1.08"
   },
   {
     "candidate": "low_pitch_damping_only",
     "train_feasible": "False",
     "holdout_passed": "False",
-    "rules": 9,
+    "rules": 11,
     "cats": "envelope;handling;non_regression;validity",
     "nominal_train_failed": 14,
-    "corner_failed": 83,
+    "corner_failed": 82,
     "holdout_failed": 10,
     "first_train_failure": "validity.aero_flags: aerodynamic tables reported out-of-range flags"
+  },
+  {
+    "candidate": "low_pitch_damping_high_gains",
+    "train_feasible": "False",
+    "holdout_passed": "False",
+    "rules": 19,
+    "cats": "envelope;handling;non_regression;validity",
+    "nominal_train_failed": 23,
+    "corner_failed": 138,
+    "holdout_failed": 10,
+    "first_train_failure": "validity.aero_flags: aerodynamic tables reported out-of-range flags"
+  },
+  {
+    "candidate": "high_pitch_damping_low_gains",
+    "train_feasible": "False",
+    "holdout_passed": "False",
+    "rules": 7,
+    "cats": "handling;non_regression",
+    "nominal_train_failed": 29,
+    "corner_failed": 174,
+    "holdout_failed": 14,
+    "first_train_failure": "handling_load_factor_late_amplitude: load_factor_late_amplitude_ratio=0.16490911728267676 exceeds max 0.12"
   },
   {
     "candidate": "pio_extreme",
@@ -181,8 +247,8 @@
     "holdout_passed": "False",
     "rules": 23,
     "cats": "envelope;handling;non_regression;validity",
-    "nominal_train_failed": 14,
-    "corner_failed": 85,
+    "nominal_train_failed": 23,
+    "corner_failed": 138,
     "holdout_failed": 10,
     "first_train_failure": "validity.aero_flags: aerodynamic tables reported out-of-range flags"
   },
@@ -190,23 +256,12 @@
     "candidate": "pio_flat_tail",
     "train_feasible": "False",
     "holdout_passed": "False",
-    "rules": 13,
+    "rules": 14,
     "cats": "envelope;handling;non_regression;validity",
-    "nominal_train_failed": 14,
-    "corner_failed": 84,
+    "nominal_train_failed": 23,
+    "corner_failed": 138,
     "holdout_failed": 10,
     "first_train_failure": "validity.aero_flags: aerodynamic tables reported out-of-range flags"
-  },
-  {
-    "candidate": "lateral_underdamped_triple",
-    "train_feasible": "False",
-    "holdout_passed": "False",
-    "rules": 9,
-    "cats": "envelope;handling;non_regression",
-    "nominal_train_failed": 6,
-    "corner_failed": 36,
-    "holdout_failed": 4,
-    "first_train_failure": "envelope_roll_rate_peak: roll_rate_dps_peak_abs=353.69682858170574 exceeds max 240"
   },
   {
     "candidate": "sluggish_pitch_triple",
@@ -214,31 +269,9 @@
     "holdout_passed": "False",
     "rules": 7,
     "cats": "handling;non_regression",
-    "nominal_train_failed": 16,
-    "corner_failed": 96,
-    "holdout_failed": 12,
-    "first_train_failure": "handling_load_factor_late_amplitude: load_factor_late_amplitude_ratio=0.188711785109931 exceeds max 0.12"
-  },
-  {
-    "candidate": "winner_flat_tail",
-    "train_feasible": "True",
-    "holdout_passed": "True",
-    "rules": 0,
-    "cats": "",
-    "nominal_train_failed": 0,
-    "corner_failed": 0,
-    "holdout_failed": 0,
-    "first_train_failure": ""
-  },
-  {
-    "candidate": "winner_pio_gains",
-    "train_feasible": "False",
-    "holdout_passed": "False",
-    "rules": 20,
-    "cats": "envelope;handling;non_regression;validity",
-    "nominal_train_failed": 14,
-    "corner_failed": 84,
-    "holdout_failed": 10,
-    "first_train_failure": "validity.aero_flags: aerodynamic tables reported out-of-range flags"
+    "nominal_train_failed": 29,
+    "corner_failed": 174,
+    "holdout_failed": 14,
+    "first_train_failure": "handling_load_factor_late_amplitude: load_factor_late_amplitude_ratio=0.13491033058434834 exceeds max 0.12"
   }
 ]

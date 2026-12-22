@@ -16,35 +16,30 @@ aircraft:
   atmosphere_key: standard-atmosphere.simdef
   gross_mass_kg: 9300
 
-# B2R_3 / B2R_4: re-anchored to the B2R_1 recalibrated F1 asset and its fresh out-of-tree pack.
+# B2R_4: re-anchored to the final out-of-tree asset, which bakes the reviewed B2R_3 winner
+# (commit c1c7aae) into the F1 propulsion airframe: yaw damping 1.50 s, pitch damping 2.49 s,
+# proportional 0.0635, integral 0.3155 /s; roll 0.35 s, pitch tail 1.0 and lateral tail 0 unchanged.
 # `AircraftTuner bake-identity` prints these three hashes. The old B2 vI asset (2c8dbd25... /
-# 1a19fefe...) and its tuning reports are historical, superseded evidence.
+# 1a19fefe...) and the F1 asset (be8fc572... / ea4b9f8b...) are historical, superseded evidence.
+# The winner passes every rule on the frozen baseline as well as on all candidates, so no
+# baseline gate waiver is needed in this final spec.
 baseline:
-  id: f16a-supersonic-derived-f1
-  airframe_yaml_sha256: be8fc572285e00ace5cdde97f635fbd487aa8aa8fa2f38dc152d9ad7b41dcd91
-  airframe_pack_sha256: ea4b9f8b272608b60bd01c60f61aff998e050f8597bd8e5030adf614138150dc
+  id: f16a-supersonic-b2r4-tuned
+  airframe_yaml_sha256: 82a6fb07af7eb41131b8e4f3b096663b229d65f4b55c77fff0714c8848424e4d
+  airframe_pack_sha256: ba060206657b120a60ddb7132a1e41d5824114012c472fe38a1dd36f10d37555
   atmosphere_pack_sha256: 9a805b4b2ac760697a8f6f1d212c1020402dc23b4f91b05a42fac1d130837824
-  # Only these two declared rules fail for the frozen F1 baseline; every candidate and the winner
-  # are still gated by all 42 rules. Both are real longitudinal F1 residuals to be resolved by the
-  # tuned pitch law, not lateral-ratio artifacts:
-  # - handling_pitch_pull_load_overshoot: 0.72063 at the existing low-q k_deltae=1.20 corner
-  #   (11 km M0.90 full-stick pull), above that corner's approved 0.70 bound (base bound is 0.65);
-  #   baseline nominal is 0.6116.
-  # - handling_load_factor_late_oscillation: 3 > 2 load late zero crossings at 1 km M1.32 in five
-  #   of seven conditions (nominal, aileron-/+ and slew-/+ corners).
-  gate_waivers: [handling_pitch_pull_load_overshoot, handling_load_factor_late_oscillation]
 
 # Seven authored-anchor controller targets. Defaults equal the baked authored values exactly:
-# damping.roll_s=0.35, damping.yaw_s=1.20, damping.pitch_s=2.40, gain_schedule.exponent=1.0
+# damping.roll_s=0.35, damping.yaw_s=1.50, damping.pitch_s=2.49, gain_schedule.exponent=1.0
 # (reciprocal 50 kPa/300 kPa pitch tail), lateral_gain_schedule.exponent=0.0 (two-knot lateral hold),
-# load_factor.proportional_lin=0.07, load_factor.integral_per_s=0.30.
+# load_factor.proportional_lin=0.0635, load_factor.integral_per_s=0.3155.
 # Bounds are deliberately wide enough to include brittle candidates used for known-bad gate probes
 # (see evidence/known_bad_gate_matrix.csv) while keeping the defaults anchored. The B2-era "R/(P+R)
 # in 1-5%" calibration band belonged to the old vI asset/default set and is NOT a B2R_3 requirement
-# (user-approved scope amendment event 1747 does not carry it). On the F1 asset this spec's winner
-# has P=16.53389872, R=0.03213795, total=16.56603667, so R/(P+R)=0.194% (0.19%), below that old
-# band; see evidence/tuning/winner_margins.md. Regularization remains an anchoring tie-breaker, and
-# B2R_4 re-anchors the defaults to the reviewed winner, which removes R at the baseline.
+# (user-approved scope amendment event 1747 does not carry it). On the F1 asset the report-only
+# winner had P=16.53389872, R=0.03213795, total=16.56603667, so R/(P+R)=0.194% (0.19%), below that
+# old band; see evidence/tuning/winner_margins.md. Regularization remains an anchoring tie-breaker.
+# B2R_4 re-anchors the defaults to that reviewed winner, which removes R at the baseline.
 controller:
   adapter: generic-fbw
   parameters:
@@ -59,14 +54,14 @@ controller:
       target: damping.yaw_s
       min: 0.50
       max: 3.00
-      default: 1.20
+      default: 1.50
       scale: linear
       regularization_weight: 2.0
     - id: pitch_damping_s
       target: damping.pitch_s
       min: 0.80
       max: 6.00
-      default: 2.40
+      default: 2.49
       scale: linear
       regularization_weight: 2.0
     - id: pitch_tail_exponent
@@ -87,18 +82,18 @@ controller:
       target: load_factor.proportional_lin
       min: 0.02
       max: 0.25
-      default: 0.07
+      default: 0.0635
       scale: linear
       regularization_weight: 3.0
     - id: pitch_integral
       target: load_factor.integral_per_s
       min: 0.05
       max: 1.50
-      default: 0.30
+      default: 0.3155
       scale: linear
       regularization_weight: 3.0
 
-# 17 nominal train cases and 12 independent held-out cases. Every condition is unique across splits
+# 29 nominal train cases and 14 independent held-out cases. Every condition is unique across splits
 # (protocol, altitude, Mach, trim, throttle, settle, duration, target load factor and stick history).
 # Full -1 -> +1 pitch reversals use trim: untrimmed, so the stick is exactly -1.0 before onset and +1.0
 # after onset: the shaped FBW command steps from -2.976159 g to +8.976159 g (step 11.952319 g), rather
@@ -946,11 +941,12 @@ search:
   seed: 20261222
   screen_candidates: 12
   workers: 4
-  # B2R_3 interior-basin seeds (pitch_tail_exponent=1.0 so the authored reciprocal high-q tail
-  # stays unchanged for a simple B2R_4 re-anchor; roll/yaw/lateral_tail stay at authored defaults).
-  # They declare the clean interior of the approved 0.70 low-q k_deltae=1.20 corner basin found by
-  # the independent margin scan, away from both the 2.000 s reversal-settling cliff and the abrupt
-  # holdout reversal count 1->3 boundary; Halton fill and the bounded optimizer refine from here.
+  # B2R_3 interior-basin seeds, retained on the B2R_4 final asset where the baseline is the reviewed
+  # winner (pitch_tail_exponent=1.0 reciprocal high-q tail and lateral_tail_exponent=0.0 unchanged;
+  # yaw 1.50 s is now the authored default; the seeds additionally probe roll 0.50 s around the
+  # clean interior of the approved 0.70 low-q k_deltae=1.20 corner basin, away from both the 2.000 s
+  # reversal-settling cliff and the abrupt holdout reversal count 1->3 boundary). Halton fill and
+  # the bounded optimizer refine from here.
   seed_candidates:
     - {pitch_damping_s: 2.49, pitch_proportional: 0.0635, pitch_integral: 0.3155, pitch_tail_exponent: 1.0, roll_damping_s: 0.50, yaw_damping_s: 1.50, lateral_tail_exponent: 0.0}
     - {pitch_damping_s: 2.50, pitch_proportional: 0.0640, pitch_integral: 0.3180, pitch_tail_exponent: 1.0, roll_damping_s: 0.50, yaw_damping_s: 1.50, lateral_tail_exponent: 0.0}
