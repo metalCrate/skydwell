@@ -793,13 +793,18 @@ public sealed partial class SimWorld
                         if (setup.Definition.HasDualRegimePropulsion)
                         {
                             // Dual-regime airframes emit from the engine's actual post-lag power fractions.
-                            // The authored afterburner flag is ignored on that path.
+                            // The authored afterburner flag is ignored on that path. An empty tank still
+                            // lets the stored fractions follow the command, but there is no combustion:
+                            // the thermal profile is marked engine-out so the nozzle is cold and no
+                            // plume is emitted while Mach skin heating remains.
                             DualRegimeState engine = fs.Engine;
+                            bool hasFuel = FlightDynamics.Mass(setup.Definition, fs.FuelBurnedKg).HasFuel;
                             profile = profile with
                             {
                                 EnginePowerDriven = true,
                                 EngineDryPowerFrac = engine.DryPowerFrac,
                                 EngineAbPowerFrac = engine.AbPowerFrac,
+                                EngineNoFuel = !hasFuel,
                             };
                         }
 

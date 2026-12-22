@@ -211,6 +211,48 @@ public sealed class EoIrLiveCouplingTests
     }
 
     [Fact]
+    public void EngineOutCoolsNozzleAndRemovesPlumeWhileSkinHeatingRemains()
+    {
+        ThermalSourceProfile template = BaseProfile();
+        ThermalSourceProfile hot = EngineProfile(template, 1.0, 0.75, authoredAfterburner: true, throttle: 1.0);
+        ThermalSourceProfile cold = hot with { EngineNoFuel = true };
+        RadiantPrimitive[] hotPrimitives = Evaluate(hot, Astern);
+        RadiantPrimitive[] coldPrimitives = Evaluate(cold, Astern);
+        // Fueled: nozzle, plume and skin. Engine-out: ambient-temperature nozzle and Mach-heated
+        // skin only; the intake face is not visible from astern, and no plume primitive is emitted.
+        Assert.Equal(3, hotPrimitives.Length);
+        Assert.Equal(2, coldPrimitives.Length);
+        Assert.Single(hotPrimitives, p => !p.IsOpaqueSolid);
+        Assert.DoesNotContain(coldPrimitives, p => !p.IsOpaqueSolid);
+
+        RadiantPrimitive hotNozzle = Nozzle(hotPrimitives);
+        RadiantPrimitive coldNozzle = Nozzle(coldPrimitives);
+        double nozzleArea = ThermalSignatureModel.EvaluateNozzleCavityAreaM2(cold, Astern);
+        foreach (SpectralBand band in new[] { SpectralBand.Swir, SpectralBand.MwirCont, SpectralBand.Lwir })
+        {
+            AssertBand(coldNozzle, band,
+                ThermalSignatureModel.GraybodyBandIntensityWsr(template.NozzleEmissivity, nozzleArea, band, cold.AmbientTemperatureK));
+        }
+        Assert.True(coldNozzle.GetIntensityWsr(SpectralBand.MwirCont) < hotNozzle.GetIntensityWsr(SpectralBand.MwirCont));
+        Assert.True(coldNozzle.GetIntensityWsr(SpectralBand.Swir) < hotNozzle.GetIntensityWsr(SpectralBand.Swir));
+
+        // The pattern of optical skin heating does not care whether fuel is present.
+        RadiantPrimitive hotSkin = Skin(hotPrimitives);
+        RadiantPrimitive coldSkin = Skin(coldPrimitives);
+        foreach (SpectralBand band in new[] { SpectralBand.Swir, SpectralBand.MwirCont, SpectralBand.Lwir })
+        {
+            Assert.Equal(hotSkin.GetIntensityWsr(band), coldSkin.GetIntensityWsr(band), 12);
+        }
+        Assert.True(coldSkin.GetIntensityWsr(SpectralBand.MwirCont) > 0.0);
+        Assert.True(coldSkin.GetIntensityWsr(SpectralBand.Swir) > 0.0);
+
+        // A plume-only engine-out profile emits nothing at all.
+        Assert.Empty(Evaluate(PlumeOnly(cold), Astern));
+        // Engine-out is a runtime state of an engine-driven profile, not a legacy opt-in.
+        Assert.Throws<ArgumentOutOfRangeException>(() => Evaluate(template with { EngineNoFuel = true }, Astern));
+    }
+
+    [Fact]
     public void AuthoredAfterburnerAndThrottleAreIgnoredOnTheEngineDrivenPath()
     {
         ThermalSourceProfile template = BaseProfile();
@@ -511,6 +553,59 @@ public sealed class EoIrLiveCouplingTests
         Assert.True(FindPlume(dryScene).GetIntensityWsr(SpectralBand.Swir) < dualPlume.GetIntensityWsr(SpectralBand.Swir));
     }
 
+    [Fact]
+    public void FuelStarvedWorldDropsPlumeAndCoolsNozzleWhileFractionsStillRespond()
+    {
+        SimDefSet assets = DualAssets();
+        AirframeDefinition definition = assets.Airframes["dual.simdef"];
+        IAtmosphereService atmosphere = assets.Atmospheres["air.simdef"];
+        double capacityKg = definition.Fuel!.Value.CapacityKg;
+        FlightState initial = State(new Vec3d(510, 0, 0), 5000) with { FuelBurnedKg = capacityKg };
+        SimWorld world = SimWorld.CreateMultiBody(Dt, 41UL, 8, 32, assets.ConfigSetHash);
+        EntityHandle aircraft = world.SpawnAirframe(assets, "dual.simdef", "air.simdef", null, in initial);
+        world.SetEoIrSunDirectionWorld(new Vec3d(0, 0, -1));
+        world.SetAirframeInput(aircraft, new PlayerInput { ThrottleLin = 1.0 });
+        SimWorld.AdvanceSteps(ref world, default, 30, Dt);
+
+        Assert.True(world.TryGetAirframeState(aircraft, out FlightState state, out _));
+        Assert.Equal(capacityKg, state.FuelBurnedKg);
+        // Empty tank does not stop the stored fractions following the full-forward command, but
+        // there is no combustion to radiate.
+        Assert.True(state.Engine.DryPowerFrac > 0.99);
+        Assert.True(state.Engine.AbPowerFrac > 0.5);
+
+        double simTimeS = world.Tick * Dt;
+        OpticalEnvironment environment = NightEnvironment(assets);
+        RadiantPrimitive[] scene = CaptureRadiantScene(world, Astern, simTimeS, environment);
+        Assert.DoesNotContain(scene, p => !p.IsOpaqueSolid);
+        ThermalSourceProfile actual = LiveProfile(definition, in state, atmosphere, simTimeS, throttleLin: 1.0);
+        Assert.True(actual.EnginePowerDriven);
+        Assert.True(actual.EngineNoFuel);
+        ComparePrimitives(Evaluate(actual, Astern), scene, 1e-9);
+
+        double forwardX = FrameRotation.Rotate(state.BodyToWorld, new Vec3d(1, 0, 0)).X;
+        double nozzleX = state.PositionM.X - (forwardX * definition.ThermalSource!.Value.LengthM * 0.5);
+        RadiantPrimitive nozzle = FindOpaque(scene, nozzleX);
+        RadiantPrimitive skin = FindOpaque(scene, state.PositionM.X);
+        double nozzleArea = ThermalSignatureModel.EvaluateNozzleCavityAreaM2(actual, Astern);
+        double coldNozzleMwir = ThermalSignatureModel.GraybodyBandIntensityWsr(definition.ThermalSource.Value.NozzleEmissivity,
+            nozzleArea, SpectralBand.MwirCont, actual.AmbientTemperatureK);
+        Assert.True(Math.Abs(nozzle.GetIntensityWsr(SpectralBand.MwirCont) - coldNozzleMwir) <= 1e-9 * coldNozzleMwir);
+        Assert.True(skin.GetIntensityWsr(SpectralBand.MwirCont) > 0.0);
+        Assert.True(skin.GetIntensityWsr(SpectralBand.Swir) > 0.0);
+
+        // The same fractions with fuel would produce a hot nozzle and an exhaust plume. Only the
+        // engine-coupled primitives change; the Mach-heated skin signature is identical.
+        RadiantPrimitive[] fueledScene = Evaluate(actual with { EngineNoFuel = false }, Astern);
+        Assert.Single(fueledScene, p => !p.IsOpaqueSolid);
+        Assert.True(nozzle.GetIntensityWsr(SpectralBand.MwirCont) < FindOpaque(fueledScene, nozzleX).GetIntensityWsr(SpectralBand.MwirCont));
+        RadiantPrimitive fueledSkin = FindOpaque(fueledScene, state.PositionM.X);
+        foreach (SpectralBand band in new[] { SpectralBand.Swir, SpectralBand.MwirCont, SpectralBand.Lwir })
+        {
+            Assert.Equal(fueledSkin.GetIntensityWsr(band), skin.GetIntensityWsr(band), 12);
+        }
+    }
+
     // ---------------------------------------------------------------------------------------------
     // Helpers.
     // ---------------------------------------------------------------------------------------------
@@ -762,11 +857,13 @@ public sealed class EoIrLiveCouplingTests
         };
         if (definition.HasDualRegimePropulsion)
         {
+            bool hasFuel = definition.Fuel is { } tank && Math.Max(tank.CapacityKg - state.FuelBurnedKg, 0.0) > 0.0;
             profile = profile with
             {
                 EnginePowerDriven = true,
                 EngineDryPowerFrac = state.Engine.DryPowerFrac,
                 EngineAbPowerFrac = state.Engine.AbPowerFrac,
+                EngineNoFuel = !hasFuel,
             };
         }
 

@@ -40,6 +40,14 @@ public readonly record struct ThermalSourceProfile
     /// <summary>Actual post-lag afterburner power fraction in [0, 1] when <see cref="EnginePowerDriven"/>.</summary>
     public double EngineAbPowerFrac { get; init; }
 
+    /// <summary>
+    /// True when an engine-driven airframe has no usable fuel remaining. The nozzle then radiates
+    /// as a cold greybody at <see cref="AmbientTemperatureK"/> and the exhaust plume is absent;
+    /// Mach skin heating is unchanged. Runtime only; never persisted. Only valid with
+    /// <see cref="EnginePowerDriven"/>.
+    /// </summary>
+    public bool EngineNoFuel { get; init; }
+
     public double LengthM { get; init; }
     public double FuselageRadiusM { get; init; }
 
@@ -449,13 +457,20 @@ public static class ThermalSignatureModel
             profile.PositionM.Z + (forward.Z * profile.LengthM * 0.5));
         double throttle = Math.Clamp(profile.ThrottleLin, 0.0, 1.0);
         bool engineDriven = profile.EnginePowerDriven;
+        bool engineNoFuel = engineDriven && profile.EngineNoFuel;
         double dryPowerFrac = engineDriven ? profile.EngineDryPowerFrac : 0.0;
         double abPowerFrac = engineDriven ? profile.EngineAbPowerFrac : 0.0;
 
         // 1. Recessed nozzle cavity: hard theta cutoff, soft ventral body mask.
         double nozzleArea = NozzleAreaCore(in profile, in geometry);
         double nozzleTemperatureK;
-        if (engineDriven)
+        if (engineDriven && engineNoFuel)
+        {
+            // No combustion: the nozzle settles to ambient temperature instead of the calibrated
+            // idle/MIL/AB temperatures. Skin heating below is unaffected and still uses Mach.
+            nozzleTemperatureK = profile.AmbientTemperatureK;
+        }
+        else if (engineDriven)
         {
             // Endpoint-anchored blend of the template's calibrated idle/military/afterburner temperatures.
             nozzleTemperatureK = profile.NozzleIdleTemperatureK
@@ -496,18 +511,23 @@ public static class ThermalSignatureModel
         SpectralBandValues plumeValues = default;
         if (engineDriven)
         {
-            // Nested endpoint-anchored blend: a military reference that keeps the 25% idle floor and
-            // rises with the dry fraction, then an afterburner reference weighted by the actual AB
-            // fraction. Pressure, aspect and occlusion stay a separate common scale. Every reference
-            // is nonnegative and every weight lies in [0, 1], so each band stays nonnegative even when
-            // the afterburner reference is below the military one (SWIR).
-            double plumeScale = pressureScale * aspectScale * (1.0 - occlusion);
-            if (plumeScale > 0.0)
+            // No fuel means no exhaust plume, whatever the post-lag fractions or throttle command
+            // still say; plumeValues stays zero so no plume primitive is emitted.
+            if (!engineNoFuel)
             {
-                double milWeight = (1.0 - abPowerFrac) * (0.25 + (0.75 * dryPowerFrac));
-                plumeValues[(int)SpectralBand.Swir] = ((milWeight * profile.PlumeSwirMilWsr) + (abPowerFrac * profile.PlumeSwirAfterburnerWsr)) * plumeScale;
-                plumeValues[(int)SpectralBand.MwirCont] = ((milWeight * profile.PlumeMwirContMilWsr) + (abPowerFrac * profile.PlumeMwirContAfterburnerWsr)) * plumeScale;
-                plumeValues[(int)SpectralBand.MwirPlume] = ((milWeight * profile.PlumeMwirPlumeMilWsr) + (abPowerFrac * profile.PlumeMwirPlumeAfterburnerWsr)) * plumeScale;
+                // Nested endpoint-anchored blend: a military reference that keeps the 25% idle floor and
+                // rises with the dry fraction, then an afterburner reference weighted by the actual AB
+                // fraction. Pressure, aspect and occlusion stay a separate common scale. Every reference
+                // is nonnegative and every weight lies in [0, 1], so each band stays nonnegative even when
+                // the afterburner reference is below the military one (SWIR).
+                double plumeScale = pressureScale * aspectScale * (1.0 - occlusion);
+                if (plumeScale > 0.0)
+                {
+                    double milWeight = (1.0 - abPowerFrac) * (0.25 + (0.75 * dryPowerFrac));
+                    plumeValues[(int)SpectralBand.Swir] = ((milWeight * profile.PlumeSwirMilWsr) + (abPowerFrac * profile.PlumeSwirAfterburnerWsr)) * plumeScale;
+                    plumeValues[(int)SpectralBand.MwirCont] = ((milWeight * profile.PlumeMwirContMilWsr) + (abPowerFrac * profile.PlumeMwirContAfterburnerWsr)) * plumeScale;
+                    plumeValues[(int)SpectralBand.MwirPlume] = ((milWeight * profile.PlumeMwirPlumeMilWsr) + (abPowerFrac * profile.PlumeMwirPlumeAfterburnerWsr)) * plumeScale;
+                }
             }
         }
         else
@@ -904,6 +924,11 @@ public static class ThermalSignatureModel
             }
 
             return;
+        }
+
+        if (p.EngineNoFuel && !p.EnginePowerDriven)
+        {
+            throw new ArgumentOutOfRangeException(nameof(p), "Engine fuel exhaustion is only valid when engine power drives the profile.");
         }
 
         if (p.EnginePowerDriven && (!InUnitInterval(p.EngineDryPowerFrac) || !InUnitInterval(p.EngineAbPowerFrac)))
