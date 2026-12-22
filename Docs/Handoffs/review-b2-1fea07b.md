@@ -156,3 +156,35 @@ Suggested closeout fix (docs-only; pick one wording per file):
 ### Round-2 verdict
 
 **APPROVED** (verdict unchanged). B2R-01 and B2R-02 are **resolved** by `fe6ec66`. One new **Low, non-blocking, docs-only** finding is open: **B2R-03** (mislabelled "Trimmed" on the 4.6 km M0.95–1.15 probe figures; conclusion unchanged, trimmed starts fail the gates even more clearly). No blocking, High or Medium finding; no code/spec/evidence change was made after `1fea07b`. Recommend the closeout docs commit apply the B2R-03 wording fix and mark the handoff final status accordingly.
+
+---
+
+## Round-3 addendum — closeout docs recheck
+
+**Reviewed commit:** `5c458efffef65bde3a93206c10e530081fa3e11d` ("Close Track B2 review findings and record handoff"); **base:** `fe6ec664210cf8e98e62fc9a8d384d74a8f43280` (Round-2 delta; B2 candidate code remains `1fea07b1afef4c8c98cb504b14af6d083b2c4ce5`). **Ticket/request:** Moldarium `1722` (Round-3 recheck; prior outcome `1720`; Round-1 request 1717 on `1fea07b`). **Reviewer:** `independent-reviewer` (`track-b2-independent-reviewer`), non-author. **Date:** 2026-12-22.
+
+### Delta scope
+
+`git diff --name-status fe6ec66 5c458ef` is exactly five Markdown files: `M Docs/CONTRACTS.md`, `M Docs/Handoffs/TRACK_B2_SUPERSONIC_FIGHTER_PROFILE.md`, `M Docs/Handoffs/review-b2-1fea07b.md` (this report's Round-2 addendum), `M calibration/f16a_supersonic/README.md`, `M calibration/f16a_supersonic/evidence/README.md` (+72/−17). No `.cs`, `.yaml`, `.json`, `.csv`, `.simdef` or `.py` bytes changed; the B2 asset, spec, tuning reports, known-bad matrix and tuner/SimCore code are identical to `1fea07b`.
+
+### Finding disposition
+
+| ID | Status | Round-3 note |
+| --- | --- | --- |
+| B2R-01 | **RESOLVED** | Round-2 correction retained; pinning paragraphs in evidence README, CONTRACTS B2_4, handoff and asset README give the corner-robust subset, the untrimmed probe values and the explicit "no transonic or supersonic full-reversal overshoot/settling claim". |
+| B2R-02 | **RESOLVED** | Non-target increment tolerance remains documented as 1e-11 relative in CONTRACTS, design doc, tuner README and handoff, matching `GenericFbwAdapter.cs:729`; no code change. |
+| B2R-03 | **RESOLVED** in `5c458ef` | I re-read the full wording diff: (a) evidence README reversal paragraph + residual #1 now attribute `8.53–9.00 g` / `8.659→8.437 g` / `5.3 s` to **untrimmed** probes and separately report trimmed starts at 4.6 km M0.95/1.00/1.10 (nominal LFmax 8.959/8.855/8.607 g, four sign flips every corner, nominal settle 1.717/2.158/3.225 s; kδe 0.80: 8.636/8.497/8.441 g and 4.6 s; trimmed 1 km M0.85: 8.812 g, 1.683 s, four sign flips); (b) CONTRACTS B2_4 pinning paragraph and (c) handoff pinning paragraph/residual note carry the same attribution and numbers; (d) asset README limits sentence now reports trimmed starts failing with four sign flips/settling 1.717/2.158/3.225 s and kδe0.80 4.6 s and 11 km recovery 8.3–8.5 g. All numbers match my independent trimmed probe in the Round-2 addendum. No inaccurate "Trimmed" attribution remains. |
+
+No open findings. No new finding in `5c458ef`; no source, test, config, spec or evidence-result change since `1fea07b`.
+
+### Round-3 verification performed
+
+- `git log --oneline -3`: HEAD `5c458ef`, parent `fe6ec66`, grandparent `1fea07b`. `git diff --name-status fe6ec66 5c458ef` = 5 Markdown files (above); `git diff --name-only fe6ec66 5c458ef -- '*.cs' '*.yaml' '*.json' '*.csv' '*.simdef' '*.py'` empty.
+- Read the full docs diff for CONTRACTS, evidence README, asset README, handoff and the handoff's "Independent review record" section; its status line now reads "implemented and tested; independent review approved (Round 1: two Low findings resolved in docs-only delta; Round 2: one new Low attribution wording finding corrected in this closeout docs commit; Round 3 confirmation recorded in the review-report addendum); user verification remains separate." Consistent with this report.
+- No tests/build rerun: docs-only delta; Round-1 targeted evidence remains valid because no code/spec/result bytes changed. Only this Round-3 addendum is added by the review and is left uncommitted for the final closeout commit; pre-existing `M AGENTS.md` and `?? tools/radar-viewer/` untouched.
+
+### Round-3 verdict
+
+**APPROVED** — B2R-01, B2R-02 and B2R-03 all **RESOLVED**; **zero open findings**; no new findings. B2_1–B2_5 verified on `1fea07b`; documentation corrections verified on `fe6ec66`/`5c458ef`. User verification of B2_1–B2_5 remains separate.
+
+*Procedural note:* a reviewer-created request `1721` for `fe6ec66` was opened during Round 2 after ticket 1717 (bound to `1fea07b`) refused a different reviewed commit; because a reviewer session cannot record an outcome against a request it created, this Round-3 outcome is recorded against the lead-created request `1722` for `5c458ef`, which includes the Round-2 addendum and the B2R-03 fix, with `prior_outcome_id 1720`. Request 1721 remains unused and Round-1 outcome `1720` on 1717 is unchanged.

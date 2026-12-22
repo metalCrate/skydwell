@@ -1,6 +1,6 @@
 # Track B2 — derived supersonic fighter profile, envelope acceptance, 9 g FBW tuning and verification
 
-Status: implemented and tested; independent review approved (Round 1: two Low findings resolved in docs-only delta; Round 2: one new Low attribution wording finding corrected in this closeout docs commit; Round 3 confirmation recorded in the review-report addendum); user verification remains separate
+Status: implemented and tested; independent review approved with zero open findings (Round 1 approved with two Low findings; both resolved and one new Low attribution wording finding raised and corrected in docs-only deltas; Round 3 recheck approved with B2R-01/B2R-02/B2R-03 all resolved); user verification remains separate
 
 ## Outcome and authorization
 
@@ -82,6 +82,8 @@ Ticket **1717** (Round 1), reviewer **`independent-reviewer`**, fresh non-author
 - **B2R-02 Low (documentation tolerance; owner tuner docs/lead):** three docs stated non-target control increments unchanged within `1e-12` relative while `VerifyNonTargetIncrement` checks `1e-11` relative (actual error is zero because non-target terms are not rewritten). Docs corrected to `1e-11` in CONTRACTS, design doc and tuner README; no code/test/evidence result changed.
 
 **Round 2** (review report addendum) checked the docs-only delta `fe6ec66` against `1fea07b`: **B2R-01 and B2R-02 RESOLVED** (tolerance docs now `1e-11`; reversal scope now corner-robust subset with the untrimmed nominal 4.6 km M0.90 pass and reduced-power failures explicit). One new **Low, non-blocking, docs-only finding B2R-03** was raised: the older 4.6 km M0.95–1.15 probe figures had been relabelled "Trimmed", but they were actually untrimmed-probe values. Independent trimmed-start probes showed even stronger failure: at 4.6 km M0.95/1.00/1.10 nominal LFmax 8.959/8.855/8.607 g, four sign flips every corner, nominal settling 1.717/2.158/3.225 s; k_deltae=0.80 gives 8.636/8.497/8.441 g and 4.6 s; trimmed 1 km M0.85 gives 8.812 g, 1.683 s, four sign flips. **B2R-03 is corrected in this closeout docs commit**: evidence README, CONTRACTS and handoff now attribute 8.53–9.00 g / 8.659→8.437 g / 5.3 s to the untrimmed probes and report the trimmed-start probe values separately; the asset README already only states that trimmed 4.6 km/11 km reversals fail. Round 3 reviewer confirmation and its Moldarium outcome are recorded in the review-report addendum below. No source, test, config, spec or evidence-result bytes were changed after `1fea07b`; all fix deltas are documentation/wording only.
+
+**Round 3** — lead-created request **1722** (reviewed commit `5c458efffef65bde3a93206c10e530081fa3e11d`, prior outcome 1720, batch 1716) rechecked the `fe6ec66..5c458ef` docs-only delta (5 Markdown files; no `.cs/.yaml/.json/.csv/.simdef/.py` change): **APPROVED; B2R-01, B2R-02 and B2R-03 all RESOLVED; zero open findings; no new findings.** Moldarium outcome event **1723** recorded by `independent-reviewer` in session `track-b2-independent-reviewer`. Reviewer-created request 1721 for `fe6ec66` remains unused; Round-1 outcome 1720 on ticket 1717 is unchanged. Full Round-1/2/3 reports and addenda are in [review-b2-1fea07b.md](C:\Users\PC\Desktop\VsCodePrograms\Z_CCode\skydwell\Docs\Handoffs\review-b2-1fea07b.md), committed with this final closeout docs commit.
 
 ## Limits and residual risks
 
