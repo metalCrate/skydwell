@@ -11,6 +11,8 @@
     <None Include="../Docs/AIRFRAME_SCHEMA.md" Link="AIRFRAME_SCHEMA.md" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../calibration/p51d/p51d_mustang.yaml" Link="DraftFixtures/p51d_mustang.yaml" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../calibration/f16a/f16a_nasa_reference.yaml" Link="DraftFixtures/f16a_nasa_reference.yaml" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../calibration/f16a_supersonic/generated/f16a_supersonic.yaml" Link="B2Fixtures/f16a_supersonic.yaml" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../calibration/f16a_supersonic/SOURCES.md" Link="B2Fixtures/SOURCES.md" CopyToOutputDirectory="PreserveNewest" />
     <None Update="PolarFixtures/extended-airframe.yaml" CopyToOutputDirectory="PreserveNewest" />
     <None Update="TailFixtures/lagged-airframe.yaml" CopyToOutputDirectory="PreserveNewest" />
     <None Update="OrdnanceFixtures/synthetic-ordnance.yaml" CopyToOutputDirectory="PreserveNewest" />

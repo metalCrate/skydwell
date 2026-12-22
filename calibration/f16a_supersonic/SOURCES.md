@@ -1,0 +1,320 @@
+# Track B2 derived F-16A Block 10 class profile — sources, pinned state and tag manifest
+
+Status: current (B2_1 provenance manifest; engineering estimates only, not flight-test data)
+
+This manifest governs the Track B2 derived sibling
+[generated/f16a_supersonic.yaml](generated/f16a_supersonic.yaml) produced by
+[build_supersonic_airframe.py](build_supersonic_airframe.py). The profile is an
+out-of-tree calibration asset: it is not promoted into `configs/`, and no claim
+of measured F-16A, F100-PW-200 or FLCS behaviour is made.
+
+## Origin and reproducibility
+
+- The generator reads only the committed base draft
+  [configs/f16-test-airframe.yaml](../../configs/f16-test-airframe.yaml)
+  (SHA-256 `a1a4d3e128b0f36e96efc25f59a8c8f96f869a74917040281ea6a3a45c703071`,
+  46,362 bytes). It extracts the `aerodynamics:` block verbatim and asserts the
+  pinned SHA-256 before emitting anything.
+- The generator does **not** read `calibration/reference/` (the git-ignored
+  external research archives) or the legacy generator at run time. Those
+  archives remain external research material with unresolved redistribution
+  status; no source archive or source PDF is committed by B2.
+- Run: `python calibration/f16a_supersonic/build_supersonic_airframe.py`.
+  Output is UTF-8 with LF newlines; repeated runs are byte-identical. The
+  generated file is committed at
+  `generated/f16a_supersonic.yaml`; B2_1 bake evidence is in the handoff.
+- The legacy fixture, its generator controls and the existing provenance tests
+  are untouched. `configs/` is untouched and `config-set-hash` stays
+  `0x9e3ec49cd3871533`.
+
+## Tags
+
+Every table, curve and scalar carries exactly one of the three approved tags:
+
+| Tag | Meaning |
+| --- | --- |
+| `sourced_in_repo_daveml_base` | Inherited from the committed in-repo approximate F-16 draft (NESC/DAVE-ML-derived values or base fixture settings). Not re-sourced from the original archives by B2. |
+| `user_supplied_public_spec` | Supplied by the user as a public class anchor, range or configuration definition. Not a measurement of this model. |
+| `engineering_estimate_calibrated` | Authored engineering estimate, calibrated to the B2 acceptance bands. These are estimates, never measured flight-test data. |
+
+## Pinned reference configuration
+
+All envelope acceptance runs use this single pinned clean air-to-air
+configuration at ISA 1976 still air, full afterburner unless the check is a
+required-throttle trim check.
+
+| Quantity | Pinned value | Tag | Origin / note |
+| --- | --- | --- | --- |
+| Target class | F-16A Block 10 class, clean air-to-air, F100-PW-200 thrust/TSFC class, generic 9.0 g / -3.0 g FBW | `user_supplied_public_spec` | Class label only; never claimed as measured FLCS CAT I or measured F-16/F100 flight test. |
+| Dry operating mass (`mass_kg`) | 7,300 kg | `engineering_estimate_calibrated` | 9,300 kg combat gross minus 2,000 kg combat fuel. Includes pilot/gun/oil/gas class allowance; not an empty-airframe weigh-out. |
+| Internal fuel capacity (`fuel.capacity_kg`) | 3,162 kg | `user_supplied_public_spec` | F-16A Block 10 class internal fuel capacity supplied in the user's online-check note; maximum single tank. |
+| Combat fuel loading | 2,000 kg = 63.2511% of tank | `engineering_estimate_calibrated` | Pinned combat state for envelope/tuning. Envelope solvers initialize burned fuel to `3162 - 2000 = 1162 kg`; `AircraftTuner` seeds the same state from `gross_mass_kg: 9300`. |
+| Reference combat gross mass | 9,300 kg | `sourced_in_repo_daveml_base` | Matches the inherited NESC reference mass in `calibration/f16a/reference.json` and the base draft. |
+| Full-tank gross mass | 10,462 kg | `engineering_estimate_calibrated` | Dry operating mass + full internal fuel; used only to define the fuel-full end of the inertia interpolation. |
+| Geometry | S = 27.870912 m² (300 ft²), b = 9.144 m (30.0 ft), c̄ = 3.450336 m (11.32 ft) | `sourced_in_repo_daveml_base` | Verbatim inherited `aerodynamics.reference`. |
+| Aerodynamic moment reference | x = -0.3450336 m from CG, y = 0, z = 0 | `sourced_in_repo_daveml_base` | Base tables are about 35% MAC; the CG is at 25% MAC; SimCore applies the moment move once. |
+| CG | 25% MAC, no lateral or vertical offset; `fuel.full_cg_shift_x_m = 0.0` | `sourced_in_repo_daveml_base` (25% datum) / `engineering_estimate_calibrated` (zero fuel shift) | No fuel-dependent CG travel is modelled. |
+| Combat inertia | Ixx 12,874.8, Iyy 75,673.6, Izz 85,552.1, Ixz 1,331.4 kg·m² | `sourced_in_repo_daveml_base` | Inherited NESC reference inertia at 9,300 kg. |
+| Empty inertia (`inertia`) | Ixx 10,106.0258065, Iyy 59,399.7075269, Izz 67,153.7989247, Ixz 1,045.07741935 kg·m² | `engineering_estimate_calibrated` | Linear mass scaling of the inherited combat inertia by 7300/9300. |
+| Full-fuel inertia (`fuel.full_inertia`) | Ixx 14,483.4578065, Iyy 85,128.7315269, Izz 96,241.5129247, Ixz 1,497.75341935 kg·m² | `engineering_estimate_calibrated` | Linear mass scaling by 10462/9300. SimCore's fuel-fraction interpolation at 2000/3162 returns the inherited combat inertia exactly (to emitted precision). |
+| Clean drag index | 0: clean air-to-air, no pylons, tanks, stores, flaps, gear or external carriage | `user_supplied_public_spec` | Configuration definition. Base subsonic drag is inherited; only additive B1 `mach_wave_drag` extends it. |
+| Inherited alpha / beta range | alpha -10° to 30° declared (tables sampled to 45°); beta -30° to 30° | `sourced_in_repo_daveml_base` | Base table axes; FBW separately shapes alpha to a soft +25° / -8° boundary. |
+| Surface travel limits | roll 20°, pitch 24°, yaw 30° | `sourced_in_repo_daveml_base` | Inherited base normalization/table limits, not a production Block 10 travel claim. |
+| ISA reference altitudes | 0 m (sea-level top speed); 4.6 km (G-capped sustained turn); 10.0 km (transonic acceleration and trim continuity); 11.0 km (high-altitude top speed, M2.05 tuning and M2.2 robustness). Engine tables span 0-18 km; aero Mach axis spans 0.0-2.2. | `user_supplied_public_spec` (acceptance altitudes) / `engineering_estimate_calibrated` (table grid) | ISA 1976, still air, no wind. |
+
+## Tag audit by generated block
+
+Line numbers below refer to the generator constants and emitters; the generated
+YAML inherits the same tags through its comments and `meta.estimates`.
+
+### Inherited subsonic aerodynamics
+
+- `aerodynamics` block: extracted byte-for-byte from the pinned base draft
+  `configs/f16-test-airframe.yaml` lines 37-384 (22 `cx, cy, cz, cl, cm, cn`
+  terms, reference geometry, moment reference, surface limits, alpha/beta
+  ranges): `sourced_in_repo_daveml_base`. This includes the DAVE-ML
+  `CZ0*(1-beta_rad^2)` half-degree beta sampling and all sign conversions
+  documented in `calibration/f16a/TEST_AIRFRAME.md`.
+- No per-term `AeroVariable.Mach` axis is added to any base term (the 22 terms
+  are unchanged). `allow_mach_term_stacking` is therefore omitted; there is no
+  Cx/Cm Mach-term overlap.
+
+### Mass, fuel and inertia
+
+- `mass_kg: 7300`, empty/full inertia scaling, `fuel.full_cg_shift_x_m: 0.0`,
+  `propulsion_kind: jet` (target class label): `engineering_estimate_calibrated`
+  except that `propulsion_kind: jet` describes the user-supplied target class
+  and is inherited from the base draft.
+- `fuel.capacity_kg: 3162`: `user_supplied_public_spec`.
+- Combat 9,300 kg and 12,874.8/75,673.6/85,552.1/1,331.4 kg·m² basis:
+  `sourced_in_repo_daveml_base`.
+
+### `mach_ac_shift` and `mach_wave_drag`
+
+- `mach_ac_shift.mach`: 22-knot axis `AERO_MACH` (0.0-2.2, includes every 0.05
+  step from 0.80 to 1.25): `engineering_estimate_calibrated`.
+- `mach_ac_shift.delta_x_ac_mac`: zero at M <= 0.80, rising aft through
+  M 0.85-1.25 to 0.155-0.18 MAC at supersonic knots and easing to 0.155 at
+  M 2.2 (`AC_KNOTS_M` / `AC_SHIFT_MAC`): `engineering_estimate_calibrated`.
+- `mach_ac_shift.delta_cm0`: omitted (all zeros; no zero-lift moment trim
+  compensation): inherited zero datum, no estimated nonzero values.
+- `mach_wave_drag.cl`: [-0.5, -0.25, 0.0, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5]:
+  `engineering_estimate_calibrated`.
+- `mach_wave_drag.rows[].mach`: same 22-knot `AERO_MACH`: `engineering_estimate_calibrated`.
+- `mach_wave_drag.rows[].delta_cd_wave`: computed for every Mach x C_L knot as
+  `WAVE_ZERO_LIFT(M) + WAVE_LIFT_DEPENDENT(M) * C_L^2`; zero at M <= 0.80; zero-lift
+  peak 0.029 near M 1.15; lift-dependent term peaks 0.018 near M 1.05-1.25 and
+  tapers supersonically (`WAVE_KNOTS_M`, `WAVE_ZERO_LIFT`,
+  `WAVE_LIFT_DEPENDENT`): `engineering_estimate_calibrated`. All increments are
+  nonnegative. C0 piecewise-linear/bilinear evaluation only.
+
+### `dual_regime_propulsion`
+
+- `mil_throttle: 0.80`, `ab_min_fraction: 0.18`, lags
+  `dry_lag_up_s: 0.8`, `dry_lag_down_s: 0.5`, `ab_lag_up_s: 0.4`,
+  `ab_lag_down_s: 0.25`: `engineering_estimate_calibrated`.
+- All five tables share `ENGINE_MACH` (17 knots, 0.0-2.2) and `ENGINE_ALT_M`
+  (14 rows, 0-18 km) exactly: `engineering_estimate_calibrated`.
+- Static sea-level class anchors (uninstalled): MIL ~65.3 kN, max AB ~106.0 kN,
+  dry TSFC ~2.0-2.15e-5 kg/(N·s), full-AB TSFC ~6.0-7.0e-5 kg/(N·s):
+  `user_supplied_public_spec`.
+- Installed SLS net thrust: `dry_mil_thrust_table(M=0,h=0) = 61,000 N` and
+  `ab_max_thrust_table(M=0,h=0) = 100,000 N` (about 6.6% and 5.7% installation
+  loss): `engineering_estimate_calibrated`.
+- `dry_idle_thrust_table`: `0.055 * dry_mil_thrust(M,h)` at every knot:
+  `engineering_estimate_calibrated`.
+- `dry_mil_thrust_table`: `61000 * sigma(h)^0.80 * RAM_FACTOR(M)`:
+  `engineering_estimate_calibrated`; SLS anchor from the user-supplied class.
+- `ab_max_thrust_table` (TOTAL max AB thrust): `100000 * sigma(h)^0.50 *
+  RAM_FACTOR(M)`: `engineering_estimate_calibrated`; SLS anchor from the
+  user-supplied class.
+- `RAM_FACTOR`: 1.000 at M 0, 1.120 at M 0.6, 1.300 at M 0.8, 1.420 at M 1.0,
+  rising to a plateau 1.550 at M 1.8-1.9, rolling off to 1.520 at M 2.0 and
+  1.380 at M 2.2 (`RAM_MACH` / `RAM_FACTOR`): `engineering_estimate_calibrated`.
+- `tsfc_dry_kg_per_n_s_table`: `2.08e-5 * (1 + 0.06 M) * (1 + 0.03 (1 - sigma(h)))`
+  kg/(N·s): `engineering_estimate_calibrated`; SLS static value 2.08e-5 is
+  inside the user-supplied dry class range.
+- `tsfc_ab_total_kg_per_n_s_table`: `6.15e-5 * (1 - 0.05 M) * (1 + 0.03 (1 -
+  sigma(h)))` kg/(N·s), applied to TOTAL max AB thrust:
+  `engineering_estimate_calibrated`; SLS static value 6.15e-5 is inside the
+  user-supplied full-AB class range and exceeds dry TSFC at every knot.
+
+### `thermal_source`
+
+- Template entirely `engineering_estimate_calibrated`: the SimCore generic
+  `default_aircraft` preset (nozzle exit area, emissivity, cavity, plume,
+  skin, intake and rocket-only fields) plus authored overrides
+  `nozzle_exit_area_m2: 0.65`, `nozzle_idle_temperature_k: 480.0`,
+  `nozzle_mil_temperature_k: 700.0`, `nozzle_afterburner_temperature_k: 1050.0`.
+  `profile: default_aircraft`, `kind: aircraft`, `afterburner_on: false`
+  (ignored at runtime because B1 drives dual-regime airframes from post-lag
+  engine fractions). Not a measured F-16/F100 IR signature.
+
+### `control` (generic 9 g / -3 g FBW baseline)
+
+- `actuators` pitch 1.0472 rad/s (60°/s), roll 1.3963 rad/s (80°/s), yaw
+  2.0944 rad/s (120°/s); `damping` pitch 2.4 s, roll 0.35 s, yaw 1.2 s;
+  `gain_schedule` (1000 Pa,1.0), (50000 Pa,0.35), reciprocal tail at
+  75/100/150/200/250/300 kPa; `lateral_gain_schedule` (1000 Pa,1.0),
+  (50000 Pa,0.35); `angle_of_attack` maximum +25°, minimum -8°, knee 0.2,
+  gain 8/rad: `sourced_in_repo_daveml_base` (same values and shape as the base
+  draft's generic test law). These base values were themselves guessed/tuned
+  test settings, not F-16 FLCS laws.
+- `load_factor`: `maximum_lin: 9.0`, `minimum_lin: -3.0`, `knee_lin: 0.10`,
+  `proportional_lin: 0.07`, `integral_per_s: 0.30`: `engineering_estimate_calibrated`.
+  Full-stick shaped command targets are approximately +8.976 / -2.976 g
+  because the tanh knee keeps a 0.10 g soft margin inside the nominal limits.
+- The whole law is explicitly generic FBW, not measured FLCS CAT I. B2_3/B2_4
+  may adjust these estimates in the generator with evidence; this manifest's
+  tag classification continues to apply.
+
+## Inherited provenance record (verbatim, unchanged)
+
+The following two files are reproduced verbatim from the B2 base commit
+`3e3afdcbba69178a5bd48d83d9f111f05d90a921` to record the exact origin and
+licensing/caveat notes the user required B2_1 to carry forward. Their statements
+remain controlling: the base draft is approximate research/test material, not a
+calibrated F-16A; no source archive is committed; redistribution/licence status
+is unresolved; NASA TP-1538 and NASA TM-2003-212145 were not read.
+
+### `calibration/f16a/SOURCES.md` (verbatim)
+
+~~~~markdown
+# F-16A reference: source manifest and provenance
+
+Read 2026-12-14. No data file is committed. All values come from research simulation models, not flight test.
+
+## Manifest
+
+| Source | State | Licence seen |
+| --- | --- | --- |
+| [NESC bodies page](https://nescacademy.nasa.gov/flightsim/2015/bodies) | Read through a page-fetch tool | None |
+| [NESC check-case page](https://nescacademy.nasa.gov/flightsim/2015) | Read through a page-fetch tool. Lists F-16 cases 11, 12, 13.1–13.4, 15 and 16 | None |
+| [F16_package.zip](https://nescacademy.nasa.gov/workshop/FlightSim/2015/models/F16_package.zip) (1,473,876 bytes) | **Not downloaded** | Not seen |
+| NESC case datasets, such as [Atmos_11](https://nescacademy.nasa.gov/src/flightsim/Datasets/Atmos_11_TrimCheckSubsonicF16.zip) (1,073,945 bytes) | **Not downloaded** | Not seen |
+| [DAVE-ML F-16 aerodynamics page](https://www.daveml.org/examples/F16_aero.html) | Read: table structure and ranges, no values | None |
+| [NASA SimuPy Flight](https://github.com/nasa/simupy-flight) | Repository front page read | NASA Open Source Agreement 1.3 |
+| [Russell, Non-linear F-16 Simulation, 1.0, 2003](https://dept.aem.umn.edu/~./faculty/balas/darpa_sec/software/F16Manual.pdf), University of Minnesota | Read pages rendered as images. Aero table files are not in it | None seen |
+| [NASA TP-1538](https://ntrs.nasa.gov/citations/19800005879), 1979 | **Not read**: fetch timed out | — |
+| [NASA TM-2003-212145](https://ntrs.nasa.gov/citations/20030013626) | **Not read**: fetch timed out, download refused (403) | — |
+
+## Configurations, not to be mixed
+
+| Configuration | Aerodynamics | Mass, CG | Notes |
+| --- | --- | --- | --- |
+| **NESC** (this reference) | Not confirmed. The DAVE-ML example is Morelli's adaptation of Stevens and Lewis, alpha -10° to 45°, no Mach | 637.26 slug, 25% MAC | Aero reference CG 35% MAC in the DAVE-ML example |
+| UMN low fidelity | Stevens and Lewis, alpha -10° to 45° | 636.94 slug, 30% MAC in the code | Source of the one trim point |
+| UMN high fidelity | NASA TP-1538 Table III with leading edge flap, alpha -20° to 90° | as above | Not used |
+
+## Parameter provenance
+
+| Quantity | Value | Source | In the draft |
+| --- | --- | --- | --- |
+| Mass | 637.26 slug = 9,300 kg | NESC | yes |
+| Ixx, Iyy, Izz | 9,496 / 55,814 / 63,100 slug·ft² = 12,874.8 / 75,673.6 / 85,552.1 kg·m² | NESC; UMN code agrees | yes |
+| Izx | 982 slug·ft² = 1,331 kg·m² | NESC; UMN code agrees | yes |
+| Area, span, MAC | 300 ft², 30 ft, 11.32 ft = 27.87 m², 9.14 m, 3.45 m | NESC (the page prints the span unit as ft²) | no whole-aircraft key |
+| CG | 25% MAC | NESC | no MAC datum in the schema |
+| Surface limits | elevator ±25°, aileron ±21.5°, rudder ±30° | UMN. DAVE-ML elevator table spans ±24° | no: other configuration, needs stations |
+| Actuators | lag 0.0495 s; 60 / 80 / 120 °/s elevator, aileron, rudder | UMN | no: other configuration |
+| Thrust | input limited to 1,000–19,000 lbf, 10,000 lbf/s | UMN. This is a saturation limit, not an engine model | no |
+| Engine tables | unknown | NESC package, not downloaded | no |
+| Aerodynamic tables | unknown values | NESC package, not downloaded | no |
+
+## Update for the approximate test fixture — 2026-12-21
+
+The manifest above records the rejected mass/inertia-only NASA reference draft. It remains unchanged. The separate [approximate F-16 subsonic test fixture](TEST_AIRFRAME.md) now uses supplemental public research data under the git-ignored `calibration/reference/` directory.
+
+On 2026-12-21 the official DAVE-ML [F-16 aero source](https://www.daveml.org/examples/F16_aero.dml) and the [NESC F-16 package](https://nescacademy.nasa.gov/workshop/FlightSim/2015/models/F16_package.zip) were fetched to a temporary directory for verification. Their claims to be licence-reviewed or committed are still false; the archives remain external. The test fixture's sources, guesses and limits are itemized in [TEST_AIRFRAME.md](TEST_AIRFRAME.md), not in the draft's table above.
+~~~~
+
+### `calibration/f16a/TEST_AIRFRAME.md` (verbatim)
+
+~~~~markdown
+# Approximate F-16 subsonic test airframe
+
+Status: current
+
+[f16-test-airframe.yaml](../../configs/f16-test-airframe.yaml) is a **draft, approximate research/test fixture**, not a calibrated F-16A and not a production flight model. It is separate from the rejected mass/inertia-only [NASA reference draft](f16a_nasa_reference.yaml), which remains unchanged. The synthetic airframe is still the only airframe with a production-style role elsewhere in the repository.
+
+## What the fixture contains
+
+| Block | Content | Provenance |
+| --- | --- | --- |
+| Mass and inertia | 9,300 kg; Ixx 12,874.8, Iyy 75,673.6, Izz 85,552.1, Ixz 1,331.4 kg m2 | NESC F-16 reference values already recorded in [reference.json](reference.json). Fixed mass/inertia; no fuel, stores or gear model. |
+| Reference geometry and CG | Area 27.870912 m2, span 9.144 m, MAC 3.450336 m; actual CG 25% MAC | NESC 300 ft2, 30 ft and 11.32 ft converted to SI. |
+| Moments | Tables about the DAVE-ML 35%-MAC aerodynamic reference; `moment_reference.x_m=-0.3450336` m from the 25%-MAC CG | SimCore moves the MRC moments to the CG once. Table Cm/Cn values contain no CG correction. |
+| Subsonic aerodynamics | 22 terms over all six coefficients CX, CY, CZ, Cl, Cm, Cn: static tables, damping, elevator, aileron and rudder effects | All 18 DAVE-ML Mod K tables from Bruce Jackson's *F-16 Subsonic Aerodynamics Model (a la Garza)*, transcribed in the supplemental CSVs. |
+| Propulsion | NESC maximum-power deck, six Mach knots 0-1 and six altitude knots 0-50,000 ft; static maximum 20,000 lbf = 89,964.4323 N; 0.5 s spool lag | Thrust deck from NESC `F16_prop.py` / `propulsion_nesc_reference.csv`. Spool lag is guessed. One maximum-power table with linear throttle only. |
+| Control | Generic SimCore FBW; DAVE travel limits roll 20, pitch 24, yaw 30 deg | Gains, damping and limiter values are tuned guesses, not F-16 FLCS laws or production gain schedules. |
+
+The generator is [build_test_airframe.py](build_test_airframe.py). It reads the ignored supplemental CSVs under `calibration/reference/F16_reference_additional_data/`; those files are external research material and are not committed. Running `python calibration/f16a/build_test_airframe.py` rewrites the committed YAML deterministically.
+
+During this slice the public [DAVE-ML source](https://www.daveml.org/examples/F16_aero.dml) (206,643 bytes) and [NESC F-16 package](https://nescacademy.nasa.gov/workshop/FlightSim/2015/models/F16_package.zip) (1,473,876 bytes) were fetched to a temporary directory for checking. All 18 transcribed arrays matched the DAVE-ML tables exactly before conversion. Neither source archive is committed; redistribution/licence status is unresolved. The F-16C TP-3355 wind-tunnel digitizations and provisional NASA CR-158922 F-16A traces are not inputs.
+
+## Explicit approximations and estimates
+
+- **CZ normal-force incidence factor:** DAVE-ML evaluates `CZ0(alpha) * (1 - (beta_rad)^2)`, which is not a multilinear table. The fixture samples it every 0.5 deg of beta from -30 to 30 deg and interpolates linearly. All other table values use source breakpoints. The 14 in-limit DAVE-ML static check shots agree within 3e-5 in CZ and 2e-5 in the other coefficients; most of that tolerance is the CZ sampling error.
+- **Engine lag:** `thrust_lag_s: 0.5` is guessed. Idle and military/intermediate power, fuel flow, afterburner light-up, inlet effects and Mach above 1 are not modelled. Only the maximum column is used.
+- **Actuators:** slew rates 1.0472 pitch, 1.3963 roll and 2.0944 yaw rad/s are rounded from the UMN low-fidelity research model, not the DAVE-ML data. First-order actuator lag is omitted. Surface travel is the DAVE-ML normalization/table limit, not a claim about a production Block 10 aircraft.
+- **Generic FBW:** damping pitch 2.4 s, roll 0.35 s, yaw 1.2 s; load-factor maximum 4, minimum -1, knee 0.5, proportional 0.18, integral 0.8 per second; angle-of-attack maximum 25 deg, minimum -8 deg, knee 0.2, gain 8 per rad. These were tuned in direct closed-loop SimCore flights for this fixture only. The original low-dynamic-pressure schedule knots (1,000 Pa, 1.0) and (50,000 Pa, 0.35) remain anchored. Track A's pitch gain schedule adds knots at 75, 100, 150, 200, 250 and 300 kPa following `multiplier = 0.35 * 50000 / q`; the generic table holds the last value above 300 kPa. Because that single gain also scaled roll/yaw damping, the reciprocal tail reduced lateral damping above 50 kPa. The fixture now opts into optional `lateral_gain_schedule` `[(1,000 Pa, 1.0), (50,000 Pa, 0.35)]`, so roll and yaw damping hold the original 0.35 above 50 kPa while pitch damping and load-factor proportional/integral action use the reciprocal tail. This is a tuned generic test-law separation, not an F-16 FLCS schedule or supersonic-airframe validation; engine code, flight-control modes, actuators and aero data are unchanged.
+- **Mass model:** fixed at the NESC reference values. No fuel burn, fuel-dependent inertia/CG, stores, leading/trailing-edge flaps, landing gear or ground effect.
+- **Mach dependence:** the DAVE-ML aero model is low-speed and Mach-independent. The NESC thrust table extends to Mach 1, but that does not make the aerodynamic or control model valid there. This is not a transonic/supersonic, high-alpha departure or utility/performance validation.
+
+## Declared ranges and what was exercised
+
+The aerodynamic declaration is alpha -10 to 30 deg, beta -30 to 30 deg, with roll/pitch/yaw travel 20/24/30 deg. The FBW separately shapes commands with its 4/-1 g nominal load-factor law and 25/-8 deg incidence limiter. Those limits shape commands; they are not structural or departure guarantees.
+
+The focused tests exercise sampled points, not every state in a flight envelope:
+
+- Hands-off FBW from 1,000 m at 150 m/s and 130 m/s, 3,000 m at 180 m/s, and 8,000 m at 200 m/s settled near 1 g with no aerodynamic flag. These are slow initial points from which positive throttle accelerates the aircraft.
+- At 3,000 m and 200 m/s, a 0.5 s full nose-up input reached 3.747 g, a 17.4 deg/s peak pitch rate and alpha 0.00 to 7.19 deg; a 0.25 s full nose-down input reached a minimum of -0.029 g with alpha -0.57 to 1.46 deg. Both runs ended at 1.004 g with pitch rate magnitude below 0.1 deg/s.
+- At 3,000 m and 200 m/s, a 0.5 s full roll input reached a 129.2 deg/s roll-rate peak and 65.9 deg bank; releasing the stick left 0.39 deg/s residual roll rate and the generic FBW held 63.7 deg bank rather than auto-levelling. At 3,000 m and 180 m/s, a 0.6 stick-unit yaw doublet reached 6.35 deg sideslip, 24.9 deg/s yaw rate and 8.8 deg bank through coupling; it damped to 1.27 deg sideslip, 0.04 deg/s yaw rate and 1.005 g by the end of the 8 s run.
+- `PerformanceSolver.Climb` at 1,000/3,000/6,000/8,000 m and 150/180/200/230 m/s, and banked turns at 3,000 m/180 m/s at 1.5 and 2 g and 6,000 m/200 m/s at 1.5 g, returned finite trimmed states with no aerodynamic lookup flags and alpha inside the declared range.
+- [F16HighQScheduleTests.cs](../../SimTests/F16HighQScheduleTests.cs) adds 24 cases. Eight forced high-q runs hold full nose-up stick and full throttle for 20 s at sea-level Mach 1.6, 1.8 and 2.0 (initial q 181.6, 229.8 and 283.7 kPa) and 3 km Mach 2.0 (196.3 kPa), each from an untrimmed level start and from a `PerformanceSolver.Turning` trim seed. All were finite with no aero-range flag. Trimmed starts peaked at or below the 3.88 g shaped command; untrimmed starts had only the initial alpha=0 launch load (5.55-8.67 g) before the corrective response. During 10-20 s all eight stayed within 3.83-3.87 g with pitch-rate magnitude at most about 4.1 deg/s; the final 5 s span was at most 0.016 g, the last excursion outside the commanded band ended before 1.0 s, and elevator sign reversals were zero (trimmed) or one (untrimmed). These q values and the Mach-independent aero are outside the fixture's validated low-speed basis; the test is software robustness only.
+- Sixteen sea-level step/reversal cases check that the extension does not make the ordinary low-altitude stick response sluggish. The band is Mach 0.9-1.2 at initial q 57.5-102.1 kPa; its upper end crosses Mach 1 numerically but remains on this fixture's Mach-independent aero and is not a supersonic validation. From 3.88 g commanded, trimmed full-up pulls peaked at 3.89-4.01 g, crossed 3.5 g in 0.25-0.34 s and overshot by at most 3.33%. Full-up from untrimmed level crossed 3.5 g in 0.53-0.66 s. Full nose-down stick for 0.5 or 1.0 s followed by full nose-up peaked at 3.89-4.12 g (overshoot 0.37-6.30%) with one elevator sign reversal; the unscheduled version reached 4.67-4.77 g (20-23% overshoot) at Mach 1.2. All sixteen cases remained finite, unflagged and settled within the +/-0.25 g band before 1.5 s. These are bounded regression checks, not MIL-STD handling-qualities certification.
+- [F16LateralDampingTests.cs](../../SimTests/F16LateralDampingTests.cs) adds six cases: 24 full-throttle roll pulses (stick +1 for 0.5 s after 1 s) and 24 yaw doublets (+/-0.6 for 0.5 s each after 1 s), each sampled at 0, 3 and 9 km and Mach 0.6-2.0 in 0.2 steps, compared against reconstructed parent `59f10da` and promoted `913a7c8` control laws. Fourteen roll and fourteen yaw cases start above 50 kPa. Candidate roll peaks were 0.934-0.999 times parent and 5.0-59.5% below promoted (at least 10% below for every case starting at or above 65 kPa). Candidate yaw peak sideslip was within +3.1% of parent and 3.3-32.9% below promoted; coupled peak roll was within +0.8% of parent and 6.9-71.6% below promoted. Roll release to 5% of peak and the one-second roll residual were at least as good as parent within a 0.02 s / 0.0005 tolerance; yaw-rate and sideslip 5% exit times were within 0.02 s of parent. Final high-q roll rates were at most 0.12 deg/s, and yaw-doublet finals at most 0.02 deg/s yaw, 0.002 deg sideslip and 0.02 deg/s coupled roll. Candidate high-q coupled g reached -4.03 g to +8.67 g at sea-level Mach 2.0; this is still large and is a roll-coupled measurement of the draft model, not a structural-load clearance. Parent and promoted were compared on the same runs, and all 144 trajectories were finite with no aerodynamic flag. Four pure-pitch probes were also bounded tightly against promoted; lateral damping can perturb roundoff-level lateral rates (at most 0.00077 rad/s) but not the pitch law. These are bounded software-robustness comparisons, not handling-qualities or envelope certification.
+
+## Diagnostic limits
+
+The broad SimCli `performance` sweep is not an acceptance target. At full throttle the NESC maximum deck and the low-speed DAVE drag model are not a matched production propulsion/airframe pair: the CLI reports very optimistic climb and level-speed values, a low diagnostic ceiling, and some points with `out-of-range=Alpha` when it searches outside the declared aero range. Those values must not be quoted as F-16 performance. The `roll` CLI value (about 176 deg/s average, 267 deg/s peak at 3,000 m and 180 m/s TAS in the final check) is likewise a generic-FBW test response, not a production F-16 roll-rate claim. The `em` sweep happened to remain inside the declared alpha range for its sampled rows through 300 m/s, but rows above the intended low-speed test box are outside the model's aerodynamic basis and are not validation evidence.
+
+## Checks
+
+- `dotnet run --project SimCli -c Release -- verify-configs configs` baked the fixture: `atmospheres=1 terrains=1 config-set-hash=0x9e3ec49cd3871533 airframes=4`. Track A's pre-change hash was `0x8e492f2670a6bc3c` and its promoted hash was `0xc70e8823db1bb9a4`; the current change is F-16's optional section 28 lateral schedule. The other three airframe packs and all non-F-16 config bytes are unchanged.
+- [F16TestAirframeTests.cs](../../SimTests/F16TestAirframeTests.cs) contains 26 focused cases: provenance/mass/geometry/control block assertions, the NESC deck values, 14 DAVE-ML in-limit static check shots (including the single CG transfer), a right-roll aileron-authority check, four hands-off flights, pull/push, full roll, yaw doublet and performance trim/turn diagnostics. All 26 passed in the final focused run, as did the 24 new high-q/authority cases.
+- [PHASE_F16_TEST_AIRFRAME.md](../../Docs/Handoffs/PHASE_F16_TEST_AIRFRAME.md) records the candidate, gate results and residual limitations.
+- [F16_HIGH_Q_SCHEDULE_REMEDIATION.md](../../Docs/Handoffs/F16_HIGH_Q_SCHEDULE_REMEDIATION.md) records the approved Track A scope, before/after measurements, failed alternatives and residual limits of the gain-schedule extension.
+- [F16_LATERAL_DAMPING_REMEDIATION.md](../../Docs/Handoffs/F16_LATERAL_DAMPING_REMEDIATION.md) records the lateral-damping regression evidence, axis-specific schedule design, full baseline metrics, rejected alternatives and residual limits.
+~~~~
+
+### Supplemental archive note (inherited)
+
+The git-ignored `calibration/reference/F16_reference_additional_data/README.md`
+(not committed) records that public accessibility does not establish
+redistribution permission; the DAVE-ML document records copyright on the
+underlying Morelli MATLAB work; NASA SimuPy Flight's NASA Open Source Agreement
+1.3 does not automatically resolve independently sourced tables; and the archive
+should remain external research material until licensing is verified. B2 does
+not copy, redistribute or newly rely on that archive: the generator reads only
+the already-committed base YAML. The F-16C TP-3355 digitizations and provisional
+NASA CR-158922 F-16A traces remain unused. This is consistent with, not an
+exception to, the unresolved redistribution/licence status recorded in
+`TEST_AIRFRAME.md`; it raises no undocumented licensing constraint beyond the
+inherited caveats.
+
+## Limits of this profile
+
+- This is a calibrated engineering estimate for simulator verification and
+  handling tuning, not a source-cited F-16A aerodynamic/propulsion dataset and
+  not flight-test validation. The only inherited primary-derived data are the
+  approximate subsonic DAVE-ML tables and NESC research mass/geometry values;
+  all supersonic/transonic and off-design additions are estimates.
+- No claim is made for measured FLCS CAT I, real F-16 turn rates, real F100
+  thrust/TSFC, measured IR signatures, structural limits, stores, departure
+  recovery, spin, inlet instability, aeroelasticity or fatigue.
+- Single internal tank only; fixed 25% MAC CG; no multi-tank transfer, stores or
+  landing gear. The pinned C_L^2 wave-drag and C0 Mach tables are calibration
+  approximations, not wind-tunnel fits.
+- Promotion into `configs/` and any `ConfigSetHash`/EO/IR RNG seed consequences
+  are deferred to a separate objective after B2 verification.
