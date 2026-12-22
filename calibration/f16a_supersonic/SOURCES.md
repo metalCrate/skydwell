@@ -121,8 +121,12 @@ YAML inherits the same tags through its comments and `meta.estimates`.
 - Installed SLS net thrust: `dry_mil_thrust_table(M=0,h=0) = 61,000 N` and
   `ab_max_thrust_table(M=0,h=0) = 100,000 N` (about 6.6% and 5.7% installation
   loss): `engineering_estimate_calibrated`.
-- `dry_idle_thrust_table`: `0.055 * dry_mil_thrust(M,h)` at every knot:
-  `engineering_estimate_calibrated`.
+- `dry_idle_thrust_table`: `0.055 * 61000 * sigma_geom(z)^0.80 * RAM_FACTOR(M)` N:
+  `engineering_estimate_calibrated`. Idle uses the shared density lapse and ram
+  curve without the dry-only `MIL_RAM_BOOST`; the idle/MIL ratio is therefore
+  0.055 wherever `MIL_RAM_BOOST` is 1.000 and slightly lower inside the
+  transonic boost band (for example 0.0466 at 10 km M1.2). This was already the
+  generator's behavior before B2R_1; the formula is stated explicitly here.
 - `dry_mil_thrust_table`: `61000 * sigma_geom(z)^0.80 * RAM_FACTOR(M) *
   MIL_RAM_BOOST(M)` N: `engineering_estimate_calibrated`; SLS anchor from the
   user-supplied class. `MIL_RAM_BOOST` is a dry-only transonic ram-recovery
@@ -170,9 +174,9 @@ above 11 km the isothermal layer is `T = 216.65 K` and
 `p = p(11 km)*exp(-9.80665*(h-11000)/(287.05287*216.65))`; then
 `rho = p/(287.05287*T)` and `sigma_geom(z) = rho(z)/rho(0)`. This matches
 `SimCore.AtmosphereService`'s geometric-to-geopotential conversion for the
-same still-air ISA, removing the small (~0.3% at 10 km; ~0.6% at 11 km)
-table-lookup altitude mismatch while preserving the B1 table grid and SI
-units.
+same still-air ISA, removing the small table-lookup altitude mismatch: the
+old helper's density was low by about 0.19% at 10 km, 0.24% at 11 km and
+0.58% at 15.24 km. The B1 table grid and SI units are preserved.
 
 **Revised equations (all `engineering_estimate_calibrated`; SLS anchors remain
 `user_supplied_public_spec`).**
@@ -180,7 +184,8 @@ units.
 - AB max: `T_ab(z,M) = 100000 * sigma_geom(z)^0.80 * RAM_FACTOR(M)` N.
 - Dry MIL: `T_mil(z,M) = 61000 * sigma_geom(z)^0.80 * RAM_FACTOR(M) *
   MIL_RAM_BOOST(M)` N.
-- Dry idle: `T_idle(z,M) = 0.055 * T_mil(z,M)` N.
+- Dry idle: `T_idle(z,M) = 0.055 * 61000 * sigma_geom(z)^0.80 * RAM_FACTOR(M)`
+  N (without `MIL_RAM_BOOST`; see above).
 - TSFC forms unchanged (above), evaluated with `sigma_geom(z)`.
 - Effective density-lapse exponent is 0.80 for both regimes: the
   SL-to-10 km thrust ratio is 0.4195 (ICAS 0.4119, NESC 0.4198) and the
@@ -193,6 +198,14 @@ units.
   dry-only transonic boost that keeps 10 km level trim on the dry branch; it
   is not an AB thrust or top-speed adjustment. `mach_ac_shift` and
   `mach_wave_drag` are unchanged from B2_2.
+- The high-Mach trade-off is explicit: on the unchanged drag polar, keeping
+  the 11 km full-AB top speed inside M1.90-2.05 requires
+  `RAM_FACTOR(M1.8-2.0)` of roughly 1.98-2.16, about 7-13% above the
+  RAM values implied by the provisional ICAS 30,000-40,000 ft points
+  (about 1.84-1.91). Using those ICAS-implied high-Mach values would give an
+  11 km top speed of about Mach 1.80, outside the approved band. The chosen
+  high-Mach ram curve is therefore an authored estimate constrained by the
+  top-speed band, not an ICAS/NESC fit.
 
 **M1.0 installed AB thrust cross-check (kN; model from the committed generated
 table, references from the git-ignored repo-held archive).** ICAS values are
@@ -263,6 +276,15 @@ AB trim probe (4.6 km M0.8 at 7.0 g, requiring 94.565 kN) is no longer
 physically attainable with the recalibrated 79.9 kN AB thrust at that point;
 B2R_2 moves the AB trim probe to an attainable load factor while keeping the
 1e-8 residual limit and both dry/AB branches.
+
+Dry MIL thrust is not fitted to the NESC military deck: the shared AB/dry
+`RAM_FACTOR` at M1.0 and the dry-only `MIL_RAM_BOOST` make the model's dry MIL
+thrust at M1.0 about 27-47% above the NESC military reference across
+0-40,000 ft (for example 76.25 vs 51.96 kN at sea level and 34.4 vs 27.1 kN
+at 30,000 ft). The dry deck is sized to keep the 10 km transonic trim knots on
+the smooth dry branch (its tightest margins are at M1.15-1.25) and is
+sanity-checked only for finite top speed and positive mid-altitude Ps; it is
+not a validated dry-thrust deck.
 
 **Accuracy label (explicit, controls all downstream claims).** This is a
 calibrated engineering estimate for simulator verification and handling
