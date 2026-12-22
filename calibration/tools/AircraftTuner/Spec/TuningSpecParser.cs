@@ -483,7 +483,8 @@ public static class TuningSpecParser
                 "min",
                 "max",
                 "baseline_max_regression_fraction",
-                "baseline_min_retention_fraction");
+                "baseline_min_retention_fraction",
+                "corner_overrides");
             string id = item.RequireIdentifier("id");
             if (!ids.Add(id))
             {
@@ -522,10 +523,81 @@ public static class TuningSpecParser
                 throw new TuningSpecException($"gates.rules[{id}]: baseline_min_retention_fraction must lie in [0, 1)");
             }
 
-            rules.Add(new GateRuleSpec(id, category, metric, protocols, min, max, maxRegression, minRetention));
+            IReadOnlyList<GateCornerOverride> cornerOverrides = ParseCornerOverrides(item, id, protocols);
+            rules.Add(new GateRuleSpec(id, category, metric, protocols, min, max, maxRegression, minRetention)
+            {
+                CornerOverrides = cornerOverrides,
+            });
         }
 
         return new GateSpec(rules);
+    }
+
+    private static IReadOnlyList<GateCornerOverride> ParseCornerOverrides(
+        SpecMapping item,
+        string ruleId,
+        IReadOnlyList<ScenarioProtocol> protocols)
+    {
+        if (!item.Has("corner_overrides"))
+        {
+            return Array.Empty<GateCornerOverride>();
+        }
+
+        IReadOnlyList<SpecMapping> entries = item.RequireMappingSequence("corner_overrides");
+        if (entries.Count == 0)
+        {
+            throw new TuningSpecException($"gates.rules[{ruleId}].corner_overrides must not be empty when present");
+        }
+
+        var overrides = new List<GateCornerOverride>(entries.Count);
+        var targets = new HashSet<string>(StringComparer.Ordinal);
+        for (int index = 0; index < entries.Count; index++)
+        {
+            SpecMapping entry = entries[index];
+            entry.RequireOnly(
+                "scenario",
+                "perturbation",
+                "min",
+                "max",
+                "baseline_max_regression_fraction",
+                "baseline_min_retention_fraction");
+            string at = $"gates.rules[{ruleId}].corner_overrides[{index}]";
+            string scenarioId = entry.RequireIdentifier("scenario");
+            string perturbationId = entry.RequireIdentifier("perturbation");
+            if (!targets.Add(scenarioId + "\u001f" + perturbationId))
+            {
+                throw new TuningSpecException($"{at}: duplicate override for scenario '{scenarioId}' at perturbation '{perturbationId}'");
+            }
+
+            double? min = entry.OptionalNullableDouble("min");
+            double? max = entry.OptionalNullableDouble("max");
+            double? maxRegression = entry.OptionalNullableDouble("baseline_max_regression_fraction");
+            double? minRetention = entry.OptionalNullableDouble("baseline_min_retention_fraction");
+            if (min.HasValue && max.HasValue && min.Value > max.Value)
+            {
+                throw new TuningSpecException($"{at}: min cannot exceed max");
+            }
+
+            if (!min.HasValue && !max.HasValue && !maxRegression.HasValue && !minRetention.HasValue)
+            {
+                throw new TuningSpecException($"{at} must declare min, max or a baseline relative limit");
+            }
+
+            if (maxRegression is { } regression && !(regression >= 0.0 && regression <= 5.0))
+            {
+                throw new TuningSpecException($"{at}: baseline_max_regression_fraction must lie in [0, 5]");
+            }
+
+            if (minRetention is { } retention && !(retention >= 0.0 && retention < 1.0))
+            {
+                throw new TuningSpecException($"{at}: baseline_min_retention_fraction must lie in [0, 1)");
+            }
+
+            overrides.Add(new GateCornerOverride(scenarioId, perturbationId, min, max, maxRegression, minRetention));
+        }
+
+        _ = protocols;
+        return overrides;
     }
 
     private static GateCategory ParseGateCategory(string text, string at) => text switch
@@ -754,7 +826,6 @@ public static class TuningSpecParser
         SoftCostSpec softCost,
         SearchSpec search)
     {
-        _ = perturbations;
         var ruleIds = new HashSet<string>(gates.Rules.Select(rule => rule.Id), StringComparer.Ordinal);
         foreach (string ruleId in baseline.GateWaivers)
         {
@@ -789,6 +860,28 @@ public static class TuningSpecParser
                 if (!scenarios.Train.Any(s => s.Protocol == protocol) && !scenarios.Holdout.Any(s => s.Protocol == protocol))
                 {
                     throw new TuningSpecException($"gates.rules[{rule.Id}] references protocol '{ProtocolNames.ToSpecName(protocol)}' with no scenario in either split");
+                }
+            }
+
+            foreach (GateCornerOverride cornerOverride in rule.CornerOverrides)
+            {
+                ScenarioSpec? scenario = scenarios.Train.SingleOrDefault(s => string.Equals(s.Id, cornerOverride.ScenarioId, StringComparison.Ordinal));
+                if (scenario is null)
+                {
+                    throw new TuningSpecException(
+                        $"gates.rules[{rule.Id}].corner_overrides references scenario '{cornerOverride.ScenarioId}' that is not a declared train scenario");
+                }
+
+                if (!perturbations.Any(p => string.Equals(p.Id, cornerOverride.PerturbationId, StringComparison.Ordinal)))
+                {
+                    throw new TuningSpecException(
+                        $"gates.rules[{rule.Id}].corner_overrides references perturbation '{cornerOverride.PerturbationId}' that is not declared in perturbations");
+                }
+
+                if (rule.Protocols.Count > 0 && !rule.Protocols.Contains(scenario.Protocol))
+                {
+                    throw new TuningSpecException(
+                        $"gates.rules[{rule.Id}].corner_overrides targets scenario '{cornerOverride.ScenarioId}' whose protocol '{ProtocolNames.ToSpecName(scenario.Protocol)}' is excluded by the rule's protocols filter");
                 }
             }
         }

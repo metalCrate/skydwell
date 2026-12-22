@@ -171,24 +171,19 @@ public static class ReportWriter
         {
             string protocols = rule.Protocols.Count == 0 ? "all" : string.Join(", ", rule.Protocols.Select(ProtocolNames.ToSpecName));
             var limits = new List<string>();
-            if (rule.Min.HasValue)
+            AddLimits(limits, rule.Min, rule.Max, rule.BaselineMaxRegressionFraction, rule.BaselineMinRetentionFraction);
+            foreach (GateCornerOverride cornerOverride in rule.CornerOverrides)
             {
-                limits.Add("min " + rule.Min.Value.ToString("R", CultureInfo.InvariantCulture));
-            }
-
-            if (rule.Max.HasValue)
-            {
-                limits.Add("max " + rule.Max.Value.ToString("R", CultureInfo.InvariantCulture));
-            }
-
-            if (rule.BaselineMaxRegressionFraction.HasValue)
-            {
-                limits.Add("baseline max regression " + rule.BaselineMaxRegressionFraction.Value.ToString("R", CultureInfo.InvariantCulture));
-            }
-
-            if (rule.BaselineMinRetentionFraction.HasValue)
-            {
-                limits.Add("baseline min retention " + rule.BaselineMinRetentionFraction.Value.ToString("R", CultureInfo.InvariantCulture));
+                var overrideLimits = new List<string>();
+                AddLimits(
+                    overrideLimits,
+                    cornerOverride.Min,
+                    cornerOverride.Max,
+                    cornerOverride.BaselineMaxRegressionFraction,
+                    cornerOverride.BaselineMinRetentionFraction);
+                limits.Add(string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"corner override `{cornerOverride.ScenarioId}` @ `{cornerOverride.PerturbationId}`: {string.Join(", ", overrideLimits)}"));
             }
 
             builder.AppendLine($"| `{rule.Id}` | {rule.Category.ToString().ToLowerInvariant()} | `{rule.Metric}` | {protocols} | {Md(string.Join("; ", limits))} |");
@@ -672,6 +667,34 @@ public static class ReportWriter
     private static string FormatCost(double value) => double.IsPositiveInfinity(value) ? "+inf" : double.IsNaN(value) ? "n/a" : value.ToString("R", CultureInfo.InvariantCulture);
 
     private static string FormatMetric(double value) => double.IsFinite(value) ? MetricCatalog.Format(value) : "n/a";
+
+    private static void AddLimits(
+        List<string> limits,
+        double? min,
+        double? max,
+        double? maxRegression,
+        double? minRetention)
+    {
+        if (min.HasValue)
+        {
+            limits.Add("min " + min.Value.ToString("R", CultureInfo.InvariantCulture));
+        }
+
+        if (max.HasValue)
+        {
+            limits.Add("max " + max.Value.ToString("R", CultureInfo.InvariantCulture));
+        }
+
+        if (maxRegression.HasValue)
+        {
+            limits.Add("baseline max regression " + maxRegression.Value.ToString("R", CultureInfo.InvariantCulture));
+        }
+
+        if (minRetention.HasValue)
+        {
+            limits.Add("baseline min retention " + minRetention.Value.ToString("R", CultureInfo.InvariantCulture));
+        }
+    }
 
     private static string Csv(string value)
     {

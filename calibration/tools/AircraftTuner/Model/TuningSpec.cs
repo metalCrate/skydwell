@@ -137,6 +137,23 @@ public sealed record GateRuleSpec(
     double? Min,
     double? Max,
     double? BaselineMaxRegressionFraction,
+    double? BaselineMinRetentionFraction)
+{
+    /// <summary>
+    /// Optional narrow exceptions for one declared train condition: a scenario under one named plant
+    /// perturbation corner. The override replaces every limit declared by the base rule for exactly
+    /// that (scenario, perturbation) pair; all other nominal and corner conditions keep the base limits.
+    /// </summary>
+    public IReadOnlyList<GateCornerOverride> CornerOverrides { get; init; } = Array.Empty<GateCornerOverride>();
+}
+
+/// <summary>Condition-scoped limit replacement for one train scenario under one perturbation corner.</summary>
+public sealed record GateCornerOverride(
+    string ScenarioId,
+    string PerturbationId,
+    double? Min,
+    double? Max,
+    double? BaselineMaxRegressionFraction,
     double? BaselineMinRetentionFraction);
 
 public sealed record GateSpec(IReadOnlyList<GateRuleSpec> Rules);

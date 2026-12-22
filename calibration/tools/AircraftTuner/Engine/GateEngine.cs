@@ -157,7 +157,27 @@ public static class GateEngine
                 continue;
             }
 
-            if (rule.Min is { } minimum && value < minimum - Tolerance)
+            // A corner override is an exact (scenario id, perturbation id) match and replaces every
+            // limit declared by the base rule for that one condition. No wildcard or fallback: any
+            // other nominal/corner scenario keeps the base rule's limits.
+            double? min = rule.Min;
+            double? max = rule.Max;
+            double? maxRegression = rule.BaselineMaxRegressionFraction;
+            double? minRetention = rule.BaselineMinRetentionFraction;
+            foreach (GateCornerOverride cornerOverride in rule.CornerOverrides)
+            {
+                if (string.Equals(cornerOverride.ScenarioId, scenario.Id, StringComparison.Ordinal) &&
+                    string.Equals(cornerOverride.PerturbationId, perturbationId, StringComparison.Ordinal))
+                {
+                    min = cornerOverride.Min;
+                    max = cornerOverride.Max;
+                    maxRegression = cornerOverride.BaselineMaxRegressionFraction;
+                    minRetention = cornerOverride.BaselineMinRetentionFraction;
+                    break;
+                }
+            }
+
+            if (min is { } minimum && value < minimum - Tolerance)
             {
                 failures.Add(new GateFailure(
                     rule.Id,
@@ -167,7 +187,7 @@ public static class GateEngine
                     string.Create(CultureInfo.InvariantCulture, $"{rule.Metric}={value:R} is below min {minimum:R}")));
             }
 
-            if (rule.Max is { } maximum && value > maximum + Tolerance)
+            if (max is { } maximum && value > maximum + Tolerance)
             {
                 failures.Add(new GateFailure(
                     rule.Id,
@@ -177,7 +197,7 @@ public static class GateEngine
                     string.Create(CultureInfo.InvariantCulture, $"{rule.Metric}={value:R} exceeds max {maximum:R}")));
             }
 
-            if (rule.BaselineMaxRegressionFraction is { } regression)
+            if (maxRegression is { } regression)
             {
                 if (baseMetrics is null || !baseMetrics.TryGetValue(rule.Metric, out double baselineValue) || !double.IsFinite(baselineValue))
                 {
@@ -198,7 +218,7 @@ public static class GateEngine
                 }
             }
 
-            if (rule.BaselineMinRetentionFraction is { } retention)
+            if (minRetention is { } retention)
             {
                 if (baseMetrics is null || !baseMetrics.TryGetValue(rule.Metric, out double baselineValue) || !double.IsFinite(baselineValue))
                 {
@@ -221,7 +241,6 @@ public static class GateEngine
         }
 
         _ = split;
-        _ = perturbationId;
         return Order(failures);
     }
 

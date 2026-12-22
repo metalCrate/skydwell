@@ -16,19 +16,35 @@ aircraft:
   atmosphere_key: standard-atmosphere.simdef
   gross_mass_kg: 9300
 
+# B2R_3 / B2R_4: re-anchored to the B2R_1 recalibrated F1 asset and its fresh out-of-tree pack.
+# `AircraftTuner bake-identity` prints these three hashes. The old B2 vI asset (2c8dbd25... /
+# 1a19fefe...) and its tuning reports are historical, superseded evidence.
 baseline:
-  id: f16a-supersonic-derived-vI
-  airframe_yaml_sha256: 2c8dbd2593c3ce38d554360dfb673274f3fc0698fa749c184a29d5f3d90c8333
-  airframe_pack_sha256: 1a19fefeb96ebc52b184b1ae65115ba191612c50c8eb426b2b84993c2aeb2d91
+  id: f16a-supersonic-derived-f1
+  airframe_yaml_sha256: be8fc572285e00ace5cdde97f635fbd487aa8aa8fa2f38dc152d9ad7b41dcd91
+  airframe_pack_sha256: ea4b9f8b272608b60bd01c60f61aff998e050f8597bd8e5030adf614138150dc
   atmosphere_pack_sha256: 9a805b4b2ac760697a8f6f1d212c1020402dc23b4f91b05a42fac1d130837824
+  # Only these two declared rules fail for the frozen F1 baseline; every candidate and the winner
+  # are still gated by all 42 rules. Both are real longitudinal F1 residuals to be resolved by the
+  # tuned pitch law, not lateral-ratio artifacts:
+  # - handling_pitch_pull_load_overshoot: 0.72063 at the existing low-q k_deltae=1.20 corner
+  #   (11 km M0.90 full-stick pull), above that corner's approved 0.70 bound (base bound is 0.65);
+  #   baseline nominal is 0.6116.
+  # - handling_load_factor_late_oscillation: 3 > 2 load late zero crossings at 1 km M1.32 in five
+  #   of seven conditions (nominal, aileron-/+ and slew-/+ corners).
+  gate_waivers: [handling_pitch_pull_load_overshoot, handling_load_factor_late_oscillation]
 
 # Seven authored-anchor controller targets. Defaults equal the baked authored values exactly:
 # damping.roll_s=0.35, damping.yaw_s=1.20, damping.pitch_s=2.40, gain_schedule.exponent=1.0
 # (reciprocal 50 kPa/300 kPa pitch tail), lateral_gain_schedule.exponent=0.0 (two-knot lateral hold),
 # load_factor.proportional_lin=0.07, load_factor.integral_per_s=0.30.
 # Bounds are deliberately wide enough to include brittle candidates used for known-bad gate probes
-# (see evidence/known_bad_gate_matrix.csv) while keeping the defaults anchored. Each regularization
-# weight is a per-parameter knob used to place the winner's R/(P+R) in the declared 1-5% band.
+# (see evidence/known_bad_gate_matrix.csv) while keeping the defaults anchored. The B2-era "R/(P+R)
+# in 1-5%" calibration band belonged to the old vI asset/default set and is NOT a B2R_3 requirement
+# (user-approved scope amendment event 1747 does not carry it). On the F1 asset this spec's winner
+# has P=16.53389872, R=0.03213795, total=16.56603667, so R/(P+R)=0.194% (0.19%), below that old
+# band; see evidence/tuning/winner_margins.md. Regularization remains an anchoring tie-breaker, and
+# B2R_4 re-anchors the defaults to the reviewed winner, which removes R at the baseline.
 controller:
   adapter: generic-fbw
   parameters:
@@ -304,6 +320,156 @@ scenarios:
         - { from_s: 0.0, to_s: 0.6, yaw: 0.6 }
         - { from_s: 0.6, to_s: 1.2, yaw: -0.6 }
 
+    # --- B2R_3 high-q coverage: SL top-speed family (q ~94-103 kPa) and 1 km overspeed robustness.
+    # Pure longitudinal pitch_pull scenarios are gated on lateral cross-coupling by strict ABSOLUTE
+    # peak and late-window drift ceilings below, not by dimensionless late/full ratios.
+    # At the SL Vmax full-stick pull the lateral response is a microscopic zero-excited slow drift
+    # (baseline roll 0 -> +0.0474 dps, yaw 0 -> -0.0945 dps, sideslip 0 -> -0.0092 deg over 5 s):
+    # a dimensionless late_p2p/full_p2p ratio on ~0.05 dps is a ratio artifact, so the SL gate is
+    # absolute physical cross-coupling. The same absolute ceilings cover every pure pitch_pull.
+    - id: probe_sl_pull_m116
+      protocol: pitch_pull
+      altitude_m: 0
+      mach: 1.16
+      trim: trimmed
+      throttle: 1.0
+      settle_s: 0.4
+      duration_s: 5.0
+      seed: 3401
+      stick:
+        - { from_s: 0.0, to_s: 5.0, pitch: 1.0 }
+    - id: probe_sl_pull_m1176
+      protocol: pitch_pull
+      altitude_m: 0
+      mach: 1.1764
+      trim: trimmed
+      throttle: 1.0
+      settle_s: 0.4
+      duration_s: 5.0
+      seed: 3402
+      stick:
+        - { from_s: 0.0, to_s: 5.0, pitch: 1.0 }
+    - id: probe_sl_pull_m118
+      protocol: pitch_pull
+      altitude_m: 0
+      mach: 1.18
+      trim: trimmed
+      throttle: 1.0
+      settle_s: 0.4
+      duration_s: 5.0
+      seed: 3403
+      stick:
+        - { from_s: 0.0, to_s: 5.0, pitch: 1.0 }
+    - id: probe_sl_pull_m125
+      protocol: pitch_pull
+      altitude_m: 0
+      mach: 1.25
+      trim: trimmed
+      throttle: 1.0
+      settle_s: 0.4
+      duration_s: 5.0
+      seed: 3404
+      stick:
+        - { from_s: 0.0, to_s: 5.0, pitch: 1.0 }
+    # 1 km M1.10/M1.175 are retained as high-q pull context; M1.25 and M1.32 are the explicitly
+    # tagged overspeed robustness probes (q ~98 and ~110 kPa, beyond the 11 km top-speed envelope).
+    - id: probe_overspeed_1km_pull_m110
+      protocol: pitch_pull
+      altitude_m: 1000
+      mach: 1.10
+      trim: trimmed
+      throttle: 1.0
+      settle_s: 0.4
+      duration_s: 5.0
+      seed: 3410
+      stick:
+        - { from_s: 0.0, to_s: 5.0, pitch: 1.0 }
+    - id: probe_overspeed_1km_pull_m1175
+      protocol: pitch_pull
+      altitude_m: 1000
+      mach: 1.175
+      trim: trimmed
+      throttle: 1.0
+      settle_s: 0.4
+      duration_s: 5.0
+      seed: 3411
+      stick:
+        - { from_s: 0.0, to_s: 5.0, pitch: 1.0 }
+    - id: probe_overspeed_1km_pull_m125
+      protocol: pitch_pull
+      altitude_m: 1000
+      mach: 1.25
+      trim: trimmed
+      throttle: 1.0
+      settle_s: 0.4
+      duration_s: 5.0
+      seed: 3412
+      stick:
+        - { from_s: 0.0, to_s: 5.0, pitch: 1.0 }
+    - id: probe_overspeed_1km_pull_m132
+      protocol: pitch_pull
+      altitude_m: 1000
+      mach: 1.32
+      trim: trimmed
+      throttle: 1.0
+      settle_s: 0.4
+      duration_s: 5.0
+      seed: 3413
+      stick:
+        - { from_s: 0.0, to_s: 5.0, pitch: 1.0 }
+
+    # --- B2R_3 high-q EXCITED lateral coverage near SL Vmax (~98 kPa). These protocols excite the
+    # lateral axes with real stick input, so the original dimensionless 0.04 / 0.08 / 0.08
+    # late-amplitude ratios remain in force on every condition, nominal and all six corners.
+    - id: probe_sl_roll_pulse_m1176
+      protocol: roll_pulse
+      altitude_m: 0
+      mach: 1.1764
+      trim: trimmed
+      throttle: 1.0
+      settle_s: 0.4
+      duration_s: 4.5
+      seed: 3406
+      stick:
+        - { from_s: 0.0, to_s: 1.0, roll: 0.35 }
+    - id: probe_sl_yaw_doublet_m1176
+      protocol: yaw_doublet
+      altitude_m: 0
+      mach: 1.1764
+      trim: trimmed
+      throttle: 1.0
+      settle_s: 0.4
+      duration_s: 4.5
+      seed: 3407
+      stick:
+        - { from_s: 0.0, to_s: 0.6, yaw: 0.6 }
+        - { from_s: 0.6, to_s: 1.2, yaw: -0.6 }
+    - id: probe_sl_loaded_rolling_pull_m1176
+      protocol: loaded_rolling_pull
+      altitude_m: 0
+      mach: 1.1764
+      trim: trimmed
+      throttle: 1.0
+      settle_s: 0.4
+      duration_s: 5.0
+      seed: 3408
+      target_load_factor: 7.0
+      stick:
+        - { from_s: 0.0, to_s: 1.2, pitch: 0.80, roll: 0.45 }
+        - { from_s: 1.2, to_s: 5.0, pitch: 0.80 }
+    - id: probe_sl_opposite_stick_m1176
+      protocol: opposite_stick_reversal
+      altitude_m: 0
+      mach: 1.1764
+      trim: trimmed
+      throttle: 1.0
+      settle_s: 0.4
+      duration_s: 4.5
+      seed: 3409
+      stick:
+        - { from_s: 0.0, to_s: 0.8, roll: 0.6 }
+        - { from_s: 0.8, to_s: 1.6, roll: -0.6 }
+
   holdout:
     # --- Held-out full -1 -> +1 reversals at distinct altitude/Mach pairs (shaped step 11.952 g) ---
     - id: holdout_subsonic_reversal_1p5km_m085
@@ -451,6 +617,33 @@ scenarios:
       stick:
         - { from_s: 0.0, to_s: 5.0, pitch: 1.0 }
 
+    # --- B2R_3 held-out high-q EXCITED lateral coverage near SL Vmax (~95-98 kPa). Different Mach
+    # (1.16) from the train SL Vmax pulls and from each other; original dimensionless late-amplitude
+    # ratios apply to every condition, nominal and all six corners.
+    - id: holdout_roll_pulse_sl_m116
+      protocol: roll_pulse
+      altitude_m: 0
+      mach: 1.16
+      trim: trimmed
+      throttle: 1.0
+      settle_s: 0.4
+      duration_s: 4.5
+      seed: 2113
+      stick:
+        - { from_s: 0.0, to_s: 1.0, roll: 0.35 }
+    - id: holdout_yaw_doublet_sl_m116
+      protocol: yaw_doublet
+      altitude_m: 0
+      mach: 1.16
+      trim: trimmed
+      throttle: 1.0
+      settle_s: 0.4
+      duration_s: 4.5
+      seed: 2114
+      stick:
+        - { from_s: 0.0, to_s: 0.6, yaw: 0.6 }
+        - { from_s: 0.6, to_s: 1.2, yaw: -0.6 }
+
 # Six first-class plant perturbation corners, every one a hard gate on every train scenario:
 #   elevator_control_power_scale k_deltae 0.80 / 1.20  (true elevator aero control-power scaling)
 #   aileron_control_power_scale  k_deltaa 0.80 / 1.20  (true aileron aero control-power scaling)
@@ -534,11 +727,20 @@ gates:
     # Full-stick pitch_pull at low q is lift/AoA-limited: its peak exceeds the decaying final load
     # factor as speed bleeds, so its peak-vs-final overshoot ratio is bounded more loosely than the
     # reversal and loaded-rolling-pull cases (baseline worst corners: 0.564 and 0.087 respectively).
+    # User-approved targeted corner bound (Moldarium backlog_defer event 1747, 2026-12-22):
+    # because F1's realistic ~33% thrust reduction at 11 km increases speed bleed during the 5 s
+    # AoA-limited full-stick pull, ONLY the perturbed +20% elevator-control-power corner of
+    # train_lowq_aoa_pull_11km_m090 is relaxed from 0.65 to 0.70. Every nominal pull, every other
+    # scenario and every other perturbation corner (and every holdout case) keeps the base 0.65.
     - id: handling_pitch_pull_load_overshoot
       category: handling
       metric: load_factor_overshoot_ratio
       protocols: [pitch_pull]
       max: 0.65
+      corner_overrides:
+        - scenario: train_lowq_aoa_pull_11km_m090
+          perturbation: elevator_power_increased_20pct
+          max: 0.70
     - id: handling_pitch_reversal_loaded_overshoot
       category: handling
       metric: load_factor_overshoot_ratio
@@ -583,12 +785,79 @@ gates:
     # --- Zero sustained limit cycles: small late-window amplitude ratios (late p2p / full p2p) ---
     # Baseline worst nominal/corner/holdout values: load 0.095, pitch rate 0.096, roll 0.008,
     # yaw 0.028, sideslip 0.014, alpha 0.115. Limits keep the late window a small residual.
+    # The longitudinal load-factor, pitch-rate and alpha ratios stay global. The three lateral-axis
+    # ratios keep their original unmodified 0.04 / 0.08 / 0.08 limits on every EXCITED lateral
+    # protocol and on pitch_reversal; they are excluded only on pure longitudinal pitch_pull, where
+    # an unexcited lateral axis can have a microscopic monotone drift whose tiny full p2p makes a
+    # dimensionless late/full ratio meaningless. pitch_pull lateral cross-coupling is bounded by the
+    # absolute physical ceilings immediately below instead.
     - { id: handling_load_factor_late_amplitude, category: handling, metric: load_factor_late_amplitude_ratio, max: 0.12 }
     - { id: handling_pitch_rate_late_amplitude, category: handling, metric: pitch_rate_dps_late_amplitude_ratio, max: 0.15 }
-    - { id: handling_roll_rate_late_amplitude, category: handling, metric: roll_rate_dps_late_amplitude_ratio, max: 0.04 }
-    - { id: handling_yaw_rate_late_amplitude, category: handling, metric: yaw_rate_dps_late_amplitude_ratio, max: 0.08 }
-    - { id: handling_sideslip_late_amplitude, category: handling, metric: sideslip_deg_late_amplitude_ratio, max: 0.08 }
+    - id: handling_roll_rate_late_amplitude
+      category: handling
+      metric: roll_rate_dps_late_amplitude_ratio
+      protocols: [pitch_reversal, roll_pulse, yaw_doublet, opposite_stick_reversal, loaded_rolling_pull]
+      max: 0.04
+    - id: handling_yaw_rate_late_amplitude
+      category: handling
+      metric: yaw_rate_dps_late_amplitude_ratio
+      protocols: [pitch_reversal, roll_pulse, yaw_doublet, opposite_stick_reversal, loaded_rolling_pull]
+      max: 0.08
+    - id: handling_sideslip_late_amplitude
+      category: handling
+      metric: sideslip_deg_late_amplitude_ratio
+      protocols: [pitch_reversal, roll_pulse, yaw_doublet, opposite_stick_reversal, loaded_rolling_pull]
+      max: 0.08
     - { id: handling_alpha_late_amplitude, category: handling, metric: alpha_deg_late_amplitude_ratio, max: 0.20 }
+
+    # --- Pure longitudinal pitch_pull: strict ABSOLUTE physical lateral cross-coupling ceilings ---
+    # Scope amendment (user-approved 2026-12-22, Moldarium amendment event 1744; finding 1743):
+    # the SL Vmax full-stick pull is a pure longitudinal command with zero roll/yaw stick input.
+    # The F1 baseline lateral response there is a microscopic slow drift (0 km M1.1764: roll rate
+    # 0 -> +0.0474 dps, yaw rate 0 -> -0.0945 dps, sideslip 0 -> -0.0092 deg over 5 s; all three
+    # late zero crossings = 0). Its full peak-to-peak is the drift itself, so late_p2p/full_p2p is
+    # an artifact on an unexcited cross-axis rather than a measure of lateral oscillation. On pure
+    # pitch_pull the ratio gates are therefore replaced by absolute ceilings in physical units:
+    #   peak |roll rate| <= 3.0 dps, |yaw rate| <= 2.5 dps, |sideslip| <= 0.60 deg (all 5 s);
+    #   absolute late-window (4-5 s) peak-to-peak drift <= 0.25 dps roll, <= 0.25 dps yaw,
+    #   <= 0.10 deg sideslip.
+    # Values are strict but cover every existing pure pitch_pull: the F1 baseline worst peaks are
+    # roll 2.574 dps and sideslip 0.482 deg at the 13 km M0.92 low-q AoA-limited pull and yaw
+    # 2.187 dps at the 4.6 km M0.90 transonic pull; its worst late p2p is 0.0232 dps / 0.0224 dps /
+    # 0.00207 deg. At SL Vmax the baseline peaks are only 0.0529 / 0.0972 dps and 0.0094 deg, with
+    # late p2p 0.0130 / 0.0220 dps and 0.0020 deg. A candidate that adds real lateral coupling or
+    # slow drift on any pitch_pull is rejected by these absolute limits; no gate is relaxed on an
+    # excited lateral axis.
+    - id: handling_pitch_pull_roll_rate_peak
+      category: handling
+      metric: roll_rate_dps_peak_abs
+      protocols: [pitch_pull]
+      max: 3.0
+    - id: handling_pitch_pull_yaw_rate_peak
+      category: handling
+      metric: yaw_rate_dps_peak_abs
+      protocols: [pitch_pull]
+      max: 2.5
+    - id: handling_pitch_pull_sideslip_peak
+      category: handling
+      metric: sideslip_deg_peak_abs
+      protocols: [pitch_pull]
+      max: 0.60
+    - id: handling_pitch_pull_roll_rate_late_drift
+      category: handling
+      metric: roll_rate_dps_late_peak_to_peak
+      protocols: [pitch_pull]
+      max: 0.25
+    - id: handling_pitch_pull_yaw_rate_late_drift
+      category: handling
+      metric: yaw_rate_dps_late_peak_to_peak
+      protocols: [pitch_pull]
+      max: 0.25
+    - id: handling_pitch_pull_sideslip_late_drift
+      category: handling
+      metric: sideslip_deg_late_peak_to_peak
+      protocols: [pitch_pull]
+      max: 0.10
 
     # --- Control use / authority ---
     # Surface saturation is fraction of samples with any surface >= 99.5% of its limit; slew saturation
@@ -671,12 +940,26 @@ soft_cost:
 
 search:
   method: hybrid
-  max_evaluations: 40
+  max_evaluations: 80
   restarts: 2
   tolerance: 0.005
   seed: 20261222
-  screen_candidates: 6
-  workers: 1
+  screen_candidates: 12
+  workers: 4
+  # B2R_3 interior-basin seeds (pitch_tail_exponent=1.0 so the authored reciprocal high-q tail
+  # stays unchanged for a simple B2R_4 re-anchor; roll/yaw/lateral_tail stay at authored defaults).
+  # They declare the clean interior of the approved 0.70 low-q k_deltae=1.20 corner basin found by
+  # the independent margin scan, away from both the 2.000 s reversal-settling cliff and the abrupt
+  # holdout reversal count 1->3 boundary; Halton fill and the bounded optimizer refine from here.
+  seed_candidates:
+    - {pitch_damping_s: 2.49, pitch_proportional: 0.0635, pitch_integral: 0.3155, pitch_tail_exponent: 1.0, roll_damping_s: 0.50, yaw_damping_s: 1.50, lateral_tail_exponent: 0.0}
+    - {pitch_damping_s: 2.50, pitch_proportional: 0.0640, pitch_integral: 0.3180, pitch_tail_exponent: 1.0, roll_damping_s: 0.50, yaw_damping_s: 1.50, lateral_tail_exponent: 0.0}
+    - {pitch_damping_s: 2.49, pitch_proportional: 0.0630, pitch_integral: 0.3160, pitch_tail_exponent: 1.0, roll_damping_s: 0.50, yaw_damping_s: 1.50, lateral_tail_exponent: 0.0}
+    - {pitch_damping_s: 2.50, pitch_proportional: 0.0635, pitch_integral: 0.3170, pitch_tail_exponent: 1.0, roll_damping_s: 0.50, yaw_damping_s: 1.50, lateral_tail_exponent: 0.0}
+    - {pitch_damping_s: 2.48, pitch_proportional: 0.0630, pitch_integral: 0.3140, pitch_tail_exponent: 1.0, roll_damping_s: 0.50, yaw_damping_s: 1.50, lateral_tail_exponent: 0.0}
+    - {pitch_damping_s: 2.51, pitch_proportional: 0.0640, pitch_integral: 0.3185, pitch_tail_exponent: 1.0, roll_damping_s: 0.50, yaw_damping_s: 1.50, lateral_tail_exponent: 0.0}
+    - {pitch_damping_s: 2.49, pitch_proportional: 0.0635, pitch_integral: 0.3165, pitch_tail_exponent: 1.0, roll_damping_s: 0.50, yaw_damping_s: 1.50, lateral_tail_exponent: 0.0}
+    - {pitch_damping_s: 2.50, pitch_proportional: 0.0640, pitch_integral: 0.3175, pitch_tail_exponent: 1.0, roll_damping_s: 0.50, yaw_damping_s: 1.50, lateral_tail_exponent: 0.0}
 
 output:
   directory: calibration/f16a_supersonic/evidence/tuning
