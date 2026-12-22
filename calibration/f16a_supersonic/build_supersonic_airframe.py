@@ -94,8 +94,12 @@ UNINSTALLED_AB_SLS_N = 106000.0
 TSFC_DRY_SLS_KG_PER_N_S = 2.08e-5
 TSFC_AB_SLS_KG_PER_N_S = 6.15e-5
 # [engineering_estimate_calibrated] Installed SLS net thrust after ~6-7% install
-# loss; throttle detent, Zone-1 light-off floor, four lags, idle fraction, lapse
-# and ram-recovery shape.  Calibrated to the B2 envelope bands (see SOURCES.md).
+# loss; throttle detent, Zone-1 light-off floor, four lags, idle fraction,
+# altitude lapse and Mach ram-recovery shape.  The B2R_1 revision recalibrated
+# the AB lapse from sigma^0.50 to sigma^0.80, aligned the ISA helper with
+# SimCore's geometric-to-geopotential convention and rebalanced the ram curve
+# against the approved envelope bands and provisional ICAS/NESC cross-checks
+# (see SOURCES.md; these are not flight-test data).
 INSTALLED_MIL_SLS_N = 61000.0
 INSTALLED_AB_SLS_N = 100000.0
 IDLE_FRACTION_OF_MIL = 0.055
@@ -105,25 +109,32 @@ DRY_LAG_UP_S = 0.8
 DRY_LAG_DOWN_S = 0.5
 AB_LAG_UP_S = 0.4
 AB_LAG_DOWN_S = 0.25
-# Density lapse exponents: military thrust falls faster than reheated thrust.
+# Density lapse exponents.  Both regimes use sigma_geom^0.80: the earlier flat
+# AB sigma^0.50 lapse overpredicted 10 km M1.0 installed thrust by ~50% versus
+# the repo-held ICAS/NESC cross-checks and made the 10 km transonic acceleration
+# far too quick.  sigma_geom is evaluated at geometric altitude with SimCore's
+# geopotential conversion (see isa()).
 MIL_LAPSE_EXPONENT = 0.80
-AB_LAPSE_EXPONENT = 0.50
-# Ram-recovery / inlet total-pressure multiplier on both regimes.  It rises
-# through transonic Mach, peaks around M 1.8-1.9, and rolls off above M 2.0.
+AB_LAPSE_EXPONENT = 0.80
+# Ram-recovery multiplier on both regimes.  The gentle subsonic/transonic rise
+# follows the ICAS 2008 Fig. 4 and NESC M1.0 altitude trend; the supersonic
+# rise is rebalanced so the approved 11 km top-speed band is retained with the
+# steeper density lapse.  High-Mach points are a calibrated engineering
+# estimate, not a validated supersonic thrust deck.
 RAM_MACH = [0.0, 0.2, 0.4, 0.6, 0.8, 0.9, 1.0, 1.2, 1.4, 1.6, 1.8, 1.9, 2.0, 2.1, 2.2]
-# Calibrated in B2_2 against the static envelope bands: the low-Mach rise is
-# gentler (1.200 at M 0.8) so the 4.6 km sustained turn lands in the lower half
-# of 14-17 deg/s, while the 1.8-2.1 supersonic peak/roll-off preserves the
-# 11 km top-speed band.
-RAM_FACTOR = [1.000, 1.015, 1.050, 1.100, 1.200, 1.270, 1.345, 1.445, 1.490, 1.520, 1.565, 1.570,
-              1.545, 1.480, 1.385]
-# Additional dry-only transonic ram-recovery boost on ENGINE_MACH.  The super-
-# sonic dry branch benefits from inlet pressure recovery more than the common
-# ram curve captures; this calibrated bump keeps 10 km level trim at the dense
-# transonic knots on a smooth dry branch (T_mil above required thrust at
-# M 1.15-1.25) instead of inside the AB light-off gap, while leaving the AB
-# decks, top speeds, sustained turn and full-throttle transonic Ps unchanged.
-MIL_RAM_BOOST = [1.000, 1.000, 1.000, 1.000, 1.000, 1.000, 1.000, 1.070, 1.165, 1.140, 1.070, 1.020,
+# Calibrated in B2R_1: 1.000 at M0, 1.090 at M0.6, 1.250 at M1.0, 1.460 at
+# M1.2, then rising to 2.160 at M2.0 with a mild 2.150/2.050 roll-off at
+# M2.1/M2.2.  The low-Mach curve is no longer artificially flattened to fit the
+# 4.6 km turn; the revised 4.6 km and sea-level sustained turns follow from the
+# physically steeper lapse (13.4513 and 20.8766 deg/s respectively).
+RAM_FACTOR = [1.000, 1.020, 1.055, 1.090, 1.160, 1.190, 1.250, 1.460, 1.580, 1.780, 1.980, 2.080,
+              2.160, 2.150, 2.050]
+# Additional dry-only transonic ram-recovery boost on ENGINE_MACH.  With the
+# revised shared ram curve, this modest calibrated boost keeps 10 km level trim
+# at the dense transonic knots on a smooth dry branch (T_mil above required
+# thrust at M 1.15-1.25) instead of inside the AB light-off gap.  It does not
+# affect the AB decks, top speeds, sustained turns or full-throttle transonic Ps.
+MIL_RAM_BOOST = [1.000, 1.000, 1.000, 1.000, 1.000, 1.000, 1.000, 1.070, 1.180, 1.170, 1.090, 1.030,
                  1.000, 1.000, 1.000, 1.000, 1.000]
 
 # ---------------------------------------------------------------------------
@@ -197,17 +208,24 @@ def seq(values: list[float]) -> str:
     return "[" + ", ".join(n(v) for v in values) + "]"
 
 
-def isa(h_m: float) -> tuple[float, float, float, float]:
-    """ISA 1976 lower atmosphere; returns (temperature K, pressure Pa, density kg/m3, speed of sound m/s)."""
-    g0, gamma, r, t0, p0, lapse = 9.80665, 1.4, 287.05287, 288.15, 101325.0, 0.0065
-    if h_m <= 11000.0:
-        temp = t0 - lapse * h_m
+def isa(geometric_altitude_m: float) -> tuple[float, float, float, float]:
+    """ISA 1976 lower atmosphere at geometric altitude, matching SimCore.AtmosphereService.
+
+    Propulsion tables are indexed by geometric altitude.  SimCore converts a geometric
+    altitude z to geopotential h = R_E*z/(R_E + z) (R_E = 6356766 m) before applying
+    the standard-atmosphere layers; this helper now uses the same convention.
+    Returns (temperature K, pressure Pa, density kg/m3, speed of sound m/s).
+    """
+    g0, gamma, r, t0, p0, lapse, earth_radius = 9.80665, 1.4, 287.05287, 288.15, 101325.0, 0.0065, 6356766.0
+    geopotential = earth_radius * geometric_altitude_m / (earth_radius + geometric_altitude_m)
+    if geopotential <= 11000.0:
+        temp = t0 - lapse * geopotential
         pressure = p0 * (temp / t0) ** (g0 / (lapse * r))
     else:
         t11 = t0 - lapse * 11000.0
         p11 = p0 * (t11 / t0) ** (g0 / (lapse * r))
         temp = t11
-        pressure = p11 * math.exp(-g0 * (h_m - 11000.0) / (r * t11))
+        pressure = p11 * math.exp(-g0 * (geopotential - 11000.0) / (r * t11))
     density = pressure / (r * temp)
     return temp, pressure, density, math.sqrt(gamma * r * temp)
 
@@ -307,7 +325,9 @@ def build_mach_corrections() -> str:
 def build_dual_regime() -> str:
     return (
         "# [engineering_estimate_calibrated] F100-PW-200 class dual-regime decks; SLS anchors from\n"
-        "# the user-supplied public class ranges.  Installed thrust/TSFC off-design are calibrated estimates.\n"
+        "# the user-supplied public class ranges.  B2R_1 F1: sigma_geom^0.80 AB/dry density lapse,\n"
+        "# ISA geometric->geopotential alignment with SimCore, rebalanced ram/supersonic recovery;\n"
+        "# installed thrust/TSFC off-design are calibrated estimates, not flight-test data.\n"
         "dual_regime_propulsion:\n"
         f"  mil_throttle: {n(MIL_THROTTLE)}\n"
         f"  ab_min_fraction: {n(AB_MIN_FRACTION)}\n"
@@ -381,9 +401,10 @@ meta:
   status: draft
   sources:
     - "Inherited approximate in-repo F-16 draft configs/f16-test-airframe.yaml SHA-256 {EXPECTED_BASE_SHA256}: NESC research mass/inertia/geometry and maximum-power values plus DAVE-ML (a la Garza) subsonic aerodynamics; see calibration/f16a/SOURCES.md and calibration/f16a/TEST_AIRFRAME.md. NASA TP-1538 and NASA TM-2003-212145 were NOT read; no source archive is committed and redistribution/licence status remains unresolved."
-    - "User-supplied public F100-PW-200 class anchors (2026-12-22 B2 policy Hybrid 1B): static sea-level ~65.3 kN dry MIL / ~106.0 kN max AB, dry TSFC ~2.0-2.15e-5 kg/(N*s), full-AB TSFC ~6.0-7.0e-5 kg/(N*s); clean full-AB level/maneuver bands (0 km Mach 1.15-1.25, 11 km Mach 1.90-2.05, 10 km M0.90->1.20 positive Ps, 4.6 km G-capped sustained turn 14-17 deg/s); F-16A Block 10 class internal fuel capacity 3162 kg. These are public class anchors/ranges, not measured flight-test data for this model."
+    - "User-supplied public F100-PW-200 class anchors (2026-12-22 B2 policy Hybrid 1B): static sea-level ~65.3 kN dry MIL / ~106.0 kN max AB, dry TSFC ~2.0-2.15e-5 kg/(N*s), full-AB TSFC ~6.0-7.0e-5 kg/(N*s); F-16A Block 10 class internal fuel capacity 3162 kg. Revised B2R_1/F1 user-approved envelope bands: clean full-AB 0 km Mach 1.15-1.25, 11 km Mach 1.90-2.05, 10 km M0.90->1.20 min Ps>0 with elapsed time 26-42 s, sea-level G-capped <=9 g turn 19.0-21.5 deg/s, 4.6 km G-capped <=9 g turn 12.5-15.0 deg/s, and installed AB thrust 46-58 kN at 10 km M1.0. These are public class anchors/ranges, not measured flight-test data for this model."
   estimates:
-    - "ALL supersonic/transonic extensions are engineering_estimate_calibrated: mach_ac_shift, mach_wave_drag, per-term aerodynamic tables (unchanged subsonic base), dual-regime thrust/TSFC off-design decks, ram-recovery and lapse curves, idle floor, lags, installed SLS thrust, and the engine-backed thermal template. They are calibrated to the B2 acceptance bands only and must never be presented as measured flight-test data."
+    - "ALL supersonic/transonic extensions are engineering_estimate_calibrated: mach_ac_shift, mach_wave_drag, per-term aerodynamic tables (unchanged subsonic base), dual-regime thrust/TSFC off-design decks, ram-recovery and lapse curves, idle floor, lags, installed SLS thrust, and the engine-backed thermal template. They are calibrated to the approved B2 revision acceptance bands with provisional repo-held ICAS 2008 Fig. 4 / NESC cross-checks only and must never be presented as measured flight-test data."
+    - "B2R_1 F1 propulsion recalibration: AB and dry MIL density lapse both use sigma_geom^0.80 at geometric altitude with SimCore's geopotential ISA conversion; ram factor rises from 1.000 at M0 through 1.250 at M1.0 to 2.160 at M2.0 (2.150/2.050 at M2.1/M2.2); dry MIL has a small transonic ram boost peaking 1.180 at M1.2 to keep 10 km trim on the dry branch. This removes the old AB sigma^0.50 flat lapse (+49.5% at 10 km M1.0 vs ICAS). ICAS/NESC are provisional repo-held comparative references, not flight-test validation; high-Mach ram recovery is an engineering estimate calibrated to retain the approved top-speed band."
     - "Mass model: 7300 kg dry operating mass at 25% MAC plus 3162 kg internal fuel; combat loading pinned at 2000 kg fuel (63.25% tank) = 9300 kg gross, burned initialization 1162 kg. Empty/full inertia scale the inherited NESC inertia so combat loading exactly reproduces 12874.8/75673.6/85552.1 kg*m2 with Ixz=1331.4 kg*m2; full_cg_shift_x_m=0.0 keeps the 25% MAC CG. This fuel-dependent mass/inertia split is an engineering estimate, not NESC-sourced."
     - "Whole-aircraft Mach AC shift rises to 0.155-0.18 MAC aft supersonically with zero delta_cm0; wave drag is zero at M<=0.80, peaks near M1.15 and tapers supersonically with a C_L^2 dependence. C0 piecewise-linear/bilinear evaluation only (B1 semantics); no per-term Mach axes are added."
     - "Generic 9 g / -3 g FBW baseline: actuators 1.0472/1.3963/2.0944 rad/s, damping 2.4/0.35/1.2 s, reciprocal pitch gain schedule with 300 kPa tail, two-knot lateral schedule, soft load-factor law (max 9, min -3, knee 0.10, proportional 0.07, integral 0.30/s) and 25/-8 deg alpha limiter. This is a tuned generic FBW test law, not a measured F-16 FLCS CAT I law; full-stick shaped targets are about +8.976/-2.976 g."
