@@ -1,0 +1,42 @@
+ISA model check:
+  11 km M2.2: a=295.153591 m/s rho=0.3648014 kg/m3 T=216.7735 K p=22699.937 Pa q=76.90739 kPa TAS=649.338 m/s
+  4.6 km M0.90: a=322.168673 m/s rho=0.7687822 kg/m3 T=258.2716 K p=56995.677 Pa q=32.31655 kPa TAS=289.952 m/s
+  SL M1.1752 top speed: a=340.293988 m/s rho=1.2250000 kg/m3 T=288.1500 K p=101325.000 Pa q=97.95762 kPa TAS=399.913 m/s
+
+All 29 scenarios ranked by q (descending):
+ 1.  76.9074 kPa  train   train_supersonic_pull_11km_m220              alt=  11000 m M=2.20 a=295.1536 rho=0.364801 pitch_pull
+ 2.  66.7775 kPa  train   train_supersonic_pull_11km_m205              alt=  11000 m M=2.05 a=295.1536 rho=0.364801 pitch_pull
+ 3.  64.8374 kPa  holdout holdout_loaded_rolling_pull_11km_m202        alt=  11000 m M=2.02 a=295.1536 rho=0.364801 loaded_rolling_pull
+ 4.  64.8374 kPa  holdout holdout_yaw_doublet_11km_m202                alt=  11000 m M=2.02 a=295.1536 rho=0.364801 yaw_doublet
+ 5.  63.5598 kPa  train   train_opposite_stick_11km_m200               alt=  11000 m M=2.00 a=295.1536 rho=0.364801 opposite_stick_reversal
+ 6.  62.2950 kPa  holdout holdout_supersonic_pull_11km_m198            alt=  11000 m M=1.98 a=295.1536 rho=0.364801 pitch_pull
+ 7.  60.4216 kPa  train   train_loaded_rolling_pull_11km_m195          alt=  11000 m M=1.95 a=295.1536 rho=0.364801 loaded_rolling_pull
+ 8.  60.4216 kPa  train   train_yaw_doublet_11km_m195                  alt=  11000 m M=1.95 a=295.1536 rho=0.364801 yaw_doublet
+ 9.  57.3627 kPa  train   train_supersonic_pull_11km_m190              alt=  11000 m M=1.90 a=295.1536 rho=0.364801 pitch_pull
+10.  52.7637 kPa  train   train_transonic_pull_4p6_m115                alt=   4600 m M=1.15 a=322.1687 rho=0.768782 pitch_pull
+11.  50.0468 kPa  holdout holdout_transonic_pull_4p6_m112              alt=   4600 m M=1.12 a=322.1687 rho=0.768782 pitch_pull
+12.  48.2753 kPa  train   train_transonic_pull_4p6_m110                alt=   4600 m M=1.10 a=322.1687 rho=0.768782 pitch_pull
+13.  48.2753 kPa  train   train_loaded_rolling_pull_4p6_m110           alt=   4600 m M=1.10 a=322.1687 rho=0.768782 loaded_rolling_pull
+14.  48.2753 kPa  train   train_yaw_doublet_4p6_m110                   alt=   4600 m M=1.10 a=322.1687 rho=0.768782 yaw_doublet
+15.  48.2753 kPa  holdout holdout_opposite_stick_highq_4p6_m110        alt=   4600 m M=1.10 a=322.1687 rho=0.768782 opposite_stick_reversal
+16.  43.9864 kPa  holdout holdout_transonic_pull_4p6_m105              alt=   4600 m M=1.05 a=322.1687 rho=0.768782 pitch_pull
+17.  42.7661 kPa  holdout holdout_subsonic_reversal_1p5km_m085         alt=   1500 m M=0.85 a=334.4886 rho=1.058104 pitch_reversal
+18.  42.3030 kPa  train   train_subsonic_reversal_1km_m082             alt=   1000 m M=0.82 a=336.4346 rho=1.111660 pitch_reversal
+19.  41.1595 kPa  holdout holdout_subsonic_reversal_2km_m086           alt=   2000 m M=0.86 a=332.5316 rho=1.006554 pitch_reversal
+20.  39.8970 kPa  train   train_transonic_pull_4p6_m100                alt=   4600 m M=1.00 a=322.1687 rho=0.768782 pitch_pull
+21.  36.0070 kPa  holdout holdout_transonic_pull_4p6_m095              alt=   4600 m M=0.95 a=322.1687 rho=0.768782 pitch_pull
+22.  34.6342 kPa  train   train_subsonic_reversal_3km_m084             alt=   3000 m M=0.84 a=328.5836 rho=0.909254 pitch_reversal
+23.  32.3165 kPa  train   train_transonic_pull_4p6_m090                alt=   4600 m M=0.90 a=322.1687 rho=0.768782 pitch_pull
+24.  18.9389 kPa  holdout holdout_transonic_pull_10p5km_m105           alt=  10500 m M=1.05 a=297.3505 rho=0.388570 pitch_pull
+25.  17.1782 kPa  train   train_transonic_pull_10p5km_m100             alt=  10500 m M=1.00 a=297.3505 rho=0.388570 pitch_pull
+26.  12.8709 kPa  train   train_lowq_aoa_pull_11km_m090                alt=  11000 m M=0.90 a=295.1536 rho=0.364801 pitch_pull
+27.  12.8709 kPa  train   train_roll_pulse_11km_m090                   alt=  11000 m M=0.90 a=295.1536 rho=0.364801 roll_pulse
+28.  12.3052 kPa  holdout holdout_roll_pulse_lowq_11km_m088            alt=  11000 m M=0.88 a=295.1536 rho=0.364801 roll_pulse
+29.   9.8231 kPa  holdout holdout_lowq_aoa_pull_13km_m092              alt=  13000 m M=0.92 a=295.0695 rho=0.266596 pitch_pull
+
+Train max q: 76.9074 kPa at train_supersonic_pull_11km_m220
+Holdout max q: 64.8374 kPa at holdout_loaded_rolling_pull_11km_m202
+Overall max q: 76.9074 kPa at train_supersonic_pull_11km_m220 (train)
+1-1.5 km: n=2 q range 42.303..42.766 kPa; ids=['train_subsonic_reversal_1km_m082', 'holdout_subsonic_reversal_1p5km_m085']
+4.6 km band: n=10 q range 32.317..52.764 kPa; ids=['train_transonic_pull_4p6_m090', 'train_transonic_pull_4p6_m100', 'train_transonic_pull_4p6_m110', 'train_transonic_pull_4p6_m115', 'train_loaded_rolling_pull_4p6_m110', 'train_yaw_doublet_4p6_m110', 'holdout_transonic_pull_4p6_m095', 'holdout_transonic_pull_4p6_m105', 'holdout_transonic_pull_4p6_m112', 'holdout_opposite_stick_highq_4p6_m110']
+10-13 km band: n=15 q range 9.823..76.907 kPa; ids=['train_transonic_pull_10p5km_m100', 'train_lowq_aoa_pull_11km_m090', 'train_supersonic_pull_11km_m190', 'train_supersonic_pull_11km_m205', 'train_supersonic_pull_11km_m220', 'train_loaded_rolling_pull_11km_m195', 'train_opposite_stick_11km_m200', 'train_roll_pulse_11km_m090', 'train_yaw_doublet_11km_m195', 'holdout_transonic_pull_10p5km_m105', 'holdout_supersonic_pull_11km_m198', 'holdout_loaded_rolling_pull_11km_m202', 'holdout_roll_pulse_lowq_11km_m088', 'holdout_yaw_doublet_11km_m202', 'holdout_lowq_aoa_pull_13km_m092']

@@ -1,0 +1,10 @@
+M1.0 installed AB thrust, model vs repo-held ICAS 2008 Fig.4 visual estimate (kN)
+     0 ft (     0.0 m): model=134.50  ICAS=126.77  ratio=1.061  diff= +7.73
+ 10000 ft (  3048.0 m): model=115.59  ICAS=104.53  ratio=1.106  diff=+11.06
+ 20000 ft (  6096.0 m): model= 98.19  ICAS= 80.07  ratio=1.226  diff=+18.12
+ 30000 ft (  9144.0 m): model= 82.28  ICAS= 57.83  ratio=1.423  diff=+24.45
+ 40000 ft ( 12192.0 m): model= 66.80  ICAS= 37.81  ratio=1.767  diff=+28.99
+
+Other Mach at ~30k ft (9144 m) and ~10 km (10000 m):
+30k ft {0.9: 77.69, 1.0: 82.28, 1.1: 85.34, 1.2: 88.4, 1.4: 91.0, 1.8: 95.74}
+10 km {0.9: 73.72, 1.0: 78.07, 1.1: 80.97, 1.2: 83.87, 1.4: 86.34, 1.8: 90.84}

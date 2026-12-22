@@ -1,0 +1,401 @@
+===== probe_rev_m090 (probe_rev_m090) =====
+
+--- baseline: 53.414281291081714; regularization: 0; total: 53.414281291081714; train feasible: True; holdout passed: True
+    rows=166 fail_rows=0
+
+--- flat_pitch_tail: 53.12806172334013; regularization: 2.777777777777778; total: 55.90583950111791; train feasible: True; holdout passed: True
+    rows=166 fail_rows=0
+
+--- over_steep_pitch_tail: 53.4394840170266; regularization: 0.11111111111111106; total: 53.550595128137715; train feasible: True; holdout passed: True
+    rows=166 fail_rows=0
+
+--- tuned_winner: 50.386467318942486; regularization: 0.30499999999999994; total: 50.691467318942486; train feasible: True; holdout passed: True
+    rows=166 fail_rows=0
+
+--- winner_flat_tail: 50.09630935600321; regularization: 3.0827777777777783; total: 53.17908713378099; train feasible: True; holdout passed: True
+    rows=166 fail_rows=0
+
+### baseline: added scenarios
+  probe_rev_t_4p6_m090:
+    train      pass LFmax=9.1652 LFover=0.063324 pitchPk=21.25 pitchSet=4.9917 alphaPk=14.828 | lateAmp L/P/R/Y/B=0.010958/0.053034/0.00044488/8.7767e-06/0.00015589 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.18908 g / 1.629 % settle=1.4333 s flips=4 onset=1 rollPk=1.3702 rollSet=1.7667 betaPk=0.23416
+    kda1.20    pass LFmax=9.1652 LFover=0.063324 pitchPk=21.25 pitchSet=4.9917 alphaPk=14.828 | lateAmp L/P/R/Y/B=0.010958/0.053035/0.00042942/1.6053e-05/0.00016225 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.18908 g / 1.629 % settle=1.4333 s flips=4 onset=1 rollPk=1.253 rollSet=1.7417 betaPk=0.23277
+    kda0.80    pass LFmax=9.1652 LFover=0.063325 pitchPk=21.25 pitchSet=4.9917 alphaPk=14.828 | lateAmp L/P/R/Y/B=0.010958/0.053033/0.00046104/1.9932e-06/0.00014556 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.18908 g / 1.629 % settle=1.4333 s flips=4 onset=1 rollPk=1.5051 rollSet=1.775 betaPk=0.23553
+    kde1.20    pass LFmax=9.327 LFover=0.087435 pitchPk=22.08 pitchSet=4.9833 alphaPk=14.945 | lateAmp L/P/R/Y/B=0.0078156/0.054145/0.00046462/6.5114e-06/0.00015171 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.35079 g / 3.0062 % settle=1.2917 s flips=4 onset=1 rollPk=1.3691 rollSet=1.7667 betaPk=0.23456
+    kde0.80    pass LFmax=8.7493 LFover=0.053074 pitchPk=20.18 pitchSet=4.0917 alphaPk=13.999 | lateAmp L/P/R/Y/B=0.024637/0.02261/0.00037671/1.7255e-05/0.00017776 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=4.6 s flips=4 onset=1 rollPk=1.3714 rollSet=1.7667 betaPk=0.23377
+    slew1.20   pass LFmax=9.1554 LFover=0.062016 pitchPk=20.918 pitchSet=5 alphaPk=14.821 | lateAmp L/P/R/Y/B=0.011085/0.053472/0.00044673/8.9549e-06/0.00015687 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.17926 g / 1.5444 % settle=1.45 s flips=4 onset=1 rollPk=1.3686 rollSet=1.7667 betaPk=0.23428
+    slew0.80   pass LFmax=9.1816 LFover=0.065496 pitchPk=21.799 pitchSet=4.975 alphaPk=14.839 | lateAmp L/P/R/Y/B=0.010738/0.052315/0.00044219/8.5047e-06/0.00015443 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.20546 g / 1.7701 % settle=1.4083 s flips=4 onset=1 rollPk=1.3726 rollSet=1.7667 betaPk=0.23399
+  probe_rev_t_4p6_m095:
+    train      pass LFmax=8.9587 LFover=0.024093 pitchPk=19.155 pitchSet=4.8833 alphaPk=13.458 | lateAmp L/P/R/Y/B=0.0097966/0.045823/0.00033852/9.5669e-06/0.00015116 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=1.7167 s flips=4 onset=1 rollPk=1.4284 rollSet=1.6833 betaPk=0.23241
+    kda1.20    pass LFmax=8.9587 LFover=0.024092 pitchPk=19.155 pitchSet=4.8833 alphaPk=13.458 | lateAmp L/P/R/Y/B=0.0097966/0.045824/0.00031818/1.5857e-05/0.00015151 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=1.7167 s flips=4 onset=1 rollPk=1.3083 rollSet=1.65 betaPk=0.23121
+    kda0.80    pass LFmax=8.9587 LFover=0.024093 pitchPk=19.155 pitchSet=4.8833 alphaPk=13.458 | lateAmp L/P/R/Y/B=0.0097965/0.045822/0.0003627/2.5367e-06/0.00014844 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=1.7167 s flips=4 onset=1 rollPk=1.5666 rollSet=1.7 betaPk=0.23362
+    kde1.20    pass LFmax=9.0647 LFover=0.043715 pitchPk=20.007 pitchSet=4.9083 alphaPk=13.481 | lateAmp L/P/R/Y/B=0.0076474/0.047991/0.00034622/9.7857e-06/0.0001494 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.088509 g / 0.75913 % settle=1.4417 s flips=4 onset=1 rollPk=1.428 rollSet=1.6833 betaPk=0.23259
+    kde0.80    pass LFmax=8.6356 LFover=0.02987 pitchPk=18.087 pitchSet=4.2833 alphaPk=12.713 | lateAmp L/P/R/Y/B=0.016957/0.027779/0.00029693/1.4108e-05/0.00015883 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=4.6 s flips=4 onset=1 rollPk=1.4283 rollSet=1.675 betaPk=0.2322
+    slew1.20   pass LFmax=8.9565 LFover=0.023761 pitchPk=18.814 pitchSet=4.9 alphaPk=13.453 | lateAmp L/P/R/Y/B=0.0098202/0.046327/0.00033985/9.6213e-06/0.00015175 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=1.7333 s flips=4 onset=1 rollPk=1.4268 rollSet=1.6833 betaPk=0.23251
+    slew0.80   pass LFmax=8.9624 LFover=0.024634 pitchPk=19.707 pitchSet=4.8667 alphaPk=13.464 | lateAmp L/P/R/Y/B=0.0097394/0.045026/0.00033653/9.4808e-06/0.00015027 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=1.6917 s flips=4 onset=1 rollPk=1.4306 rollSet=1.6833 betaPk=0.23227
+  probe_rev_t_4p6_m100:
+    train      pass LFmax=8.8545 LFover=0.0028832 pitchPk=17.265 pitchSet=4.8417 alphaPk=12.379 | lateAmp L/P/R/Y/B=0.0020826/0.043762/0.00028865/7.4178e-06/0.00014077 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=2.1583 s flips=4 onset=1 rollPk=1.5169 rollSet=1.5833 betaPk=0.23572
+    kda1.20    pass LFmax=8.8545 LFover=0.0028831 pitchPk=17.265 pitchSet=4.8417 alphaPk=12.379 | lateAmp L/P/R/Y/B=0.0020826/0.043763/0.00026501/1.1145e-05/0.0001383 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=2.1583 s flips=4 onset=1 rollPk=1.3926 rollSet=1.5583 betaPk=0.23473
+    kda0.80    pass LFmax=8.8545 LFover=0.0028832 pitchPk=17.265 pitchSet=4.8417 alphaPk=12.379 | lateAmp L/P/R/Y/B=0.0020826/0.043761/0.00031804/4.7163e-06/0.0001415 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=2.1583 s flips=4 onset=1 rollPk=1.6586 rollSet=2.0167 betaPk=0.23671
+    kde1.20    pass LFmax=8.8697 LFover=0.011916 pitchPk=18.085 pitchSet=4.825 alphaPk=12.344 | lateAmp L/P/R/Y/B=0.0049377/0.043258/0.00027532/9.7036e-06/0.00014064 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=1.6917 s flips=4 onset=1 rollPk=1.5176 rollSet=1.9417 betaPk=0.23583
+    kde0.80    pass LFmax=8.4966 LFover=0.018392 pitchPk=16.192 pitchSet=4.525 alphaPk=11.548 | lateAmp L/P/R/Y/B=0.010399/0.03316/0.00023964/1.3518e-05/0.0001466 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=4.6 s flips=4 onset=1 rollPk=1.5152 rollSet=1.5833 betaPk=0.23561
+    slew1.20   pass LFmax=8.8541 LFover=0.0028272 pitchPk=16.921 pitchSet=4.8583 alphaPk=12.376 | lateAmp L/P/R/Y/B=0.0020358/0.044388/0.00028978/7.4071e-06/0.00014107 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=2.175 s flips=4 onset=1 rollPk=1.5154 rollSet=1.5833 betaPk=0.2358
+    slew0.80   pass LFmax=8.8552 LFover=0.0029723 pitchPk=17.818 pitchSet=4.8167 alphaPk=12.384 | lateAmp L/P/R/Y/B=0.0021534/0.042807/0.00028692/7.4335e-06/0.00014029 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=2.1417 s flips=4 onset=1 rollPk=1.5191 rollSet=1.925 betaPk=0.2356
+  probe_rev_t_4p6_m110:
+    train      pass LFmax=8.607 LFover=0 pitchPk=14.252 pitchSet=4.9083 alphaPk=10.202 | lateAmp L/P/R/Y/B=0.0063094/0.046537/0.00014504/2.5557e-05/0.00011922 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=3.225 s flips=4 onset=1 rollPk=1.8092 rollSet=1.8 betaPk=0.25729
+    kda1.20    pass LFmax=8.607 LFover=0 pitchPk=14.252 pitchSet=4.9083 alphaPk=10.202 | lateAmp L/P/R/Y/B=0.0063094/0.046538/0.00013297/2.6977e-05/0.00011568 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=3.225 s flips=4 onset=1 rollPk=1.6751 rollSet=1.7583 betaPk=0.25677
+    kda0.80    pass LFmax=8.607 LFover=0 pitchPk=14.252 pitchSet=4.9083 alphaPk=10.202 | lateAmp L/P/R/Y/B=0.0063095/0.046536/0.0001611/2.2854e-05/0.00012227 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=3.225 s flips=4 onset=1 rollPk=1.9588 rollSet=1.8417 betaPk=0.25765
+    kde1.20    pass LFmax=8.6306 LFover=0 pitchPk=14.813 pitchSet=4.875 alphaPk=10.246 | lateAmp L/P/R/Y/B=0.0017002/0.044044/0.00013653/2.611e-05/0.00011543 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=2.4 s flips=4 onset=1 rollPk=1.8135 rollSet=1.8083 betaPk=0.25728
+    kde0.80    pass LFmax=8.4413 LFover=0.021398 pitchPk=13.223 pitchSet=3.775 alphaPk=9.7004 | lateAmp L/P/R/Y/B=0.016212/0.015173/0.00013308/2.8407e-05/0.0001311 | lateZC L/P/R/Y/B=0/1/0/0/0
+               REV overshoot=0 g / 0 % settle=4.6 s flips=2 onset=1 rollPk=1.8027 rollSet=1.7917 betaPk=0.25733
+    slew1.20   pass LFmax=8.6064 LFover=0 pitchPk=14.249 pitchSet=4.9 alphaPk=10.2 | lateAmp L/P/R/Y/B=0.0063205/0.046588/0.00014517/2.5575e-05/0.00011931 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=3.2333 s flips=4 onset=1 rollPk=1.8078 rollSet=1.8 betaPk=0.25734
+    slew0.80   pass LFmax=8.608 LFover=0 pitchPk=14.454 pitchSet=4.8917 alphaPk=10.206 | lateAmp L/P/R/Y/B=0.0062774/0.046022/0.00014476/2.5514e-05/0.000119 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=3.2083 s flips=4 onset=1 rollPk=1.8111 rollSet=1.8 betaPk=0.25723
+  probe_rev_u_4p6_m090:
+    train      pass LFmax=9.2455 LFover=0.076717 pitchPk=22.062 pitchSet=4.9667 alphaPk=15.083 | lateAmp L/P/R/Y/B=0.0095114/0.050663/0.00030862/1.103e-05/5.8364e-05 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.26932 g / 2.2533 % settle=1.4 s flips=1 onset=1 rollPk=2.7979 rollSet=1.95 betaPk=0.98792
+    kda1.20    pass LFmax=9.2455 LFover=0.076718 pitchPk=22.063 pitchSet=4.9667 alphaPk=15.083 | lateAmp L/P/R/Y/B=0.0095114/0.050665/0.00029346/1.8271e-05/6.1358e-05 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.26933 g / 2.2534 % settle=1.4 s flips=1 onset=1 rollPk=2.6168 rollSet=1.5417 betaPk=0.98792
+    kda0.80    pass LFmax=9.2455 LFover=0.076716 pitchPk=22.062 pitchSet=4.9667 alphaPk=15.083 | lateAmp L/P/R/Y/B=0.0095114/0.050662/0.00032286/6.595e-06/5.3006e-05 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.26932 g / 2.2533 % settle=1.4 s flips=1 onset=1 rollPk=3.0085 rollSet=1.9917 betaPk=0.98792
+    kde1.20    pass LFmax=9.4083 LFover=0.10359 pitchPk=22.819 pitchSet=4.9 alphaPk=15.224 | lateAmp L/P/R/Y/B=0.0081394/0.048863/0.00030859/8.1487e-06/5.8183e-05 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.43216 g / 3.6157 % settle=1.275 s flips=1 onset=1 rollPk=2.7935 rollSet=1.9667 betaPk=0.98792
+    kde0.80    pass LFmax=8.7775 LFover=0.057041 pitchPk=21.098 pitchSet=3.975 alphaPk=14.213 | lateAmp L/P/R/Y/B=0.023644/0.021797/0.00026303/2.3068e-05/6.8728e-05 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=4.6 s flips=1 onset=1 rollPk=2.8028 rollSet=1.5583 betaPk=0.98792
+    slew1.20   pass LFmax=9.2331 LFover=0.074928 pitchPk=21.713 pitchSet=4.9833 alphaPk=15.074 | lateAmp L/P/R/Y/B=0.0096048/0.051265/0.00030981/1.1314e-05/5.8682e-05 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.25693 g / 2.1496 % settle=1.4167 s flips=1 onset=1 rollPk=2.7955 rollSet=1.9417 betaPk=0.98792
+    slew0.80   pass LFmax=9.2658 LFover=0.079648 pitchPk=22.632 pitchSet=4.9417 alphaPk=15.097 | lateAmp L/P/R/Y/B=0.0093605/0.049713/0.00030666/1.0591e-05/5.7877e-05 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.28968 g / 2.4236 % settle=1.3833 s flips=1 onset=1 rollPk=2.801 rollSet=1.95 betaPk=0.98792
+
+### tuned_winner: added scenarios
+  probe_rev_t_4p6_m090:
+    train      pass LFmax=9.1652 LFover=0.06332 pitchPk=21.25 pitchSet=4.9917 alphaPk=14.828 | lateAmp L/P/R/Y/B=0.010958/0.053038/0.001151/7.9241e-06/0.00027282 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.18907 g / 1.6289 % settle=1.4333 s flips=4 onset=1 rollPk=0.6573 rollSet=1.025 betaPk=0.16249
+    kda1.20    pass LFmax=9.1652 LFover=0.063319 pitchPk=21.25 pitchSet=4.9917 alphaPk=14.828 | lateAmp L/P/R/Y/B=0.010958/0.053039/0.001119/6.906e-06/0.00028708 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.18907 g / 1.6289 % settle=1.4333 s flips=4 onset=1 rollPk=0.58497 rollSet=0.96667 betaPk=0.16162
+    kda0.80    pass LFmax=9.1652 LFover=0.063322 pitchPk=21.25 pitchSet=4.9917 alphaPk=14.828 | lateAmp L/P/R/Y/B=0.010958/0.053037/0.0011767/2.9408e-05/0.0002461 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.18908 g / 1.629 % settle=1.4333 s flips=4 onset=1 rollPk=0.74571 rollSet=1.0917 betaPk=0.16376
+    kde1.20    pass LFmax=9.3269 LFover=0.087429 pitchPk=22.08 pitchSet=4.9833 alphaPk=14.945 | lateAmp L/P/R/Y/B=0.0078158/0.05415/0.001206/1.2155e-05/0.00026604 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.35078 g / 3.0062 % settle=1.2917 s flips=4 onset=1 rollPk=0.65785 rollSet=1.025 betaPk=0.16224
+    kde0.80    pass LFmax=8.7493 LFover=0.053071 pitchPk=20.18 pitchSet=4.0917 alphaPk=13.999 | lateAmp L/P/R/Y/B=0.024637/0.022612/0.00094271/8.7738e-06/0.00030685 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=4.6 s flips=4 onset=1 rollPk=0.65712 rollSet=1.025 betaPk=0.16272
+    slew1.20   pass LFmax=9.1554 LFover=0.062012 pitchPk=20.918 pitchSet=5 alphaPk=14.82 | lateAmp L/P/R/Y/B=0.011086/0.053476/0.0011505/7.7041e-06/0.00027383 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.17925 g / 1.5443 % settle=1.45 s flips=4 onset=1 rollPk=0.65757 rollSet=1.025 betaPk=0.16247
+    slew0.80   pass LFmax=9.1816 LFover=0.065491 pitchPk=21.799 pitchSet=4.975 alphaPk=14.839 | lateAmp L/P/R/Y/B=0.010739/0.052319/0.0011515/8.2638e-06/0.0002712 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.20545 g / 1.77 % settle=1.4083 s flips=4 onset=1 rollPk=0.65689 rollSet=1.025 betaPk=0.16253
+  probe_rev_t_4p6_m095:
+    train      pass LFmax=8.9587 LFover=0.02409 pitchPk=19.155 pitchSet=4.8833 alphaPk=13.458 | lateAmp L/P/R/Y/B=0.0097968/0.045828/0.00084648/9.7803e-07/0.00033049 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=1.7167 s flips=4 onset=1 rollPk=0.70448 rollSet=0.975 betaPk=0.11041
+    kda1.20    pass LFmax=8.9587 LFover=0.02409 pitchPk=19.155 pitchSet=4.8833 alphaPk=13.458 | lateAmp L/P/R/Y/B=0.0097968/0.045829/0.00080637/1.1547e-05/0.00033607 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=1.7167 s flips=4 onset=1 rollPk=0.6282 rollSet=0.925 betaPk=0.10957
+    kda0.80    pass LFmax=8.9587 LFover=0.024091 pitchPk=19.155 pitchSet=4.8833 alphaPk=13.458 | lateAmp L/P/R/Y/B=0.0097967/0.045827/0.00088923/1.9745e-05/0.0003141 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=1.7167 s flips=4 onset=1 rollPk=0.79732 rollSet=1.025 betaPk=0.11165
+    kde1.20    pass LFmax=9.0647 LFover=0.043712 pitchPk=20.007 pitchSet=4.9083 alphaPk=13.481 | lateAmp L/P/R/Y/B=0.0076477/0.047995/0.00087557/1.3819e-06/0.00033012 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.088499 g / 0.75905 % settle=1.4417 s flips=4 onset=1 rollPk=0.7043 rollSet=0.96667 betaPk=0.11034
+    kde0.80    pass LFmax=8.6356 LFover=0.029868 pitchPk=18.087 pitchSet=4.2833 alphaPk=12.713 | lateAmp L/P/R/Y/B=0.016957/0.027783/0.00073078/8.0375e-06/0.00034358 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=4.6 s flips=4 onset=1 rollPk=0.7048 rollSet=0.975 betaPk=0.11049
+    slew1.20   pass LFmax=8.9565 LFover=0.023759 pitchPk=18.814 pitchSet=4.9 alphaPk=13.453 | lateAmp L/P/R/Y/B=0.0098205/0.046332/0.00084726/9.5e-07/0.00033121 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=1.7333 s flips=4 onset=1 rollPk=0.7046 rollSet=0.975 betaPk=0.11041
+    slew0.80   pass LFmax=8.9624 LFover=0.024632 pitchPk=19.707 pitchSet=4.8667 alphaPk=13.464 | lateAmp L/P/R/Y/B=0.0097397/0.045031/0.00084504/1.0256e-06/0.00032928 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=1.6917 s flips=4 onset=1 rollPk=0.70431 rollSet=0.975 betaPk=0.11043
+  probe_rev_t_4p6_m100:
+    train      pass LFmax=8.8545 LFover=0.0028828 pitchPk=17.265 pitchSet=4.8417 alphaPk=12.379 | lateAmp L/P/R/Y/B=0.0020825/0.043768/0.00067232/4.5971e-06/0.00038897 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=2.1583 s flips=4 onset=1 rollPk=0.77546 rollSet=0.93333 betaPk=0.096879
+    kda1.20    pass LFmax=8.8545 LFover=0.0028827 pitchPk=17.265 pitchSet=4.8417 alphaPk=12.379 | lateAmp L/P/R/Y/B=0.0020824/0.043769/0.00062901/7.7943e-06/0.00038995 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=2.1583 s flips=4 onset=1 rollPk=0.69334 rollSet=0.89167 betaPk=0.095541
+    kda0.80    pass LFmax=8.8545 LFover=0.0028828 pitchPk=17.265 pitchSet=4.8417 alphaPk=12.379 | lateAmp L/P/R/Y/B=0.0020825/0.043767/0.00072384/2.2405e-05/0.00037753 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=2.1583 s flips=4 onset=1 rollPk=0.87457 rollSet=0.975 betaPk=0.098495
+    kde1.20    pass LFmax=8.8697 LFover=0.011914 pitchPk=18.085 pitchSet=4.825 alphaPk=12.344 | lateAmp L/P/R/Y/B=0.0049376/0.043264/0.00065071/2.261e-06/0.00039656 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=1.6917 s flips=4 onset=1 rollPk=0.77526 rollSet=0.93333 betaPk=0.09695
+    kde0.80    pass LFmax=8.4966 LFover=0.018392 pitchPk=16.192 pitchSet=4.525 alphaPk=11.548 | lateAmp L/P/R/Y/B=0.010399/0.033165/0.00055625/1.0843e-05/0.00040432 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=4.6 s flips=4 onset=1 rollPk=0.77573 rollSet=0.93333 betaPk=0.096806
+    slew1.20   pass LFmax=8.8541 LFover=0.0028269 pitchPk=16.921 pitchSet=4.8583 alphaPk=12.376 | lateAmp L/P/R/Y/B=0.0020356/0.044394/0.00067388/4.6987e-06/0.00038949 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=2.175 s flips=4 onset=1 rollPk=0.77546 rollSet=0.93333 betaPk=0.096929
+    slew0.80   pass LFmax=8.8552 LFover=0.0029719 pitchPk=17.818 pitchSet=4.8167 alphaPk=12.384 | lateAmp L/P/R/Y/B=0.0021533/0.042813/0.00066968/4.4377e-06/0.00038803 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=2.1417 s flips=4 onset=1 rollPk=0.77546 rollSet=0.93333 betaPk=0.096806
+  probe_rev_t_4p6_m110:
+    train      pass LFmax=8.607 LFover=0 pitchPk=14.252 pitchSet=4.9083 alphaPk=10.202 | lateAmp L/P/R/Y/B=0.0063086/0.046543/0.00026219/1.5344e-05/0.00035265 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=3.225 s flips=4 onset=1 rollPk=1.0169 rollSet=0.875 betaPk=0.13126
+    kda1.20    pass LFmax=8.607 LFover=0 pitchPk=14.252 pitchSet=4.9083 alphaPk=10.202 | lateAmp L/P/R/Y/B=0.0063086/0.046544/0.00023822/2.1107e-05/0.00033866 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=3.225 s flips=4 onset=1 rollPk=0.91815 rollSet=0.85 betaPk=0.13011
+    kda0.80    pass LFmax=8.607 LFover=0 pitchPk=14.252 pitchSet=4.9083 alphaPk=10.202 | lateAmp L/P/R/Y/B=0.0063087/0.046542/0.00029343/6.4002e-06/0.00036501 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=3.225 s flips=4 onset=1 rollPk=1.1338 rollSet=0.9 betaPk=0.13256
+    kde1.20    pass LFmax=8.6306 LFover=0 pitchPk=14.813 pitchSet=4.875 alphaPk=10.246 | lateAmp L/P/R/Y/B=0.0016995/0.04405/0.00025578/1.7796e-05/0.00035452 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=2.4 s flips=4 onset=1 rollPk=1.018 rollSet=0.86667 betaPk=0.13123
+    kde0.80    pass LFmax=8.4413 LFover=0.021397 pitchPk=13.223 pitchSet=3.775 alphaPk=9.7004 | lateAmp L/P/R/Y/B=0.016212/0.015176/0.0002119/1.867e-05/0.00036933 | lateZC L/P/R/Y/B=0/1/0/0/0
+               REV overshoot=0 g / 0 % settle=4.6 s flips=2 onset=1 rollPk=1.0153 rollSet=0.875 betaPk=0.13133
+    slew1.20   pass LFmax=8.6064 LFover=0 pitchPk=14.249 pitchSet=4.9 alphaPk=10.2 | lateAmp L/P/R/Y/B=0.0063197/0.046594/0.00026237/1.5371e-05/0.00035299 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=3.2333 s flips=4 onset=1 rollPk=1.0167 rollSet=0.875 betaPk=0.1313
+    slew0.80   pass LFmax=8.608 LFover=0 pitchPk=14.454 pitchSet=4.8917 alphaPk=10.205 | lateAmp L/P/R/Y/B=0.0062766/0.046027/0.00026175/1.5293e-05/0.00035191 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=3.2083 s flips=4 onset=1 rollPk=1.0172 rollSet=0.875 betaPk=0.13121
+  probe_rev_u_4p6_m090:
+    train      pass LFmax=9.2455 LFover=0.07672 pitchPk=22.063 pitchSet=4.9667 alphaPk=15.083 | lateAmp L/P/R/Y/B=0.009511/0.050667/0.00027735/9.0558e-06/5.6866e-05 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.26935 g / 2.2535 % settle=1.4 s flips=1 onset=1 rollPk=2.1737 rollSet=0.85833 betaPk=0.98792
+    kda1.20    pass LFmax=9.2455 LFover=0.07672 pitchPk=22.063 pitchSet=4.9667 alphaPk=15.083 | lateAmp L/P/R/Y/B=0.009511/0.050668/0.00026773/3.55e-06/6.1283e-05 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.26935 g / 2.2535 % settle=1.4 s flips=1 onset=1 rollPk=2.007 rollSet=0.84167 betaPk=0.98792
+    kda0.80    pass LFmax=9.2455 LFover=0.07672 pitchPk=22.063 pitchSet=4.9667 alphaPk=15.083 | lateAmp L/P/R/Y/B=0.009511/0.050666/0.00028571/2.4062e-05/4.987e-05 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.26934 g / 2.2535 % settle=1.4 s flips=1 onset=1 rollPk=2.3736 rollSet=0.88333 betaPk=0.98792
+    kde1.20    pass LFmax=9.4084 LFover=0.1036 pitchPk=22.819 pitchSet=4.9 alphaPk=15.224 | lateAmp L/P/R/Y/B=0.008139/0.048865/0.00027542/1.7186e-05/5.6027e-05 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.43219 g / 3.616 % settle=1.275 s flips=1 onset=1 rollPk=2.1711 rollSet=0.85833 betaPk=0.98792
+    kde0.80    pass LFmax=8.7775 LFover=0.057042 pitchPk=21.098 pitchSet=3.975 alphaPk=14.213 | lateAmp L/P/R/Y/B=0.023644/0.021799/0.00022679/5.4395e-06/6.6754e-05 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=4.6 s flips=1 onset=1 rollPk=2.1765 rollSet=0.86667 betaPk=0.98792
+    slew1.20   pass LFmax=9.2331 LFover=0.074931 pitchPk=21.713 pitchSet=4.9833 alphaPk=15.074 | lateAmp L/P/R/Y/B=0.0096044/0.051268/0.00027695/8.5979e-06/5.6891e-05 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.25695 g / 2.1498 % settle=1.4167 s flips=1 onset=1 rollPk=2.172 rollSet=0.85833 betaPk=0.98792
+    slew0.80   pass LFmax=9.2659 LFover=0.079651 pitchPk=22.632 pitchSet=4.9417 alphaPk=15.097 | lateAmp L/P/R/Y/B=0.0093601/0.049716/0.00027768/9.7915e-06/5.6795e-05 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.28971 g / 2.4238 % settle=1.3833 s flips=1 onset=1 rollPk=2.1759 rollSet=0.85833 betaPk=0.98792
+
+### flat_pitch_tail: added scenarios
+  probe_rev_t_4p6_m090:
+    train      pass LFmax=9.1652 LFover=0.063324 pitchPk=21.25 pitchSet=4.9917 alphaPk=14.828 | lateAmp L/P/R/Y/B=0.010958/0.053034/0.00044488/8.7767e-06/0.00015589 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.18908 g / 1.629 % settle=1.4333 s flips=4 onset=1 rollPk=1.3702 rollSet=1.7667 betaPk=0.23416
+    kda1.20    pass LFmax=9.1652 LFover=0.063324 pitchPk=21.25 pitchSet=4.9917 alphaPk=14.828 | lateAmp L/P/R/Y/B=0.010958/0.053035/0.00042942/1.6053e-05/0.00016225 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.18908 g / 1.629 % settle=1.4333 s flips=4 onset=1 rollPk=1.253 rollSet=1.7417 betaPk=0.23277
+    kda0.80    pass LFmax=9.1652 LFover=0.063325 pitchPk=21.25 pitchSet=4.9917 alphaPk=14.828 | lateAmp L/P/R/Y/B=0.010958/0.053033/0.00046104/1.9932e-06/0.00014556 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.18908 g / 1.629 % settle=1.4333 s flips=4 onset=1 rollPk=1.5051 rollSet=1.775 betaPk=0.23553
+    kde1.20    pass LFmax=9.327 LFover=0.087435 pitchPk=22.08 pitchSet=4.9833 alphaPk=14.945 | lateAmp L/P/R/Y/B=0.0078156/0.054145/0.00046462/6.5114e-06/0.00015171 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.35079 g / 3.0062 % settle=1.2917 s flips=4 onset=1 rollPk=1.3691 rollSet=1.7667 betaPk=0.23456
+    kde0.80    pass LFmax=8.7493 LFover=0.053074 pitchPk=20.18 pitchSet=4.0917 alphaPk=13.999 | lateAmp L/P/R/Y/B=0.024637/0.02261/0.00037671/1.7255e-05/0.00017776 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=4.6 s flips=4 onset=1 rollPk=1.3714 rollSet=1.7667 betaPk=0.23377
+    slew1.20   pass LFmax=9.1554 LFover=0.062016 pitchPk=20.918 pitchSet=5 alphaPk=14.821 | lateAmp L/P/R/Y/B=0.011085/0.053472/0.00044673/8.9549e-06/0.00015687 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.17926 g / 1.5444 % settle=1.45 s flips=4 onset=1 rollPk=1.3686 rollSet=1.7667 betaPk=0.23428
+    slew0.80   pass LFmax=9.1816 LFover=0.065496 pitchPk=21.799 pitchSet=4.975 alphaPk=14.839 | lateAmp L/P/R/Y/B=0.010738/0.052315/0.00044219/8.5047e-06/0.00015443 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.20546 g / 1.7701 % settle=1.4083 s flips=4 onset=1 rollPk=1.3726 rollSet=1.7667 betaPk=0.23399
+  probe_rev_t_4p6_m095:
+    train      pass LFmax=8.9587 LFover=0.024093 pitchPk=19.155 pitchSet=4.8833 alphaPk=13.458 | lateAmp L/P/R/Y/B=0.0097966/0.045823/0.00033852/9.5669e-06/0.00015116 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=1.7167 s flips=4 onset=1 rollPk=1.4284 rollSet=1.6833 betaPk=0.23241
+    kda1.20    pass LFmax=8.9587 LFover=0.024092 pitchPk=19.155 pitchSet=4.8833 alphaPk=13.458 | lateAmp L/P/R/Y/B=0.0097966/0.045824/0.00031818/1.5857e-05/0.00015151 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=1.7167 s flips=4 onset=1 rollPk=1.3083 rollSet=1.65 betaPk=0.23121
+    kda0.80    pass LFmax=8.9587 LFover=0.024093 pitchPk=19.155 pitchSet=4.8833 alphaPk=13.458 | lateAmp L/P/R/Y/B=0.0097965/0.045822/0.0003627/2.5367e-06/0.00014844 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=1.7167 s flips=4 onset=1 rollPk=1.5666 rollSet=1.7 betaPk=0.23362
+    kde1.20    pass LFmax=9.0647 LFover=0.043715 pitchPk=20.007 pitchSet=4.9083 alphaPk=13.481 | lateAmp L/P/R/Y/B=0.0076474/0.047991/0.00034622/9.7857e-06/0.0001494 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.088509 g / 0.75913 % settle=1.4417 s flips=4 onset=1 rollPk=1.428 rollSet=1.6833 betaPk=0.23259
+    kde0.80    pass LFmax=8.6356 LFover=0.02987 pitchPk=18.087 pitchSet=4.2833 alphaPk=12.713 | lateAmp L/P/R/Y/B=0.016957/0.027779/0.00029693/1.4108e-05/0.00015883 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=4.6 s flips=4 onset=1 rollPk=1.4283 rollSet=1.675 betaPk=0.2322
+    slew1.20   pass LFmax=8.9565 LFover=0.023761 pitchPk=18.814 pitchSet=4.9 alphaPk=13.453 | lateAmp L/P/R/Y/B=0.0098202/0.046327/0.00033985/9.6213e-06/0.00015175 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=1.7333 s flips=4 onset=1 rollPk=1.4268 rollSet=1.6833 betaPk=0.23251
+    slew0.80   pass LFmax=8.9624 LFover=0.024634 pitchPk=19.707 pitchSet=4.8667 alphaPk=13.464 | lateAmp L/P/R/Y/B=0.0097394/0.045026/0.00033653/9.4808e-06/0.00015027 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=1.6917 s flips=4 onset=1 rollPk=1.4306 rollSet=1.6833 betaPk=0.23227
+  probe_rev_t_4p6_m100:
+    train      pass LFmax=8.8545 LFover=0.0028832 pitchPk=17.265 pitchSet=4.8417 alphaPk=12.379 | lateAmp L/P/R/Y/B=0.0020826/0.043762/0.00028865/7.4178e-06/0.00014077 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=2.1583 s flips=4 onset=1 rollPk=1.5169 rollSet=1.5833 betaPk=0.23572
+    kda1.20    pass LFmax=8.8545 LFover=0.0028831 pitchPk=17.265 pitchSet=4.8417 alphaPk=12.379 | lateAmp L/P/R/Y/B=0.0020826/0.043763/0.00026501/1.1145e-05/0.0001383 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=2.1583 s flips=4 onset=1 rollPk=1.3926 rollSet=1.5583 betaPk=0.23473
+    kda0.80    pass LFmax=8.8545 LFover=0.0028832 pitchPk=17.265 pitchSet=4.8417 alphaPk=12.379 | lateAmp L/P/R/Y/B=0.0020826/0.043761/0.00031804/4.7163e-06/0.0001415 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=2.1583 s flips=4 onset=1 rollPk=1.6586 rollSet=2.0167 betaPk=0.23671
+    kde1.20    pass LFmax=8.8697 LFover=0.011916 pitchPk=18.085 pitchSet=4.825 alphaPk=12.344 | lateAmp L/P/R/Y/B=0.0049377/0.043258/0.00027532/9.7036e-06/0.00014064 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=1.6917 s flips=4 onset=1 rollPk=1.5176 rollSet=1.9417 betaPk=0.23583
+    kde0.80    pass LFmax=8.4966 LFover=0.018392 pitchPk=16.192 pitchSet=4.525 alphaPk=11.548 | lateAmp L/P/R/Y/B=0.010399/0.03316/0.00023964/1.3518e-05/0.0001466 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=4.6 s flips=4 onset=1 rollPk=1.5152 rollSet=1.5833 betaPk=0.23561
+    slew1.20   pass LFmax=8.8541 LFover=0.0028272 pitchPk=16.921 pitchSet=4.8583 alphaPk=12.376 | lateAmp L/P/R/Y/B=0.0020358/0.044388/0.00028978/7.4071e-06/0.00014107 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=2.175 s flips=4 onset=1 rollPk=1.5154 rollSet=1.5833 betaPk=0.2358
+    slew0.80   pass LFmax=8.8552 LFover=0.0029723 pitchPk=17.818 pitchSet=4.8167 alphaPk=12.384 | lateAmp L/P/R/Y/B=0.0021534/0.042807/0.00028692/7.4335e-06/0.00014029 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=2.1417 s flips=4 onset=1 rollPk=1.5191 rollSet=1.925 betaPk=0.2356
+  probe_rev_t_4p6_m110:
+    train      pass LFmax=8.6098 LFover=0 pitchPk=14.268 pitchSet=4.9167 alphaPk=10.214 | lateAmp L/P/R/Y/B=0.0061374/0.046879/0.00014568/2.5579e-05/0.00011944 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=3.1917 s flips=4 onset=1 rollPk=1.8092 rollSet=1.8 betaPk=0.25729
+    kda1.20    pass LFmax=8.6098 LFover=0 pitchPk=14.268 pitchSet=4.9167 alphaPk=10.214 | lateAmp L/P/R/Y/B=0.0061373/0.046879/0.00013358/2.6991e-05/0.0001159 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=3.1917 s flips=4 onset=1 rollPk=1.6751 rollSet=1.7583 betaPk=0.25677
+    kda0.80    pass LFmax=8.6098 LFover=0 pitchPk=14.268 pitchSet=4.9167 alphaPk=10.214 | lateAmp L/P/R/Y/B=0.0061375/0.046878/0.00016177/2.2874e-05/0.00012248 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=3.1917 s flips=4 onset=1 rollPk=1.9588 rollSet=1.8417 betaPk=0.25765
+    kde1.20    pass LFmax=8.6322 LFover=0 pitchPk=14.823 pitchSet=4.8833 alphaPk=10.254 | lateAmp L/P/R/Y/B=0.0017662/0.044283/0.00013705/2.6104e-05/0.00011557 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=2.3583 s flips=4 onset=1 rollPk=1.8135 rollSet=1.8083 betaPk=0.25728
+    kde0.80    pass LFmax=8.444 LFover=0.022048 pitchPk=13.22 pitchSet=3.7583 alphaPk=9.7076 | lateAmp L/P/R/Y/B=0.016695/0.015046/0.00013229/2.8799e-05/0.00013155 | lateZC L/P/R/Y/B=0/1/0/0/0
+               REV overshoot=0 g / 0 % settle=4.6 s flips=2 onset=1 rollPk=1.8027 rollSet=1.7917 betaPk=0.25733
+    slew1.20   pass LFmax=8.6092 LFover=0 pitchPk=14.265 pitchSet=4.9083 alphaPk=10.212 | lateAmp L/P/R/Y/B=0.0061474/0.046933/0.00014581/2.5598e-05/0.00011953 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=3.1917 s flips=4 onset=1 rollPk=1.8078 rollSet=1.8 betaPk=0.25734
+    slew0.80   pass LFmax=8.6107 LFover=0 pitchPk=14.47 pitchSet=4.9 alphaPk=10.217 | lateAmp L/P/R/Y/B=0.0061069/0.046357/0.0001454/2.5535e-05/0.00011922 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=3.175 s flips=4 onset=1 rollPk=1.8111 rollSet=1.8 betaPk=0.25723
+  probe_rev_u_4p6_m090:
+    train      pass LFmax=9.2455 LFover=0.076717 pitchPk=22.062 pitchSet=4.9667 alphaPk=15.083 | lateAmp L/P/R/Y/B=0.0095114/0.050663/0.00030862/1.103e-05/5.8364e-05 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.26932 g / 2.2533 % settle=1.4 s flips=1 onset=1 rollPk=2.7979 rollSet=1.95 betaPk=0.98792
+    kda1.20    pass LFmax=9.2455 LFover=0.076718 pitchPk=22.063 pitchSet=4.9667 alphaPk=15.083 | lateAmp L/P/R/Y/B=0.0095114/0.050665/0.00029346/1.8271e-05/6.1358e-05 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.26933 g / 2.2534 % settle=1.4 s flips=1 onset=1 rollPk=2.6168 rollSet=1.5417 betaPk=0.98792
+    kda0.80    pass LFmax=9.2455 LFover=0.076716 pitchPk=22.062 pitchSet=4.9667 alphaPk=15.083 | lateAmp L/P/R/Y/B=0.0095114/0.050662/0.00032286/6.595e-06/5.3006e-05 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.26932 g / 2.2533 % settle=1.4 s flips=1 onset=1 rollPk=3.0085 rollSet=1.9917 betaPk=0.98792
+    kde1.20    pass LFmax=9.4083 LFover=0.10359 pitchPk=22.819 pitchSet=4.9 alphaPk=15.224 | lateAmp L/P/R/Y/B=0.0081394/0.048863/0.00030859/8.1487e-06/5.8183e-05 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.43216 g / 3.6157 % settle=1.275 s flips=1 onset=1 rollPk=2.7935 rollSet=1.9667 betaPk=0.98792
+    kde0.80    pass LFmax=8.7775 LFover=0.057041 pitchPk=21.098 pitchSet=3.975 alphaPk=14.213 | lateAmp L/P/R/Y/B=0.023644/0.021797/0.00026303/2.3068e-05/6.8728e-05 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=4.6 s flips=1 onset=1 rollPk=2.8028 rollSet=1.5583 betaPk=0.98792
+    slew1.20   pass LFmax=9.2331 LFover=0.074928 pitchPk=21.713 pitchSet=4.9833 alphaPk=15.074 | lateAmp L/P/R/Y/B=0.0096048/0.051265/0.00030981/1.1314e-05/5.8682e-05 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.25693 g / 2.1496 % settle=1.4167 s flips=1 onset=1 rollPk=2.7955 rollSet=1.9417 betaPk=0.98792
+    slew0.80   pass LFmax=9.2658 LFover=0.079648 pitchPk=22.632 pitchSet=4.9417 alphaPk=15.097 | lateAmp L/P/R/Y/B=0.0093605/0.049713/0.00030666/1.0591e-05/5.7877e-05 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.28968 g / 2.4236 % settle=1.3833 s flips=1 onset=1 rollPk=2.801 rollSet=1.95 betaPk=0.98792
+
+### winner_flat_tail: added scenarios
+  probe_rev_t_4p6_m090:
+    train      pass LFmax=9.1652 LFover=0.06332 pitchPk=21.25 pitchSet=4.9917 alphaPk=14.828 | lateAmp L/P/R/Y/B=0.010958/0.053038/0.001151/7.9241e-06/0.00027282 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.18907 g / 1.6289 % settle=1.4333 s flips=4 onset=1 rollPk=0.6573 rollSet=1.025 betaPk=0.16249
+    kda1.20    pass LFmax=9.1652 LFover=0.063319 pitchPk=21.25 pitchSet=4.9917 alphaPk=14.828 | lateAmp L/P/R/Y/B=0.010958/0.053039/0.001119/6.906e-06/0.00028708 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.18907 g / 1.6289 % settle=1.4333 s flips=4 onset=1 rollPk=0.58497 rollSet=0.96667 betaPk=0.16162
+    kda0.80    pass LFmax=9.1652 LFover=0.063322 pitchPk=21.25 pitchSet=4.9917 alphaPk=14.828 | lateAmp L/P/R/Y/B=0.010958/0.053037/0.0011767/2.9408e-05/0.0002461 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.18908 g / 1.629 % settle=1.4333 s flips=4 onset=1 rollPk=0.74571 rollSet=1.0917 betaPk=0.16376
+    kde1.20    pass LFmax=9.3269 LFover=0.087429 pitchPk=22.08 pitchSet=4.9833 alphaPk=14.945 | lateAmp L/P/R/Y/B=0.0078158/0.05415/0.001206/1.2155e-05/0.00026604 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.35078 g / 3.0062 % settle=1.2917 s flips=4 onset=1 rollPk=0.65785 rollSet=1.025 betaPk=0.16224
+    kde0.80    pass LFmax=8.7493 LFover=0.053071 pitchPk=20.18 pitchSet=4.0917 alphaPk=13.999 | lateAmp L/P/R/Y/B=0.024637/0.022612/0.00094271/8.7738e-06/0.00030685 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=4.6 s flips=4 onset=1 rollPk=0.65712 rollSet=1.025 betaPk=0.16272
+    slew1.20   pass LFmax=9.1554 LFover=0.062012 pitchPk=20.918 pitchSet=5 alphaPk=14.82 | lateAmp L/P/R/Y/B=0.011086/0.053476/0.0011505/7.7041e-06/0.00027383 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.17925 g / 1.5443 % settle=1.45 s flips=4 onset=1 rollPk=0.65757 rollSet=1.025 betaPk=0.16247
+    slew0.80   pass LFmax=9.1816 LFover=0.065491 pitchPk=21.799 pitchSet=4.975 alphaPk=14.839 | lateAmp L/P/R/Y/B=0.010739/0.052319/0.0011515/8.2638e-06/0.0002712 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.20545 g / 1.77 % settle=1.4083 s flips=4 onset=1 rollPk=0.65689 rollSet=1.025 betaPk=0.16253
+  probe_rev_t_4p6_m095:
+    train      pass LFmax=8.9587 LFover=0.02409 pitchPk=19.155 pitchSet=4.8833 alphaPk=13.458 | lateAmp L/P/R/Y/B=0.0097968/0.045828/0.00084648/9.7803e-07/0.00033049 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=1.7167 s flips=4 onset=1 rollPk=0.70448 rollSet=0.975 betaPk=0.11041
+    kda1.20    pass LFmax=8.9587 LFover=0.02409 pitchPk=19.155 pitchSet=4.8833 alphaPk=13.458 | lateAmp L/P/R/Y/B=0.0097968/0.045829/0.00080637/1.1547e-05/0.00033607 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=1.7167 s flips=4 onset=1 rollPk=0.6282 rollSet=0.925 betaPk=0.10957
+    kda0.80    pass LFmax=8.9587 LFover=0.024091 pitchPk=19.155 pitchSet=4.8833 alphaPk=13.458 | lateAmp L/P/R/Y/B=0.0097967/0.045827/0.00088923/1.9745e-05/0.0003141 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=1.7167 s flips=4 onset=1 rollPk=0.79732 rollSet=1.025 betaPk=0.11165
+    kde1.20    pass LFmax=9.0647 LFover=0.043712 pitchPk=20.007 pitchSet=4.9083 alphaPk=13.481 | lateAmp L/P/R/Y/B=0.0076477/0.047995/0.00087557/1.3819e-06/0.00033012 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.088499 g / 0.75905 % settle=1.4417 s flips=4 onset=1 rollPk=0.7043 rollSet=0.96667 betaPk=0.11034
+    kde0.80    pass LFmax=8.6356 LFover=0.029868 pitchPk=18.087 pitchSet=4.2833 alphaPk=12.713 | lateAmp L/P/R/Y/B=0.016957/0.027783/0.00073078/8.0375e-06/0.00034358 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=4.6 s flips=4 onset=1 rollPk=0.7048 rollSet=0.975 betaPk=0.11049
+    slew1.20   pass LFmax=8.9565 LFover=0.023759 pitchPk=18.814 pitchSet=4.9 alphaPk=13.453 | lateAmp L/P/R/Y/B=0.0098205/0.046332/0.00084726/9.5e-07/0.00033121 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=1.7333 s flips=4 onset=1 rollPk=0.7046 rollSet=0.975 betaPk=0.11041
+    slew0.80   pass LFmax=8.9624 LFover=0.024632 pitchPk=19.707 pitchSet=4.8667 alphaPk=13.464 | lateAmp L/P/R/Y/B=0.0097397/0.045031/0.00084504/1.0256e-06/0.00032928 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=1.6917 s flips=4 onset=1 rollPk=0.70431 rollSet=0.975 betaPk=0.11043
+  probe_rev_t_4p6_m100:
+    train      pass LFmax=8.8545 LFover=0.0028828 pitchPk=17.265 pitchSet=4.8417 alphaPk=12.379 | lateAmp L/P/R/Y/B=0.0020825/0.043768/0.00067232/4.5971e-06/0.00038897 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=2.1583 s flips=4 onset=1 rollPk=0.77546 rollSet=0.93333 betaPk=0.096879
+    kda1.20    pass LFmax=8.8545 LFover=0.0028827 pitchPk=17.265 pitchSet=4.8417 alphaPk=12.379 | lateAmp L/P/R/Y/B=0.0020824/0.043769/0.00062901/7.7943e-06/0.00038995 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=2.1583 s flips=4 onset=1 rollPk=0.69334 rollSet=0.89167 betaPk=0.095541
+    kda0.80    pass LFmax=8.8545 LFover=0.0028828 pitchPk=17.265 pitchSet=4.8417 alphaPk=12.379 | lateAmp L/P/R/Y/B=0.0020825/0.043767/0.00072384/2.2405e-05/0.00037753 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=2.1583 s flips=4 onset=1 rollPk=0.87457 rollSet=0.975 betaPk=0.098495
+    kde1.20    pass LFmax=8.8697 LFover=0.011914 pitchPk=18.085 pitchSet=4.825 alphaPk=12.344 | lateAmp L/P/R/Y/B=0.0049376/0.043264/0.00065071/2.261e-06/0.00039656 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=1.6917 s flips=4 onset=1 rollPk=0.77526 rollSet=0.93333 betaPk=0.09695
+    kde0.80    pass LFmax=8.4966 LFover=0.018392 pitchPk=16.192 pitchSet=4.525 alphaPk=11.548 | lateAmp L/P/R/Y/B=0.010399/0.033165/0.00055625/1.0843e-05/0.00040432 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=4.6 s flips=4 onset=1 rollPk=0.77573 rollSet=0.93333 betaPk=0.096806
+    slew1.20   pass LFmax=8.8541 LFover=0.0028269 pitchPk=16.921 pitchSet=4.8583 alphaPk=12.376 | lateAmp L/P/R/Y/B=0.0020356/0.044394/0.00067388/4.6987e-06/0.00038949 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=2.175 s flips=4 onset=1 rollPk=0.77546 rollSet=0.93333 betaPk=0.096929
+    slew0.80   pass LFmax=8.8552 LFover=0.0029719 pitchPk=17.818 pitchSet=4.8167 alphaPk=12.384 | lateAmp L/P/R/Y/B=0.0021533/0.042813/0.00066968/4.4377e-06/0.00038803 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=2.1417 s flips=4 onset=1 rollPk=0.77546 rollSet=0.93333 betaPk=0.096806
+  probe_rev_t_4p6_m110:
+    train      pass LFmax=8.6098 LFover=0 pitchPk=14.268 pitchSet=4.9167 alphaPk=10.214 | lateAmp L/P/R/Y/B=0.0061365/0.046885/0.00026388/1.5396e-05/0.00035362 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=3.1917 s flips=4 onset=1 rollPk=1.0169 rollSet=0.875 betaPk=0.13126
+    kda1.20    pass LFmax=8.6098 LFover=0 pitchPk=14.268 pitchSet=4.9167 alphaPk=10.214 | lateAmp L/P/R/Y/B=0.0061365/0.046886/0.00023978/2.115e-05/0.00033959 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=3.1917 s flips=4 onset=1 rollPk=0.91815 rollSet=0.85 betaPk=0.13011
+    kda0.80    pass LFmax=8.6098 LFover=0 pitchPk=14.268 pitchSet=4.9167 alphaPk=10.214 | lateAmp L/P/R/Y/B=0.0061366/0.046884/0.00029526/6.4565e-06/0.00036601 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=3.1917 s flips=4 onset=1 rollPk=1.1338 rollSet=0.9 betaPk=0.13256
+    kde1.20    pass LFmax=8.6322 LFover=0 pitchPk=14.823 pitchSet=4.8833 alphaPk=10.254 | lateAmp L/P/R/Y/B=0.0017656/0.044289/0.00025716/1.7814e-05/0.00035516 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=2.3583 s flips=4 onset=1 rollPk=1.018 rollSet=0.86667 betaPk=0.13123
+    kde0.80    pass LFmax=8.444 LFover=0.022047 pitchPk=13.22 pitchSet=3.7583 alphaPk=9.7076 | lateAmp L/P/R/Y/B=0.016695/0.015049/0.00021066/1.9347e-05/0.00037126 | lateZC L/P/R/Y/B=0/1/0/0/0
+               REV overshoot=0 g / 0 % settle=4.6 s flips=2 onset=1 rollPk=1.0153 rollSet=0.875 betaPk=0.13133
+    slew1.20   pass LFmax=8.6092 LFover=0 pitchPk=14.265 pitchSet=4.9083 alphaPk=10.212 | lateAmp L/P/R/Y/B=0.0061465/0.046939/0.00026406/1.5425e-05/0.00035396 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=3.1917 s flips=4 onset=1 rollPk=1.0167 rollSet=0.875 betaPk=0.1313
+    slew0.80   pass LFmax=8.6107 LFover=0 pitchPk=14.47 pitchSet=4.9 alphaPk=10.217 | lateAmp L/P/R/Y/B=0.006106/0.046363/0.00026344/1.5344e-05/0.00035287 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=3.175 s flips=4 onset=1 rollPk=1.0172 rollSet=0.875 betaPk=0.13121
+  probe_rev_u_4p6_m090:
+    train      pass LFmax=9.2455 LFover=0.07672 pitchPk=22.063 pitchSet=4.9667 alphaPk=15.083 | lateAmp L/P/R/Y/B=0.009511/0.050667/0.00027735/9.0558e-06/5.6866e-05 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.26935 g / 2.2535 % settle=1.4 s flips=1 onset=1 rollPk=2.1737 rollSet=0.85833 betaPk=0.98792
+    kda1.20    pass LFmax=9.2455 LFover=0.07672 pitchPk=22.063 pitchSet=4.9667 alphaPk=15.083 | lateAmp L/P/R/Y/B=0.009511/0.050668/0.00026773/3.55e-06/6.1283e-05 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.26935 g / 2.2535 % settle=1.4 s flips=1 onset=1 rollPk=2.007 rollSet=0.84167 betaPk=0.98792
+    kda0.80    pass LFmax=9.2455 LFover=0.07672 pitchPk=22.063 pitchSet=4.9667 alphaPk=15.083 | lateAmp L/P/R/Y/B=0.009511/0.050666/0.00028571/2.4062e-05/4.987e-05 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.26934 g / 2.2535 % settle=1.4 s flips=1 onset=1 rollPk=2.3736 rollSet=0.88333 betaPk=0.98792
+    kde1.20    pass LFmax=9.4084 LFover=0.1036 pitchPk=22.819 pitchSet=4.9 alphaPk=15.224 | lateAmp L/P/R/Y/B=0.008139/0.048865/0.00027542/1.7186e-05/5.6027e-05 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.43219 g / 3.616 % settle=1.275 s flips=1 onset=1 rollPk=2.1711 rollSet=0.85833 betaPk=0.98792
+    kde0.80    pass LFmax=8.7775 LFover=0.057042 pitchPk=21.098 pitchSet=3.975 alphaPk=14.213 | lateAmp L/P/R/Y/B=0.023644/0.021799/0.00022679/5.4395e-06/6.6754e-05 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=4.6 s flips=1 onset=1 rollPk=2.1765 rollSet=0.86667 betaPk=0.98792
+    slew1.20   pass LFmax=9.2331 LFover=0.074931 pitchPk=21.713 pitchSet=4.9833 alphaPk=15.074 | lateAmp L/P/R/Y/B=0.0096044/0.051268/0.00027695/8.5979e-06/5.6891e-05 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.25695 g / 2.1498 % settle=1.4167 s flips=1 onset=1 rollPk=2.172 rollSet=0.85833 betaPk=0.98792
+    slew0.80   pass LFmax=9.2659 LFover=0.079651 pitchPk=22.632 pitchSet=4.9417 alphaPk=15.097 | lateAmp L/P/R/Y/B=0.0093601/0.049716/0.00027768/9.7915e-06/5.6795e-05 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.28971 g / 2.4238 % settle=1.3833 s flips=1 onset=1 rollPk=2.1759 rollSet=0.85833 betaPk=0.98792
+
+### over_steep_pitch_tail: added scenarios
+  probe_rev_t_4p6_m090:
+    train      pass LFmax=9.1652 LFover=0.063324 pitchPk=21.25 pitchSet=4.9917 alphaPk=14.828 | lateAmp L/P/R/Y/B=0.010958/0.053034/0.00044488/8.7767e-06/0.00015589 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.18908 g / 1.629 % settle=1.4333 s flips=4 onset=1 rollPk=1.3702 rollSet=1.7667 betaPk=0.23416
+    kda1.20    pass LFmax=9.1652 LFover=0.063324 pitchPk=21.25 pitchSet=4.9917 alphaPk=14.828 | lateAmp L/P/R/Y/B=0.010958/0.053035/0.00042942/1.6053e-05/0.00016225 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.18908 g / 1.629 % settle=1.4333 s flips=4 onset=1 rollPk=1.253 rollSet=1.7417 betaPk=0.23277
+    kda0.80    pass LFmax=9.1652 LFover=0.063325 pitchPk=21.25 pitchSet=4.9917 alphaPk=14.828 | lateAmp L/P/R/Y/B=0.010958/0.053033/0.00046104/1.9932e-06/0.00014556 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.18908 g / 1.629 % settle=1.4333 s flips=4 onset=1 rollPk=1.5051 rollSet=1.775 betaPk=0.23553
+    kde1.20    pass LFmax=9.327 LFover=0.087435 pitchPk=22.08 pitchSet=4.9833 alphaPk=14.945 | lateAmp L/P/R/Y/B=0.0078156/0.054145/0.00046462/6.5114e-06/0.00015171 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.35079 g / 3.0062 % settle=1.2917 s flips=4 onset=1 rollPk=1.3691 rollSet=1.7667 betaPk=0.23456
+    kde0.80    pass LFmax=8.7493 LFover=0.053074 pitchPk=20.18 pitchSet=4.0917 alphaPk=13.999 | lateAmp L/P/R/Y/B=0.024637/0.02261/0.00037671/1.7255e-05/0.00017776 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=4.6 s flips=4 onset=1 rollPk=1.3714 rollSet=1.7667 betaPk=0.23377
+    slew1.20   pass LFmax=9.1554 LFover=0.062016 pitchPk=20.918 pitchSet=5 alphaPk=14.821 | lateAmp L/P/R/Y/B=0.011085/0.053472/0.00044673/8.9549e-06/0.00015687 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.17926 g / 1.5444 % settle=1.45 s flips=4 onset=1 rollPk=1.3686 rollSet=1.7667 betaPk=0.23428
+    slew0.80   pass LFmax=9.1816 LFover=0.065496 pitchPk=21.799 pitchSet=4.975 alphaPk=14.839 | lateAmp L/P/R/Y/B=0.010738/0.052315/0.00044219/8.5047e-06/0.00015443 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.20546 g / 1.7701 % settle=1.4083 s flips=4 onset=1 rollPk=1.3726 rollSet=1.7667 betaPk=0.23399
+  probe_rev_t_4p6_m095:
+    train      pass LFmax=8.9587 LFover=0.024093 pitchPk=19.155 pitchSet=4.8833 alphaPk=13.458 | lateAmp L/P/R/Y/B=0.0097966/0.045823/0.00033852/9.5669e-06/0.00015116 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=1.7167 s flips=4 onset=1 rollPk=1.4284 rollSet=1.6833 betaPk=0.23241
+    kda1.20    pass LFmax=8.9587 LFover=0.024092 pitchPk=19.155 pitchSet=4.8833 alphaPk=13.458 | lateAmp L/P/R/Y/B=0.0097966/0.045824/0.00031818/1.5857e-05/0.00015151 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=1.7167 s flips=4 onset=1 rollPk=1.3083 rollSet=1.65 betaPk=0.23121
+    kda0.80    pass LFmax=8.9587 LFover=0.024093 pitchPk=19.155 pitchSet=4.8833 alphaPk=13.458 | lateAmp L/P/R/Y/B=0.0097965/0.045822/0.0003627/2.5367e-06/0.00014844 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=1.7167 s flips=4 onset=1 rollPk=1.5666 rollSet=1.7 betaPk=0.23362
+    kde1.20    pass LFmax=9.0647 LFover=0.043715 pitchPk=20.007 pitchSet=4.9083 alphaPk=13.481 | lateAmp L/P/R/Y/B=0.0076474/0.047991/0.00034622/9.7857e-06/0.0001494 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.088509 g / 0.75913 % settle=1.4417 s flips=4 onset=1 rollPk=1.428 rollSet=1.6833 betaPk=0.23259
+    kde0.80    pass LFmax=8.6356 LFover=0.02987 pitchPk=18.087 pitchSet=4.2833 alphaPk=12.713 | lateAmp L/P/R/Y/B=0.016957/0.027779/0.00029693/1.4108e-05/0.00015883 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=4.6 s flips=4 onset=1 rollPk=1.4283 rollSet=1.675 betaPk=0.2322
+    slew1.20   pass LFmax=8.9565 LFover=0.023761 pitchPk=18.814 pitchSet=4.9 alphaPk=13.453 | lateAmp L/P/R/Y/B=0.0098202/0.046327/0.00033985/9.6213e-06/0.00015175 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=1.7333 s flips=4 onset=1 rollPk=1.4268 rollSet=1.6833 betaPk=0.23251
+    slew0.80   pass LFmax=8.9624 LFover=0.024634 pitchPk=19.707 pitchSet=4.8667 alphaPk=13.464 | lateAmp L/P/R/Y/B=0.0097394/0.045026/0.00033653/9.4808e-06/0.00015027 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=1.6917 s flips=4 onset=1 rollPk=1.4306 rollSet=1.6833 betaPk=0.23227
+  probe_rev_t_4p6_m100:
+    train      pass LFmax=8.8545 LFover=0.0028832 pitchPk=17.265 pitchSet=4.8417 alphaPk=12.379 | lateAmp L/P/R/Y/B=0.0020826/0.043762/0.00028865/7.4178e-06/0.00014077 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=2.1583 s flips=4 onset=1 rollPk=1.5169 rollSet=1.5833 betaPk=0.23572
+    kda1.20    pass LFmax=8.8545 LFover=0.0028831 pitchPk=17.265 pitchSet=4.8417 alphaPk=12.379 | lateAmp L/P/R/Y/B=0.0020826/0.043763/0.00026501/1.1145e-05/0.0001383 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=2.1583 s flips=4 onset=1 rollPk=1.3926 rollSet=1.5583 betaPk=0.23473
+    kda0.80    pass LFmax=8.8545 LFover=0.0028832 pitchPk=17.265 pitchSet=4.8417 alphaPk=12.379 | lateAmp L/P/R/Y/B=0.0020826/0.043761/0.00031804/4.7163e-06/0.0001415 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=2.1583 s flips=4 onset=1 rollPk=1.6586 rollSet=2.0167 betaPk=0.23671
+    kde1.20    pass LFmax=8.8697 LFover=0.011916 pitchPk=18.085 pitchSet=4.825 alphaPk=12.344 | lateAmp L/P/R/Y/B=0.0049377/0.043258/0.00027532/9.7036e-06/0.00014064 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=1.6917 s flips=4 onset=1 rollPk=1.5176 rollSet=1.9417 betaPk=0.23583
+    kde0.80    pass LFmax=8.4966 LFover=0.018392 pitchPk=16.192 pitchSet=4.525 alphaPk=11.548 | lateAmp L/P/R/Y/B=0.010399/0.03316/0.00023964/1.3518e-05/0.0001466 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=4.6 s flips=4 onset=1 rollPk=1.5152 rollSet=1.5833 betaPk=0.23561
+    slew1.20   pass LFmax=8.8541 LFover=0.0028272 pitchPk=16.921 pitchSet=4.8583 alphaPk=12.376 | lateAmp L/P/R/Y/B=0.0020358/0.044388/0.00028978/7.4071e-06/0.00014107 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=2.175 s flips=4 onset=1 rollPk=1.5154 rollSet=1.5833 betaPk=0.2358
+    slew0.80   pass LFmax=8.8552 LFover=0.0029723 pitchPk=17.818 pitchSet=4.8167 alphaPk=12.384 | lateAmp L/P/R/Y/B=0.0021534/0.042807/0.00028692/7.4335e-06/0.00014029 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=2.1417 s flips=4 onset=1 rollPk=1.5191 rollSet=1.925 betaPk=0.2356
+  probe_rev_t_4p6_m110:
+    train      pass LFmax=8.6066 LFover=0 pitchPk=14.25 pitchSet=4.9 alphaPk=10.201 | lateAmp L/P/R/Y/B=0.006337/0.046483/0.00014494/2.5553e-05/0.00011919 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=3.225 s flips=4 onset=1 rollPk=1.8092 rollSet=1.8 betaPk=0.25729
+    kda1.20    pass LFmax=8.6066 LFover=0 pitchPk=14.25 pitchSet=4.9 alphaPk=10.201 | lateAmp L/P/R/Y/B=0.0063369/0.046483/0.00013287/2.6975e-05/0.00011565 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=3.225 s flips=4 onset=1 rollPk=1.6751 rollSet=1.7583 betaPk=0.25677
+    kda0.80    pass LFmax=8.6066 LFover=0 pitchPk=14.25 pitchSet=4.9 alphaPk=10.201 | lateAmp L/P/R/Y/B=0.0063371/0.046482/0.000161/2.285e-05/0.00012224 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=3.225 s flips=4 onset=1 rollPk=1.9588 rollSet=1.8417 betaPk=0.25765
+    kde1.20    pass LFmax=8.6303 LFover=0 pitchPk=14.811 pitchSet=4.875 alphaPk=10.244 | lateAmp L/P/R/Y/B=0.0016907/0.044007/0.00013645/2.611e-05/0.00011541 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=2.4 s flips=4 onset=1 rollPk=1.8135 rollSet=1.8083 betaPk=0.25728
+    kde0.80    pass LFmax=8.4409 LFover=0.021296 pitchPk=13.224 pitchSet=3.775 alphaPk=9.6993 | lateAmp L/P/R/Y/B=0.016137/0.015191/0.0001332/2.8345e-05/0.00013103 | lateZC L/P/R/Y/B=0/1/0/0/0
+               REV overshoot=0 g / 0 % settle=4.6 s flips=2 onset=1 rollPk=1.8027 rollSet=1.7917 betaPk=0.25733
+    slew1.20   pass LFmax=8.606 LFover=0 pitchPk=14.247 pitchSet=4.9 alphaPk=10.199 | lateAmp L/P/R/Y/B=0.0063483/0.046533/0.00014507/2.557e-05/0.00011928 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=3.2333 s flips=4 onset=1 rollPk=1.8078 rollSet=1.8 betaPk=0.25734
+    slew0.80   pass LFmax=8.6075 LFover=0 pitchPk=14.452 pitchSet=4.8917 alphaPk=10.204 | lateAmp L/P/R/Y/B=0.0063046/0.045969/0.00014466/2.551e-05/0.00011897 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=3.2167 s flips=4 onset=1 rollPk=1.8111 rollSet=1.8 betaPk=0.25723
+  probe_rev_u_4p6_m090:
+    train      pass LFmax=9.2455 LFover=0.076717 pitchPk=22.062 pitchSet=4.9667 alphaPk=15.083 | lateAmp L/P/R/Y/B=0.0095114/0.050663/0.00030862/1.103e-05/5.8364e-05 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.26932 g / 2.2533 % settle=1.4 s flips=1 onset=1 rollPk=2.7979 rollSet=1.95 betaPk=0.98792
+    kda1.20    pass LFmax=9.2455 LFover=0.076718 pitchPk=22.063 pitchSet=4.9667 alphaPk=15.083 | lateAmp L/P/R/Y/B=0.0095114/0.050665/0.00029346/1.8271e-05/6.1358e-05 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.26933 g / 2.2534 % settle=1.4 s flips=1 onset=1 rollPk=2.6168 rollSet=1.5417 betaPk=0.98792
+    kda0.80    pass LFmax=9.2455 LFover=0.076716 pitchPk=22.062 pitchSet=4.9667 alphaPk=15.083 | lateAmp L/P/R/Y/B=0.0095114/0.050662/0.00032286/6.595e-06/5.3006e-05 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.26932 g / 2.2533 % settle=1.4 s flips=1 onset=1 rollPk=3.0085 rollSet=1.9917 betaPk=0.98792
+    kde1.20    pass LFmax=9.4083 LFover=0.10359 pitchPk=22.819 pitchSet=4.9 alphaPk=15.224 | lateAmp L/P/R/Y/B=0.0081394/0.048863/0.00030859/8.1487e-06/5.8183e-05 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.43216 g / 3.6157 % settle=1.275 s flips=1 onset=1 rollPk=2.7935 rollSet=1.9667 betaPk=0.98792
+    kde0.80    pass LFmax=8.7775 LFover=0.057041 pitchPk=21.098 pitchSet=3.975 alphaPk=14.213 | lateAmp L/P/R/Y/B=0.023644/0.021797/0.00026303/2.3068e-05/6.8728e-05 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0 g / 0 % settle=4.6 s flips=1 onset=1 rollPk=2.8028 rollSet=1.5583 betaPk=0.98792
+    slew1.20   pass LFmax=9.2331 LFover=0.074928 pitchPk=21.713 pitchSet=4.9833 alphaPk=15.074 | lateAmp L/P/R/Y/B=0.0096048/0.051265/0.00030981/1.1314e-05/5.8682e-05 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.25693 g / 2.1496 % settle=1.4167 s flips=1 onset=1 rollPk=2.7955 rollSet=1.9417 betaPk=0.98792
+    slew0.80   pass LFmax=9.2658 LFover=0.079648 pitchPk=22.632 pitchSet=4.9417 alphaPk=15.097 | lateAmp L/P/R/Y/B=0.0093605/0.049713/0.00030666/1.0591e-05/5.7877e-05 | lateZC L/P/R/Y/B=0/0/0/0/0
+               REV overshoot=0.28968 g / 2.4236 % settle=1.3833 s flips=1 onset=1 rollPk=2.801 rollSet=1.95 betaPk=0.98792

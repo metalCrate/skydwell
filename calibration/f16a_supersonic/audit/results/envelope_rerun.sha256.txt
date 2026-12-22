@@ -1,0 +1,5 @@
+envelope rerun sha256=
+ded4126414841528f5aa7ea23c3152bf4c70d3e802c39ed209d5512263adb686  calibration/f16a_supersonic/ENVELOPE_ACCEPTANCE.md
+ded4126414841528f5aa7ea23c3152bf4c70d3e802c39ed209d5512263adb686  artifacts/b2-audit/envelope/rerun.md (scratch)
+command: dotnet SimCli/bin/Release/net8.0/SimCli.dll envelope artifacts/b2-packs-final f16a_supersonic.simdef 9300 calibration/f16a_supersonic/envelope-acceptance.yaml artifacts/b2-audit/envelope/rerun.md
+exit_code=0; stdout identical to report (11,295 bytes).

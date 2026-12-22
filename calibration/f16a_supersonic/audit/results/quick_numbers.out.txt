@@ -1,0 +1,63 @@
+Transonic rows: 31
+dt_total=16.776840227 s; dHe_total=2881.9086 m; mean Ps (dHe/dt)=171.778984 m/s; overall range 166.918100..177.121300
+min Ps row M=1.150 V=344.460 Ps=166.9181; max Ps M=0.970 Ps=177.1213
+M      V        Ps       T_req_W*Ps/V [kN]
+0.90   269.580 173.8339    58.810
+0.95   284.560 176.8476    56.680
+1.00   299.530 176.4971    53.740
+1.05   314.510 172.0423    49.889
+1.10   329.480 168.3064    46.588
+1.15   344.460 166.9181    44.195
+1.20   359.440 168.2175    42.682
+trapezoid time-average Ps from sample endpoints = 171.779461 m/s
+arithmetic mean of 31 Ps samples = 172.114468 m/s
+
+AB max thrust at 10 km [N]: {0.0: 58043.344338, 0.2: 58913.9945031, 0.4: 60945.5115549, 0.6: 63847.6787718, 0.8: 69652.0132056, 0.9: 73715.0473093, 1.0: 78068.2981346, 1.1: 80970.4653515, 1.2: 83872.6325684, 1.35: 85831.5954398, 1.5: 87355.2332287, 1.65: 88878.8710176, 1.8: 90837.833889, 1.9: 91128.0506107, 2.0: 89676.9670022, 2.1: 85904.1496202, 2.2: 80390.0319081}
+RAM_MACH [0.0, 0.2, 0.4, 0.6, 0.8, 0.9, 1.0, 1.2, 1.4, 1.6, 1.8, 1.9, 2.0, 2.1, 2.2]
+RAM_FACTOR [1.0, 1.015, 1.05, 1.1, 1.2, 1.27, 1.345, 1.445, 1.49, 1.52, 1.565, 1.57, 1.545, 1.48, 1.385]
+
+Independent transonic budget (assume thrust along velocity, D=T-W*Ps/V):
+M=0.90 q= 15.026 kPa CL=0.2178 T= 73.72 kN excess= 58.81 kN Dres= 14.91 kN CD=0.03559
+M=0.95 q= 16.742 kPa CL=0.1955 T= 75.89 kN excess= 56.68 kN Dres= 19.21 kN CD=0.04117
+M=1.00 q= 18.550 kPa CL=0.1764 T= 78.07 kN excess= 53.74 kN Dres= 24.33 kN CD=0.04706
+M=1.05 q= 20.452 kPa CL=0.1600 T= 79.52 kN excess= 49.89 kN Dres= 29.63 kN CD=0.05198
+M=1.10 q= 22.445 kPa CL=0.1458 T= 80.97 kN excess= 46.59 kN Dres= 34.38 kN CD=0.05496
+M=1.15 q= 24.532 kPa CL=0.1334 T= 82.42 kN excess= 44.19 kN Dres= 38.23 kN CD=0.05591
+M=1.20 q= 26.712 kPa CL=0.1225 T= 83.87 kN excess= 42.68 kN Dres= 41.19 kN CD=0.05533
+
+Tune scenarios: 29 train 17 holdout 12
+train   train_supersonic_pull_11km_m220               alt= 11000 M=2.20 q= 76.91 kPa
+train   train_supersonic_pull_11km_m205               alt= 11000 M=2.05 q= 66.78 kPa
+holdout holdout_loaded_rolling_pull_11km_m202         alt= 11000 M=2.02 q= 64.84 kPa
+holdout holdout_yaw_doublet_11km_m202                 alt= 11000 M=2.02 q= 64.84 kPa
+train   train_opposite_stick_11km_m200                alt= 11000 M=2.00 q= 63.56 kPa
+holdout holdout_supersonic_pull_11km_m198             alt= 11000 M=1.98 q= 62.30 kPa
+train   train_loaded_rolling_pull_11km_m195           alt= 11000 M=1.95 q= 60.42 kPa
+train   train_yaw_doublet_11km_m195                   alt= 11000 M=1.95 q= 60.42 kPa
+train   train_supersonic_pull_11km_m190               alt= 11000 M=1.90 q= 57.36 kPa
+train   train_transonic_pull_4p6_m115                 alt=  4600 M=1.15 q= 52.76 kPa
+holdout holdout_transonic_pull_4p6_m112               alt=  4600 M=1.12 q= 50.05 kPa
+train   train_transonic_pull_4p6_m110                 alt=  4600 M=1.10 q= 48.28 kPa
+train   train_loaded_rolling_pull_4p6_m110            alt=  4600 M=1.10 q= 48.28 kPa
+train   train_yaw_doublet_4p6_m110                    alt=  4600 M=1.10 q= 48.28 kPa
+holdout holdout_opposite_stick_highq_4p6_m110         alt=  4600 M=1.10 q= 48.28 kPa
+holdout holdout_transonic_pull_4p6_m105               alt=  4600 M=1.05 q= 43.99 kPa
+holdout holdout_subsonic_reversal_1p5km_m085          alt=  1500 M=0.85 q= 42.77 kPa
+train   train_subsonic_reversal_1km_m082              alt=  1000 M=0.82 q= 42.30 kPa
+holdout holdout_subsonic_reversal_2km_m086            alt=  2000 M=0.86 q= 41.16 kPa
+train   train_transonic_pull_4p6_m100                 alt=  4600 M=1.00 q= 39.90 kPa
+holdout holdout_transonic_pull_4p6_m095               alt=  4600 M=0.95 q= 36.01 kPa
+train   train_subsonic_reversal_3km_m084              alt=  3000 M=0.84 q= 34.63 kPa
+train   train_transonic_pull_4p6_m090                 alt=  4600 M=0.90 q= 32.32 kPa
+holdout holdout_transonic_pull_10p5km_m105            alt= 10500 M=1.05 q= 18.94 kPa
+train   train_transonic_pull_10p5km_m100              alt= 10500 M=1.00 q= 17.18 kPa
+train   train_lowq_aoa_pull_11km_m090                 alt= 11000 M=0.90 q= 12.87 kPa
+train   train_roll_pulse_11km_m090                    alt= 11000 M=0.90 q= 12.87 kPa
+holdout holdout_roll_pulse_lowq_11km_m088             alt= 11000 M=0.88 q= 12.31 kPa
+holdout holdout_lowq_aoa_pull_13km_m092               alt= 13000 M=0.92 q=  9.82 kPa
+max q = 76.90744757416928
+q alt=4600 M=0.7541: TAS=242.947 q=22.6881 kPa a=322.169 rho=0.7688
+q alt=4600 M=0.9000: TAS=289.952 q=32.3166 kPa a=322.169 rho=0.7688
+q alt=0 M=1.1752: TAS=399.913 q=97.9576 kPa a=340.294 rho=1.2250
+q alt=11000 M=2.0260: TAS=597.981 q=65.2232 kPa a=295.154 rho=0.3648
+q alt=11000 M=2.2000: TAS=649.338 q=76.9074 kPa a=295.154 rho=0.3648

@@ -1,0 +1,54 @@
+ISA 10 km rho=0.413511 a=299.5317
+
+DFT budget: total CD from D=T-W*Ps/V; wave CD from authored table at CL=W/(qS); base CD = total - wave
+M     T_kN   ex_kN   D_kN   q_kPa  CL      CDtot   CDwave  CDbase  wave_kN  T-T0
+0.90  73.72  58.81  14.91 15.026 0.2178 0.03559 0.00847 0.02712    3.55
+0.92  74.59  58.05  16.54 15.701 0.2084 0.03779 0.01090 0.02689    4.77
+0.94  75.46  57.17  18.29 16.391 0.1996 0.04004 0.01333 0.02671    6.09
+0.96  76.33  56.15  20.17 17.096 0.1914 0.04234 0.01573 0.02660    7.50
+0.98  77.20  55.01  22.19 17.815 0.1837 0.04468 0.01813 0.02655    9.00
+1.00  78.07  53.74  24.33 18.550 0.1764 0.04706 0.02053 0.02653   10.61
+1.02  78.65  52.29  26.36 19.299 0.1696 0.04901 0.02250 0.02651   12.10
+1.04  79.23  50.72  28.51 20.063 0.1631 0.05099 0.02447 0.02652   13.69
+1.06  79.81  49.27  30.54 20.842 0.1570 0.05257 0.02604 0.02653   15.13
+1.08  80.39  47.97  32.42 21.636 0.1512 0.05376 0.02721 0.02655   16.41
+1.10  80.97  46.59  34.38 22.445 0.1458 0.05496 0.02838 0.02658   17.75
+1.12  81.55  45.67  35.89 23.270 0.1406 0.05533 0.02876 0.02658   18.65
+1.14  82.13  44.70  37.44 24.108 0.1357 0.05571 0.02913 0.02658   19.57
+1.16  82.71  43.90  38.81 24.961 0.1311 0.05579 0.02921 0.02658   20.32
+1.18  83.29  43.30  39.99 25.829 0.1267 0.05555 0.02899 0.02656   20.87
+1.20  83.87  42.68  41.19 26.712 0.1225 0.05533 0.02877 0.02656   21.42
+
+Drag rise summary M0.90 -> M1.15:
+M0.90: T=73.715 kN D=14.905 kN qS=418.78 kN CL=0.2178 waveCD=0.00847 waveDrag=3.549 kN totalCD=0.03559 baseCD=0.02712
+M1.00: T=78.068 kN D=24.328 kN qS=517.00 kN CL=0.1764 waveCD=0.02053 waveDrag=10.613 kN totalCD=0.04706 baseCD=0.02653
+M1.15: T=82.422 kN D=38.227 kN qS=683.73 kN CL=0.1334 waveCD=0.02932 waveDrag=20.047 kN totalCD=0.05591 baseCD=0.02659
+
+ICAS 2008 Fig.4 interpolated at 10 km (32808 ft):
+  M0.90: 48.07 kN
+  M0.95: 50.14 kN
+  M1.00: 52.21 kN
+  M1.05: 54.35 kN
+  M1.10: 56.50 kN
+  M1.15: 58.65 kN
+  M1.20: 60.79 kN
+
+Sensitivity, holding model drag fixed (only AB thrust changed):
+model AB thrust (baseline, check)                       dt= 16.777 s  meanPs= 171.78 m/s  Ps range 166.92..177.12
+model AB thrust x 0.55                                  dt= 72.296 s  meanPs=  39.86 m/s  Ps range 19.47..75.78
+model AB thrust x 0.60                                  dt= 50.938 s  meanPs=  56.58 m/s  Ps range 36.00..86.68
+model AB thrust x 0.65                                  dt= 40.029 s  meanPs=  72.00 m/s  Ps range 52.52..97.57
+model AB thrust x 0.70                                  dt= 33.192 s  meanPs=  86.83 m/s  Ps range 69.05..108.47
+model AB thrust x 0.75                                  dt= 28.441 s  meanPs= 101.33 m/s  Ps range 85.58..119.36
+constant T=50 kN                                        dt= 46.848 s  meanPs=  61.52 m/s  Ps range 34.72..103.74
+constant T=55 kN                                        dt= 35.511 s  meanPs=  81.16 m/s  Ps range 54.43..118.51
+ICAS Fig.4 interpolated T(M) at 10 km                   dt= 33.810 s  meanPs=  85.24 m/s  Ps range 77.12..98.03
+model thrust minus 5 kN                                 dt= 18.673 s  meanPs= 154.33 m/s  Ps range 148.03..161.29
+model thrust minus 10 kN                                dt= 21.061 s  meanPs= 136.83 m/s  Ps range 128.81..145.65
+model thrust minus 15 kN                                dt= 24.164 s  meanPs= 119.26 m/s  Ps range 109.10..130.19
+model thrust minus 20 kN                                dt= 28.371 s  meanPs= 101.58 m/s  Ps range 89.39..114.96
+
+Extra uniform drag needed with model thrust to reach dt 25/30/35 s:
+  dt=25 s -> extra drag ~16.1 kN
+  dt=30 s -> extra drag ~21.6 kN
+  dt=35 s -> extra drag ~25.4 kN

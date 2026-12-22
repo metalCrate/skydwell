@@ -1,0 +1,266 @@
+===== probe_highq_pull (probe_highq_pull) =====
+
+--- baseline: 15.290000576289646; regularization: 0; total: 15.290000576289646; train feasible: True; holdout passed: True
+    rows=173 fail_rows=0
+
+--- flat_pitch_tail: 17.50337472321021; regularization: 2.777777777777778; total: 20.28115250098799; train feasible: True; holdout passed: True
+    rows=173 fail_rows=0
+
+--- over_steep_pitch_tail: 14.508780147888094; regularization: 0.11111111111111106; total: 14.619891258999205; train feasible: True; holdout passed: True
+    rows=173 fail_rows=0
+
+--- tuned_winner: 12.262011541970656; regularization: 0.30499999999999994; total: 12.567011541970656; train feasible: True; holdout passed: True
+    rows=173 fail_rows=0
+
+--- winner_flat_tail: 14.471451059428166; regularization: 3.0827777777777783; total: 17.554228837205944; train feasible: True; holdout passed: True
+    rows=173 fail_rows=0
+
+### baseline: added scenarios
+  probe_pull_1km_m110:
+    train      pass LFmax=8.6548 LFover=0.00095647 pitchPk=13.626 pitchSet=3.9417 alphaPk=6.149 | lateAmp L/P/R/Y/B=0.00093473/0.047681/0.013212/0.032708/0.017294 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kda1.20    pass LFmax=8.6548 LFover=0.00095649 pitchPk=13.626 pitchSet=3.9417 alphaPk=6.149 | lateAmp L/P/R/Y/B=0.00093475/0.047682/0.013284/0.033543/0.017599 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kda0.80    pass LFmax=8.6548 LFover=0.00095645 pitchPk=13.626 pitchSet=3.9417 alphaPk=6.149 | lateAmp L/P/R/Y/B=0.00093471/0.047681/0.013222/0.031755/0.016956 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kde1.20    pass LFmax=8.6856 LFover=0.0027705 pitchPk=13.754 pitchSet=3.95 alphaPk=6.2375 | lateAmp L/P/R/Y/B=0.0026059/0.048054/0.013071/0.032359/0.017075 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kde0.80    pass LFmax=8.5846 LFover=0 pitchPk=13.395 pitchSet=3.9667 alphaPk=6.0035 | lateAmp L/P/R/Y/B=0.0026273/0.048751/0.013324/0.033012/0.017509 | lateZC L/P/R/Y/B=0/0/0/0/0
+    slew1.20   pass LFmax=8.6547 LFover=0.00095163 pitchPk=13.626 pitchSet=3.9417 alphaPk=6.149 | lateAmp L/P/R/Y/B=0.00092498/0.047685/0.013213/0.032713/0.017294 | lateZC L/P/R/Y/B=0/0/0/0/0
+    slew0.80   pass LFmax=8.6549 LFover=0.00096389 pitchPk=13.626 pitchSet=3.9417 alphaPk=6.1491 | lateAmp L/P/R/Y/B=0.00094712/0.047676/0.013211/0.032702/0.017295 | lateZC L/P/R/Y/B=0/0/0/0/0
+  probe_pull_1km_m1175:
+    train      pass LFmax=8.6251 LFover=0.0055762 pitchPk=12.631 pitchSet=3.775 alphaPk=5.3979 | lateAmp L/P/R/Y/B=0.0054174/0.04019/0.014033/0.044301/0.020077 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kda1.20    pass LFmax=8.6251 LFover=0.0055762 pitchPk=12.631 pitchSet=3.775 alphaPk=5.3979 | lateAmp L/P/R/Y/B=0.0054175/0.040191/0.014271/0.044858/0.020411 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kda0.80    pass LFmax=8.6251 LFover=0.0055761 pitchPk=12.631 pitchSet=3.775 alphaPk=5.3979 | lateAmp L/P/R/Y/B=0.0054174/0.04019/0.013855/0.043702/0.019703 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kde1.20    pass LFmax=8.6711 LFover=0.0077872 pitchPk=12.776 pitchSet=3.7667 alphaPk=5.4916 | lateAmp L/P/R/Y/B=0.0074996/0.04086/0.013937/0.04376/0.019934 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kde0.80    pass LFmax=8.5131 LFover=0.003412 pitchPk=12.333 pitchSet=3.7333 alphaPk=5.2421 | lateAmp L/P/R/Y/B=0.0033443/0.040164/0.014063/0.044782/0.020117 | lateZC L/P/R/Y/B=0/0/0/0/0
+    slew1.20   pass LFmax=8.625 LFover=0.0055708 pitchPk=12.631 pitchSet=3.775 alphaPk=5.3978 | lateAmp L/P/R/Y/B=0.0053808/0.040193/0.014033/0.044306/0.020076 | lateZC L/P/R/Y/B=0/0/0/0/0
+    slew0.80   pass LFmax=8.6252 LFover=0.0055843 pitchPk=12.631 pitchSet=3.775 alphaPk=5.3979 | lateAmp L/P/R/Y/B=0.0054571/0.040187/0.014032/0.044296/0.020078 | lateZC L/P/R/Y/B=0/0/0/0/0
+  probe_pull_1km_m125:
+    train      pass LFmax=8.5439 LFover=0.00020926 pitchPk=11.704 pitchSet=3.8667 alphaPk=4.6649 | lateAmp L/P/R/Y/B=0.0031205/0.043916/0.015621/0.047285/0.023135 | lateZC L/P/R/Y/B=1/0/0/0/0
+    kda1.20    pass LFmax=8.5439 LFover=0.00020926 pitchPk=11.704 pitchSet=3.8667 alphaPk=4.6649 | lateAmp L/P/R/Y/B=0.0031205/0.043917/0.016063/0.047871/0.023559 | lateZC L/P/R/Y/B=1/0/0/0/0
+    kda0.80    pass LFmax=8.5439 LFover=0.00020927 pitchPk=11.704 pitchSet=3.8667 alphaPk=4.6649 | lateAmp L/P/R/Y/B=0.0031205/0.043915/0.015212/0.046652/0.022654 | lateZC L/P/R/Y/B=1/0/0/0/0
+    kde1.20    pass LFmax=8.5958 LFover=0.0012642 pitchPk=11.855 pitchSet=3.8333 alphaPk=4.7642 | lateAmp L/P/R/Y/B=0.0012233/0.043361/0.015653/0.046859/0.023025 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kde0.80    pass LFmax=8.4468 LFover=0.0011804 pitchPk=11.408 pitchSet=3.825 alphaPk=4.5046 | lateAmp L/P/R/Y/B=0.0073191/0.042469/0.015436/0.047694/0.023201 | lateZC L/P/R/Y/B=1/0/0/0/0
+    slew1.20   pass LFmax=8.5438 LFover=0.00020808 pitchPk=11.704 pitchSet=3.8667 alphaPk=4.6649 | lateAmp L/P/R/Y/B=0.0031104/0.04392/0.015621/0.047286/0.023134 | lateZC L/P/R/Y/B=1/0/0/0/0
+    slew0.80   pass LFmax=8.544 LFover=0.00021108 pitchPk=11.704 pitchSet=3.8667 alphaPk=4.6649 | lateAmp L/P/R/Y/B=0.0031302/0.04391/0.015621/0.047285/0.023136 | lateZC L/P/R/Y/B=1/0/0/0/0
+  probe_pull_1km_m132:
+    train      pass LFmax=8.4768 LFover=0.00010927 pitchPk=10.907 pitchSet=3.7167 alphaPk=4.0505 | lateAmp L/P/R/Y/B=0.00068879/0.040336/0.017269/0.049959/0.027147 | lateZC L/P/R/Y/B=1/0/0/0/0
+    kda1.20    pass LFmax=8.4768 LFover=0.00010926 pitchPk=10.907 pitchSet=3.7167 alphaPk=4.0505 | lateAmp L/P/R/Y/B=0.00068877/0.040337/0.017936/0.050579/0.027671 | lateZC L/P/R/Y/B=1/0/0/0/0
+    kda0.80    pass LFmax=8.4768 LFover=0.00010927 pitchPk=10.907 pitchSet=3.7167 alphaPk=4.0505 | lateAmp L/P/R/Y/B=0.00068882/0.040335/0.016603/0.049283/0.026543 | lateZC L/P/R/Y/B=1/0/0/0/0
+    kde1.20    pass LFmax=8.5452 LFover=0.0020028 pitchPk=11.054 pitchSet=3.7083 alphaPk=4.1428 | lateAmp L/P/R/Y/B=0.0016292/0.040601/0.017395/0.049566/0.027072 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kde0.80    pass LFmax=8.3832 LFover=0 pitchPk=10.686 pitchSet=3.7667 alphaPk=3.9121 | lateAmp L/P/R/Y/B=0.0051072/0.04128/0.017036/0.050339/0.027146 | lateZC L/P/R/Y/B=0/0/0/0/0
+    slew1.20   pass LFmax=8.4767 LFover=0.00010855 pitchPk=10.907 pitchSet=3.7167 alphaPk=4.0505 | lateAmp L/P/R/Y/B=0.00069036/0.04034/0.017269/0.049958/0.027146 | lateZC L/P/R/Y/B=1/0/0/0/0
+    slew0.80   pass LFmax=8.4768 LFover=0.0001105 pitchPk=10.907 pitchSet=3.7167 alphaPk=4.0505 | lateAmp L/P/R/Y/B=0.00068293/0.04033/0.017269/0.049961/0.027148 | lateZC L/P/R/Y/B=1/0/0/0/0
+  probe_pull_sl_m1175:
+    train      pass LFmax=8.6348 LFover=0 pitchPk=12.545 pitchSet=3.9417 alphaPk=4.6281 | lateAmp L/P/R/Y/B=0.0028212/0.047773/0.23361/0.23051/0.10137 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kda1.20    pass LFmax=8.6348 LFover=0 pitchPk=12.545 pitchSet=3.9417 alphaPk=4.6281 | lateAmp L/P/R/Y/B=0.0028212/0.047773/0.21306/0.23112/0.1023 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kda0.80    pass LFmax=8.6348 LFover=0 pitchPk=12.545 pitchSet=3.9417 alphaPk=4.6281 | lateAmp L/P/R/Y/B=0.0028213/0.047772/0.24467/0.22976/0.10023 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kde1.20    pass LFmax=8.6691 LFover=0 pitchPk=12.683 pitchSet=3.9417 alphaPk=4.7108 | lateAmp L/P/R/Y/B=0.00087682/0.047958/0.23416/0.22239/0.10039 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kde0.80    pass LFmax=8.5679 LFover=0 pitchPk=12.309 pitchSet=3.9333 alphaPk=4.5006 | lateAmp L/P/R/Y/B=0.0073849/0.047285/0.23231/0.24231/0.10229 | lateZC L/P/R/Y/B=0/0/0/0/0
+    slew1.20   pass LFmax=8.6347 LFover=0 pitchPk=12.545 pitchSet=3.9417 alphaPk=4.6281 | lateAmp L/P/R/Y/B=0.0028129/0.047776/0.23362/0.2305/0.10137 | lateZC L/P/R/Y/B=0/0/0/0/0
+    slew0.80   pass LFmax=8.6348 LFover=0 pitchPk=12.545 pitchSet=3.9417 alphaPk=4.6281 | lateAmp L/P/R/Y/B=0.0028278/0.047768/0.23361/0.23052/0.10137 | lateZC L/P/R/Y/B=0/0/0/0/0
+  probe_pull_sl_m125:
+    train      pass LFmax=8.5404 LFover=0.00046513 pitchPk=11.57 pitchSet=3.7917 alphaPk=3.9915 | lateAmp L/P/R/Y/B=0.0016319/0.041927/0.21105/0.23511/0.098075 | lateZC L/P/R/Y/B=1/0/0/0/0
+    kda1.20    pass LFmax=8.5404 LFover=0.00046514 pitchPk=11.57 pitchSet=3.7917 alphaPk=3.9915 | lateAmp L/P/R/Y/B=0.0016319/0.041927/0.19162/0.23568/0.098806 | lateZC L/P/R/Y/B=1/0/0/0/0
+    kda0.80    pass LFmax=8.5404 LFover=0.00046512 pitchPk=11.57 pitchSet=3.7917 alphaPk=3.9915 | lateAmp L/P/R/Y/B=0.0016319/0.041926/0.23485/0.23441/0.097169 | lateZC L/P/R/Y/B=1/0/0/0/0
+    kde1.20    pass LFmax=8.5937 LFover=0.0020154 pitchPk=11.709 pitchSet=3.775 alphaPk=4.0723 | lateAmp L/P/R/Y/B=0.0019463/0.041663/0.21231/0.22686/0.097499 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kde0.80    pass LFmax=8.4615 LFover=0 pitchPk=11.359 pitchSet=3.8667 alphaPk=3.8686 | lateAmp L/P/R/Y/B=0.0072631/0.044026/0.2087/0.24706/0.098424 | lateZC L/P/R/Y/B=0/0/0/0/0
+    slew1.20   pass LFmax=8.5403 LFover=0.00046326 pitchPk=11.57 pitchSet=3.7917 alphaPk=3.9915 | lateAmp L/P/R/Y/B=0.0016267/0.041931/0.21105/0.23511/0.098074 | lateZC L/P/R/Y/B=1/0/0/0/0
+    slew0.80   pass LFmax=8.5405 LFover=0.0004683 pitchPk=11.57 pitchSet=3.7917 alphaPk=3.9915 | lateAmp L/P/R/Y/B=0.0016337/0.04192/0.21105/0.23512/0.098077 | lateZC L/P/R/Y/B=1/0/0/0/0
+
+### tuned_winner: added scenarios
+  probe_pull_1km_m110:
+    train      pass LFmax=8.6548 LFover=0.00095641 pitchPk=13.626 pitchSet=3.9417 alphaPk=6.149 | lateAmp L/P/R/Y/B=0.00093467/0.047682/0.033895/0.051288/0.058163 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kda1.20    pass LFmax=8.6548 LFover=0.00095644 pitchPk=13.626 pitchSet=3.9417 alphaPk=6.149 | lateAmp L/P/R/Y/B=0.0009347/0.047683/0.034881/0.052758/0.059454 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kda0.80    pass LFmax=8.6548 LFover=0.00095637 pitchPk=13.626 pitchSet=3.9417 alphaPk=6.149 | lateAmp L/P/R/Y/B=0.00093463/0.047681/0.032927/0.04947/0.056604 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kde1.20    pass LFmax=8.6856 LFover=0.0027704 pitchPk=13.754 pitchSet=3.95 alphaPk=6.2374 | lateAmp L/P/R/Y/B=0.0026058/0.048054/0.033675/0.050723/0.057107 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kde0.80    pass LFmax=8.5846 LFover=0 pitchPk=13.395 pitchSet=3.9667 alphaPk=6.0035 | lateAmp L/P/R/Y/B=0.0026273/0.048751/0.034034/0.051801/0.059407 | lateZC L/P/R/Y/B=0/0/0/0/0
+    slew1.20   pass LFmax=8.6547 LFover=0.00095157 pitchPk=13.626 pitchSet=3.9417 alphaPk=6.149 | lateAmp L/P/R/Y/B=0.00092492/0.047686/0.033895/0.051293/0.058168 | lateZC L/P/R/Y/B=0/0/0/0/0
+    slew0.80   pass LFmax=8.6549 LFover=0.00096382 pitchPk=13.626 pitchSet=3.9417 alphaPk=6.1491 | lateAmp L/P/R/Y/B=0.00094705/0.047677/0.033895/0.051281/0.058158 | lateZC L/P/R/Y/B=0/0/0/0/0
+  probe_pull_1km_m1175:
+    train      pass LFmax=8.6251 LFover=0.0055761 pitchPk=12.631 pitchSet=3.775 alphaPk=5.3979 | lateAmp L/P/R/Y/B=0.0054173/0.040191/0.038153/0.071656/0.071349 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kda1.20    pass LFmax=8.6251 LFover=0.0055762 pitchPk=12.631 pitchSet=3.775 alphaPk=5.3979 | lateAmp L/P/R/Y/B=0.0054174/0.040192/0.039627/0.073641/0.07284 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kda0.80    pass LFmax=8.6251 LFover=0.005576 pitchPk=12.631 pitchSet=3.775 alphaPk=5.3979 | lateAmp L/P/R/Y/B=0.0054173/0.040191/0.036558/0.069124/0.069528 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kde1.20    pass LFmax=8.6711 LFover=0.007787 pitchPk=12.776 pitchSet=3.7667 alphaPk=5.4916 | lateAmp L/P/R/Y/B=0.0074994/0.040861/0.038004/0.071116/0.070264 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kde0.80    pass LFmax=8.5131 LFover=0.0034119 pitchPk=12.333 pitchSet=3.7333 alphaPk=5.2421 | lateAmp L/P/R/Y/B=0.0033443/0.040165/0.038115/0.071931/0.072421 | lateZC L/P/R/Y/B=0/0/0/0/0
+    slew1.20   pass LFmax=8.625 LFover=0.0055707 pitchPk=12.631 pitchSet=3.775 alphaPk=5.3978 | lateAmp L/P/R/Y/B=0.0053807/0.040194/0.038153/0.071664/0.071351 | lateZC L/P/R/Y/B=0/0/0/0/0
+    slew0.80   pass LFmax=8.6252 LFover=0.0055843 pitchPk=12.631 pitchSet=3.775 alphaPk=5.3979 | lateAmp L/P/R/Y/B=0.005457/0.040188/0.038152/0.071645/0.071348 | lateZC L/P/R/Y/B=0/0/0/0/0
+  probe_pull_1km_m125:
+    train      pass LFmax=8.5439 LFover=0.00020925 pitchPk=11.704 pitchSet=3.8667 alphaPk=4.6649 | lateAmp L/P/R/Y/B=0.0031205/0.043918/0.044668/0.1002/0.086249 | lateZC L/P/R/Y/B=1/0/0/0/0
+    kda1.20    pass LFmax=8.5439 LFover=0.00020925 pitchPk=11.704 pitchSet=3.8667 alphaPk=4.6649 | lateAmp L/P/R/Y/B=0.0031205/0.043918/0.046698/0.10277/0.08799 | lateZC L/P/R/Y/B=1/0/0/0/0
+    kda0.80    pass LFmax=8.5439 LFover=0.00020925 pitchPk=11.704 pitchSet=3.8667 alphaPk=4.6649 | lateAmp L/P/R/Y/B=0.0031205/0.043917/0.042352/0.096785/0.084076 | lateZC L/P/R/Y/B=1/0/0/0/0
+    kde1.20    pass LFmax=8.5958 LFover=0.0012642 pitchPk=11.855 pitchSet=3.8333 alphaPk=4.7642 | lateAmp L/P/R/Y/B=0.0012232/0.043363/0.044721/0.099854/0.084911 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kde0.80    pass LFmax=8.4468 LFover=0.0011804 pitchPk=11.408 pitchSet=3.825 alphaPk=4.5046 | lateAmp L/P/R/Y/B=0.007319/0.04247/0.04423/0.1002/0.087901 | lateZC L/P/R/Y/B=1/0/0/0/0
+    slew1.20   pass LFmax=8.5438 LFover=0.00020807 pitchPk=11.704 pitchSet=3.8667 alphaPk=4.6649 | lateAmp L/P/R/Y/B=0.0031103/0.043922/0.044668/0.1002/0.086249 | lateZC L/P/R/Y/B=1/0/0/0/0
+    slew0.80   pass LFmax=8.544 LFover=0.00021106 pitchPk=11.704 pitchSet=3.8667 alphaPk=4.6649 | lateAmp L/P/R/Y/B=0.0031302/0.043911/0.044667/0.10018/0.086249 | lateZC L/P/R/Y/B=1/0/0/0/0
+  probe_pull_1km_m132:
+    train      pass LFmax=8.4768 LFover=0.00010926 pitchPk=10.907 pitchSet=3.7167 alphaPk=4.0505 | lateAmp L/P/R/Y/B=0.00068877/0.040338/0.051247/0.13542/0.10291 | lateZC L/P/R/Y/B=1/0/0/0/0
+    kda1.20    pass LFmax=8.4768 LFover=0.00010926 pitchPk=10.907 pitchSet=3.7167 alphaPk=4.0505 | lateAmp L/P/R/Y/B=0.00068874/0.040338/0.05376/0.13759/0.10484 | lateZC L/P/R/Y/B=1/0/0/0/0
+    kda0.80    pass LFmax=8.4768 LFover=0.00010926 pitchPk=10.907 pitchSet=3.7167 alphaPk=4.0505 | lateAmp L/P/R/Y/B=0.0006888/0.040337/0.04827/0.13196/0.10046 | lateZC L/P/R/Y/B=1/0/0/0/0
+    kde1.20    pass LFmax=8.5452 LFover=0.0020029 pitchPk=11.054 pitchSet=3.7083 alphaPk=4.1428 | lateAmp L/P/R/Y/B=0.0016291/0.040603/0.051482/0.13292/0.10125 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kde0.80    pass LFmax=8.3832 LFover=0 pitchPk=10.686 pitchSet=3.7667 alphaPk=3.9121 | lateAmp L/P/R/Y/B=0.0051071/0.041282/0.050789/0.13599/0.10499 | lateZC L/P/R/Y/B=0/0/0/0/0
+    slew1.20   pass LFmax=8.4767 LFover=0.00010855 pitchPk=10.907 pitchSet=3.7167 alphaPk=4.0505 | lateAmp L/P/R/Y/B=0.00069033/0.040341/0.051248/0.13543/0.10291 | lateZC L/P/R/Y/B=1/0/0/0/0
+    slew0.80   pass LFmax=8.4768 LFover=0.00011049 pitchPk=10.907 pitchSet=3.7167 alphaPk=4.0505 | lateAmp L/P/R/Y/B=0.0006829/0.040332/0.051247/0.13541/0.10291 | lateZC L/P/R/Y/B=1/0/0/0/0
+  probe_pull_sl_m1175:
+    train      pass LFmax=8.6348 LFover=0 pitchPk=12.545 pitchSet=3.9417 alphaPk=4.6281 | lateAmp L/P/R/Y/B=0.0028213/0.047773/0.2579/0.23317/0.14799 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kda1.20    pass LFmax=8.6348 LFover=0 pitchPk=12.545 pitchSet=3.9417 alphaPk=4.6281 | lateAmp L/P/R/Y/B=0.0028212/0.047773/0.23599/0.234/0.14966 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kda0.80    pass LFmax=8.6348 LFover=0 pitchPk=12.545 pitchSet=3.9417 alphaPk=4.6281 | lateAmp L/P/R/Y/B=0.0028214/0.047772/0.25586/0.2321/0.14586 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kde1.20    pass LFmax=8.6691 LFover=0 pitchPk=12.683 pitchSet=3.9417 alphaPk=4.7108 | lateAmp L/P/R/Y/B=0.00087684/0.047958/0.24981/0.22496/0.14661 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kde0.80    pass LFmax=8.5679 LFover=0 pitchPk=12.309 pitchSet=3.9333 alphaPk=4.5006 | lateAmp L/P/R/Y/B=0.0073849/0.047285/0.26065/0.24507/0.14926 | lateZC L/P/R/Y/B=0/0/0/0/0
+    slew1.20   pass LFmax=8.6347 LFover=0 pitchPk=12.545 pitchSet=3.9417 alphaPk=4.6281 | lateAmp L/P/R/Y/B=0.0028129/0.047776/0.2579/0.23316/0.14799 | lateZC L/P/R/Y/B=0/0/0/0/0
+    slew0.80   pass LFmax=8.6348 LFover=0 pitchPk=12.545 pitchSet=3.9417 alphaPk=4.6281 | lateAmp L/P/R/Y/B=0.0028278/0.047768/0.2579/0.23317/0.14799 | lateZC L/P/R/Y/B=0/0/0/0/0
+  probe_pull_sl_m125:
+    train      pass LFmax=8.5404 LFover=0.00046514 pitchPk=11.57 pitchSet=3.7917 alphaPk=3.9915 | lateAmp L/P/R/Y/B=0.0016319/0.041927/0.23532/0.23797/0.14353 | lateZC L/P/R/Y/B=1/0/0/0/0
+    kda1.20    pass LFmax=8.5404 LFover=0.00046515 pitchPk=11.57 pitchSet=3.7917 alphaPk=3.9915 | lateAmp L/P/R/Y/B=0.0016319/0.041927/0.21006/0.23872/0.14484 | lateZC L/P/R/Y/B=1/0/0/0/0
+    kda0.80    pass LFmax=8.5404 LFover=0.00046512 pitchPk=11.57 pitchSet=3.7917 alphaPk=3.9915 | lateAmp L/P/R/Y/B=0.0016319/0.041926/0.26206/0.23701/0.14183 | lateZC L/P/R/Y/B=1/0/0/0/0
+    kde1.20    pass LFmax=8.5937 LFover=0.0020154 pitchPk=11.709 pitchSet=3.775 alphaPk=4.0723 | lateAmp L/P/R/Y/B=0.0019464/0.041663/0.23734/0.22964/0.14272 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kde0.80    pass LFmax=8.4615 LFover=0 pitchPk=11.359 pitchSet=3.8667 alphaPk=3.8686 | lateAmp L/P/R/Y/B=0.0072631/0.044026/0.23183/0.25003/0.14397 | lateZC L/P/R/Y/B=0/0/0/0/0
+    slew1.20   pass LFmax=8.5403 LFover=0.00046326 pitchPk=11.57 pitchSet=3.7917 alphaPk=3.9915 | lateAmp L/P/R/Y/B=0.0016267/0.041931/0.23532/0.23797/0.14352 | lateZC L/P/R/Y/B=1/0/0/0/0
+    slew0.80   pass LFmax=8.5405 LFover=0.00046831 pitchPk=11.57 pitchSet=3.7917 alphaPk=3.9915 | lateAmp L/P/R/Y/B=0.0016337/0.04192/0.23531/0.23798/0.14353 | lateZC L/P/R/Y/B=1/0/0/0/0
+
+### flat_pitch_tail: added scenarios
+  probe_pull_1km_m110:
+    train      pass LFmax=8.8276 LFover=0.0030378 pitchPk=14.168 pitchSet=4.0333 alphaPk=6.4741 | lateAmp L/P/R/Y/B=0.0026948/0.051686/0.013149/0.032119/0.016855 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kda1.20    pass LFmax=8.8276 LFover=0.0030378 pitchPk=14.168 pitchSet=4.0333 alphaPk=6.4741 | lateAmp L/P/R/Y/B=0.0026948/0.051687/0.013248/0.032957/0.017174 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kda0.80    pass LFmax=8.8276 LFover=0.0030377 pitchPk=14.168 pitchSet=4.0333 alphaPk=6.4741 | lateAmp L/P/R/Y/B=0.0026947/0.051686/0.01312/0.031161/0.016497 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kde1.20    pass LFmax=8.8495 LFover=0.004597 pitchPk=14.262 pitchSet=4.0417 alphaPk=6.5371 | lateAmp L/P/R/Y/B=0.0032476/0.052329/0.013037/0.031786/0.016652 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kde0.80    pass LFmax=8.7708 LFover=0.00076292 pitchPk=14.019 pitchSet=4.05 alphaPk=6.3916 | lateAmp L/P/R/Y/B=0.00074992/0.0525/0.01335/0.032479/0.017091 | lateZC L/P/R/Y/B=0/0/0/0/0
+    slew1.20   pass LFmax=8.8274 LFover=0.0030254 pitchPk=14.168 pitchSet=4.0333 alphaPk=6.474 | lateAmp L/P/R/Y/B=0.0026732/0.051684/0.01315/0.032124/0.016854 | lateZC L/P/R/Y/B=0/0/0/0/0
+    slew0.80   pass LFmax=8.8278 LFover=0.0030571 pitchPk=14.168 pitchSet=4.0333 alphaPk=6.4743 | lateAmp L/P/R/Y/B=0.0027205/0.051703/0.013148/0.032114/0.016856 | lateZC L/P/R/Y/B=0/0/0/0/0
+  probe_pull_1km_m1175:
+    train      pass LFmax=8.7984 LFover=0.0026147 pitchPk=13.272 pitchSet=4.075 alphaPk=5.7669 | lateAmp L/P/R/Y/B=0.001525/0.053402/0.014235/0.043008/0.019611 | lateZC L/P/R/Y/B=2/0/0/0/0
+    kda1.20    pass LFmax=8.7984 LFover=0.0026148 pitchPk=13.272 pitchSet=4.075 alphaPk=5.7669 | lateAmp L/P/R/Y/B=0.001525/0.053403/0.014511/0.043575/0.019967 | lateZC L/P/R/Y/B=2/0/0/0/0
+    kda0.80    pass LFmax=8.7984 LFover=0.0026146 pitchPk=13.272 pitchSet=4.075 alphaPk=5.7669 | lateAmp L/P/R/Y/B=0.0015249/0.053401/0.01401/0.04239/0.019213 | lateZC L/P/R/Y/B=2/0/0/0/0
+    kde1.20    pass LFmax=8.8263 LFover=0.0039343 pitchPk=13.367 pitchSet=4.0833 alphaPk=5.83 | lateAmp L/P/R/Y/B=0.001546/0.053927/0.014196/0.042559/0.019442 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kde0.80    pass LFmax=8.7184 LFover=0.00069579 pitchPk=13.112 pitchSet=4.1 alphaPk=5.6859 | lateAmp L/P/R/Y/B=0.0014748/0.054663/0.014336/0.043466/0.019777 | lateZC L/P/R/Y/B=1/0/0/0/0
+    slew1.20   pass LFmax=8.7982 LFover=0.0026006 pitchPk=13.272 pitchSet=4.075 alphaPk=5.7668 | lateAmp L/P/R/Y/B=0.0015144/0.053394/0.014235/0.043013/0.01961 | lateZC L/P/R/Y/B=2/0/0/0/0
+    slew0.80   pass LFmax=8.7986 LFover=0.002637 pitchPk=13.273 pitchSet=4.075 alphaPk=5.767 | lateAmp L/P/R/Y/B=0.0015367/0.053434/0.014235/0.043001/0.019612 | lateZC L/P/R/Y/B=2/0/0/0/0
+  probe_pull_1km_m125:
+    train      pass LFmax=8.766 LFover=0.0048426 pitchPk=12.305 pitchSet=3.925 alphaPk=5.0366 | lateAmp L/P/R/Y/B=0.0043311/0.047129/0.015791/0.045936/0.022713 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kda1.20    pass LFmax=8.766 LFover=0.0048426 pitchPk=12.305 pitchSet=3.925 alphaPk=5.0366 | lateAmp L/P/R/Y/B=0.0043311/0.04713/0.01627/0.046526/0.02316 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kda0.80    pass LFmax=8.766 LFover=0.0048427 pitchPk=12.305 pitchSet=3.925 alphaPk=5.0366 | lateAmp L/P/R/Y/B=0.0043311/0.047128/0.015334/0.04529/0.022205 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kde1.20    pass LFmax=8.7958 LFover=0.0057299 pitchPk=12.411 pitchSet=3.9667 alphaPk=5.0966 | lateAmp L/P/R/Y/B=0.0044626/0.04892/0.015767/0.045538/0.02258 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kde0.80    pass LFmax=8.7019 LFover=0.0074336 pitchPk=12.104 pitchSet=3.8833 alphaPk=4.9442 | lateAmp L/P/R/Y/B=0.0058541/0.045357/0.015718/0.046259/0.022819 | lateZC L/P/R/Y/B=0/0/0/0/0
+    slew1.20   pass LFmax=8.7659 LFover=0.0048323 pitchPk=12.305 pitchSet=3.925 alphaPk=5.0366 | lateAmp L/P/R/Y/B=0.004298/0.047116/0.015791/0.045938/0.022712 | lateZC L/P/R/Y/B=0/0/0/0/0
+    slew0.80   pass LFmax=8.7661 LFover=0.0048583 pitchPk=12.305 pitchSet=3.9333 alphaPk=5.0367 | lateAmp L/P/R/Y/B=0.0043678/0.047175/0.01579/0.045933/0.022714 | lateZC L/P/R/Y/B=0/0/0/0/0
+  probe_pull_1km_m132:
+    train      pass LFmax=8.761 LFover=0.0065337 pitchPk=11.53 pitchSet=3.8583 alphaPk=4.4235 | lateAmp L/P/R/Y/B=0.0037988/0.043908/0.017833/0.048674/0.026851 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kda1.20    pass LFmax=8.761 LFover=0.0065337 pitchPk=11.53 pitchSet=3.8583 alphaPk=4.4235 | lateAmp L/P/R/Y/B=0.0037988/0.043908/0.018552/0.049297/0.0274 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kda0.80    pass LFmax=8.761 LFover=0.0065337 pitchPk=11.53 pitchSet=3.8583 alphaPk=4.4235 | lateAmp L/P/R/Y/B=0.0037988/0.043907/0.017107/0.047987/0.026219 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kde1.20    pass LFmax=8.7968 LFover=0.00774 pitchPk=11.618 pitchSet=3.8667 alphaPk=4.476 | lateAmp L/P/R/Y/B=0.0039946/0.044624/0.017901/0.04837/0.026736 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kde0.80    pass LFmax=8.7067 LFover=0.0085314 pitchPk=11.343 pitchSet=3.6833 alphaPk=4.3378 | lateAmp L/P/R/Y/B=0.0068534/0.038501/0.017638/0.049076/0.027011 | lateZC L/P/R/Y/B=0/0/0/0/0
+    slew1.20   pass LFmax=8.7609 LFover=0.006513 pitchPk=11.53 pitchSet=3.8583 alphaPk=4.4235 | lateAmp L/P/R/Y/B=0.0037687/0.043896/0.017833/0.048673/0.02685 | lateZC L/P/R/Y/B=0/0/0/0/0
+    slew0.80   pass LFmax=8.7613 LFover=0.006566 pitchPk=11.53 pitchSet=3.8583 alphaPk=4.4235 | lateAmp L/P/R/Y/B=0.0038323/0.04395/0.017832/0.048676/0.026852 | lateZC L/P/R/Y/B=0/0/0/0/0
+  probe_pull_sl_m1175:
+    train      pass LFmax=8.82 LFover=0.0012502 pitchPk=13.132 pitchSet=4.05 alphaPk=4.9547 | lateAmp L/P/R/Y/B=0.00074742/0.052533/0.22451/0.20577/0.097963 | lateZC L/P/R/Y/B=2/0/0/0/0
+    kda1.20    pass LFmax=8.82 LFover=0.0012503 pitchPk=13.132 pitchSet=4.05 alphaPk=4.9547 | lateAmp L/P/R/Y/B=0.00074744/0.052534/0.21858/0.20643/0.099022 | lateZC L/P/R/Y/B=2/0/0/0/0
+    kda0.80    pass LFmax=8.82 LFover=0.0012501 pitchPk=13.132 pitchSet=4.05 alphaPk=4.9547 | lateAmp L/P/R/Y/B=0.00074739/0.052533/0.22238/0.20498/0.09667 | lateZC L/P/R/Y/B=2/0/0/0/0
+    kde1.20    pass LFmax=8.8423 LFover=0.0025012 pitchPk=13.206 pitchSet=4.0583 alphaPk=4.9993 | lateAmp L/P/R/Y/B=0.00074702/0.052827/0.22088/0.2016/0.097116 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kde0.80    pass LFmax=8.7885 LFover=0 pitchPk=13.02 pitchSet=4.0417 alphaPk=4.8875 | lateAmp L/P/R/Y/B=0.00096853/0.052187/0.23008/0.21201/0.0991 | lateZC L/P/R/Y/B=0/0/0/0/0
+    slew1.20   pass LFmax=8.8199 LFover=0.0012388 pitchPk=13.132 pitchSet=4.05 alphaPk=4.9546 | lateAmp L/P/R/Y/B=0.00074187/0.052525/0.22451/0.20577/0.097962 | lateZC L/P/R/Y/B=2/0/0/0/0
+    slew0.80   pass LFmax=8.8202 LFover=0.0012676 pitchPk=13.132 pitchSet=4.05 alphaPk=4.9547 | lateAmp L/P/R/Y/B=0.00075356/0.052569/0.22451/0.20578/0.097965 | lateZC L/P/R/Y/B=2/0/0/0/0
+  probe_pull_sl_m125:
+    train      pass LFmax=8.7903 LFover=0.0042152 pitchPk=12.233 pitchSet=3.95 alphaPk=4.3401 | lateAmp L/P/R/Y/B=0.0033503/0.048259/0.22003/0.20792/0.095655 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kda1.20    pass LFmax=8.7903 LFover=0.0042153 pitchPk=12.233 pitchSet=3.95 alphaPk=4.3401 | lateAmp L/P/R/Y/B=0.0033504/0.04826/0.20037/0.20853/0.09652 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kda0.80    pass LFmax=8.7903 LFover=0.0042151 pitchPk=12.233 pitchSet=3.95 alphaPk=4.3401 | lateAmp L/P/R/Y/B=0.0033502/0.048258/0.22702/0.20717/0.094588 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kde1.20    pass LFmax=8.8155 LFover=0.0046853 pitchPk=12.314 pitchSet=3.975 alphaPk=4.3852 | lateAmp L/P/R/Y/B=0.0031406/0.0492/0.22102/0.20413/0.095044 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kde0.80    pass LFmax=8.751 LFover=0.0034706 pitchPk=12.108 pitchSet=3.9167 alphaPk=4.2741 | lateAmp L/P/R/Y/B=0.0032794/0.046614/0.21867/0.21358/0.096461 | lateZC L/P/R/Y/B=0/0/0/0/0
+    slew1.20   pass LFmax=8.7902 LFover=0.004206 pitchPk=12.232 pitchSet=3.95 alphaPk=4.3401 | lateAmp L/P/R/Y/B=0.0033256/0.048246/0.22003/0.20792/0.095654 | lateZC L/P/R/Y/B=0/0/0/0/0
+    slew0.80   pass LFmax=8.7904 LFover=0.00423 pitchPk=12.233 pitchSet=3.9583 alphaPk=4.3401 | lateAmp L/P/R/Y/B=0.0033777/0.048306/0.22003/0.20792/0.095656 | lateZC L/P/R/Y/B=0/0/0/0/0
+
+### winner_flat_tail: added scenarios
+  probe_pull_1km_m110:
+    train      pass LFmax=8.8276 LFover=0.0030376 pitchPk=14.168 pitchSet=4.0333 alphaPk=6.4741 | lateAmp L/P/R/Y/B=0.0026946/0.051687/0.034145/0.050282/0.055962 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kda1.20    pass LFmax=8.8276 LFover=0.0030377 pitchPk=14.168 pitchSet=4.0333 alphaPk=6.4741 | lateAmp L/P/R/Y/B=0.0026947/0.051688/0.035175/0.051771/0.057253 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kda0.80    pass LFmax=8.8276 LFover=0.0030375 pitchPk=14.168 pitchSet=4.0333 alphaPk=6.4741 | lateAmp L/P/R/Y/B=0.0026945/0.051686/0.033119/0.048449/0.054402 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kde1.20    pass LFmax=8.8495 LFover=0.0045968 pitchPk=14.262 pitchSet=4.0417 alphaPk=6.5371 | lateAmp L/P/R/Y/B=0.0032474/0.05233/0.033981/0.049754/0.055093 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kde0.80    pass LFmax=8.7708 LFover=0.00076286 pitchPk=14.019 pitchSet=4.05 alphaPk=6.3916 | lateAmp L/P/R/Y/B=0.00074987/0.052501/0.034511/0.050854/0.057042 | lateZC L/P/R/Y/B=0/0/0/0/0
+    slew1.20   pass LFmax=8.8274 LFover=0.0030253 pitchPk=14.168 pitchSet=4.0333 alphaPk=6.474 | lateAmp L/P/R/Y/B=0.002673/0.051685/0.034145/0.050289/0.055968 | lateZC L/P/R/Y/B=0/0/0/0/0
+    slew0.80   pass LFmax=8.8278 LFover=0.0030569 pitchPk=14.168 pitchSet=4.0333 alphaPk=6.4743 | lateAmp L/P/R/Y/B=0.0027204/0.051704/0.034144/0.050274/0.055955 | lateZC L/P/R/Y/B=0/0/0/0/0
+  probe_pull_1km_m1175:
+    train      pass LFmax=8.7984 LFover=0.0026146 pitchPk=13.272 pitchSet=4.075 alphaPk=5.7669 | lateAmp L/P/R/Y/B=0.0015249/0.053404/0.039113/0.070297/0.068221 | lateZC L/P/R/Y/B=2/0/0/0/0
+    kda1.20    pass LFmax=8.7984 LFover=0.0026147 pitchPk=13.272 pitchSet=4.075 alphaPk=5.7669 | lateAmp L/P/R/Y/B=0.001525/0.053405/0.040664/0.07233/0.069703 | lateZC L/P/R/Y/B=2/0/0/0/0
+    kda0.80    pass LFmax=8.7984 LFover=0.0026144 pitchPk=13.272 pitchSet=4.075 alphaPk=5.7669 | lateAmp L/P/R/Y/B=0.0015249/0.053403/0.037426/0.067718/0.066408 | lateZC L/P/R/Y/B=2/0/0/0/0
+    kde1.20    pass LFmax=8.8263 LFover=0.0039342 pitchPk=13.367 pitchSet=4.0833 alphaPk=5.83 | lateAmp L/P/R/Y/B=0.0015459/0.053929/0.039084/0.069736/0.067313 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kde0.80    pass LFmax=8.7184 LFover=0.00069577 pitchPk=13.112 pitchSet=4.1 alphaPk=5.6859 | lateAmp L/P/R/Y/B=0.0014748/0.054665/0.039307/0.070753/0.06928 | lateZC L/P/R/Y/B=1/0/0/0/0
+    slew1.20   pass LFmax=8.7982 LFover=0.0026005 pitchPk=13.272 pitchSet=4.075 alphaPk=5.7668 | lateAmp L/P/R/Y/B=0.0015144/0.053396/0.039113/0.070306/0.068224 | lateZC L/P/R/Y/B=2/0/0/0/0
+    slew0.80   pass LFmax=8.7986 LFover=0.0026369 pitchPk=13.273 pitchSet=4.075 alphaPk=5.767 | lateAmp L/P/R/Y/B=0.0015367/0.053436/0.039112/0.070286/0.068217 | lateZC L/P/R/Y/B=2/0/0/0/0
+  probe_pull_1km_m125:
+    train      pass LFmax=8.766 LFover=0.0048425 pitchPk=12.305 pitchSet=3.925 alphaPk=5.0366 | lateAmp L/P/R/Y/B=0.004331/0.047131/0.045239/0.098844/0.081884 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kda1.20    pass LFmax=8.766 LFover=0.0048426 pitchPk=12.305 pitchSet=3.925 alphaPk=5.0366 | lateAmp L/P/R/Y/B=0.004331/0.047132/0.047311/0.10149/0.083569 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kda0.80    pass LFmax=8.766 LFover=0.0048425 pitchPk=12.305 pitchSet=3.925 alphaPk=5.0366 | lateAmp L/P/R/Y/B=0.004331/0.04713/0.04287/0.095367/0.07978 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kde1.20    pass LFmax=8.7958 LFover=0.0057298 pitchPk=12.411 pitchSet=3.9667 alphaPk=5.0966 | lateAmp L/P/R/Y/B=0.0044625/0.048922/0.045247/0.098215/0.080945 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kde0.80    pass LFmax=8.7019 LFover=0.0074335 pitchPk=12.104 pitchSet=3.8833 alphaPk=4.9442 | lateAmp L/P/R/Y/B=0.005854/0.045359/0.045061/0.099156/0.082982 | lateZC L/P/R/Y/B=0/0/0/0/0
+    slew1.20   pass LFmax=8.7659 LFover=0.0048322 pitchPk=12.305 pitchSet=3.925 alphaPk=5.0366 | lateAmp L/P/R/Y/B=0.0042979/0.047118/0.04524/0.098857/0.081886 | lateZC L/P/R/Y/B=0/0/0/0/0
+    slew0.80   pass LFmax=8.7661 LFover=0.0048582 pitchPk=12.305 pitchSet=3.9333 alphaPk=5.0367 | lateAmp L/P/R/Y/B=0.0043677/0.047177/0.045237/0.098829/0.08188 | lateZC L/P/R/Y/B=0/0/0/0/0
+  probe_pull_1km_m132:
+    train      pass LFmax=8.761 LFover=0.0065337 pitchPk=11.53 pitchSet=3.8583 alphaPk=4.4235 | lateAmp L/P/R/Y/B=0.0037987/0.04391/0.052649/0.1272/0.097248 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kda1.20    pass LFmax=8.761 LFover=0.0065337 pitchPk=11.53 pitchSet=3.8583 alphaPk=4.4235 | lateAmp L/P/R/Y/B=0.0037987/0.04391/0.055214/0.12917/0.099073 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kda0.80    pass LFmax=8.761 LFover=0.0065336 pitchPk=11.53 pitchSet=3.8583 alphaPk=4.4235 | lateAmp L/P/R/Y/B=0.0037987/0.043908/0.049608/0.12467/0.094927 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kde1.20    pass LFmax=8.7968 LFover=0.00774 pitchPk=11.618 pitchSet=3.8667 alphaPk=4.476 | lateAmp L/P/R/Y/B=0.0039946/0.044626/0.052807/0.12579/0.096224 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kde0.80    pass LFmax=8.7067 LFover=0.0085313 pitchPk=11.343 pitchSet=3.6833 alphaPk=4.3378 | lateAmp L/P/R/Y/B=0.0068533/0.038503/0.052164/0.12919/0.098761 | lateZC L/P/R/Y/B=0/0/0/0/0
+    slew1.20   pass LFmax=8.7609 LFover=0.006513 pitchPk=11.53 pitchSet=3.8583 alphaPk=4.4235 | lateAmp L/P/R/Y/B=0.0037686/0.043898/0.05265/0.12722/0.09725 | lateZC L/P/R/Y/B=0/0/0/0/0
+    slew0.80   pass LFmax=8.7613 LFover=0.0065659 pitchPk=11.53 pitchSet=3.8583 alphaPk=4.4235 | lateAmp L/P/R/Y/B=0.0038323/0.043952/0.052647/0.12717/0.097244 | lateZC L/P/R/Y/B=0/0/0/0/0
+  probe_pull_sl_m1175:
+    train      pass LFmax=8.82 LFover=0.0012501 pitchPk=13.132 pitchSet=4.05 alphaPk=4.9547 | lateAmp L/P/R/Y/B=0.0007474/0.052533/0.23547/0.20814/0.14311 | lateZC L/P/R/Y/B=2/0/0/0/0
+    kda1.20    pass LFmax=8.82 LFover=0.0012502 pitchPk=13.132 pitchSet=4.05 alphaPk=4.9547 | lateAmp L/P/R/Y/B=0.00074743/0.052534/0.23729/0.20903/0.145 | lateZC L/P/R/Y/B=2/0/0/0/0
+    kda0.80    pass LFmax=8.82 LFover=0.00125 pitchPk=13.132 pitchSet=4.05 alphaPk=4.9547 | lateAmp L/P/R/Y/B=0.00074737/0.052532/0.23313/0.207/0.14071 | lateZC L/P/R/Y/B=2/0/0/0/0
+    kde1.20    pass LFmax=8.8423 LFover=0.0025012 pitchPk=13.206 pitchSet=4.0583 alphaPk=4.9993 | lateAmp L/P/R/Y/B=0.00074697/0.052827/0.23176/0.2039/0.14188 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kde0.80    pass LFmax=8.7885 LFover=0 pitchPk=13.02 pitchSet=4.0417 alphaPk=4.8875 | lateAmp L/P/R/Y/B=0.00096857/0.052186/0.24117/0.21445/0.14475 | lateZC L/P/R/Y/B=0/0/0/0/0
+    slew1.20   pass LFmax=8.8199 LFover=0.0012387 pitchPk=13.132 pitchSet=4.05 alphaPk=4.9546 | lateAmp L/P/R/Y/B=0.00074185/0.052525/0.23547/0.20813/0.14311 | lateZC L/P/R/Y/B=2/0/0/0/0
+    slew0.80   pass LFmax=8.8202 LFover=0.0012675 pitchPk=13.132 pitchSet=4.05 alphaPk=4.9547 | lateAmp L/P/R/Y/B=0.00075354/0.052569/0.23547/0.20814/0.14311 | lateZC L/P/R/Y/B=2/0/0/0/0
+  probe_pull_sl_m125:
+    train      pass LFmax=8.7903 LFover=0.0042152 pitchPk=12.233 pitchSet=3.95 alphaPk=4.3401 | lateAmp L/P/R/Y/B=0.0033503/0.048259/0.23962/0.21046/0.14005 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kda1.20    pass LFmax=8.7903 LFover=0.0042153 pitchPk=12.233 pitchSet=3.95 alphaPk=4.3401 | lateAmp L/P/R/Y/B=0.0033503/0.04826/0.22181/0.21127/0.1416 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kda0.80    pass LFmax=8.7903 LFover=0.0042151 pitchPk=12.233 pitchSet=3.95 alphaPk=4.3401 | lateAmp L/P/R/Y/B=0.0033502/0.048258/0.23745/0.20941/0.13807 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kde1.20    pass LFmax=8.8155 LFover=0.0046853 pitchPk=12.314 pitchSet=3.975 alphaPk=4.3852 | lateAmp L/P/R/Y/B=0.0031406/0.049199/0.23661/0.20662/0.13916 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kde0.80    pass LFmax=8.751 LFover=0.0034706 pitchPk=12.108 pitchSet=3.9167 alphaPk=4.2741 | lateAmp L/P/R/Y/B=0.0032794/0.046614/0.24437/0.21619/0.14122 | lateZC L/P/R/Y/B=0/0/0/0/0
+    slew1.20   pass LFmax=8.7902 LFover=0.0042059 pitchPk=12.232 pitchSet=3.95 alphaPk=4.3401 | lateAmp L/P/R/Y/B=0.0033256/0.048246/0.23963/0.21045/0.14005 | lateZC L/P/R/Y/B=0/0/0/0/0
+    slew0.80   pass LFmax=8.7904 LFover=0.00423 pitchPk=12.233 pitchSet=3.9583 alphaPk=4.3402 | lateAmp L/P/R/Y/B=0.0033777/0.048306/0.23962/0.21046/0.14005 | lateZC L/P/R/Y/B=0/0/0/0/0
+
+### over_steep_pitch_tail: added scenarios
+  probe_pull_1km_m110:
+    train      pass LFmax=8.6176 LFover=0.00041482 pitchPk=13.512 pitchSet=3.9333 alphaPk=6.078 | lateAmp L/P/R/Y/B=0.001008/0.047326/0.013231/0.032809/0.017374 | lateZC L/P/R/Y/B=1/0/0/0/0
+    kda1.20    pass LFmax=8.6176 LFover=0.00041484 pitchPk=13.512 pitchSet=3.9333 alphaPk=6.078 | lateAmp L/P/R/Y/B=0.001008/0.047326/0.013297/0.033642/0.017676 | lateZC L/P/R/Y/B=1/0/0/0/0
+    kda0.80    pass LFmax=8.6176 LFover=0.00041481 pitchPk=13.512 pitchSet=3.9333 alphaPk=6.078 | lateAmp L/P/R/Y/B=0.001008/0.047326/0.01325/0.031858/0.01704 | lateZC L/P/R/Y/B=1/0/0/0/0
+    kde1.20    pass LFmax=8.6494 LFover=0.0019911 pitchPk=13.649 pitchSet=3.9333 alphaPk=6.1733 | lateAmp L/P/R/Y/B=0.0019321/0.047518/0.013088/0.032471/0.017158 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kde0.80    pass LFmax=8.5457 LFover=0 pitchPk=13.262 pitchSet=3.9417 alphaPk=5.9189 | lateAmp L/P/R/Y/B=0.0036259/0.047955/0.013312/0.033099/0.017584 | lateZC L/P/R/Y/B=0/0/0/0/0
+    slew1.20   pass LFmax=8.6176 LFover=0.00041191 pitchPk=13.512 pitchSet=3.9333 alphaPk=6.0779 | lateAmp L/P/R/Y/B=0.0010082/0.04733/0.013232/0.032814/0.017374 | lateZC L/P/R/Y/B=1/0/0/0/0
+    slew0.80   pass LFmax=8.6177 LFover=0.00041952 pitchPk=13.512 pitchSet=3.9333 alphaPk=6.078 | lateAmp L/P/R/Y/B=0.0010042/0.04732/0.01323/0.032803/0.017374 | lateZC L/P/R/Y/B=1/0/0/0/0
+  probe_pull_1km_m1175:
+    train      pass LFmax=8.5852 LFover=0.0058268 pitchPk=12.475 pitchSet=3.7083 alphaPk=5.3166 | lateAmp L/P/R/Y/B=0.0056611/0.037209/0.01404/0.04458/0.020133 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kda1.20    pass LFmax=8.5852 LFover=0.0058269 pitchPk=12.475 pitchSet=3.7083 alphaPk=5.3166 | lateAmp L/P/R/Y/B=0.0056611/0.037209/0.01427/0.045135/0.020464 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kda0.80    pass LFmax=8.5852 LFover=0.0058268 pitchPk=12.475 pitchSet=3.7083 alphaPk=5.3166 | lateAmp L/P/R/Y/B=0.005661/0.037209/0.013872/0.043983/0.019763 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kde1.20    pass LFmax=8.6378 LFover=0.0084847 pitchPk=12.643 pitchSet=3.7 alphaPk=5.417 | lateAmp L/P/R/Y/B=0.0081681/0.03746/0.013895/0.044032/0.020014 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kde0.80    pass LFmax=8.4664 LFover=0.0027179 pitchPk=12.18 pitchSet=3.7167 alphaPk=5.1499 | lateAmp L/P/R/Y/B=0.0039339/0.03742/0.014047/0.045037/0.020133 | lateZC L/P/R/Y/B=1/0/0/0/0
+    slew1.20   pass LFmax=8.5851 LFover=0.0058219 pitchPk=12.475 pitchSet=3.7083 alphaPk=5.3166 | lateAmp L/P/R/Y/B=0.0056328/0.037212/0.01404/0.044584/0.020132 | lateZC L/P/R/Y/B=0/0/0/0/0
+    slew0.80   pass LFmax=8.5854 LFover=0.0058341 pitchPk=12.476 pitchSet=3.7083 alphaPk=5.3167 | lateAmp L/P/R/Y/B=0.0057012/0.037205/0.014039/0.044575/0.020134 | lateZC L/P/R/Y/B=0/0/0/0/0
+  probe_pull_1km_m125:
+    train      pass LFmax=8.4931 LFover=0 pitchPk=11.561 pitchSet=3.9083 alphaPk=4.5728 | lateAmp L/P/R/Y/B=0.0063058/0.045347/0.01556/0.047535/0.02317 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kda1.20    pass LFmax=8.4931 LFover=0 pitchPk=11.561 pitchSet=3.9083 alphaPk=4.5728 | lateAmp L/P/R/Y/B=0.0063057/0.045347/0.015993/0.048119/0.023589 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kda0.80    pass LFmax=8.4931 LFover=0 pitchPk=11.561 pitchSet=3.9083 alphaPk=4.5728 | lateAmp L/P/R/Y/B=0.0063058/0.045346/0.015163/0.046905/0.022697 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kde1.20    pass LFmax=8.5501 LFover=0.00039946 pitchPk=11.731 pitchSet=3.85 alphaPk=4.6845 | lateAmp L/P/R/Y/B=0.0021905/0.043377/0.015619/0.047143/0.023096 | lateZC L/P/R/Y/B=1/0/0/0/0
+    kde0.80    pass LFmax=8.3872 LFover=1.9654e-05 pitchPk=11.269 pitchSet=3.925 alphaPk=4.4013 | lateAmp L/P/R/Y/B=0.012717/0.046819/0.015358/0.047846/0.023151 | lateZC L/P/R/Y/B=0/0/0/0/0
+    slew1.20   pass LFmax=8.493 LFover=0 pitchPk=11.561 pitchSet=3.9083 alphaPk=4.5728 | lateAmp L/P/R/Y/B=0.0062765/0.045351/0.01556/0.047536/0.023169 | lateZC L/P/R/Y/B=0/0/0/0/0
+    slew0.80   pass LFmax=8.4931 LFover=0 pitchPk=11.561 pitchSet=3.9083 alphaPk=4.5728 | lateAmp L/P/R/Y/B=0.0063308/0.04534/0.01556/0.047535/0.023171 | lateZC L/P/R/Y/B=0/0/0/0/0
+  probe_pull_1km_m132:
+    train      pass LFmax=8.4101 LFover=0 pitchPk=10.751 pitchSet=3.7333 alphaPk=3.9541 | lateAmp L/P/R/Y/B=0.0030706/0.040484/0.017105/0.050197/0.027142 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kda1.20    pass LFmax=8.4101 LFover=0 pitchPk=10.751 pitchSet=3.7333 alphaPk=3.9541 | lateAmp L/P/R/Y/B=0.0030706/0.040484/0.017758/0.050815/0.027659 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kda0.80    pass LFmax=8.4101 LFover=0 pitchPk=10.751 pitchSet=3.7333 alphaPk=3.9541 | lateAmp L/P/R/Y/B=0.0030707/0.040483/0.016456/0.049525/0.026547 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kde1.20    pass LFmax=8.4775 LFover=0.00018615 pitchPk=10.918 pitchSet=3.7 alphaPk=4.0593 | lateAmp L/P/R/Y/B=0.00042199/0.040122/0.017265/0.049842/0.027112 | lateZC L/P/R/Y/B=2/0/0/0/0
+    kde0.80    pass LFmax=8.2911 LFover=0 pitchPk=10.492 pitchSet=3.8167 alphaPk=3.7947 | lateAmp L/P/R/Y/B=0.0090596/0.042456/0.016794/0.050449/0.027047 | lateZC L/P/R/Y/B=0/0/0/0/0
+    slew1.20   pass LFmax=8.41 LFover=0 pitchPk=10.751 pitchSet=3.7333 alphaPk=3.9541 | lateAmp L/P/R/Y/B=0.0030631/0.040489/0.017105/0.050196/0.027141 | lateZC L/P/R/Y/B=0/0/0/0/0
+    slew0.80   pass LFmax=8.4101 LFover=0 pitchPk=10.751 pitchSet=3.7333 alphaPk=3.9541 | lateAmp L/P/R/Y/B=0.0030788/0.040477/0.017105/0.050199/0.027144 | lateZC L/P/R/Y/B=0/0/0/0/0
+  probe_pull_sl_m1175:
+    train      pass LFmax=8.5883 LFover=0 pitchPk=12.394 pitchSet=3.925 alphaPk=4.5462 | lateAmp L/P/R/Y/B=0.004898/0.04699/0.23237/0.23748/0.10195 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kda1.20    pass LFmax=8.5883 LFover=0 pitchPk=12.394 pitchSet=3.925 alphaPk=4.5462 | lateAmp L/P/R/Y/B=0.0048979/0.046991/0.21177/0.23809/0.10285 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kda0.80    pass LFmax=8.5883 LFover=0 pitchPk=12.394 pitchSet=3.925 alphaPk=4.5462 | lateAmp L/P/R/Y/B=0.004898/0.04699/0.25164/0.23673/0.10085 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kde1.20    pass LFmax=8.6328 LFover=0 pitchPk=12.559 pitchSet=3.9333 alphaPk=4.6406 | lateAmp L/P/R/Y/B=0.0018987/0.047265/0.23316/0.22832/0.10108 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kde0.80    pass LFmax=8.5089 LFover=0 pitchPk=12.132 pitchSet=3.9583 alphaPk=4.4032 | lateAmp L/P/R/Y/B=0.011727/0.048056/0.23069/0.25069/0.10259 | lateZC L/P/R/Y/B=0/0/0/0/0
+    slew1.20   pass LFmax=8.5883 LFover=0 pitchPk=12.394 pitchSet=3.925 alphaPk=4.5462 | lateAmp L/P/R/Y/B=0.0048769/0.046994/0.23237/0.23747/0.10195 | lateZC L/P/R/Y/B=0/0/0/0/0
+    slew0.80   pass LFmax=8.5883 LFover=0 pitchPk=12.394 pitchSet=3.925 alphaPk=4.5462 | lateAmp L/P/R/Y/B=0.0049151/0.046985/0.23236/0.23749/0.10195 | lateZC L/P/R/Y/B=0/0/0/0/0
+  probe_pull_sl_m125:
+    train      pass LFmax=8.478 LFover=0 pitchPk=11.412 pitchSet=3.825 alphaPk=3.9022 | lateAmp L/P/R/Y/B=0.0044455/0.042587/0.20888/0.24314/0.098329 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kda1.20    pass LFmax=8.478 LFover=0 pitchPk=11.412 pitchSet=3.825 alphaPk=3.9022 | lateAmp L/P/R/Y/B=0.0044455/0.042587/0.18951/0.2437/0.099028 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kda0.80    pass LFmax=8.478 LFover=0 pitchPk=11.412 pitchSet=3.825 alphaPk=3.9022 | lateAmp L/P/R/Y/B=0.0044455/0.042586/0.23265/0.24245/0.097462 | lateZC L/P/R/Y/B=0/0/0/0/0
+    kde1.20    pass LFmax=8.5363 LFover=0.00074933 pitchPk=11.571 pitchSet=3.775 alphaPk=3.9951 | lateAmp L/P/R/Y/B=0.00085345/0.041448/0.21049/0.23368/0.097921 | lateZC L/P/R/Y/B=1/0/0/0/0
+    kde0.80    pass LFmax=8.3789 LFover=0 pitchPk=11.164 pitchSet=3.925 alphaPk=3.7591 | lateAmp L/P/R/Y/B=0.012412/0.046436/0.2056/0.25671/0.098299 | lateZC L/P/R/Y/B=0/0/0/0/0
+    slew1.20   pass LFmax=8.4779 LFover=0 pitchPk=11.412 pitchSet=3.825 alphaPk=3.9022 | lateAmp L/P/R/Y/B=0.0044332/0.042592/0.20889/0.24313/0.098327 | lateZC L/P/R/Y/B=0/0/0/0/0
+    slew0.80   pass LFmax=8.478 LFover=0 pitchPk=11.412 pitchSet=3.825 alphaPk=3.9022 | lateAmp L/P/R/Y/B=0.0044621/0.04258/0.20888/0.24314/0.098331 | lateZC L/P/R/Y/B=0/0/0/0/0
