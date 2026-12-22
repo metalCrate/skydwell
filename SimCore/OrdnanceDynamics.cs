@@ -36,6 +36,11 @@ internal static class OrdnanceDynamics
     internal static OrdnanceState Step(OrdnanceSetup setup, in OrdnanceState state, double simTimeS, double dt)
     {
         OrdnanceDefinition definition = setup.Definition;
+        if (!definition.HasBatteryBudgetForStep(state.FlightTimeS, dt))
+        {
+            return state;
+        }
+
         AtmosphereSample air = setup.Atmosphere.Sample(state.PositionM, simTimeS);
         double pressurePa = air.DensityKgM3 * GasConstantAirJPerKgK * air.TemperatureK;
 
@@ -142,6 +147,12 @@ internal static class OrdnanceDynamics
         OrdnanceDefinition definition = setup.Definition;
         OrdnanceGuidanceDefinition guidance = definition.Guidance
             ?? throw new InvalidOperationException("Guided ordnance step requires a guidance definition.");
+        if (!definition.HasBatteryBudgetForStep(state.FlightTimeS, dt))
+        {
+            nextGuidance = guidanceState;
+            return state;
+        }
+
         bool analogRateLoop = guidance.GuidanceComputerKind == GuidanceComputerKind.AnalogRateLoop;
         NavSensorMask activeNavSensors = guidance.InstalledNavSensors & ~(NavSensorMask)guidanceState.JammedMask;
         bool hasVerticalReference = (activeNavSensors & NavSensorMask.VerticalReference) != 0;

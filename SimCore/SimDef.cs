@@ -283,7 +283,8 @@ public static class SimDef
                 out ReadOnlySpan<byte> gncExtensionSection, out ReadOnlySpan<byte> irSeekerSection,
                 out ReadOnlySpan<byte> thermalSourceSection, out ReadOnlySpan<byte> irSeekerDetectorSection,
                 out ReadOnlySpan<byte> iirSeekerSection, out ReadOnlySpan<byte> airframeLateralScheduleSection,
-                out ReadOnlySpan<byte> machAeroCorrectionsSection, out ReadOnlySpan<byte> dualRegimePropulsionSection);
+                out ReadOnlySpan<byte> machAeroCorrectionsSection, out ReadOnlySpan<byte> dualRegimePropulsionSection,
+                out ReadOnlySpan<byte> maxBatterySection);
             try
             {
                 switch (role)
@@ -341,6 +342,17 @@ public static class SimDef
                     case SimDefRole.Ordnance:
                         OrdnanceDefinition ordnance = ReadOrdnance(payload, schema, guidanceCapabilitySection);
                         IrSeekerSpec? stagedIrSeeker = null;
+                        if (!maxBatterySection.IsEmpty)
+                        {
+                            double maxBatteryS = ReadDouble(ref maxBatterySection);
+                            if (!double.IsFinite(maxBatteryS) || maxBatteryS <= 0.0)
+                            {
+                                throw new InvalidDataException("Ordnance battery lifetime must be finite and positive.");
+                            }
+
+                            ordnance = ordnance.WithMaxBatteryS(maxBatteryS);
+                        }
+
                         if (!guidanceCapabilitySection.IsEmpty && ordnance.Guidance is null)
                         {
                             throw new InvalidDataException("Guidance capability section requires guided ordnance.");
@@ -844,7 +856,8 @@ public static class SimDef
         out ReadOnlySpan<byte> gncExtensionSection, out ReadOnlySpan<byte> irSeekerSection,
         out ReadOnlySpan<byte> thermalSourceSection, out ReadOnlySpan<byte> irSeekerDetectorSection,
         out ReadOnlySpan<byte> iirSeekerSection, out ReadOnlySpan<byte> airframeLateralScheduleSection,
-        out ReadOnlySpan<byte> machAeroCorrectionsSection, out ReadOnlySpan<byte> dualRegimePropulsionSection)
+        out ReadOnlySpan<byte> machAeroCorrectionsSection, out ReadOnlySpan<byte> dualRegimePropulsionSection,
+        out ReadOnlySpan<byte> maxBatterySection)
     {
         gear = default;
         groundEffect = default;
@@ -875,6 +888,7 @@ public static class SimDef
         airframeLateralScheduleSection = default;
         machAeroCorrectionsSection = default;
         dualRegimePropulsionSection = default;
+        maxBatterySection = default;
         if (pack.Length < HeaderSize || pack.Length > MaxPackBytes || !pack[..8].SequenceEqual(Magic) ||
             BinaryPrimitives.ReadUInt16LittleEndian(pack[8..]) != 1 ||
             BinaryPrimitives.ReadUInt32LittleEndian(pack[16..]) != pack.Length - HeaderSize)
@@ -1307,6 +1321,22 @@ public static class SimDef
                 }
 
                 dualRegimePropulsionSection = payload;
+            }
+            else if (id == 31)
+            {
+                // Optional role-local ordnance section 31 (flags=0, version=1, 8 bytes):
+                // live battery lifetime in seconds. Omitted means unlimited (legacy).
+                if (role != SimDefRole.Ordnance)
+                {
+                    throw new InvalidDataException("Ordnance battery section is only valid for ordnance packs.");
+                }
+
+                if (flags != 0 || version != 1 || payload.Length != sizeof(double))
+                {
+                    throw new InvalidDataException("Incompatible ordnance battery section.");
+                }
+
+                maxBatterySection = payload;
             }
             else if (flags == 1)
             {

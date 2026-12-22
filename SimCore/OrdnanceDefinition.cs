@@ -795,7 +795,8 @@ public sealed class OrdnanceDefinition
         ReadOnlySpan<OrdnanceDragPoint> dragCurve,
         ReadOnlySpan<OrdnanceMotorStage> motorStages,
         OrdnanceGuidanceDefinition? guidance = null,
-        double unguidedCnAlphaPerRad = 0.0)
+        double unguidedCnAlphaPerRad = 0.0,
+        double maxBatteryS = double.PositiveInfinity)
     {
         if (!double.IsFinite(launchMassKg) || launchMassKg <= 0)
         {
@@ -835,6 +836,11 @@ public sealed class OrdnanceDefinition
         if (!double.IsFinite(unguidedCnAlphaPerRad) || unguidedCnAlphaPerRad < 0.0)
         {
             throw new ArgumentOutOfRangeException(nameof(unguidedCnAlphaPerRad));
+        }
+
+        if (!(maxBatteryS > 0.0))
+        {
+            throw new ArgumentOutOfRangeException(nameof(maxBatteryS));
         }
 
         if (!double.IsFinite(wdK.X) || wdK.X < 0 ||
@@ -920,6 +926,7 @@ public sealed class OrdnanceDefinition
         this.motorStages = validatedStages;
         Guidance = guidance;
         UnguidedCnAlphaPerRad = unguidedCnAlphaPerRad;
+        MaxBatteryS = maxBatteryS;
     }
 
     public double LaunchMassKg { get; }
@@ -934,8 +941,52 @@ public sealed class OrdnanceDefinition
     public OrdnanceGuidanceDefinition? Guidance { get; private set; }
     /// <summary>Optional linear normal-force slope Cn_alpha (per rad) for unguided body aerodynamics; 0 means legacy drag-only.</summary>
     public double UnguidedCnAlphaPerRad { get; private set; }
+    /// <summary>
+    /// Optional live battery/propulsion lifetime in seconds from launch. The default
+    /// <see cref="double.PositiveInfinity"/> keeps the legacy unlimited-lifetime behavior.
+    /// A finite value is consumed only in complete simulation steps so a step that ends at
+    /// the deadline is still simulated; no later step, guidance update, thrust or detonation runs.
+    /// </summary>
+    public double MaxBatteryS { get; private set; }
     public ReadOnlySpan<OrdnanceDragPoint> DragCurve => dragCurve;
     public ReadOnlySpan<OrdnanceMotorStage> MotorStages => motorStages;
+
+    internal OrdnanceDefinition WithMaxBatteryS(double maxBatteryS)
+    {
+        if (!(maxBatteryS > 0.0))
+        {
+            throw new ArgumentOutOfRangeException(nameof(maxBatteryS));
+        }
+
+        var copy = (OrdnanceDefinition)MemberwiseClone();
+        copy.MaxBatteryS = maxBatteryS;
+        return copy;
+    }
+
+    /// <summary>
+    /// True when another complete fixed-timestep integration is within the battery lifetime.
+    /// The step endpoint at the lifetime is inclusive, matching the DLZ evaluator's step cap.
+    /// </summary>
+    internal bool HasBatteryBudgetForStep(double flightTimeS, double dt)
+    {
+        if (!double.IsFinite(flightTimeS) || flightTimeS < 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(flightTimeS));
+        }
+
+        if (!double.IsFinite(dt) || dt <= 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(dt));
+        }
+
+        if (double.IsPositiveInfinity(MaxBatteryS))
+        {
+            return true;
+        }
+
+        double toleranceS = 1e-9 * Math.Max(dt, MaxBatteryS);
+        return flightTimeS + dt <= MaxBatteryS + toleranceS;
+    }
 
     public double EvaluateCd(double mach)
     {

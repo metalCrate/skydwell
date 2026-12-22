@@ -61,6 +61,7 @@ public enum EventCode : ushort
     FuzeTriggered,
     SubsystemDisabled,
     EntityDestroyed,
+    BatteryExpired,
 }
 
 public enum ReasonCode : ushort

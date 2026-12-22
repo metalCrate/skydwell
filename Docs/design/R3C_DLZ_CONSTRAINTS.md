@@ -14,6 +14,9 @@ Status: **Closed (v1-complete)** for audit #29 / R3-C (realistic DLZ constraints
   detonation. A detonation after battery exhaustion is therefore impossible, narrowing or zeroing
   `R_min/R_ne/R_max` cells when the battery cannot cover the flyout. Invalid zero/negative/NaN
   values are rejected as `InvalidDataException`.
+
+  The grid-root key above remains a DLZ-evaluation cap. A live ordnance asset can now carry its own optional section-31 `max_battery_s`; `RunShot`, the evading `TryHit` loop, and live `StepGuided` enforce that asset deadline too. When both are authored, the shot ends at whichever cutoff is reached first. The evaluator still treats the lifetime as a scalar step cutoff; it does not model battery energy, voltage, cooling or guidance-quality degradation.
+
 - `require_lethal_kill` (default false = legacy detonation-only): when true, a DLZ cell counts a
   shot as a hit only when `outcome.Detonated` **and** `outcome.Kills` contains
   `SubsystemKills.AirframeDestroyed`. A proximity detonation that only damages subsystems or fails

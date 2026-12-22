@@ -449,6 +449,7 @@ public static class ConfigBaker
         FrontEndConfig? ewPodFrontEnd = null;
         FrontEndConfig? seekerFrontEnd = null;
         OrdnanceGuidanceDefinition? ordnanceGuidance = null;
+        double maxBatteryS = double.PositiveInfinity;
         ThermalSourceProfile? thermalSource = null;
         DircmSpec? dircmSpec = null;
         IrSeekerSpec? irSeekerSpec = null;
@@ -492,7 +493,8 @@ public static class ConfigBaker
                     out seekerCcm,
                     out seekerFrontEnd,
                     out ordnanceGuidance,
-                    out irSeekerSpec);
+                    out irSeekerSpec,
+                    out maxBatteryS);
                 break;
             case "ballistic":
                 rcsFields = fields.OptionalMapping("rcs");
@@ -1200,6 +1202,24 @@ public static class ConfigBaker
             encoding.Write(checked((uint)pack.Length) - SimDef.HeaderSize);
         }
 
+        if (role == "ordnance" && double.IsFinite(maxBatteryS))
+        {
+            // Optional role-local ordnance section 31 (flags=0, version=1, 8 bytes):
+            // live battery lifetime from launch. Omitted for the unlimited legacy default
+            // and for explicit +Infinity so legacy packs remain byte-identical.
+            pack.Position = pack.Length;
+            encoding.Write((ushort)31);
+            encoding.Write((ushort)0);
+            encoding.Write((ushort)1);
+            encoding.Write((ushort)0);
+            encoding.Write((uint)sizeof(double));
+            encoding.Write(maxBatteryS);
+            sectionCount++;
+            pack.Position = 14;
+            encoding.Write(sectionCount);
+            encoding.Write(checked((uint)pack.Length) - SimDef.HeaderSize);
+        }
+
         byte[] result = pack.ToArray();
         if (role is "airframe" or "ordnance" or "ballistic" or "radar" or "rwr" or "ew_pod" or "dircm" or "irst" or "maws" or "lwr" || gear is not null)
         {
@@ -1390,7 +1410,7 @@ public static class ConfigBaker
 
     private static ushort WriteOrdnance(BinaryWriter writer, Fields fields, out SarhSeekerSpec? seekerSpec,
         out double? unguidedCnAlpha, out CcmConfig? seekerCcm, out FrontEndConfig? seekerFrontEnd,
-        out OrdnanceGuidanceDefinition? guidanceOut, out IrSeekerSpec? irSeekerOut)
+        out OrdnanceGuidanceDefinition? guidanceOut, out IrSeekerSpec? irSeekerOut, out double maxBatterySOut)
     {
         seekerSpec = null;
         unguidedCnAlpha = null;
@@ -1398,6 +1418,7 @@ public static class ConfigBaker
         seekerFrontEnd = null;
         guidanceOut = null;
         irSeekerOut = null;
+        maxBatterySOut = double.PositiveInfinity;
         double launchMass = fields.Number("launch_mass_kg");
         double[] inertia = fields.Numbers("inertia_kgm2");
         if (inertia.Length != 2)
@@ -1409,6 +1430,7 @@ public static class ConfigBaker
         double area = reference.Number("area_m2");
         double length = reference.Number("length_m");
         reference.Finish();
+        double? maxBatterySInput = fields.OptionalPositiveLifetimeSeconds("max_battery_s");
 
         Fields aero = fields.Mapping("aero");
         double cxK = aero.Number("cx_k_lin");
@@ -1653,7 +1675,8 @@ public static class ConfigBaker
         try
         {
             _ = new OrdnanceDefinition(launchMass, inertia[0], inertia[1], area, length,
-                cxK, distFromCmToStab, wdK, dragCurve, stages, guidance, cnAlphaInput ?? 0.0);
+                cxK, distFromCmToStab, wdK, dragCurve, stages, guidance, cnAlphaInput ?? 0.0,
+                maxBatterySInput ?? double.PositiveInfinity);
         }
         catch (ArgumentException error)
         {
@@ -1665,6 +1688,7 @@ public static class ConfigBaker
         writer.Write(inertia[1]);
         writer.Write(area);
         writer.Write(length);
+        maxBatterySOut = maxBatterySInput ?? double.PositiveInfinity;
         writer.Write(cxK);
         writer.Write(distFromCmToStab);
         writer.Write(wdK.X);
@@ -4629,6 +4653,23 @@ public static class ConfigBaker
             }
 
             return Number(name);
+        }
+
+        public double? OptionalPositiveLifetimeSeconds(string name)
+        {
+            string? raw = OptionalText(name);
+            if (raw is null)
+            {
+                return null;
+            }
+
+            if (!double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out double value) ||
+                double.IsNaN(value) || value <= 0.0)
+            {
+                throw new InvalidDataException($"'{name}' must be a positive finite number or +Infinity.");
+            }
+
+            return value;
         }
 
         public bool? OptionalBoolean(string name) => values.ContainsKey(name) ? Boolean(name) : null;

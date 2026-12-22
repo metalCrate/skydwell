@@ -291,6 +291,11 @@ public static class TerminalLethality
 
         for (int i = 0; i < maxSteps; i++)
         {
+            if (world.HasOrdnanceBatteryExpired)
+            {
+                break;
+            }
+
             ulong tickBefore = world.Tick;
             OrdnanceState weaponBefore = world.OrdnanceState;
             Vec3d targetStart = targetPos;

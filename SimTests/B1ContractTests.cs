@@ -595,9 +595,9 @@ public sealed class B1ContractTests
             ("duplicate definition section", BuildPack(both, [definition, definition, mach, engine])),
             ("Mach-only pack with duplicate 29", BuildPack(both, [definition, mach, mach])),
             ("dual-only pack with duplicate 30", BuildPack(both, [definition, engine, engine])),
-            ("unknown required section 31 after 30", BuildPack(both, [definition, mach, engine, new RawSection(31, 1, 1, [1, 2, 3, 4])])),
+            ("unknown required section 32 after 30", BuildPack(both, [definition, mach, engine, new RawSection(32, 1, 1, [1, 2, 3, 4])])),
             ("unknown required section 63 on legacy definition", BuildPack(both, [definition, new RawSection(63, 1, 1, [0])])),
-            ("unknown required section 31 before 29", BuildPack(both, [definition, new RawSection(31, 1, 1, [0]), mach, engine])),
+            ("unknown required section 32 before 29", BuildPack(both, [definition, new RawSection(32, 1, 1, [0]), mach, engine])),
         };
 
         foreach ((string name, byte[] pack) in cases)
@@ -606,7 +606,7 @@ public sealed class B1ContractTests
         }
 
         // Optional unknown sections remain skippable for forward compatibility; required ones do not.
-        byte[] optionalUnknown = BuildPack(both, [definition, mach, engine, new RawSection(31, 0, 1, [1, 2, 3, 4])]);
+        byte[] optionalUnknown = BuildPack(both, [definition, mach, engine, new RawSection(32, 0, 1, [1, 2, 3, 4])]);
         AirframeDefinition loaded = LoadAirframe(optionalUnknown);
         Assert.True(loaded.HasMachCorrections && loaded.HasDualRegimePropulsion);
 

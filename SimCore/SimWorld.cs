@@ -134,6 +134,13 @@ public sealed partial class SimWorld
         ? throw new InvalidOperationException("The world has no configured guided ordnance.")
         : ordnanceTrack;
 
+    /// <summary>
+    /// True when the single-body ordnance has no battery budget for another complete
+    /// timestep. Multi-body ordnances are despawned at expiry instead.
+    /// </summary>
+    public bool HasOrdnanceBatteryExpired => ordnance is not null &&
+        !ordnance.Value.Definition.HasBatteryBudgetForStep(ordnanceState.FlightTimeS, Dt);
+
     public BallisticState BallisticState => ballistic is null
         ? throw new InvalidOperationException("The world has no configured ballistic object.")
         : ballisticState;
@@ -313,6 +320,11 @@ public sealed partial class SimWorld
 
         if (ordnance is not null)
         {
+            if (HasOrdnanceBatteryExpired)
+            {
+                return;
+            }
+
             if (ordnance.Value.Definition.Guidance is not null)
             {
                 ordnanceState = OrdnanceDynamics.StepGuided(

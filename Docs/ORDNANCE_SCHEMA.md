@@ -1,7 +1,7 @@
 ---
 title: "Ordnance YAML Schema"
 status: design-note
-last_verified: "2026-12-20"
+last_verified: "2026-12-22"
 sources:
   - "CONTRACTS.md"
   - "research/WT_ORDNANCE_FM.md"
@@ -46,6 +46,14 @@ aero:
 Unguided ordnance (no `guidance:` block) may author `aero.cn_alpha_per_rad` (finite, `>= 0`; default absent = `0`, preserving legacy drag-only dynamics byte-for-byte). It bakes to optional role-local **section 8** (`flags = 0`, `version = 1`, exactly one little-endian `f64` = 8 bytes) appended after any other optional ordnance sections; older readers skip it by `flags = 0`. Guided ordnance must use `guidance.cn_alpha_per_rad` instead; specifying both `aero.cn_alpha_per_rad` and `guidance:` is rejected at bake time.
 
 For an unguided body at air-relative speed `V` and angle of attack `alpha`, the added normal force is `0.5 * rho * V^2 * area * Cn` opposed to the body crossflow with `Cn = cn_alpha_per_rad * sin(alpha)` (linear slope, no guided `CnMax`/induced-drag terms). The force acts at the same aerodynamic center `(-dist_from_cm_to_stab_m, 0, 0)` as drag, adding its lift force and weathercock restoring moment. `OrdnanceDefinition.UnguidedCnAlphaPerRad` exposes the loaded value (default `0.0`).
+
+## Optional live battery lifetime (`max_battery_s`, section 31)
+
+`role: ordnance` may author an optional root `max_battery_s`. Omission or an explicit positive `Infinity` means unlimited lifetime and emits no section, keeping legacy pack bytes identical. A finite value must be positive seconds; zero, negative, NaN, and nonnumeric values are rejected at bake time. Finite values bake as optional role-local **section 31** (`flags = 0`, `version = 1`, one little-endian `f64`, 8 bytes) appended after every other section and are exposed as `OrdnanceDefinition.MaxBatteryS`. Malformed section 31 payloads or the section on a non-ordnance role are rejected on load.
+
+Live expiry is step-aligned. Another complete `Step`/`StepGuided` integration is allowed only when `flight_time_s + dt <= max_battery_s + 1e-9 * max(dt, max_battery_s)`; the endpoint at the deadline is inclusive, so a single step never crosses the cutoff. Once no complete step fits, the live solver performs no further guidance, thrust, drag, or attitude update. In a multi-body world the next tick marks the ordnance `pendingDespawn`, stages `EventCode.BatteryExpired` with reason `None`, skips its fuze and sensors for that tick, and despawns it at lifecycle flush; a sub-timestep battery therefore emits only the expiry event and no integration. In a single-body world the state is left unchanged and `SimWorld.HasOrdnanceBatteryExpired` becomes true. `TerminalLethality.RunShot` and the `DlzBaker` evading loop stop before attempting an expired step, so a live asset battery bounds live gameplay and DLZ baking without relying on a grid-level cap. The existing grid-root `max_battery_s` remains an independent evaluator cap; when both are present the tighter one applies.
+
+The battery is a simple cutoff, not an energy, thermal, or guidance-quality model. Expiry does not add a new snapshot field or change old pack bytes: it is derived from authored lifetime plus serialized flight time.
 
 ## Optional motor block
 

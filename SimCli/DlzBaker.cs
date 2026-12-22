@@ -26,7 +26,7 @@ public sealed class DlzGridConfig
     public required double Dt { get; init; }
     public required double EvasionAccelG { get; init; }
     public required WarheadParameters Warhead { get; init; }
-    /// <summary>Optional propulsion/battery energy lifetime from launch; infinity = legacy max_flight_s only.</summary>
+    /// <summary>Optional grid-level battery cutoff from launch; infinity leaves any authored ordnance-asset cutoff in charge.</summary>
     public double MaxBatteryS { get; init; } = double.PositiveInfinity;
     /// <summary>When true, DLZ cells count only detonations that destroy the target airframe (lethal kill), not any detonation.</summary>
     public bool RequireLethalKill { get; init; }
@@ -492,6 +492,11 @@ public static class DlzBaker
 
             for (int step = 0; step < effectiveMaxSteps; step++)
             {
+                if (world.HasOrdnanceBatteryExpired)
+                {
+                    break;
+                }
+
                 (double sinH, double cosH) = Math.SinCos(headingRad);
                 var vel = new Vec3d(speed * cosH, speed * sinH, 0.0);
 

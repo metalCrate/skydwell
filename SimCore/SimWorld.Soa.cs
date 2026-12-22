@@ -774,6 +774,21 @@ public sealed partial class SimWorld
                         slotPrevPosM![i] = ordnanceStates![i].PositionM;
                         ordnancePrevStates![i] = ordnanceStates[i];
                         OrdnanceSetup setup = ordnanceSetups![i]!;
+                        if (!setup.Definition.HasBatteryBudgetForStep(ordnanceStates[i].FlightTimeS, Dt))
+                        {
+                            pendingDespawn![i] = true;
+                            var expired = new CausalEvent
+                            {
+                                Tick = Tick,
+                                Code = EventCode.BatteryExpired,
+                                Reason = ReasonCode.None,
+                                Subject = EntityHandle.Create((uint)i, Entities.Generations[i]),
+                                Target = default,
+                            };
+                            StagePendingEvent(in expired);
+                            continue;
+                        }
+
                         ordnanceStates[i] = setup.Definition.Guidance is not null
                             ? OrdnanceDynamics.StepGuided(setup, in ordnanceStates[i], in ordnanceGuidanceStates![i], in ordnanceTracks![i], timeS, Dt, ref ordnanceNavStates![i], ref ordnanceChannelBanks![i], out ordnanceGuidanceStates[i])
                             : OrdnanceDynamics.Step(setup, in ordnanceStates[i], timeS, Dt);
@@ -795,7 +810,7 @@ public sealed partial class SimWorld
         int capacity = Entities.Generations.Length;
         for (int w = 0; w < capacity; w++)
         {
-            if (!Entities.Occupied[w] || slotKind![w] != SimEntityKind.Ordnance || !ordnanceHasWarhead![w])
+            if (!Entities.Occupied[w] || pendingDespawn![w] || slotKind![w] != SimEntityKind.Ordnance || !ordnanceHasWarhead![w])
             {
                 continue;
             }
