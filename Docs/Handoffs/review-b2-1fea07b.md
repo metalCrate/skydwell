@@ -107,3 +107,52 @@ Regenerated the YAML deterministically to a temp path: SHA-256 `2c8dbd25…c8333
 ## Verdict
 
 **APPROVED.** B2_1–B2_5 are met on `1fea07b1afef4c8c98cb504b14af6d083b2c4ce5`; the two findings are Low and non-blocking (wording of the reversal-gate residual; 1e-12 vs 1e-11 non-target increment tolerance in docs). No source, test, config or evidence file was modified by this review; this report is the only repository file it creates.
+
+---
+
+## Round-2 addendum — docs/evidence delta recheck
+
+**Reviewed delta commit:** `fe6ec664210cf8e98e62fc9a8d384d74a8f43280` ("Record B2 review and correct reversal and tolerance documentation"); **base:** `1fea07b1afef4c8c98cb504b14af6d083b2c4ce5`; **prior outcome:** Moldarium event `1720` (Round 1 approved). **Reviewer:** `independent-reviewer` (`track-b2-independent-reviewer`), non-author. **Date:** 2026-12-22.
+
+### Delta scope
+
+`git diff --name-status 1fea07b fe6ec66` is exactly seven Markdown files: `M Docs/CONTRACTS.md`, `M Docs/design/AIRCRAFT_TUNING_HARNESS.md`, `M calibration/tools/AircraftTuner/README.md`, `M calibration/f16a_supersonic/evidence/README.md`, `A calibration/f16a_supersonic/README.md`, `A Docs/Handoffs/TRACK_B2_SUPERSONIC_FIGHTER_PROFILE.md`, `A Docs/Handoffs/review-b2-1fea07b.md` (this report, Round 1). No `.cs`, `.yaml`, `.json`, `.csv` or report bytes changed: `git diff --name-only 1fea07b fe6ec66 -- SimCore SimCli SimTests configs calibration/f16a_supersonic/evidence/tuning calibration/f16a_supersonic/evidence/known_bad calibration/f16a_supersonic/evidence/known_bad_gate_matrix.csv calibration/f16a_supersonic/generated calibration/f16a_supersonic/f16a-supersonic.tune.yaml calibration/f16a_supersonic/envelope-acceptance.yaml calibration/f16a_supersonic/ENVELOPE_ACCEPTANCE.md` is empty. Working tree is clean apart from the pre-existing `M AGENTS.md` and `?? tools/radar-viewer/`.
+
+### Finding disposition
+
+| ID | Round-1 severity | Round-2 status | Note |
+| --- | --- | --- | --- |
+| B2R-01 | Low | **RESOLVED in substance** | Evidence README reversal section + residual #1/#2, CONTRACTS B2_4 pinning paragraph, handoff and asset README now state the pins are the corner-robust high-q subsonic subset, reproduce my probe values (untrimmed 4.6 km M0.90 nominal passes: 9.245 g / 0.269 g / 2.253 % / 1.400 s / rev 1; k_deltae 0.80 fails settle with 8.778 g / 4.6 s; 500 m M0.86 rev 3 + k_deltae 0.80 settle 2.083 s; 1 km M0.85 only k_deltae 0.80 settle 2.017 s; 4.6 km M0.95 rev 3) and explicitly disclaim any transonic/supersonic full-reversal overshoot/settling claim. However, the same edit introduced a separate mislabelling in the older 4.6 km M0.95–1.15 probe figures, recorded as B2R-03 below. |
+| B2R-02 | Low | **RESOLVED** | `Docs/CONTRACTS.md:2137`, `Docs/design/AIRCRAFT_TUNING_HARNESS.md:45` and `calibration/tools/AircraftTuner/README.md:87` now say non-target increments unchanged within **1e-11** relative (handoff likewise); matches `GenericFbwAdapter.cs:729`. Zero-control 1e-12 and target-increment 1e-11 unchanged. Docs-only; no code change. |
+| B2R-03 | Low (new, docs-only, non-blocking) | **OPEN** — fix in closeout docs commit | The delta labels the 4.6 km M0.95–1.15 figures (8.53–9.02 g; 9.02/8.87/8.80/8.63/8.53 g; k_deltae 0.80 M0.95 peaks 8.659 g → 8.437 g, settle 5.3 s) as "Trimmed". Independent trimmed-start probes on the committed binary show those figures are untrimmed-probe values; trimmed starts give different numbers (rev 4, etc.). Conclusion unchanged. Details below. |
+
+### B2R-03 detail — "Trimmed" label on the 4.6 km M0.95–1.15 probe figures is inaccurate
+
+Places: `calibration/f16a_supersonic/evidence/README.md` ("Trimmed 4.6 km M0.95–1.15 nominal reversals reach about 8.53–9.02 g..." and residual #1), `Docs/CONTRACTS.md` B2_4 pinning paragraph ("Trimmed 4.6 km M0.95-1.15 nominal reversals peak near 8.53-9.02 g and under k_deltae=0.80 the M0.95 point peaks near 8.66 g and decays toward 8.44 g"), handoff "Pinning judgment"/residual notes ("Trimmed 4.6 km M0.95–1.15 nominal reversals peak near 8.53–9.02 g..."), and the asset README sentence "trimmed 4.6 km M0.95–1.15/11 km reversals also fail under reduced power or sign-flip count" (that sentence's conclusion is true; the numeric 4.6 km attributions in the other files are not).
+
+Evidence (independent probe; temp spec copy under `%TEMP%\review-b2-scratch\probe-trim-diag.tune.yaml`, committed `AircraftTuner.dll eval`, diagnostic copy with the four reversal rules omitted only so baseline metrics print; trimmed definition matches the author's `artifacts/b2-scratch/probe-rev.tune.yaml` `rev_t_4p6_m110`: `trim: trimmed`, `settle_s: 0.4`, `duration_s: 5.6`, stick −1→+1 at 1.0 s):
+
+| Trimmed probe (4.6 km) | nominal LFmax | nominal settle | nominal rev count | k_deltae 0.80 LFmax | k_deltae 0.80 settle |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| M0.95 | 8.959 g | 1.717 s | 4 | 8.636 g | 4.6 s |
+| M1.00 | 8.855 g | 2.158 s | 4 | 8.497 g | 4.6 s |
+| M1.10 | 8.607 g | 3.225 s | 4 | 8.441 g | 4.6 s |
+
+(k_deltae 1.20 M0.95: LFmax 9.065 g, overshoot 0.0885 g / 0.759 %, settle 1.442 s, rev 4; trimmed 1 km M0.85: LFmax 8.812 g, settle 1.683 s, rev 4.) The author's own scratch logs corroborate provenance: `scan-reversals-eval.log` rows `rv_u_a4600_m0p95/1p0/1p05/1p10/1p15` (prefix `rv_u_` = untrimmed, three sign flips) give LFmax 8.998 / 8.870 / 8.800 / 8.626 / 8.530 g; `scan-onsets-eval.log` `rv_on_a4600_m0p95_on0p5` (untrimmed onset sweep) gives 9.02 g. Those are the 8.53–9.02 g figures. The 8.659→8.437 g / 5.3 s values are likewise the untrimmed k_deltae 0.80 M0.95 probe (my untrimmed M0.95 nominal probe gave LFmax 8.998 g and rev 3; trimmed gives 8.959 g and rev 4). Scratch logs are not committed evidence and I cite them only to identify provenance; the trimmed probe above is the decisive independent check.
+
+Impact: **the conclusion is unaffected and in fact stronger for trimmed starts** — trimmed 4.6 km reversals fail at least the elevator-reversal gate (4 > 2) in every corner, nominal settling at M1.00/M1.10 (2.158 s / 3.225 s > 2.0 s), and k_deltae 0.80 settling at M0.95–1.10 (4.6 s); no transonic/supersonic full-reversal claim is made, and the B2R-01 correction for the untrimmed 4.6 km M0.90, 500 m M0.86, 1 km M0.85 and 4.6 km M0.95 probes is accurate. Only the word "Trimmed" attached to the older 4.6 km figures is wrong.
+
+Suggested closeout fix (docs-only; pick one wording per file):
+(a) Attribute the figures to untrimmed probes: "Untrimmed 4.6 km M0.95–1.15 probes reach about 8.53–9.00 g (9.02 g at a 0.5 s onset; 8.998/8.870/8.800/8.626/8.530 g at 1.0 s onset at M0.95/1.00/1.05/1.10/1.15) with three sign flips; under k_deltae 0.80 the untrimmed M0.95 point peaks at 8.659 g and decays to 8.437 g (below 8.476 g), reporting duration−onset 5.3 s. Trimmed starts are worse: 4.6 km M0.95/1.00/1.10 give LFmax 8.959/8.855/8.607 g, four sign flips and nominal settling 1.717/2.158/3.225 s; k_deltae 0.80 gives 8.636/8.497/8.441 g and 4.6 s." or
+(b) Keep "Trimmed" and replace the numbers with the trimmed ones from the table above. Either fixes B2R-03; this addendum already records the correct facts if the wording fix cannot be landed.
+
+### Round-2 verification performed
+
+- `git log --oneline -4`: HEAD `fe6ec66`, parent `1fea07b`. `git diff --stat 1fea07b fe6ec66`: 7 files, +296/−23, all Markdown; no source/test/config/spec/tuning-report/known-bad-matrix byte changes (scope above).
+- Reviewed the full delta for `Docs/CONTRACTS.md`, `Docs/design/AIRCRAFT_TUNING_HARNESS.md`, `calibration/tools/AircraftTuner/README.md`, `calibration/f16a_supersonic/evidence/README.md`, `calibration/f16a_supersonic/README.md`, `Docs/Handoffs/TRACK_B2_SUPERSONIC_FIGHTER_PROFILE.md`; the corrected B2R-01/B2R-02 text matches my Round-1 report.
+- Independent trimmed-start probe described above (temp spec only; no repository file changed).
+- No new tests/build were needed or run for a docs-only delta; Round-1 targeted test evidence remains valid because no code, spec or result bytes changed. Working tree contained only `M AGENTS.md` and `?? tools/radar-viewer/` before this addendum; this addendum is the only repository change made by the Round-2 review and is left uncommitted for the closeout docs commit.
+
+### Round-2 verdict
+
+**APPROVED** (verdict unchanged). B2R-01 and B2R-02 are **resolved** by `fe6ec66`. One new **Low, non-blocking, docs-only** finding is open: **B2R-03** (mislabelled "Trimmed" on the 4.6 km M0.95–1.15 probe figures; conclusion unchanged, trimmed starts fail the gates even more clearly). No blocking, High or Medium finding; no code/spec/evidence change was made after `1fea07b`. Recommend the closeout docs commit apply the B2R-03 wording fix and mark the handoff final status accordingly.

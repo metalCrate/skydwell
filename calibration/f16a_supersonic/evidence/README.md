@@ -167,11 +167,15 @@ showed that an untrimmed 4.6 km M0.90 reversal passes all four fixed gates at no
 kδe = 0.80 corner fails settling (`load_factor_max` 8.778 g, never within the ±0.5 g band, reports
 duration − onset 4.6 s). Untrimmed 500 m M0.86 fails the elevator sign-flip gate (3, from a tiny
 third positive surface excursion) and its kδe = 0.80 settling is 2.083 s; untrimmed 1 km M0.85
-fails only kδe = 0.80 settling (2.017 s); 4.6 km M0.95 has 3 sign flips. Trimmed 4.6 km
-M0.95–1.15 nominal reversals reach about 8.53–9.02 g (9.02 / 8.87 / 8.80 / 8.63 / 8.53 g at M0.95 /
-1.00 / 1.05 / 1.10 / 1.15); under kδe = 0.80 the M0.95 point peaks at 8.659 g and then decays to
-8.437 g (below 8.476 g), so settling reports duration − onset (5.3 s). At 11 km M1.9–2.2 the
-baseline full-stick recovery reaches only about 8.32–8.50 g. Those transonic/supersonic/high-altitude
+fails only kδe = 0.80 settling (2.017 s); untrimmed 4.6 km M0.95 has 3 sign flips. Untrimmed
+4.6 km M0.95–1.15 probes reach about 8.53–9.00 g nominal (8.998 / 8.870 / 8.800 / 8.626 / 8.530 g
+at M0.95 / 1.00 / 1.05 / 1.10 / 1.15); under kδe = 0.80 the M0.95 point peaks at 8.659 g and then
+decays to 8.437 g (below 8.476 g), so settling reports duration − onset (5.3 s). Trimmed starts are
+worse: reviewer probes at 4.6 km M0.95 / 1.00 / 1.10 give nominal `load_factor_max`
+8.959 / 8.855 / 8.607 g, four elevator sign flips in every corner, and nominal settling
+1.717 / 2.158 / 3.225 s; under kδe = 0.80 they give 8.636 / 8.497 / 8.441 g and 4.6 s
+(duration − onset). Trimmed 1 km M0.85 gives 8.812 g, 1.683 s and four sign flips. At 11 km
+M1.9–2.2 the baseline full-stick recovery reaches only about 8.32–8.50 g. Those transonic/supersonic/high-altitude
 regimes are covered by full-stick step pulls, loaded rolling pulls, opposite-stick roll reversals
 and yaw doublets; **no transonic or supersonic full-reversal overshoot/settling claim is made**.
 This follows the task's allowance ("full −1→+1 only if +9 g attainable; otherwise ... pitch_pull").
@@ -261,13 +265,15 @@ but are not selected (see residual notes). Highlights:
    9.245 g, overshoot 0.269 g / 2.253%, settle 1.400 s, one sign flip) but fails settling at
    kδe = 0.80 (LFmax 8.778 g, never within band, 4.6 s = duration − onset); 500 m M0.86 fails
    elevator reversals = 3 and kδe = 0.80 settling (2.083 s); 1 km M0.85 fails only kδe = 0.80
-   settling (2.017 s); 4.6 km M0.95 has 3 sign flips. At 4.6 km and 11 km the frozen baseline
-   cannot hold ±0.5 g of +8.976 g for 2 s under the reduced-power corner (at 4.6 km M0.95 kδe = 0.80
-   the final load factor decays below 8.476 g; 11 km full-stick recovery peaks near 8.3–8.5 g).
-   Those regimes are covered by step pulls, loaded rolling pulls, roll reversals and yaw doublets,
-   not by a full reversal, and no transonic/supersonic full-reversal overshoot or settling claim is
-   made. This is a constraint of the frozen baseline and fixed thresholds, recorded rather than
-   worked around.
+   settling (2.017 s); untrimmed 4.6 km M0.95 has 3 sign flips, and untrimmed 4.6 km M0.95–1.15
+   nominal peaks are ~8.53–9.00 g, but the kδe = 0.80 M0.95 case decays below 8.476 g (5.3 s =
+   duration − onset). Trimmed starts fail more broadly: 4.6 km M0.95 / 1.00 / 1.10 give nominal
+   LFmax 8.959 / 8.855 / 8.607 g, four sign flips and nominal settling 1.717 / 2.158 / 3.225 s;
+   kδe = 0.80 gives 8.636 / 8.497 / 8.441 g and 4.6 s; trimmed 1 km M0.85 gives 8.812 g, 1.683 s
+   and four sign flips. At 11 km M1.9–2.2 full-stick recovery peaks near 8.3–8.5 g. Those regimes
+   are covered by step pulls, loaded rolling pulls, roll reversals and yaw doublets, not by a full
+   reversal, and no transonic/supersonic full-reversal overshoot or settling claim is made. This is
+   a constraint of the frozen baseline and fixed thresholds, recorded rather than worked around.
 2. **Elevator sign-flip count.** Untrimmed reversal traces at 1 km M0.82 and 3 km M0.84 have exactly
    one sign flip (push negative → recovery positive) in every corner. A third tiny positive surface
    excursion (~0.010–0.013 normalized) appears during the push at lower q/higher Mach points (e.g.
