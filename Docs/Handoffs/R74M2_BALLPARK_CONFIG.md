@@ -1,6 +1,6 @@
 # R-74M2 / RVV-MD2 ballpark ordnance config — implementation handoff
 
-Status: pending independent review
+Status: approved by independent review #1793 on `f5c63c2160707a0a4b86710798d9db888f1ccf08`; findings none.
 
 ## Scope and objective
 
@@ -65,8 +65,8 @@ All gates below were run on the candidate state prior to committing (`R74M2Confi
 
 ## Independent review
 
-- **Round 1 (`#1790` / run `93abce99a05d40078cf93ed21b1a6752` / outcome `#1791` on `c5fc2d4cb75ffa5998586c41d4232f415fbb6c77`):** `changes_requested` (`SCOPE: continue`), 1 medium finding (peak-speed test m/s bounds vs Mach 2.5–3.0 class) and 2 low findings (FOV comment wording, missing explicit `midcourse_datalink: false` assertion). Report preserved at [review-1790-93abce99a05d40078cf93ed21b1a6752.md](review-1790-93abce99a05d40078cf93ed21b1a6752.md). All three findings are addressed in the follow-up candidate commit.
-- **Round 2:** pending independent Pi review on the updated candidate commit.
+- **Round 1 (`#1790` / run `93abce99a05d40078cf93ed21b1a6752` / outcome `#1791` on `c5fc2d4cb75ffa5998586c41d4232f415fbb6c77`):** `changes_requested` (`SCOPE: continue`), 1 medium finding (peak-speed test m/s bounds vs Mach 2.5–3.0 class) and 2 low findings (FOV comment wording, missing explicit `midcourse_datalink: false` assertion). Report preserved at [review-1790-93abce99a05d40078cf93ed21b1a6752.md](review-1790-93abce99a05d40078cf93ed21b1a6752.md). All three findings were addressed in candidate commit `f5c63c2160707a0a4b86710798d9db888f1ccf08`.
+- **Round 2 (`#1793` / run `2bc839df7ee147048ef6e65cc131ae6f` / outcome `#1794` on `f5c63c2160707a0a4b86710798d9db888f1ccf08`):** **`approved`**, findings **`[]`**, decision `continue`, duration `78.5 s` (model `openrouter/deepseek/deepseek-v4.1-flash-1214`, high). Report saved at [review-1793-2bc839df7ee147048ef6e65cc131ae6f.md](review-1793-2bc839df7ee147048ef6e65cc131ae6f.md) (SHA-256 `2cfa5331c90a5d13fe5246a4bfc9003e865c70184b45202e6c2e71d0802f3752`). The independent reviewer confirmed the cumulative diff over `5a2b3e2059a0bc766311a6cb193d90d0e3b85a17` stays within the approved R-74M2 scope, resolves all three Round 1 findings, leaves `SimCore/` and `SimCli/` untouched, and keeps `ir_seeker.midcourse_datalink: false` with no LOAL or pre-launch gimbal cueing. Static review only; all test and config gates above are lead-run on `f5c63c2160707a0a4b86710798d9db888f1ccf08`. This docs-only closure commit records the Round 2 report and handoff update on `main` without altering any reviewed asset, config, or test file.
 
 ## Repository hygiene
 
