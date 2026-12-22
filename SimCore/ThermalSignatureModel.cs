@@ -910,6 +910,11 @@ public static class ThermalSignatureModel
             throw new ArgumentOutOfRangeException(nameof(p), "Mach must be finite and nonnegative and throttle finite.");
         }
 
+        if (p.EngineNoFuel && !p.EnginePowerDriven)
+        {
+            throw new ArgumentOutOfRangeException(nameof(p), "Engine fuel exhaustion is only valid when engine power drives the profile.");
+        }
+
         if (p.Kind == ThermalSourceKind.RocketMotor)
         {
             if (!double.IsFinite(p.RocketMotorThrustN) || p.RocketMotorThrustN < 0.0 ||
@@ -924,11 +929,6 @@ public static class ThermalSignatureModel
             }
 
             return;
-        }
-
-        if (p.EngineNoFuel && !p.EnginePowerDriven)
-        {
-            throw new ArgumentOutOfRangeException(nameof(p), "Engine fuel exhaustion is only valid when engine power drives the profile.");
         }
 
         if (p.EnginePowerDriven && (!InUnitInterval(p.EngineDryPowerFrac) || !InUnitInterval(p.EngineAbPowerFrac)))

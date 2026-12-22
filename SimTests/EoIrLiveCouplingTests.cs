@@ -250,6 +250,22 @@ public sealed class EoIrLiveCouplingTests
         Assert.Empty(Evaluate(PlumeOnly(cold), Astern));
         // Engine-out is a runtime state of an engine-driven profile, not a legacy opt-in.
         Assert.Throws<ArgumentOutOfRangeException>(() => Evaluate(template with { EngineNoFuel = true }, Astern));
+        // The same invariant applies to rocket profiles before their early validation return.
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            ThermalSignatureModel.ValidateProfile(ThermalSourceProfile.DefaultRocketMotor with { EngineNoFuel = true }));
+
+        // The disclosed intake caveat is locked in: viewed from ahead, the straight-duct intake
+        // compressor face is identical with or without fuel while nozzle/plume are not.
+        var ahead = new Vec3d(200, 0, 5000);
+        double noseX = AircraftPos.X + (template.LengthM * 0.5);
+        RadiantPrimitive hotIntake = FindOpaque(Evaluate(hot, ahead), noseX);
+        RadiantPrimitive coldIntake = FindOpaque(Evaluate(cold, ahead), noseX);
+        foreach (SpectralBand band in new[] { SpectralBand.Swir, SpectralBand.MwirCont, SpectralBand.MwirPlume, SpectralBand.Lwir })
+        {
+            Assert.Equal(hotIntake.GetIntensityWsr(band), coldIntake.GetIntensityWsr(band), 12);
+        }
+        Assert.True(coldIntake.GetIntensityWsr(SpectralBand.MwirCont) > 0.0);
+        Assert.True(coldIntake.GetIntensityWsr(SpectralBand.Lwir) > 0.0);
     }
 
     [Fact]
