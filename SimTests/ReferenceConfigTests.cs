@@ -18,7 +18,7 @@ namespace SimTests;
 public sealed class ReferenceConfigTests
 {
     private const double Dt = 1.0 / 120.0;
-    private const ulong ExpectedConfigSetHash = 0x9e3ec49cd3871533UL;
+    private const ulong ExpectedConfigSetHash = 0xdf49a30f8054e744UL;
     private const string AirKey = "standard-atmosphere.simdef";
     private const string TerrainKey = "flat-grass.simdef";
 
@@ -34,6 +34,7 @@ public sealed class ReferenceConfigTests
     private const string ArhMissileKey = "reference/modern/arh-missile.simdef";
     private const string SarhMissileKey = "reference/cold-war/sarh-missile.simdef";
     private const string Apg66RadarKey = "radars/an-apg-66.simdef";
+    private const string R74M2Key = "ordnance/r74m2.simdef";
 
     private const string FreyaTestPlatformKey = "test/reference-radar-platform-freya.simdef";
     private const string WurzburgTestPlatformKey = "test/reference-radar-platform-wurzburg.simdef";
@@ -57,7 +58,7 @@ public sealed class ReferenceConfigTests
         Assert.Single(first.Atmospheres);
         Assert.Single(first.Terrains);
         Assert.Equal(4, first.Airframes.Count);
-        Assert.Equal(2, first.Ordnances.Count);
+        Assert.Equal(3, first.Ordnances.Count);
         Assert.Empty(first.Ballistics);
         Assert.Empty(first.DlzTables);
         Assert.Equal(6, first.Radars.Count);
@@ -77,6 +78,7 @@ public sealed class ReferenceConfigTests
         Assert.True(first.EwPods.ContainsKey(DrfmPodKey));
         Assert.True(first.Ordnances.ContainsKey(ArhMissileKey));
         Assert.True(first.Ordnances.ContainsKey(SarhMissileKey));
+        Assert.True(first.Ordnances.ContainsKey(R74M2Key));
 
         // Both supported homing forms are shipped: modern active radar homing and
         // the Cold War passive SARH missile. Standalone seeker radar assets remain

@@ -1,0 +1,122 @@
+# R-74M2 / RVV-MD2 (izdeliye 760) -- BALLPARK CONFIG, NOT A CALIBRATED REPRODUCTION.
+#
+# User-supplied family baseline (2026-12-22): 117 kg launch mass, 3.10 m length,
+# 170 mm body diameter, cropped 434 mm fin span, ~50-60 g peak / ~40 deg controlled
+# AoA, ~Mach 2.5-3.0 peak burnout class, stretched single-stage solid motor and
+# ~35-40 s battery.  The engine has no separate fin-span or warhead field; those
+# targets are represented only through reference area, aero/guidance limits and
+# comments.  All non-sheet coefficients below are [MODEL] ballpark choices chosen
+# to land in the stated class, not manufacturer data.
+role: ordnance
+launch_mass_kg: 117.0
+inertia_kgm2: [0.36, 72.0]          # [MODEL] slender-body estimate; ~+11 kg vs R-74M
+reference:
+  area_m2: 0.0227                   # pi * (0.170 m / 2)^2, rounded from 170 mm body
+  length_m: 3.10
+max_battery_s: 40.0                 # ballpark thermal-battery cutoff, 35-40 s class
+
+aero:
+  cx_k_lin: 1.4                     # [MODEL] high-drag WVR airframe scale
+  dist_from_cm_to_stab_m: 0.25      # [MODEL] positive aft static margin
+  wdk_lin: [0.12, 0.25, 0.25]       # [MODEL] axial/transverse rotational damping
+  # [MODEL] Cropped-fin WVR drag look with a pronounced transonic peak near
+  # M 1.15; the high-Mach tail is shaped to keep an 11 km M1.2 launch in the
+  # stated M2.7-3.1 peak-speed class instead of running away at low density.
+  drag_curve:
+    - [0.0, 0.33]
+    - [0.5, 0.35]
+    - [0.8, 0.39]
+    - [1.0, 0.60]
+    - [1.15, 0.80]
+    - [1.5, 0.75]
+    - [2.0, 0.80]
+    - [2.5, 0.95]
+    - [3.0, 1.05]
+    - [4.0, 1.10]
+
+motor:
+  stages:
+    - delay_s: 0.0
+      burn_time_s: 6.5              # stretched R-74M2 burn class (5.5-6.0 s on R-74M)
+      propellant_mass_kg: 30.0      # [MODEL] leaves 87 kg dry; M2 carries more than M1
+      sea_level_thrust_n: 12000.0   # [MODEL] tuned for ~M2.3-3.1 class in this drag model
+      vacuum_thrust_n: 12500.0      # [MODEL] ~12 kN class at 11 km; ballpark, not nameplate
+
+guidance:
+  # Gen 4 seeker updates at 60 Hz; guidance is continuous-clock for this LOBL IR
+  # fit, with a nominal closure fallback when optical-expansion t_go is unavailable.
+  midcourse_hz: 0.0
+  terminal_hz: 60.0
+  pn_gain: 4.0
+  apn_gain: 2.0
+  cn_alpha_per_rad: 24.0
+  cn_max: 10.0
+  induced_drag_k: 0.08              # [MODEL] high AoA/alpha bleed for a dogfight missile
+  fin_cn_per_rad: 6.0
+  fin_arm_m: 1.05
+  fin_max_rad: 0.35                 # 20 deg canard/aileron throw ballpark
+  fin_rate_radps: 8.0
+  tvc_max_rad: 0.18                 # ~10 deg exhaust-paddle vectoring
+  tvc_rate_radps: 8.0
+  tvc_arm_m: 1.30
+  max_accel_mps2: 588.399           # 60 g structural/combined-plane ballpark
+  max_aoa_rad: 0.6981317007977318   # 40 deg controlled AoA
+  max_rate_radps: 6.0
+  handoff_cone_rad: 1.3089969389957472 # +/-75 deg seeker/gimbal envelope
+  rate_kp: 12.0
+  aoa_kp: 5.0
+  navigation_suite: ins             # R-74M2 INS; no GNSS implied
+  guidance_law: angle_only_pn       # passive IR angle-rate homing
+  handoff_mode: lobl_fov_only       # no implicit LOAL/HOBS truth turn-in
+  nominal_closing_speed_mps: 700.0  # [MODEL] fallback if optical/INS closure is absent
+  guidance_computer: digital_hybrid_gnc
+  closing_speed_source: ins_or_optical_expansion
+  nav_sensors: [roll_rate_damper, imu_ins, vertical_reference]
+
+ir_seeker:
+  kind: gen4_iir
+  preferred_mode: imaging_fpa
+  # Dual-band spectral gate + multi-blob/advanced IIR processing (all seven
+  # Gen 4 capability bits); the engine uses a 64x64 FPA at 60 Hz.
+  capability_preset: advanced_multi_blob_dual_band
+  midcourse_datalink: false         # r74m2-ir-loal follow-on is not implemented
+  noise_equivalent_irradiance_wm2: 2.4e-8
+  uncooled_noise_equivalent_irradiance_wm2: 2.0e-5
+  coolant_duration_s: 0.0           # closed-cycle Gen 4 cooler, no finite bottle
+  swir_blip_noise_coefficient_wm2: 1.0e-8
+  mwir_blip_noise_coefficient_wm2: 1.0e-9
+  near_uv_blip_noise_coefficient_wm2: 2.0e-13
+  near_uv_noise_equivalent_irradiance_wm2: 5.0e-8
+  field_of_view_rad: 0.0305432619099008 # 3.5 deg full FOV half-angle model default
+  gimbal_limit_rad: 1.3089969389957472  # +/-75 deg off-boresight
+  max_slew_rate_radps: 1.0471975511965976 # ~60 deg/s
+  reticle_gain_radps_per_unit: 2.0
+  acquisition_snr_threshold: 6.0
+  track_snr_threshold: 3.0
+  max_los_rate_radps: 8.0
+  reticle_spin_hz: 275.0
+  dead_zone_radius: 0.0
+  linear_zone_radius: 1.0
+  irccm_brightness_jump_eta: 1.5
+  irccm_brightness_baseline_tau_s: 0.5
+  irccm_centroid_step_rad: 0.008726646259971648
+  irccm_coast_min_s: 0.4
+  irccm_coast_max_s: 1.2
+  irccm_coast_duration_s: 0.8
+  irccm_narrow_gate_rad: 0.01308996938995747
+  irccm_coast_rate_decay_per_s: 0.25
+  irccm_lamp_frequency_tolerance_hz: 2.0
+  two_color_ratio_threshold: 1.5
+  two_color_noise_floor_wm2: 1.0e-18
+  near_uv_negative_threshold_wm2: 1.0e-8
+  near_uv_daylight_threshold_wm2: 1.0e-5
+  sun_exclusion_half_angle_rad: 0.2617993877991494
+  sun_dazzle_threshold_wm2: 1.0e-3
+  laser_dazzle_threshold_wm2: 1.0e-3
+  fpa_update_hz: 60.0
+  saturation_irradiance_wm2: 1.0e-3
+  ncc_break_threshold: 0.65
+  ncc_adapt_alpha: 0.20
+  veiling_glare_radius_px: 8.0
+  veiling_glare_exponent: 0.75
+  agc_headroom_ratio: 0.80
