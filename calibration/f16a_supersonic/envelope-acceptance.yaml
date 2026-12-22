@@ -1,8 +1,20 @@
-# Track B2 envelope acceptance gates (B2_2).  Run with:
+# Track B2 revision (B2R_2) envelope acceptance gates.  Run with:
 #   dotnet SimCli/bin/Release/net8.0/SimCli.dll envelope <packs-dir> f16a_supersonic.simdef 9300 \
 #     calibration/f16a_supersonic/envelope-acceptance.yaml calibration/f16a_supersonic/ENVELOPE_ACCEPTANCE.md
-# Bands are the user-approved B2_2 locked gates; the advisory online-check note's
-# extra sea-level turn band is reported separately in the run summary, not gated here.
+#
+# Bands are the user-approved B2 revision (B2R_2) gates. Every gate declared below is executed and
+# reported by the runner: top_speed.sea_level, top_speed.high, transonic energy (positive min Ps
+# AND elapsed time), sustained_turn.sea_level (19.0-21.5 deg/s), sustained_turn.mid_altitude
+# (12.5-15.0 deg/s), installed_thrust (10 km and 11 km M1.0), dry_mil_sanity, transonic trim
+# knots, trim_sanity probes and light_off_gap. There is no separate advisory turn output: the
+# sea-level G-capped turn and the 4.6 km G-capped turn are both real gates. Both turn gates report
+# bank-g 1/cos(bank) (the capped quantity) and the force-based Nz diagnostic separately.
+#
+# installed_thrust reference note: ICAS 2008 Fig. 4 values are provisional repo-held coarse visual
+# estimates from a screenshot (Belgian F-16A/B MLU F100, subsonic validated only), not flight-test
+# truth; the NESC values are a repo-held research reference deck, not flight test. They are
+# cross-checks only. The 11 km ratio gate (model/ICAS <= 1.15) is tighter than the objective's
+# no-+60% runaway ceiling (ratio 1.60).
 schema_version: 1
 max_load_factor: 9.0
 
@@ -29,15 +41,72 @@ transonic:
   from_mach: 0.90
   to_mach: 1.20
   mach_step: 0.01
+  # Every one of the 31 samples must be finite and strictly Ps > 0 (and >= this floor), and the
+  # energy-height trapezoid elapsed time must lie in [elapsed_s_min, elapsed_s_max].
   min_ps_mps: 0.0
+  elapsed_s_min: 26.0
+  elapsed_s_max: 42.0
   trim_knots: [0.80, 0.85, 0.90, 0.95, 1.00, 1.05, 1.10, 1.15, 1.20, 1.25]
   max_trim_residual: 1.0e-8
 
 sustained_turn:
-  altitude_m: 4600.0
-  max_load_factor: 9.0
-  turn_rate_deg_s_min: 14.0
-  turn_rate_deg_s_max: 17.0
+  # BestSustainedTurnResult(altitude, max_load_factor), the capped full-throttle fastest sustained
+  # level turn. The turn-rate band is gated; bank-g 1/cos(bank) and EnergyPoint.LoadFactor are
+  # gated at <= cap + 1e-6; Ps >= 0 and flyable are gated. force Nz = -ForceBodyN.Z/(m*g) at the
+  # solved state (full throttle) is a diagnostic cross-check gated only against its plausible band;
+  # it is not the cap quantity and is expected to differ from bank-g.
+  sea_level:
+    altitude_m: 0.0
+    max_load_factor: 9.0
+    turn_rate_deg_s_min: 19.0
+    turn_rate_deg_s_max: 21.5
+    force_nz_min: 1.0
+    force_nz_max: 9.5
+  mid_altitude:
+    altitude_m: 4600.0
+    max_load_factor: 9.0
+    turn_rate_deg_s_min: 12.5
+    turn_rate_deg_s_max: 15.0
+    force_nz_min: 1.0
+    force_nz_max: 9.5
+
+installed_thrust:
+  # T_ab_max (full afterburner) and T_mil (dry, diagnostic) sampled from the baked
+  # DualRegimePropulsion deck at the exact altitude/Mach, cross-checked against ThrustAtThrottle.
+  ten_km:
+    altitude_m: 10000.0
+    mach: 1.0
+    thrust_kn_min: 46.0
+    thrust_kn_max: 58.0
+    icas_central_kn: 52.21
+    nesc_reference_kn: 53.93
+  eleven_km:
+    altitude_m: 11000.0
+    mach: 1.0
+    thrust_kn_min: 36.0
+    thrust_kn_max: 52.0
+    icas_central_kn: 45.64
+    nesc_reference_kn: 46.87
+    max_ratio_to_icas: 1.15
+
+dry_mil_sanity:
+  # Reported + sanity-checked dry (military, no afterburner) off-design probes, not headline
+  # targets. Top speed is the highest Mach in the fixed scan bracket 0.50..2.20 where full dry
+  # T_mil equals level-flight required thrust T_req (TrimLevelEquilibrium); it must be finite,
+  # flyable on the dry branch, inside this broad band and strictly below the AB high top speed.
+  # Dry Ps = (T_mil - T_req) * V / (m*g); each probe needs a Trimmed dry, flyable level trim and
+  # finite Ps >= min_ps_mps.
+  top_speed:
+    altitude_m: 11000.0
+    mach_min: 1.10
+    mach_max: 1.60
+  ps_probes:
+    - { altitude_m: 6000.0, mach: 0.90, min_ps_mps: 30.0 }
+    - { altitude_m: 6000.0, mach: 1.00, min_ps_mps: 5.0 }
+    - { altitude_m: 7500.0, mach: 0.90, min_ps_mps: 25.0 }
+    - { altitude_m: 7500.0, mach: 1.00, min_ps_mps: 5.0 }
+    - { altitude_m: 9000.0, mach: 0.90, min_ps_mps: 20.0 }
+    - { altitude_m: 9000.0, mach: 1.00, min_ps_mps: 10.0 }
 
 trim_sanity:
   max_residual: 1.0e-8
@@ -46,7 +115,14 @@ trim_sanity:
     - { altitude_m: 10000.0, mach: 1.50, branch: ab }
   turn_probes:
     - { altitude_m: 4600.0, mach: 0.80, load_factor: 3.0, branch: dry }
-    - { altitude_m: 4600.0, mach: 0.80, load_factor: 7.0, branch: ab }
+    # B2R_2 / F1 correction: the pre-revision 7.0 g AB turn probe required about 94.6 kN at
+    # 4.6 km M0.80, which only the old flat sigma^0.50 AB lapse could deliver. After the F1
+    # propulsion recalibration the installed AB thrust there is about 79.9 kN, so 7.0 g is not
+    # physically attainable on the AB branch. The probe is lowered to 6.0 g (about 77.0 kN
+    # required on the unchanged aero polar), which trims on the AB branch. This is not a
+    # relaxation: the <= 1e-8 residual, Trimmed status, required == delivered thrust and
+    # dry/AB branch-coverage checks are unchanged, and the dry 3.0 g probe stays.
+    - { altitude_m: 4600.0, mach: 0.80, load_factor: 6.0, branch: ab }
   gap_probe:
     altitude_m: 10000.0
     mach: 1.00

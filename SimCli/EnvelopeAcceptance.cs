@@ -25,7 +25,8 @@ internal sealed class EnvelopeSpec
 
     private static readonly string[] RootKeys =
     [
-        "schema_version", "max_load_factor", "top_speed", "transonic", "sustained_turn", "trim_sanity",
+        "schema_version", "max_load_factor", "top_speed", "transonic", "sustained_turn", "installed_thrust",
+        "dry_mil_sanity", "trim_sanity",
     ];
 
     private static readonly string[] TopSpeedKeys = ["sea_level", "high"];
@@ -39,12 +40,31 @@ internal sealed class EnvelopeSpec
     ];
     private static readonly string[] TransonicKeys =
     [
-        "altitude_m", "from_mach", "to_mach", "mach_step", "min_ps_mps", "trim_knots", "max_trim_residual",
+        "altitude_m", "from_mach", "to_mach", "mach_step", "min_ps_mps", "elapsed_s_min", "elapsed_s_max",
+        "trim_knots", "max_trim_residual",
     ];
     private static readonly string[] SustainedTurnKeys =
     [
-        "altitude_m", "max_load_factor", "turn_rate_deg_s_min", "turn_rate_deg_s_max",
+        "sea_level", "mid_altitude",
     ];
+    private static readonly string[] TurnGateKeys =
+    [
+        "altitude_m", "max_load_factor", "turn_rate_deg_s_min", "turn_rate_deg_s_max", "force_nz_min",
+        "force_nz_max",
+    ];
+    private static readonly string[] InstalledThrustKeys = ["ten_km", "eleven_km"];
+    private static readonly string[] TenKmThrustKeys =
+    [
+        "altitude_m", "mach", "thrust_kn_min", "thrust_kn_max", "icas_central_kn", "nesc_reference_kn",
+    ];
+    private static readonly string[] ElevenKmThrustKeys =
+    [
+        "altitude_m", "mach", "thrust_kn_min", "thrust_kn_max", "icas_central_kn", "nesc_reference_kn",
+        "max_ratio_to_icas",
+    ];
+    private static readonly string[] DryMilSanityKeys = ["top_speed", "ps_probes"];
+    private static readonly string[] DryMilTopSpeedKeys = ["altitude_m", "mach_min", "mach_max"];
+    private static readonly string[] DryMilPsProbeKeys = ["altitude_m", "mach", "min_ps_mps"];
     private static readonly string[] TrimSanityKeys = ["max_residual", "level_probes", "turn_probes", "gap_probe"];
     private static readonly string[] LevelProbeKeys = ["altitude_m", "mach", "branch"];
     private static readonly string[] TurnProbeKeys = ["altitude_m", "mach", "load_factor", "branch"];
@@ -54,7 +74,9 @@ internal sealed class EnvelopeSpec
     internal SeaLevelTopSpeedSpec SeaLevelTopSpeed { get; private init; } = null!;
     internal HighTopSpeedSpec HighTopSpeed { get; private init; } = null!;
     internal TransonicSpec Transonic { get; private init; } = null!;
-    internal SustainedTurnSpec SustainedTurn { get; private init; } = null!;
+    internal SustainedTurnsSpec SustainedTurn { get; private init; } = null!;
+    internal InstalledThrustSpec InstalledThrust { get; private init; } = null!;
+    internal DryMilSanitySpec DryMilSanity { get; private init; } = null!;
     internal TrimSanitySpec TrimSanity { get; private init; } = null!;
 
     internal static EnvelopeSpec Parse(string source)
@@ -112,8 +134,16 @@ internal sealed class EnvelopeSpec
         SeaLevelTopSpeedSpec seaLevel = ParseSeaLevel(RequiredMapping(topSpeed, "sea_level", "top_speed"));
         HighTopSpeedSpec high = ParseHigh(RequiredMapping(topSpeed, "high", "top_speed"));
         TransonicSpec transonic = ParseTransonic(RequiredMapping(root, "transonic", "envelope spec root"));
-        SustainedTurnSpec sustained = ParseSustainedTurn(
+        SustainedTurnsSpec sustained = ParseSustainedTurn(
             RequiredMapping(root, "sustained_turn", "envelope spec root"), maxLoadFactor);
+        InstalledThrustSpec installed = ParseInstalledThrust(RequiredMapping(root, "installed_thrust", "envelope spec root"));
+        DryMilSanitySpec dryMil = ParseDryMilSanity(RequiredMapping(root, "dry_mil_sanity", "envelope spec root"));
+        if (dryMil.TopSpeed.AltitudeM != high.AltitudeM)
+        {
+            throw new InvalidDataException(
+                "dry_mil_sanity.top_speed.altitude_m must equal top_speed.high.altitude_m so the dry MIL level top speed is compared with the AB top speed at the same altitude.");
+        }
+
         TrimSanitySpec trimSanity = ParseTrimSanity(RequiredMapping(root, "trim_sanity", "envelope spec root"));
         return new EnvelopeSpec
         {
@@ -122,6 +152,8 @@ internal sealed class EnvelopeSpec
             HighTopSpeed = high,
             Transonic = transonic,
             SustainedTurn = sustained,
+            InstalledThrust = installed,
+            DryMilSanity = dryMil,
             TrimSanity = trimSanity,
         };
     }
@@ -226,6 +258,13 @@ internal sealed class EnvelopeSpec
 
         int sampleCount = (int)intervals + 1;
         double minPs = RequiredNumber(map, "min_ps_mps", context);
+        double elapsedMin = RequiredNumber(map, "elapsed_s_min", context);
+        double elapsedMax = RequiredNumber(map, "elapsed_s_max", context);
+        if (elapsedMin < 0 || elapsedMax < elapsedMin)
+        {
+            throw new InvalidDataException($"{context} requires 0 <= elapsed_s_min <= elapsed_s_max.");
+        }
+
         double maxResidual = RequiredNumber(map, "max_trim_residual", context);
         if (!(maxResidual >= 0))
         {
@@ -259,15 +298,29 @@ internal sealed class EnvelopeSpec
             MachStep = step,
             SampleCount = sampleCount,
             MinPsMps = minPs,
+            ElapsedSMin = elapsedMin,
+            ElapsedSMax = elapsedMax,
             TrimKnots = knots,
             MaxTrimResidual = maxResidual,
         };
     }
 
-    private static SustainedTurnSpec ParseSustainedTurn(YamlMappingNode map, double declaredMaxLoadFactor)
+    private static SustainedTurnsSpec ParseSustainedTurn(YamlMappingNode map, double declaredMaxLoadFactor)
     {
         const string context = "sustained_turn";
         RejectUnknownKeys(map, SustainedTurnKeys, context);
+        TurnGateSpec seaLevel = ParseTurnGate(RequiredMapping(map, "sea_level", context), context + ".sea_level", declaredMaxLoadFactor);
+        TurnGateSpec midAltitude = ParseTurnGate(RequiredMapping(map, "mid_altitude", context), context + ".mid_altitude", declaredMaxLoadFactor);
+        return new SustainedTurnsSpec
+        {
+            SeaLevel = seaLevel,
+            MidAltitude = midAltitude,
+        };
+    }
+
+    private static TurnGateSpec ParseTurnGate(YamlMappingNode map, string context, double declaredMaxLoadFactor)
+    {
+        RejectUnknownKeys(map, TurnGateKeys, context);
         double altitude = RequiredAltitude(map, "altitude_m", context);
         double cap = RequiredNumber(map, "max_load_factor", context);
         if (!(cap >= 1))
@@ -288,13 +341,159 @@ internal sealed class EnvelopeSpec
             throw new InvalidDataException($"{context} requires 0 <= turn_rate_deg_s_min <= turn_rate_deg_s_max.");
         }
 
-        return new SustainedTurnSpec
+        double forceNzMin = RequiredNumber(map, "force_nz_min", context);
+        double forceNzMax = RequiredNumber(map, "force_nz_max", context);
+        if (forceNzMin < 0 || forceNzMax < forceNzMin)
+        {
+            throw new InvalidDataException($"{context} requires 0 <= force_nz_min <= force_nz_max.");
+        }
+
+        return new TurnGateSpec
         {
             AltitudeM = altitude,
             MaxLoadFactor = cap,
             TurnRateMinDegS = rateMin,
             TurnRateMaxDegS = rateMax,
+            ForceNzMin = forceNzMin,
+            ForceNzMax = forceNzMax,
         };
+    }
+
+    private static InstalledThrustSpec ParseInstalledThrust(YamlMappingNode map)
+    {
+        const string context = "installed_thrust";
+        RejectUnknownKeys(map, InstalledThrustKeys, context);
+        ThrustPointSpec tenKm = ParseThrustPoint(RequiredMapping(map, "ten_km", context), context + ".ten_km", requireRatio: false);
+        ThrustPointSpec elevenKm = ParseThrustPoint(RequiredMapping(map, "eleven_km", context), context + ".eleven_km", requireRatio: true);
+        return new InstalledThrustSpec
+        {
+            TenKm = tenKm,
+            ElevenKm = elevenKm,
+        };
+    }
+
+    private static ThrustPointSpec ParseThrustPoint(YamlMappingNode map, string context, bool requireRatio)
+    {
+        RejectUnknownKeys(map, requireRatio ? ElevenKmThrustKeys : TenKmThrustKeys, context);
+        double altitude = RequiredAltitude(map, "altitude_m", context);
+        double mach = RequiredMach(map, "mach", context);
+        double thrustMin = RequiredNumber(map, "thrust_kn_min", context);
+        double thrustMax = RequiredNumber(map, "thrust_kn_max", context);
+        if (!(thrustMin > 0) || thrustMax < thrustMin)
+        {
+            throw new InvalidDataException($"{context} requires 0 < thrust_kn_min <= thrust_kn_max.");
+        }
+
+        double icas = RequiredNumber(map, "icas_central_kn", context);
+        double nesc = RequiredNumber(map, "nesc_reference_kn", context);
+        if (!(icas > 0) || !(nesc > 0))
+        {
+            throw new InvalidDataException($"{context} requires positive ICAS and NESC reference thrusts.");
+        }
+
+        double? maxRatio = null;
+        if (requireRatio)
+        {
+            double ratio = RequiredNumber(map, "max_ratio_to_icas", context);
+            if (!(ratio > 0))
+            {
+                throw new InvalidDataException($"{context}.max_ratio_to_icas must be positive.");
+            }
+
+            maxRatio = ratio;
+        }
+
+        return new ThrustPointSpec
+        {
+            AltitudeM = altitude,
+            Mach = mach,
+            ThrustKnMin = thrustMin,
+            ThrustKnMax = thrustMax,
+            IcasCentralKn = icas,
+            NescReferenceKn = nesc,
+            MaxRatioToIcas = maxRatio,
+        };
+    }
+
+    private static DryMilSanitySpec ParseDryMilSanity(YamlMappingNode map)
+    {
+        const string context = "dry_mil_sanity";
+        RejectUnknownKeys(map, DryMilSanityKeys, context);
+        DryMilTopSpeedSpec topSpeed = ParseDryMilTopSpeed(RequiredMapping(map, "top_speed", context));
+        DryMilPsProbeSpec[] probes = ParseDryMilPsProbes(RequiredSequence(map, "ps_probes", context));
+        return new DryMilSanitySpec
+        {
+            TopSpeed = topSpeed,
+            PsProbes = probes,
+        };
+    }
+
+    private static DryMilTopSpeedSpec ParseDryMilTopSpeed(YamlMappingNode map)
+    {
+        const string context = "dry_mil_sanity.top_speed";
+        RejectUnknownKeys(map, DryMilTopSpeedKeys, context);
+        double altitude = RequiredAltitude(map, "altitude_m", context);
+        double machMin = RequiredMach(map, "mach_min", context);
+        double machMax = RequiredMach(map, "mach_max", context);
+        if (machMax < machMin)
+        {
+            throw new InvalidDataException($"{context}.mach_max must not be below mach_min.");
+        }
+
+        if (machMin < EnvelopeAcceptance.DryMilRootScanMinMach || machMax > EnvelopeAcceptance.DryMilRootScanMaxMach)
+        {
+            throw new InvalidDataException(
+                $"{context} must lie inside the dry MIL root scan range Mach {EnvelopeAcceptance.DryMilRootScanMinMach.ToString("F2", CultureInfo.InvariantCulture)} .. {EnvelopeAcceptance.DryMilRootScanMaxMach.ToString("F2", CultureInfo.InvariantCulture)}.");
+        }
+
+        return new DryMilTopSpeedSpec
+        {
+            AltitudeM = altitude,
+            MachMin = machMin,
+            MachMax = machMax,
+        };
+    }
+
+    private static DryMilPsProbeSpec[] ParseDryMilPsProbes(YamlSequenceNode sequence)
+    {
+        const string context = "dry_mil_sanity.ps_probes";
+        if (sequence.Children.Count == 0)
+        {
+            throw new InvalidDataException($"{context} must list at least one probe.");
+        }
+
+        if (sequence.Children.Count > 128)
+        {
+            throw new InvalidDataException($"{context} lists too many probes.");
+        }
+
+        var probes = new DryMilPsProbeSpec[sequence.Children.Count];
+        for (int i = 0; i < probes.Length; i++)
+        {
+            string probeContext = $"{context}[{i}]";
+            if (sequence.Children[i] is not YamlMappingNode probe)
+            {
+                throw new InvalidDataException($"{probeContext} must be a mapping.");
+            }
+
+            RejectUnknownKeys(probe, DryMilPsProbeKeys, probeContext);
+            double altitude = RequiredAltitude(probe, "altitude_m", probeContext);
+            double mach = RequiredMach(probe, "mach", probeContext);
+            double minPs = RequiredNumber(probe, "min_ps_mps", probeContext);
+            if (minPs < 0)
+            {
+                throw new InvalidDataException($"{probeContext}.min_ps_mps must be nonnegative.");
+            }
+
+            probes[i] = new DryMilPsProbeSpec
+            {
+                AltitudeM = altitude,
+                Mach = mach,
+                MinPsMps = minPs,
+            };
+        }
+
+        return probes;
     }
 
     private static TrimSanitySpec ParseTrimSanity(YamlMappingNode map)
@@ -557,16 +756,63 @@ internal sealed class TransonicSpec
     internal double MachStep { get; init; }
     internal int SampleCount { get; init; }
     internal double MinPsMps { get; init; }
+    internal double ElapsedSMin { get; init; }
+    internal double ElapsedSMax { get; init; }
     internal double[] TrimKnots { get; init; } = [];
     internal double MaxTrimResidual { get; init; }
 }
 
-internal sealed class SustainedTurnSpec
+internal sealed class SustainedTurnsSpec
+{
+    internal TurnGateSpec SeaLevel { get; init; } = null!;
+    internal TurnGateSpec MidAltitude { get; init; } = null!;
+}
+
+internal sealed class TurnGateSpec
 {
     internal double AltitudeM { get; init; }
     internal double MaxLoadFactor { get; init; }
     internal double TurnRateMinDegS { get; init; }
     internal double TurnRateMaxDegS { get; init; }
+    internal double ForceNzMin { get; init; }
+    internal double ForceNzMax { get; init; }
+}
+
+internal sealed class InstalledThrustSpec
+{
+    internal ThrustPointSpec TenKm { get; init; } = null!;
+    internal ThrustPointSpec ElevenKm { get; init; } = null!;
+}
+
+internal sealed class ThrustPointSpec
+{
+    internal double AltitudeM { get; init; }
+    internal double Mach { get; init; }
+    internal double ThrustKnMin { get; init; }
+    internal double ThrustKnMax { get; init; }
+    internal double IcasCentralKn { get; init; }
+    internal double NescReferenceKn { get; init; }
+    internal double? MaxRatioToIcas { get; init; }
+}
+
+internal sealed class DryMilSanitySpec
+{
+    internal DryMilTopSpeedSpec TopSpeed { get; init; } = null!;
+    internal DryMilPsProbeSpec[] PsProbes { get; init; } = [];
+}
+
+internal sealed class DryMilTopSpeedSpec
+{
+    internal double AltitudeM { get; init; }
+    internal double MachMin { get; init; }
+    internal double MachMax { get; init; }
+}
+
+internal sealed class DryMilPsProbeSpec
+{
+    internal double AltitudeM { get; init; }
+    internal double Mach { get; init; }
+    internal double MinPsMps { get; init; }
 }
 
 internal sealed class TrimProbeSpec
@@ -605,10 +851,11 @@ internal sealed class EnvelopeResult
     internal IReadOnlyList<string> FailedGates { get; }
 }
 
-// Deterministic envelope-acceptance runner for the derived supersonic airframe. It drives only the public
-// PerformanceSolver surface (plus ThrustAtThrottle/MapRequiredThrust for the light-off gap evidence), uses the
-// built-in ISA still-air model and has no clock, RNG, culture or file-order inputs. The report text is a pure
-// function of the pack bytes, the airframe definition, the gross mass and the spec.
+// Deterministic envelope-acceptance runner for the derived supersonic airframe. It drives the PerformanceSolver
+// surface (plus ThrustAtThrottle/MapRequiredThrust for the light-off gap evidence and FlightDynamics.Evaluate at the
+// solved turn state for the force-based Nz diagnostic), uses the built-in ISA still-air model and has no clock,
+// RNG, culture or file-order inputs. The report text is a pure function of the pack bytes, the airframe
+// definition, the gross mass and the spec.
 internal static class EnvelopeAcceptance
 {
     private const double GravityMps2 = 9.80665;
@@ -616,8 +863,17 @@ internal static class EnvelopeAcceptance
     private const double KnotMergeTolerance = 1e-9;
     private const double LoadFactorCapTolerance = 1e-6;
     private const double TurnRateBandToleranceDegS = 1e-9;
+    private const double ElapsedTimeBandToleranceS = 1e-9;
     private const double ThrustMatchRelTol = 1e-6;
     private const double ThrustCrossCheckRelTol = 1e-9;
+    private const double DryMilRootThrustRelTol = 1e-6;
+    private const int DryMilRootBisectionIterations = 80;
+
+    // Fixed deterministic bracket for the dry MIL level top-speed root. The parser keeps the declared dry top-speed
+    // Mach band inside this scan range so a measured root outside the band is reported with its actual value.
+    internal const double DryMilRootScanMinMach = 0.50;
+    internal const double DryMilRootScanMaxMach = 2.20;
+    internal const double DryMilRootScanStepMach = 0.01;
 
     // CLI entry point for `envelope <packs-directory> <airframe-key> <gross-mass-kg> <spec.yaml> [report.md]`.
     // Prints the Markdown report to stdout, optionally writes the same text as UTF-8 without BOM using LF line
@@ -684,7 +940,7 @@ internal static class EnvelopeAcceptance
             .Append(" (mass-only loading outside the tank: negative means mass removed from the declared empty airframe)\n");
         report.Append("- declared max load factor: ").Append(F(spec.MaxLoadFactor, 2)).Append('\n');
         report.Append("- atmosphere: built-in ISA still air, sampled at each stated altitude; no wind or turbulence\n");
-        report.Append("- method: static bare-airframe performance from PerformanceSolver.ForGrossMass(airframe, gross mass); solved steady states only; no control laws, actuator dynamics, structural load limiting or fuel burn; full throttle for top-speed, transonic and turn gates, required-throttle trim for trim gates\n");
+        report.Append("- method: static bare-airframe performance from PerformanceSolver.ForGrossMass(airframe, gross mass); solved steady states only; no control laws, actuator dynamics, structural load limiting or fuel burn; full throttle for top-speed and transonic gates, the capped full-throttle fastest sustained turn for turn gates (force Nz from FlightDynamics.Evaluate at the solved turn state), baked-deck sampling cross-checked against ThrustAtThrottle for installed-thrust gates, full dry military thrust for dry-MIL sanity probes, and required-throttle trim for trim gates\n");
         report.Append("- determinism: fixed sample order and invariant formatting; no timestamps, RNG or wall-clock inputs\n\n");
 
         void Emit(Gate gate, string body)
@@ -720,8 +976,17 @@ internal static class EnvelopeAcceptance
         var knotGate = new Gate("transonic_trim_knots");
         Emit(knotGate, EvaluateTransonicTrimKnots(knotGate, solver, definition, spec.Transonic));
 
-        var turnGate = new Gate("sustained_turn");
-        Emit(turnGate, EvaluateSustainedTurn(turnGate, solver, definition, spec.SustainedTurn));
+        var turnSeaGate = new Gate("sustained_turn_sea_level");
+        Emit(turnSeaGate, EvaluateSustainedTurn(turnSeaGate, solver, definition, atmosphere, spec.SustainedTurn.SeaLevel));
+
+        var turnMidGate = new Gate("sustained_turn_mid_altitude");
+        Emit(turnMidGate, EvaluateSustainedTurn(turnMidGate, solver, definition, atmosphere, spec.SustainedTurn.MidAltitude));
+
+        var thrustGate = new Gate("installed_thrust_ab");
+        Emit(thrustGate, EvaluateInstalledThrust(thrustGate, solver, definition, spec.InstalledThrust));
+
+        var dryGate = new Gate("dry_mil_sanity");
+        Emit(dryGate, EvaluateDryMilSanity(dryGate, solver, definition, atmosphere, spec.DryMilSanity, spec.HighTopSpeed));
 
         var probeGate = new Gate("trim_probes");
         Emit(probeGate, EvaluateTrimProbes(probeGate, solver, definition, spec.TrimSanity));
@@ -884,7 +1149,8 @@ internal static class EnvelopeAcceptance
     // ------------------------------------------------------------------------------------------------------------
     // Gate 3: transonic energy. Full-throttle level turns at fixed load factor 1 from from_mach..to_mach, chained
     // with the previous solved point as seed. Every sample must be non-null, finite, strictly Ps > 0 and at or
-    // above the declared floor. Elapsed time is the energy-height trapezoid over the sampled points.
+    // above the declared floor. Elapsed time is the energy-height trapezoid over the sampled points and is gated
+    // to [elapsed_s_min, elapsed_s_max]; a missing or non-finite Ps sample also fails the elapsed-time gate.
     // ------------------------------------------------------------------------------------------------------------
     private static string EvaluateTransonicEnergy(Gate gate, PerformanceSolver solver, AirframeDefinition definition,
         AtmosphereService atmosphere, TransonicSpec spec)
@@ -911,6 +1177,8 @@ internal static class EnvelopeAcceptance
             .Append("; last sample pinned to to_mach\n");
         b.Append("- full throttle (Turning(altitude, M*a, 1, previous point as seed)); require non-null, finite, Ps > 0 strictly and Ps >= floor ")
             .Append(F(spec.MinPsMps, 4)).Append(" m/s\n");
+        b.Append("- elapsed time (energy-height trapezoid over the samples): band ").Append(F(spec.ElapsedSMin, 4))
+            .Append(" .. ").Append(F(spec.ElapsedSMax, 4)).Append(" s; g = ").Append(F(GravityMps2, 5)).Append(" m/s2\n");
 
         // Start equilibrium: the transonic sweep begins from a trimmed level state at from_mach.
         double startSpeed = spec.FromMach * sound;
@@ -1049,15 +1317,20 @@ internal static class EnvelopeAcceptance
             b.Append("- measured minimum Ps m/s: none - FAIL\n");
         }
 
+        bool elapsedBandOk = elapsedOk && elapsedS >= spec.ElapsedSMin - ElapsedTimeBandToleranceS &&
+            elapsedS <= spec.ElapsedSMax + ElapsedTimeBandToleranceS;
         if (elapsedOk)
         {
             b.Append("- transonic acceleration time (energy-height trapezoid, Mach ").Append(F(spec.FromMach, 3)).Append(" -> ")
                 .Append(F(spec.ToMach, 3)).Append(", g = ").Append(F(GravityMps2, 5)).Append(" m/s2): ")
-                .Append(F(elapsedS, 4)).Append(" s\n");
+                .Append(F(elapsedS, 4)).Append(" s - band ").Append(F(spec.ElapsedSMin, 4)).Append(" .. ")
+                .Append(F(spec.ElapsedSMax, 4)).Append(" s - ").Append(Status(elapsedBandOk)).Append('\n');
+            gate.Check(elapsedBandOk, $"elapsed time {F(elapsedS, 4)} s outside band {F(spec.ElapsedSMin, 4)} .. {F(spec.ElapsedSMax, 4)} s");
         }
         else
         {
-            b.Append("- transonic acceleration time (energy-height trapezoid): n/a (requires every sample's Ps)\n");
+            gate.Fail("elapsed time unavailable: every sample needs a finite Ps");
+            b.Append("- transonic acceleration time (energy-height trapezoid): n/a (requires every sample's Ps) - FAIL\n");
         }
 
         b.Append("- samples passing: ").Append(passedSamples.ToString(CultureInfo.InvariantCulture)).Append('/')
@@ -1236,12 +1509,16 @@ internal static class EnvelopeAcceptance
     }
 
     // ------------------------------------------------------------------------------------------------------------
-    // Gate 5: G-capped sustained turn. Uses the capped best-sustained sweep; the legacy uncapped search is printed
-    // as a diagnostic only. Load factor is taken from bank (1/cos bank) and must respect cap + 1e-6; the turn rate
-    // must sit inside the declared band.
+    // Gate 5/6: G-capped sustained turn (sea level and mid altitude). Uses the capped best-sustained sweep; the
+    // legacy uncapped search is printed as a diagnostic only. Two load-factor definitions are reported separately:
+    //   bank-g   = 1/cos(bank) = EnergyPoint.LoadFactor, the bank-derived cap quantity;
+    //   force Nz = -ForceBodyN.Z/(m*g) from FlightDynamics.Evaluate at solver.State(altitude, point) with full
+    //              throttle, a body-normal-force cross-check. It is not the cap quantity and is not expected to equal
+    //              bank-g. The gate checks the turn-rate band, bank-g/EnergyPoint cap + 1e-6, sustained Ps >= 0,
+    //              finite/flyable, and the force Nz plausible diagnostic band; the legacy uncapped turn is not gated.
     // ------------------------------------------------------------------------------------------------------------
     private static string EvaluateSustainedTurn(Gate gate, PerformanceSolver solver, AirframeDefinition definition,
-        SustainedTurnSpec spec)
+        AtmosphereService atmosphere, TurnGateSpec spec)
     {
         var b = new StringBuilder();
         double altitude = spec.AltitudeM;
@@ -1252,7 +1529,9 @@ internal static class EnvelopeAcceptance
             .Append(")\n");
         b.Append("- turn-rate band deg/s: ").Append(F(spec.TurnRateMinDegS, 4)).Append(" .. ").Append(F(spec.TurnRateMaxDegS, 4))
             .Append('\n');
-        b.Append("- method: BestSustainedTurnResult(altitude, cap), the capped full-throttle fastest sustained level turn\n");
+        b.Append("- force Nz plausible diagnostic band g: ").Append(F(spec.ForceNzMin, 4)).Append(" .. ").Append(F(spec.ForceNzMax, 4))
+            .Append(" (diagnostic cross-check; the cap is gated on bank-derived load factor)\n");
+        b.Append("- method: BestSustainedTurnResult(altitude, cap), the capped full-throttle fastest sustained level turn; bank-g = 1/cos(bank); force Nz = -ForceBodyN.Z/(m*g) from FlightDynamics.Evaluate(def, atmosphere, solver.State(altitude, point), {ThrottleLin=1, PitchLin, RollLin, YawLin}, 0)\n");
 
         PerformanceSolver.EnergyPoint? capped = solver.BestSustainedTurnResult(altitude, cap);
         if (capped is not { } point)
@@ -1263,38 +1542,67 @@ internal static class EnvelopeAcceptance
         else
         {
             PerformanceSolver.Point p = point.Point;
-            double loadFactor = 1.0 / Math.Cos(p.BankRad);
+            double bankG = 1.0 / Math.Cos(p.BankRad);
             double turnRateDegS = RadToDeg(p.TurnRateRadps);
             double mach = p.SpeedMps / sound;
             double bankDeg = RadToDeg(p.BankRad);
-            bool finite = double.IsFinite(loadFactor) && double.IsFinite(point.LoadFactor) && double.IsFinite(turnRateDegS) &&
+            double weightN = solver.MassKg * GravityMps2;
+            FlightState state = solver.State(altitude, p);
+            var input = new PlayerInput
+            {
+                ThrottleLin = 1.0,
+                PitchLin = p.PitchLin,
+                RollLin = p.RollLin,
+                YawLin = p.YawLin,
+            };
+            FlightLoads loads = FlightDynamics.Evaluate(definition, atmosphere, state, input, 0);
+            double forceNz = -loads.ForceBodyN.Z / weightN;
+            bool finite = double.IsFinite(bankG) && double.IsFinite(point.LoadFactor) && double.IsFinite(turnRateDegS) &&
                 double.IsFinite(point.PsMps) && double.IsFinite(p.SpeedMps) && double.IsFinite(mach) &&
-                double.IsFinite(p.AlphaRad) && double.IsFinite(p.PitchLin) && double.IsFinite(p.BankRad);
+                double.IsFinite(p.AlphaRad) && double.IsFinite(p.PitchLin) && double.IsFinite(p.BankRad) &&
+                double.IsFinite(p.RollLin) && double.IsFinite(p.YawLin);
             if (!finite)
             {
                 gate.Fail("non-finite value in the capped sustained-turn result");
             }
 
-            bool loadOk = finite && loadFactor <= cap + LoadFactorCapTolerance && point.LoadFactor <= cap + LoadFactorCapTolerance;
-            gate.Check(loadOk, $"load factor {F(loadFactor, 6)} / reported {F(point.LoadFactor, 6)} exceeds cap {F(cap, 4)} + {Sci(LoadFactorCapTolerance, 0)}");
+            bool flyable = solver.Flyable(p);
+            bool forceFinite = double.IsFinite(weightN) && weightN > 0 && double.IsFinite(loads.ForceBodyN.Z) &&
+                double.IsFinite(forceNz);
+            if (!forceFinite)
+            {
+                gate.Fail("force-based Nz is non-finite (ForceBodyN.Z, weight or quotient)");
+            }
+
+            bool bankCapOk = finite && point.LoadFactor <= cap + LoadFactorCapTolerance;
+            bool loadOk = finite && bankG <= cap + LoadFactorCapTolerance && bankCapOk;
+            gate.Check(loadOk, $"bank-g {F(bankG, 6)} / EnergyPoint load factor {F(point.LoadFactor, 6)} exceeds cap {F(cap, 4)} + {Sci(LoadFactorCapTolerance, 0)}");
             bool rateOk = finite && turnRateDegS >= spec.TurnRateMinDegS - TurnRateBandToleranceDegS &&
                 turnRateDegS <= spec.TurnRateMaxDegS + TurnRateBandToleranceDegS;
             gate.Check(rateOk, $"turn rate {F(turnRateDegS, 4)} deg/s outside band {F(spec.TurnRateMinDegS, 4)} .. {F(spec.TurnRateMaxDegS, 4)} deg/s");
             bool psOk = finite && point.PsMps >= 0.0;
             gate.Check(psOk, $"Ps {F(point.PsMps, 4)} m/s is negative; the capped result is not sustained");
+            gate.Check(finite && flyable, "solved turn point is not flyable (alpha range or stick travel)");
+            bool forceOk = forceFinite && forceNz >= spec.ForceNzMin && forceNz <= spec.ForceNzMax;
+            gate.Check(forceOk, $"force Nz {F(forceNz, 6)} g outside plausible diagnostic band {F(spec.ForceNzMin, 4)} .. {F(spec.ForceNzMax, 4)} g");
 
             b.Append("- turn rate deg/s: ").Append(F(turnRateDegS, 4)).Append(" - band ").Append(F(spec.TurnRateMinDegS, 4))
                 .Append(" .. ").Append(F(spec.TurnRateMaxDegS, 4)).Append(" - ").Append(Status(rateOk)).Append('\n');
-            b.Append("- load factor (1/cos bank): ").Append(F(loadFactor, 6)).Append(" - cap ").Append(F(cap, 4))
-                .Append(" + ").Append(Sci(LoadFactorCapTolerance, 0)).Append(" - ").Append(Status(loadOk)).Append('\n');
+            b.Append("- bank-g (1/cos(bank)): ").Append(F(bankG, 6)).Append(" - cap ").Append(F(cap, 4))
+                .Append(" + ").Append(Sci(LoadFactorCapTolerance, 0)).Append(" - ").Append(Status(loadOk && bankG <= cap + LoadFactorCapTolerance)).Append('\n');
             b.Append("- load factor reported by EnergyPoint: ").Append(F(point.LoadFactor, 6)).Append(" - within cap + tolerance - ")
-                .Append(Status(finite && point.LoadFactor <= cap + LoadFactorCapTolerance)).Append('\n');
+                .Append(Status(finite && bankCapOk)).Append('\n');
+            b.Append("- force Nz = -Fz/(m*g) at solved trim point (full throttle): ").Append(F(forceNz, 6))
+                .Append(" g - plausible diagnostic band ").Append(F(spec.ForceNzMin, 4)).Append(" .. ").Append(F(spec.ForceNzMax, 4))
+                .Append(" g - ").Append(Status(forceOk)).Append(" (Fz = ").Append(F(loads.ForceBodyN.Z, 2)).Append(" N, m*g = ")
+                .Append(F(weightN, 2)).Append(" N; diagnostic cross-check, not the cap quantity)\n");
             b.Append("- bank deg: ").Append(F(bankDeg, 4)).Append('\n');
             b.Append("- Ps m/s: ").Append(F(point.PsMps, 4)).Append(" - sustained (Ps >= 0) - ").Append(Status(psOk)).Append('\n');
             b.Append("- TAS m/s: ").Append(F(p.SpeedMps, 3)).Append("; Mach: ").Append(F(mach, 4)).Append('\n');
             b.Append("- alpha deg: ").Append(F(RadToDeg(p.AlphaRad), 3)).Append("; elevator %: ").Append(F(100 * p.PitchLin, 2))
-                .Append("; flyable: ").Append(YesNo(solver.Flyable(p))).Append("; out-of-range: ")
+                .Append("; flyable: ").Append(YesNo(flyable)).Append("; out-of-range: ")
                 .Append(Ranges(solver.OutOfRange(altitude, p))).Append(" (diagnostic)\n");
+            b.Append("- flyable (alpha range and stick travel) - ").Append(Status(finite && flyable)).Append('\n');
         }
 
         // Legacy uncapped fastest sustained turn: diagnostic only, never gated.
@@ -1318,7 +1626,402 @@ internal static class EnvelopeAcceptance
     }
 
     // ------------------------------------------------------------------------------------------------------------
-    // Gate 6: smooth trim probes. Every declared level and turn probe must be non-null, Trimmed, within the residual
+    // Gate 7: installed full-afterburner thrust at the 10 km and 11 km M1.0 off-anchor points. T_ab_max and T_mil
+    // are sampled from the baked DualRegimePropulsion deck at the exact altitude/Mach; ThrustAtThrottle at
+    // throttle 1 and u_mil cross-checks the sampled values. The 10 km point is gated on its absolute kN band with
+    // ICAS/NESC diagnostics; the 11 km point is gated on its absolute kN band and on model/ICAS <= max_ratio_to_icas
+    // (the objective's no-+60% runaway ceiling is a looser ratio of 1.60; the declared ratio gate is tighter).
+    // ------------------------------------------------------------------------------------------------------------
+    private static string EvaluateInstalledThrust(Gate gate, PerformanceSolver solver, AirframeDefinition definition,
+        InstalledThrustSpec spec)
+    {
+        var b = new StringBuilder();
+        b.Append("- scope: installed full-afterburner thrust T_ab_max at fixed off-anchor points, sampled from the baked DualRegimePropulsion deck and cross-checked against ThrustAtThrottle; T_mil (dry) reported as a diagnostic\n");
+        b.Append("- method: T_ab_max = DualRegimePropulsion.Sample(altitude, Mach).abMaxThrustN; T_mil = Sample(altitude, Mach).milThrustN; cross-check ThrustAtThrottle(altitude, Mach*a, 1) against T_ab_max and ThrustAtThrottle(altitude, Mach*a, u_mil) against T_mil within ")
+            .Append(Sci(ThrustCrossCheckRelTol, 0)).Append(" relative; the absolute band is gated on T_ab_max in kN\n");
+        b.Append("- reference caveat: ICAS 2008 Fig. 4 installed-thrust values are provisional repo-held coarse visual estimates from a screenshot (Belgian F-16A/B MLU F100, subsonic validated only), not flight-test truth; NESC values are a repo-held research reference deck, not flight test. They are cross-checks only.\n");
+        if (definition.DualRegimePropulsion is not { } dual)
+        {
+            gate.Fail("airframe has no dual-regime propulsion; installed AB thrust cannot be evaluated");
+            b.Append("- dual-regime propulsion: absent\n- result: FAIL\n");
+            return b.ToString();
+        }
+
+        if (!dual.HasAfterburnerTables)
+        {
+            gate.Fail("military throttle is 1.0 (no afterburner tables); installed AB thrust cannot be evaluated");
+            b.Append("- dual-regime propulsion: dry only (u_mil = ").Append(Raw(dual.MilThrottle))
+                .Append("); installed AB thrust cannot be evaluated\n- result: FAIL\n");
+            return b.ToString();
+        }
+
+        double uMil = dual.MilThrottle;
+        (string Name, ThrustPointSpec Point)[] points = [("ten_km", spec.TenKm), ("eleven_km", spec.ElevenKm)];
+        b.Append("- dual-regime engine at sample points: u_mil = ").Append(Raw(uMil)).Append(", ab_min_fraction = ").Append(Raw(dual.AbMinFraction)).Append('\n');
+        b.Append("- 11 km ratio gate: model/ICAS <= max_ratio_to_icas; the objective's no-+60% runaway ceiling is ratio 1.600, so the declared ratio gate is the tighter cross-check\n\n");
+        b.Append("| point | altitude m | Mach | TAS m/s | T_ab_max kN | ThrustAtThrottle(1) kN | T_mil dry kN | ThrustAtThrottle(u_mil) kN | ICAS central kN | model/ICAS | NESC ref kN | model/NESC | result |\n");
+        b.Append("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |\n");
+        int passed = 0;
+        foreach ((string name, ThrustPointSpec point) in points)
+        {
+            double sound = solver.SpeedOfSoundMps(point.AltitudeM);
+            double speed = point.Mach * sound;
+            dual.Sample(point.AltitudeM, point.Mach, out double idle, out double mil, out _, out double abMax, out _);
+            double fullThrottle = solver.ThrustAtThrottle(point.AltitudeM, speed, 1.0);
+            double military = solver.ThrustAtThrottle(point.AltitudeM, speed, uMil);
+            double abKn = abMax / 1000.0;
+            double milKn = mil / 1000.0;
+            double fullKn = fullThrottle / 1000.0;
+            double militaryKn = military / 1000.0;
+            double ratioIcas = abKn / point.IcasCentralKn;
+            double ratioNesc = abKn / point.NescReferenceKn;
+            bool finite = double.IsFinite(idle) && double.IsFinite(mil) && double.IsFinite(abMax) && double.IsFinite(abKn) &&
+                double.IsFinite(milKn) && double.IsFinite(fullThrottle) && double.IsFinite(military) &&
+                double.IsFinite(ratioIcas) && double.IsFinite(ratioNesc) && idle >= 0 && mil > idle && abMax > mil;
+            if (!finite)
+            {
+                gate.Fail($"{name}: non-finite or unordered engine deck sample at {F(point.AltitudeM, 1)} m, Mach {F(point.Mach, 3)}");
+            }
+
+            double abTol = ThrustCrossCheckRelTol * Math.Max(1.0, Math.Abs(abMax));
+            double milTol = ThrustCrossCheckRelTol * Math.Max(1.0, Math.Abs(mil));
+            bool crossAbOk = double.IsFinite(fullThrottle) && double.IsFinite(abMax) && Math.Abs(fullThrottle - abMax) <= abTol;
+            bool crossMilOk = double.IsFinite(military) && double.IsFinite(mil) && Math.Abs(military - mil) <= milTol;
+            if (!crossAbOk)
+            {
+                gate.Fail($"{name}: ThrustAtThrottle(1) {F(fullThrottle, 4)} N != sampled T_ab_max {F(abMax, 4)} N");
+            }
+
+            if (!crossMilOk)
+            {
+                gate.Fail($"{name}: ThrustAtThrottle(u_mil) {F(military, 4)} N != sampled T_mil {F(mil, 4)} N");
+            }
+
+            bool bandOk = finite && abKn >= point.ThrustKnMin && abKn <= point.ThrustKnMax;
+            if (!bandOk)
+            {
+                gate.Fail($"{name}: T_ab_max {F(abKn, 4)} kN outside band {F(point.ThrustKnMin, 3)} .. {F(point.ThrustKnMax, 3)} kN");
+            }
+
+            bool ratioOk = true;
+            if (point.MaxRatioToIcas is { } maxRatio)
+            {
+                ratioOk = finite && ratioIcas > 0 && ratioIcas <= maxRatio;
+                if (!ratioOk)
+                {
+                    gate.Fail($"{name}: model/ICAS ratio {F(ratioIcas, 4)} exceeds {F(maxRatio, 4)} (ICAS central {F(point.IcasCentralKn, 3)} kN)");
+                }
+            }
+
+            bool ok = finite && crossAbOk && crossMilOk && bandOk && ratioOk;
+            if (ok)
+            {
+                passed++;
+            }
+
+            b.Append("| ").Append(name).Append(" | ").Append(F(point.AltitudeM, 1)).Append(" | ").Append(F(point.Mach, 3))
+                .Append(" | ").Append(F(speed, 3)).Append(" | ").Append(F(abKn, 4)).Append(" | ").Append(F(fullKn, 4))
+                .Append(" | ").Append(F(milKn, 4)).Append(" | ").Append(F(militaryKn, 4)).Append(" | ")
+                .Append(F(point.IcasCentralKn, 4)).Append(" | ").Append(F(ratioIcas, 4)).Append(" | ")
+                .Append(F(point.NescReferenceKn, 4)).Append(" | ").Append(F(ratioNesc, 4)).Append(" | ")
+                .Append(Status(ok)).Append(" |\n");
+        }
+
+        b.Append('\n');
+        foreach ((string name, ThrustPointSpec point) in points)
+        {
+            double sound = solver.SpeedOfSoundMps(point.AltitudeM);
+            double speed = point.Mach * sound;
+            dual.Sample(point.AltitudeM, point.Mach, out double idle, out double mil, out _, out double abMax, out _);
+            double fullThrottle = solver.ThrustAtThrottle(point.AltitudeM, speed, 1.0);
+            double military = solver.ThrustAtThrottle(point.AltitudeM, speed, uMil);
+            double abKn = abMax / 1000.0;
+            double milKn = mil / 1000.0;
+            double ratioIcas = abKn / point.IcasCentralKn;
+            double ratioNesc = abKn / point.NescReferenceKn;
+            double abTol = ThrustCrossCheckRelTol * Math.Max(1.0, Math.Abs(abMax));
+            double milTol = ThrustCrossCheckRelTol * Math.Max(1.0, Math.Abs(mil));
+            bool crossAbOk = Math.Abs(fullThrottle - abMax) <= abTol;
+            bool crossMilOk = Math.Abs(military - mil) <= milTol;
+            bool bandOk = abKn >= point.ThrustKnMin && abKn <= point.ThrustKnMax;
+            b.Append("- ").Append(name).Append(" (").Append(F(point.AltitudeM, 1)).Append(" m, Mach ").Append(F(point.Mach, 3))
+                .Append(", TAS ").Append(F(speed, 3)).Append(" m/s): T_ab_max = ").Append(F(abKn, 4)).Append(" kN - band ")
+                .Append(F(point.ThrustKnMin, 3)).Append(" .. ").Append(F(point.ThrustKnMax, 3)).Append(" kN - ").Append(Status(bandOk)).Append('\n');
+            b.Append("  - ICAS central ").Append(F(point.IcasCentralKn, 4)).Append(" kN -> model/ICAS ratio ").Append(F(ratioIcas, 4));
+            if (point.MaxRatioToIcas is { } maxRatio)
+            {
+                bool ratioOk = ratioIcas > 0 && ratioIcas <= maxRatio;
+                b.Append(" - gate <= ").Append(F(maxRatio, 4)).Append(" (objective no-+60% runaway ceiling ratio 1.600; declared ratio gate is tighter) - ").Append(Status(ratioOk));
+            }
+            else
+            {
+                b.Append(" (diagnostic cross-check, not gated)");
+            }
+
+            b.Append("; NESC reference ").Append(F(point.NescReferenceKn, 4)).Append(" kN -> model/NESC ratio ")
+                .Append(F(ratioNesc, 4)).Append(" (diagnostic)\n");
+            b.Append("  - cross-check: DualRegimePropulsion.Sample T_ab_max ").Append(F(abMax, 4)).Append(" N vs ThrustAtThrottle(1) ")
+                .Append(F(fullThrottle, 4)).Append(" N (|diff| ").Append(F(Math.Abs(fullThrottle - abMax), 6)).Append(" N <= ")
+                .Append(F(abTol, 6)).Append(" N) - ").Append(Status(crossAbOk)).Append("; T_mil dry diagnostic ").Append(F(milKn, 4))
+                .Append(" kN vs ThrustAtThrottle(u_mil) ").Append(F(military, 4)).Append(" N (|diff| ")
+                .Append(F(Math.Abs(military - mil), 6)).Append(" N <= ").Append(F(milTol, 6)).Append(" N) - ").Append(Status(crossMilOk)).Append('\n');
+        }
+
+        b.Append("- points passing: ").Append(passed.ToString(CultureInfo.InvariantCulture)).Append('/')
+            .Append(points.Length.ToString(CultureInfo.InvariantCulture)).Append('\n');
+        b.Append("- result: ").Append(Status(gate.Passed)).Append('\n');
+        return b.ToString();
+    }
+
+    // ------------------------------------------------------------------------------------------------------------
+    // Gate 8: dry MIL sanity logs. These are reported and sanity-checked, not headline acceptance targets, so
+    // off-design dry thrust cannot hide behind the top-speed anchors:
+    //   * dry MIL level top speed at the declared altitude = highest Mach in the fixed scan bracket where full dry
+    //     military thrust T_mil equals level-flight required thrust T_req (root of T_mil - T_req = 0, bisection on
+    //     the TrimLevelEquilibrium required thrust). It must be finite, flyable on the dry branch, inside the
+    //     declared broad Mach band and strictly below the solved AB high top speed at the same altitude.
+    //   * dry MIL Ps at each declared probe = (T_mil - T_req) * V / (m*g), with T_req from TrimLevelEquilibrium at
+    //     that altitude and Mach*a. The level trim must be Trimmed dry and flyable, and Ps finite and >= floor.
+    // ------------------------------------------------------------------------------------------------------------
+    private static string EvaluateDryMilSanity(Gate gate, PerformanceSolver solver, AirframeDefinition definition,
+        AtmosphereService atmosphere, DryMilSanitySpec spec, HighTopSpeedSpec highTop)
+    {
+        var b = new StringBuilder();
+        double weightN = solver.MassKg * GravityMps2;
+        b.Append("- scope: reported + sanity-checked off-design dry (military, no afterburner) probes; these are sanity logs, not headline acceptance targets\n");
+        b.Append("- method: full dry military thrust T_mil from DualRegimePropulsion.Sample(altitude, Mach); level-flight required thrust T_req from TrimLevelEquilibrium(altitude, Mach*a); dry Ps = (T_mil - T_req) * V / (m*g), m*g = ")
+            .Append(F(weightN, 2)).Append(" N\n");
+        if (definition.DualRegimePropulsion is not { } dual)
+        {
+            gate.Fail("airframe has no dual-regime propulsion; dry MIL sanity cannot be evaluated");
+            b.Append("- dual-regime propulsion: absent\n- result: FAIL\n");
+            return b.ToString();
+        }
+
+        if (!dual.HasAfterburnerTables)
+        {
+            gate.Fail("military throttle is 1.0 (no afterburner tables); the dry MIL top speed cannot be compared with an AB top speed");
+            b.Append("- dual-regime propulsion: dry only (u_mil = ").Append(Raw(dual.MilThrottle))
+                .Append(")\n- result: FAIL\n");
+            return b.ToString();
+        }
+
+        double uMil = dual.MilThrottle;
+        DryMilTopSpeedSpec topSpec = spec.TopSpeed;
+        double altitude = topSpec.AltitudeM;
+        double sound = solver.SpeedOfSoundMps(altitude);
+        double DryPs(double mach)
+        {
+            double speed = mach * sound;
+            PerformanceSolver.TrimEquilibrium? trim = solver.TrimLevelEquilibrium(altitude, speed);
+            if (trim is not { } t)
+            {
+                return double.NaN;
+            }
+
+            dual.Sample(altitude, mach, out _, out double mil, out _, out _, out _);
+            return (mil - t.RequiredThrustN) * speed / weightN;
+        }
+
+        // Deterministic fixed-step bracket scan for the highest + -> - crossing of dry Ps(Mach) = T_mil - T_req.
+        int steps = (int)Math.Round((DryMilRootScanMaxMach - DryMilRootScanMinMach) / DryMilRootScanStepMach);
+        double bracketLow = double.NaN;
+        double bracketHigh = double.NaN;
+        double previousMach = double.NaN;
+        double previousPs = double.NaN;
+        for (int i = 0; i <= steps; i++)
+        {
+            double mach = i == steps
+                ? DryMilRootScanMaxMach
+                : DryMilRootScanMinMach + (i * DryMilRootScanStepMach);
+            double ps = DryPs(mach);
+            if (double.IsFinite(ps) && double.IsFinite(previousPs) && previousPs >= 0.0 && ps < 0.0)
+            {
+                bracketLow = previousMach;
+                bracketHigh = mach;
+            }
+
+            previousMach = mach;
+            previousPs = ps;
+        }
+
+        b.Append("- dry MIL level top speed: highest Mach in ").Append(F(DryMilRootScanMinMach, 3)).Append(" .. ")
+            .Append(F(DryMilRootScanMaxMach, 3)).Append(" where T_mil - T_req crosses from positive to negative (bisection on TrimLevelEquilibrium required thrust; dry branch, no AB)\n");
+        double rootMach = double.NaN;
+        if (double.IsFinite(bracketLow) && double.IsFinite(bracketHigh))
+        {
+            double lo = bracketLow;
+            double hi = bracketHigh;
+            bool bisectOk = true;
+            for (int i = 0; i < DryMilRootBisectionIterations; i++)
+            {
+                double mid = 0.5 * (lo + hi);
+                double ps = DryPs(mid);
+                if (!double.IsFinite(ps))
+                {
+                    bisectOk = false;
+                    break;
+                }
+
+                if (ps >= 0.0)
+                {
+                    lo = mid;
+                }
+                else
+                {
+                    hi = mid;
+                }
+            }
+
+            if (bisectOk)
+            {
+                rootMach = 0.5 * (lo + hi);
+            }
+            else
+            {
+                gate.Fail("dry MIL top-speed bisection encountered a non-finite or missing level trim");
+            }
+        }
+        else
+        {
+            gate.Fail($"no dry MIL level top-speed root found in Mach {F(DryMilRootScanMinMach, 3)} .. {F(DryMilRootScanMaxMach, 3)}");
+        }
+
+        double abTopMach = double.NaN;
+        if (ReadTopSpeed(solver, atmosphere, highTop.AltitudeM) is { } abTop)
+        {
+            abTopMach = abTop.Mach;
+        }
+        else
+        {
+            gate.Fail("AB high top speed is unavailable (MaximumLevelSpeed returned null); dry-vs-AB ordering cannot be checked");
+        }
+
+        if (double.IsFinite(rootMach))
+        {
+            double rootSpeed = rootMach * sound;
+            PerformanceSolver.TrimEquilibrium? rootTrim = solver.TrimLevelEquilibrium(altitude, rootSpeed);
+            dual.Sample(altitude, rootMach, out _, out double rootMil, out _, out _, out _);
+            bool inBand = rootMach >= topSpec.MachMin && rootMach <= topSpec.MachMax;
+            gate.Check(inBand, $"dry MIL top speed Mach {F(rootMach, 4)} outside band {F(topSpec.MachMin, 3)} .. {F(topSpec.MachMax, 3)}");
+            bool belowAb = double.IsFinite(abTopMach) && rootMach < abTopMach;
+            gate.Check(belowAb, $"dry MIL top speed Mach {F(rootMach, 4)} is not strictly below AB top speed Mach {F(abTopMach, 4)}");
+            b.Append("- dry MIL level top speed: TAS ").Append(F(rootSpeed, 3)).Append(" m/s, Mach ").Append(F(rootMach, 5))
+                .Append(" - band ").Append(F(topSpec.MachMin, 3)).Append(" .. ").Append(F(topSpec.MachMax, 3)).Append(" - ")
+                .Append(Status(inBand)).Append('\n');
+
+            if (rootTrim is { } trim)
+            {
+                bool rootFinite = double.IsFinite(trim.RequiredThrustN) && double.IsFinite(trim.Throttle) &&
+                    double.IsFinite(trim.Point.AlphaRad) && double.IsFinite(trim.Point.PitchLin);
+                double thrustTol = DryMilRootThrustRelTol * Math.Max(1.0, Math.Abs(rootMil));
+                double thrustDiff = Math.Abs(rootMil - trim.RequiredThrustN);
+                bool thrustOk = rootFinite && double.IsFinite(rootMil) && thrustDiff <= thrustTol;
+                bool rootFlyable = solver.Flyable(trim.Point);
+                bool dryBranch = rootFinite && trim.Throttle <= uMil;
+                gate.Check(rootFinite, "dry MIL top-speed root trim has a non-finite value");
+                gate.Check(thrustOk, $"dry MIL root |T_mil - T_req| {F(thrustDiff, 4)} N exceeds {F(thrustTol, 4)} N");
+                gate.Check(rootFinite && dryBranch, $"dry MIL root throttle {Raw(trim.Throttle)} is not on the dry branch (u_mil {Raw(uMil)})");
+                gate.Check(rootFinite && rootFlyable, "dry MIL top-speed root trim is not flyable (alpha range or stick travel)");
+                b.Append("- dry MIL root trim: status ").Append(trim.Status).Append(", branch ").Append(BranchLabel(definition, trim.Throttle))
+                    .Append(", throttle ").Append(F(trim.Throttle, 5)).Append(", T_mil ").Append(F(rootMil, 4)).Append(" N, T_req ")
+                    .Append(F(trim.RequiredThrustN, 4)).Append(" N, |T_mil - T_req| ").Append(F(thrustDiff, 6)).Append(" N <= ")
+                    .Append(F(thrustTol, 6)).Append(" N - ").Append(Status(thrustOk)).Append("; alpha ").Append(F(RadToDeg(trim.Point.AlphaRad), 3))
+                    .Append(" deg, elevator ").Append(F(100 * trim.Point.PitchLin, 2)).Append(" %, flyable: ").Append(YesNo(rootFlyable))
+                    .Append(", out-of-range: ").Append(Ranges(solver.OutOfRange(altitude, trim.Point))).Append("; dry branch - ")
+                    .Append(Status(rootFinite && dryBranch)).Append("; flyable - ").Append(Status(rootFinite && rootFlyable)).Append('\n');
+            }
+            else
+            {
+                gate.Fail("TrimLevelEquilibrium returned null at the dry MIL top-speed root");
+                b.Append("- dry MIL root trim: none (TrimLevelEquilibrium returned null) - FAIL\n");
+            }
+
+            b.Append("- AB high top speed at ").Append(F(highTop.AltitudeM, 1)).Append(" m: Mach ").Append(F(abTopMach, 5))
+                .Append("; dry MIL top Mach ").Append(F(rootMach, 5)).Append(" < AB top Mach ").Append(F(abTopMach, 5))
+                .Append(" (margin ").Append(F(abTopMach - rootMach, 5)).Append(") - ").Append(Status(belowAb)).Append('\n');
+        }
+        else
+        {
+            b.Append("- dry MIL level top speed: none - FAIL\n");
+            b.Append("- AB high top speed at ").Append(F(highTop.AltitudeM, 1)).Append(" m: Mach ").Append(F(abTopMach, 5)).Append('\n');
+        }
+
+        b.Append('\n');
+        b.Append("| altitude m | Mach | TAS m/s | T_mil kN | T_req kN | dry Ps m/s | Ps floor m/s | trim status | branch | throttle | flyable | out-of-range | result |\n");
+        b.Append("| ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- | ---: | --- | --- | --- |\n");
+        int passed = 0;
+        foreach (DryMilPsProbeSpec probe in spec.PsProbes)
+        {
+            double probeSound = solver.SpeedOfSoundMps(probe.AltitudeM);
+            double probeSpeed = probe.Mach * probeSound;
+            dual.Sample(probe.AltitudeM, probe.Mach, out _, out double mil, out _, out _, out _);
+            PerformanceSolver.TrimEquilibrium? found = solver.TrimLevelEquilibrium(probe.AltitudeM, probeSpeed);
+            string location = $"{F(probe.AltitudeM, 1)} m, Mach {F(probe.Mach, 3)}";
+            if (found is not { } trim)
+            {
+                gate.Fail($"dry MIL Ps probe at {location}: TrimLevelEquilibrium returned null");
+                b.Append("| ").Append(F(probe.AltitudeM, 1)).Append(" | ").Append(F(probe.Mach, 3))
+                    .Append(" | ").Append(F(probeSpeed, 2)).Append(" | ").Append(F(mil / 1000.0, 3))
+                    .Append(" | none | none | ").Append(F(probe.MinPsMps, 3)).Append(" | none | - | - | - | - | FAIL |\n");
+                continue;
+            }
+
+            double psDry = (mil - trim.RequiredThrustN) * probeSpeed / weightN;
+            bool finite = double.IsFinite(mil) && double.IsFinite(trim.RequiredThrustN) && double.IsFinite(psDry) &&
+                double.IsFinite(trim.Throttle) && double.IsFinite(trim.Point.AlphaRad) && double.IsFinite(trim.Point.PitchLin);
+            string branch = BranchLabel(definition, trim.Throttle);
+            bool isTrimmed = trim.Status == PerformanceSolver.TrimStatus.Trimmed;
+            bool dryBranch = branch == "dry";
+            bool flyable = solver.Flyable(trim.Point);
+            bool psOk = finite && psDry >= probe.MinPsMps;
+            bool ok = finite && isTrimmed && dryBranch && flyable && psOk;
+            if (!finite)
+            {
+                gate.Fail($"dry MIL Ps probe at {location}: non-finite value");
+            }
+
+            if (!isTrimmed)
+            {
+                gate.Fail($"dry MIL Ps probe at {location}: status {trim.Status}, expected Trimmed");
+            }
+
+            if (!dryBranch)
+            {
+                gate.Fail($"dry MIL Ps probe at {location}: throttle {F(trim.Throttle, 6)} is on branch {branch}, expected dry");
+            }
+
+            if (finite && !flyable)
+            {
+                gate.Fail($"dry MIL Ps probe at {location}: solved level trim is not flyable (alpha range or stick travel)");
+            }
+
+            if (!psOk)
+            {
+                gate.Fail($"dry MIL Ps probe at {location}: dry Ps {F(psDry, 4)} m/s below floor {F(probe.MinPsMps, 4)} m/s");
+            }
+
+            if (ok)
+            {
+                passed++;
+            }
+
+            b.Append("| ").Append(F(probe.AltitudeM, 1)).Append(" | ").Append(F(probe.Mach, 3)).Append(" | ").Append(F(probeSpeed, 2))
+                .Append(" | ").Append(F(mil / 1000.0, 3)).Append(" | ").Append(F(trim.RequiredThrustN / 1000.0, 3)).Append(" | ")
+                .Append(F(psDry, 3)).Append(" | ").Append(F(probe.MinPsMps, 3)).Append(" | ").Append(trim.Status).Append(" | ")
+                .Append(branch).Append(" | ").Append(F(trim.Throttle, 5)).Append(" | ").Append(YesNo(flyable)).Append(" | ")
+                .Append(Ranges(solver.OutOfRange(probe.AltitudeM, trim.Point))).Append(" | ").Append(Status(ok)).Append(" |\n");
+        }
+
+        b.Append('\n');
+        b.Append("- dry Ps probes passing: ").Append(passed.ToString(CultureInfo.InvariantCulture)).Append('/')
+            .Append(spec.PsProbes.Length.ToString(CultureInfo.InvariantCulture)).Append(" (each requires Trimmed dry level trim, flyable, finite dry Ps >= declared floor)\n");
+        b.Append("- result: ").Append(Status(gate.Passed)).Append('\n');
+        return b.ToString();
+    }
+
+    // ------------------------------------------------------------------------------------------------------------
+    // Gate 9: smooth trim probes. Every declared level and turn probe must be non-null, Trimmed, within the residual
     // limit and on its declared dry/AB throttle branch. The gate additionally needs one passing dry probe and one
     // passing AB probe, so neither branch can silently fall out of the acceptance.
     // ------------------------------------------------------------------------------------------------------------
@@ -1471,7 +2174,7 @@ internal static class EnvelopeAcceptance
     }
 
     // ------------------------------------------------------------------------------------------------------------
-    // Gate 7: light-off gap evidence. The pure throttle inverse MapRequiredThrust and the delivered-thrust side
+    // Gate 10: light-off gap evidence. The pure throttle inverse MapRequiredThrust and the delivered-thrust side
     // ThrustAtThrottle are cross-checked on and around the dry/AB joint at the gap probe:
     //   dry midpoint            -> Trimmed dry, throttle in (0, u_mil)
     //   T_mil                   -> Trimmed dry at u = u_mil

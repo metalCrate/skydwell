@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using SimCli;
@@ -57,8 +58,9 @@ public sealed class EnvelopeAcceptancePackFixture : IDisposable
 }
 
 // End-to-end acceptance-runner tests. Wide bands isolate the runner's pass/fail plumbing from calibration values:
-// the passing case uses the real B2 generated asset with bands far wider than any plausible calibration, and the
-// failing case tightens two bands on the same spec. A final test runs the committed envelope spec when present.
+// the passing case uses the real generated asset with bands far wider than any plausible calibration, and the
+// failing cases tighten one band at a time on the same spec. A final test runs the committed envelope spec when
+// present.
 public sealed class EnvelopeAcceptanceTests : IClassFixture<EnvelopeAcceptancePackFixture>
 {
     private const string AirframeKey = "f16a_supersonic.simdef";
@@ -66,13 +68,15 @@ public sealed class EnvelopeAcceptanceTests : IClassFixture<EnvelopeAcceptancePa
 
     private static readonly string[] GateNames =
     [
-        "top_speed_sea_level", "top_speed_high", "transonic_energy", "transonic_trim_knots", "sustained_turn",
-        "trim_probes", "light_off_gap",
+        "top_speed_sea_level", "top_speed_high", "transonic_energy", "transonic_trim_knots", "sustained_turn_sea_level",
+        "sustained_turn_mid_altitude", "installed_thrust_ab", "dry_mil_sanity", "trim_probes", "light_off_gap",
     ];
 
-    // Wide bands with the probe points of the committed acceptance spec, measured Trimmed on the final asset:
-    //   level 10 km M0.90 -> dry, level 10 km M1.50 -> AB, level 4.6 km M0.80 -> dry,
-    //   turn 4.6 km M0.80 n=3.0 -> dry, turn 4.6 km M0.80 n=7.0 -> AB.
+    // Wide bands with the probe points of the committed acceptance spec. The trim probes are the committed four plus
+    // a third dry level probe, all measured Trimmed on the committed asset: level 10 km M0.90 -> dry, level 10 km
+    // M1.50 -> AB, level 4.6 km M0.80 -> dry; turn 4.6 km M0.80 n=3.0 -> dry, turn 4.6 km M0.80 n=6.0 -> AB. The
+    // 6.0 g AB turn probe (not 7.0 g) is the post-F1 attainable probe; 7.0 g requires about 94.6 kN which the
+    // recalibrated AB deck no longer delivers at 4.6 km M0.80.
     private const string WideSpec = """
 schema_version: 1
 max_load_factor: 9.0
@@ -95,13 +99,53 @@ transonic:
   to_mach: 1.20
   mach_step: 0.01
   min_ps_mps: 0.0
+  elapsed_s_min: 0.0
+  elapsed_s_max: 10000.0
   trim_knots: [0.80, 0.85, 0.90, 0.95, 1.00, 1.05, 1.10, 1.15, 1.20, 1.25]
   max_trim_residual: 1.0e-8
 sustained_turn:
-  altitude_m: 4600.0
-  max_load_factor: 9.0
-  turn_rate_deg_s_min: 0.0
-  turn_rate_deg_s_max: 90.0
+  sea_level:
+    altitude_m: 0.0
+    max_load_factor: 9.0
+    turn_rate_deg_s_min: 0.0
+    turn_rate_deg_s_max: 90.0
+    force_nz_min: 0.0
+    force_nz_max: 30.0
+  mid_altitude:
+    altitude_m: 4600.0
+    max_load_factor: 9.0
+    turn_rate_deg_s_min: 0.0
+    turn_rate_deg_s_max: 90.0
+    force_nz_min: 0.0
+    force_nz_max: 30.0
+installed_thrust:
+  ten_km:
+    altitude_m: 10000.0
+    mach: 1.0
+    thrust_kn_min: 1.0
+    thrust_kn_max: 200.0
+    icas_central_kn: 52.21
+    nesc_reference_kn: 53.93
+  eleven_km:
+    altitude_m: 11000.0
+    mach: 1.0
+    thrust_kn_min: 1.0
+    thrust_kn_max: 200.0
+    icas_central_kn: 45.64
+    nesc_reference_kn: 46.87
+    max_ratio_to_icas: 10.0
+dry_mil_sanity:
+  top_speed:
+    altitude_m: 11000.0
+    mach_min: 0.50
+    mach_max: 2.20
+  ps_probes:
+    - { altitude_m: 6000.0, mach: 0.90, min_ps_mps: 0.0 }
+    - { altitude_m: 6000.0, mach: 1.00, min_ps_mps: 0.0 }
+    - { altitude_m: 7500.0, mach: 0.90, min_ps_mps: 0.0 }
+    - { altitude_m: 7500.0, mach: 1.00, min_ps_mps: 0.0 }
+    - { altitude_m: 9000.0, mach: 0.90, min_ps_mps: 0.0 }
+    - { altitude_m: 9000.0, mach: 1.00, min_ps_mps: 0.0 }
 trim_sanity:
   max_residual: 1.0e-8
   level_probes:
@@ -110,9 +154,15 @@ trim_sanity:
     - { altitude_m: 4600.0, mach: 0.80, branch: dry }
   turn_probes:
     - { altitude_m: 4600.0, mach: 0.80, load_factor: 3.0, branch: dry }
-    - { altitude_m: 4600.0, mach: 0.80, load_factor: 7.0, branch: ab }
+    - { altitude_m: 4600.0, mach: 0.80, load_factor: 6.0, branch: ab }
   gap_probe: { altitude_m: 10000.0, mach: 1.00 }
 """;
+
+    private const string SeaTurnBlock = "  sea_level:\n    altitude_m: 0.0\n    max_load_factor: 9.0\n    turn_rate_deg_s_min: 0.0\n    turn_rate_deg_s_max: 90.0\n    force_nz_min: 0.0\n    force_nz_max: 30.0\n";
+    private const string MidTurnBlock = "  mid_altitude:\n    altitude_m: 4600.0\n    max_load_factor: 9.0\n    turn_rate_deg_s_min: 0.0\n    turn_rate_deg_s_max: 90.0\n    force_nz_min: 0.0\n    force_nz_max: 30.0\n";
+    private const string TenKmBlock = "  ten_km:\n    altitude_m: 10000.0\n    mach: 1.0\n    thrust_kn_min: 1.0\n    thrust_kn_max: 200.0\n    icas_central_kn: 52.21\n    nesc_reference_kn: 53.93\n";
+    private const string ElevenKmBlock = "  eleven_km:\n    altitude_m: 11000.0\n    mach: 1.0\n    thrust_kn_min: 1.0\n    thrust_kn_max: 200.0\n    icas_central_kn: 45.64\n    nesc_reference_kn: 46.87\n    max_ratio_to_icas: 10.0\n";
+    private const string DryPsProbesBlock = "  ps_probes:\n    - { altitude_m: 6000.0, mach: 0.90, min_ps_mps: 0.0 }\n    - { altitude_m: 6000.0, mach: 1.00, min_ps_mps: 0.0 }\n    - { altitude_m: 7500.0, mach: 0.90, min_ps_mps: 0.0 }\n    - { altitude_m: 7500.0, mach: 1.00, min_ps_mps: 0.0 }\n    - { altitude_m: 9000.0, mach: 0.90, min_ps_mps: 0.0 }\n    - { altitude_m: 9000.0, mach: 1.00, min_ps_mps: 0.0 }\n";
 
     private readonly EnvelopeAcceptancePackFixture packs;
     private readonly string scratch;
@@ -156,18 +206,43 @@ trim_sanity:
             Assert.Contains($"| `{gate}` | PASS | none |\n", report, StringComparison.Ordinal);
         }
 
-        // Every sample and probe table is present: 31 transonic rows, knot rows, turn evidence, 5 trim probes and
-        // the 6 light-off-gap boundary rows.
+        // Every sample and probe table is present: 31 transonic rows, knot rows, both turn evidence blocks, thrust
+        // points, dry-MIL sanity rows, 5 trim probes and the 6 light-off-gap boundary rows.
         Assert.Contains("| 0 | 0.900 |", report, StringComparison.Ordinal);
         Assert.Contains("| 30 | 1.200 |", report, StringComparison.Ordinal);
         Assert.Contains("- samples passing: 31/31\n", report, StringComparison.Ordinal);
         Assert.Contains("- measured minimum Ps m/s:", report, StringComparison.Ordinal);
         Assert.Contains("- transonic acceleration time (energy-height trapezoid, Mach 0.900 -> 1.200, g = 9.80665 m/s2):", report, StringComparison.Ordinal);
+        Assert.Contains("- band 0.0000 .. 10000.0000 s - PASS\n", report, StringComparison.Ordinal);
         Assert.Contains("| Mach | source | status | branch | throttle | required N | delivered N | residual |", report, StringComparison.Ordinal);
         Assert.Contains("- knots passing: ", report, StringComparison.Ordinal);
+
+        // Two real turn gates, each reporting bank-g and force Nz separately.
+        Assert.Contains("- turn-rate band deg/s: 0.0000 .. 90.0000\n", report, StringComparison.Ordinal);
+        Assert.Equal(2, CountOccurrences(report, "- turn-rate band deg/s: 0.0000 .. 90.0000\n"));
+        Assert.Contains("- altitude m: 0.00 (a = ", report, StringComparison.Ordinal);
+        Assert.Contains("- altitude m: 4600.00 (a = ", report, StringComparison.Ordinal);
         Assert.Contains("- turn rate deg/s:", report, StringComparison.Ordinal);
-        Assert.Contains("- load factor (1/cos bank):", report, StringComparison.Ordinal);
+        Assert.Contains("- bank-g (1/cos(bank)):", report, StringComparison.Ordinal);
+        Assert.Contains("- load factor reported by EnergyPoint:", report, StringComparison.Ordinal);
+        Assert.Contains("- force Nz = -Fz/(m*g) at solved trim point (full throttle):", report, StringComparison.Ordinal);
+        Assert.Contains("- plausible diagnostic band 0.0000 .. 30.0000 g - PASS", report, StringComparison.Ordinal);
         Assert.Contains("- legacy uncapped BestSustainedTurn(altitude) diagnostic (not gated):", report, StringComparison.Ordinal);
+        Assert.Equal(2, CountOccurrences(report, "- force Nz = -Fz/(m*g) at solved trim point (full throttle):"));
+
+        // Installed-thrust and dry-MIL gates report their measured values, cross-checks and references.
+        Assert.Contains("| ten_km | 10000.0 | 1.000 |", report, StringComparison.Ordinal);
+        Assert.Contains("| eleven_km | 11000.0 | 1.000 |", report, StringComparison.Ordinal);
+        Assert.Contains("- points passing: 2/2\n", report, StringComparison.Ordinal);
+        Assert.Contains("- ICAS central 52.2100 kN -> model/ICAS ratio ", report, StringComparison.Ordinal);
+        Assert.Contains("- gate <= 10.0000", report, StringComparison.Ordinal);
+        Assert.Contains("- cross-check: DualRegimePropulsion.Sample T_ab_max ", report, StringComparison.Ordinal);
+        Assert.Contains("- dry MIL level top speed: TAS ", report, StringComparison.Ordinal);
+        Assert.Contains("- band 0.500 .. 2.200 - PASS\n", report, StringComparison.Ordinal);
+        Assert.Contains("- AB high top speed at 11000.0 m: Mach ", report, StringComparison.Ordinal);
+        Assert.Contains("| altitude m | Mach | TAS m/s | T_mil kN | T_req kN | dry Ps m/s | Ps floor m/s | trim status | branch | throttle | flyable | out-of-range | result |", report, StringComparison.Ordinal);
+        Assert.Contains("- dry Ps probes passing: 6/6", report, StringComparison.Ordinal);
+
         Assert.Contains("- probes passing: 5/5 (dry: 3, ab: 2;", report, StringComparison.Ordinal);
         Assert.Contains("- evidence rows passing: 6/6\n", report, StringComparison.Ordinal);
         Assert.Contains("| dry_midpoint |", report, StringComparison.Ordinal);
@@ -190,13 +265,14 @@ trim_sanity:
     [Fact]
     public void FailingThresholdsReturnExitOneNameTheGatesAndStillWriteTheFailReport()
     {
-        // Narrow the sea-level Mach band above the measured top speed and lift the sustained-turn band above the
-        // measured rate. No other band changes, so exactly these two gates fail on the wide-band fixture.
+        // Narrow the sea-level Mach band above the measured top speed and lift the mid-altitude sustained-turn band
+        // above the measured rate. No other band changes, so exactly these two gates fail on the wide-band fixture.
         string text = WideText
             .Replace("mach_min: 0.5\n    mach_max: 3.0\n    q_kpa_min: 0.0",
                 "mach_min: 2.5\n    mach_max: 3.0\n    q_kpa_min: 0.0", StringComparison.Ordinal)
-            .Replace("turn_rate_deg_s_min: 0.0", "turn_rate_deg_s_min: 30.0", StringComparison.Ordinal)
-            .Replace("turn_rate_deg_s_max: 90.0", "turn_rate_deg_s_max: 31.0", StringComparison.Ordinal);
+            .Replace(MidTurnBlock,
+                MidTurnBlock.Replace("turn_rate_deg_s_min: 0.0", "turn_rate_deg_s_min: 30.0", StringComparison.Ordinal)
+                    .Replace("turn_rate_deg_s_max: 90.0", "turn_rate_deg_s_max: 31.0", StringComparison.Ordinal), StringComparison.Ordinal);
         Assert.NotEqual(WideText, text);
         string spec = WriteSpec("narrow.yaml", text);
         string reportPath = Path.Combine(scratch, "fail-report.md");
@@ -207,12 +283,12 @@ trim_sanity:
 
         // The complete report is still printed; only the acceptance verdict and the two gates change.
         Assert.StartsWith("# Envelope acceptance report\n", report, StringComparison.Ordinal);
-        Assert.EndsWith("acceptance: FAIL (gates: top_speed_sea_level, sustained_turn)\n", report, StringComparison.Ordinal);
+        Assert.EndsWith("acceptance: FAIL (gates: top_speed_sea_level, sustained_turn_mid_altitude)\n", report, StringComparison.Ordinal);
         Assert.Contains("## Gate `top_speed_sea_level` - FAIL\n", report, StringComparison.Ordinal);
-        Assert.Contains("## Gate `sustained_turn` - FAIL\n", report, StringComparison.Ordinal);
+        Assert.Contains("## Gate `sustained_turn_mid_altitude` - FAIL\n", report, StringComparison.Ordinal);
         Assert.Contains("| `top_speed_sea_level` | FAIL |", report, StringComparison.Ordinal);
-        Assert.Contains("| `sustained_turn` | FAIL |", report, StringComparison.Ordinal);
-        foreach (string gate in new[] { "top_speed_high", "transonic_energy", "transonic_trim_knots", "trim_probes", "light_off_gap" })
+        Assert.Contains("| `sustained_turn_mid_altitude` | FAIL |", report, StringComparison.Ordinal);
+        foreach (string gate in GateNames.Where(gate => gate != "top_speed_sea_level" && gate != "sustained_turn_mid_altitude"))
         {
             Assert.Contains($"## Gate `{gate}` - PASS\n", report, StringComparison.Ordinal);
             Assert.Contains($"| `{gate}` | PASS | none |\n", report, StringComparison.Ordinal);
@@ -230,6 +306,8 @@ trim_sanity:
         Assert.Contains("- samples passing: 31/31\n", report, StringComparison.Ordinal);
         Assert.Contains("- probes passing: 5/5 (dry: 3, ab: 2;", report, StringComparison.Ordinal);
         Assert.Contains("- evidence rows passing: 6/6\n", report, StringComparison.Ordinal);
+        Assert.Contains("- points passing: 2/2\n", report, StringComparison.Ordinal);
+        Assert.Contains("- dry Ps probes passing: 6/6", report, StringComparison.Ordinal);
 
         // A FAIL run still writes its report file, byte-identical to stdout, and repeating it is deterministic.
         byte[] fileBytes = File.ReadAllBytes(reportPath);
@@ -240,12 +318,92 @@ trim_sanity:
         Assert.Equal(report, repeat.StandardOutput);
     }
 
+    public static IEnumerable<object[]> NewRevisionGateFailures()
+    {
+        string wide = WideText;
+
+        yield return
+        [
+            "transonic-elapsed-window-short", wide.Replace("  elapsed_s_min: 0.0\n  elapsed_s_max: 10000.0", "  elapsed_s_min: 1000.0\n  elapsed_s_max: 2000.0", StringComparison.Ordinal),
+            "transonic_energy", "- band 1000.0000 .. 2000.0000 s - FAIL\n", "outside band 1000.0000 .. 2000.0000 s",
+        ];
+        yield return
+        [
+            "transonic-elapsed-window-long", wide.Replace("  elapsed_s_min: 0.0\n  elapsed_s_max: 10000.0", "  elapsed_s_min: 0.0\n  elapsed_s_max: 1.0", StringComparison.Ordinal),
+            "transonic_energy", "- band 0.0000 .. 1.0000 s - FAIL\n", "outside band 0.0000 .. 1.0000 s",
+        ];
+        yield return
+        [
+            "sea-level-turn-rate-band",
+            wide.Replace(SeaTurnBlock, SeaTurnBlock.Replace("turn_rate_deg_s_min: 0.0", "turn_rate_deg_s_min: 30.0", StringComparison.Ordinal).Replace("turn_rate_deg_s_max: 90.0", "turn_rate_deg_s_max: 31.0", StringComparison.Ordinal), StringComparison.Ordinal),
+            "sustained_turn_sea_level", "- band 30.0000 .. 31.0000 - FAIL\n", "outside band 30.0000 .. 31.0000 deg/s",
+        ];
+        yield return
+        [
+            "sea-level-force-nz-plausible-band",
+            wide.Replace(SeaTurnBlock, SeaTurnBlock.Replace("force_nz_min: 0.0", "force_nz_min: 8.0", StringComparison.Ordinal), StringComparison.Ordinal),
+            "sustained_turn_sea_level", "outside plausible diagnostic band 8.0000 .. 30.0000 g", "outside plausible diagnostic band 8.0000 .. 30.0000 g",
+        ];
+        yield return
+        [
+            "ten-km-absolute-thrust-band",
+            wide.Replace(TenKmBlock, TenKmBlock.Replace("thrust_kn_min: 1.0", "thrust_kn_min: 200.0", StringComparison.Ordinal).Replace("thrust_kn_max: 200.0", "thrust_kn_max: 300.0", StringComparison.Ordinal), StringComparison.Ordinal),
+            "installed_thrust_ab", " - band 200.000 .. 300.000 kN - FAIL\n", "ten_km: T_ab_max ",
+        ];
+        yield return
+        [
+            "eleven-km-icas-ratio",
+            wide.Replace(ElevenKmBlock, ElevenKmBlock.Replace("max_ratio_to_icas: 10.0", "max_ratio_to_icas: 0.5", StringComparison.Ordinal), StringComparison.Ordinal),
+            "installed_thrust_ab", "exceeds 0.5000", "eleven_km: model/ICAS ratio ",
+        ];
+        yield return
+        [
+            "dry-mil-top-speed-band",
+            wide.Replace("    mach_min: 0.50\n    mach_max: 2.20\n", "    mach_min: 2.10\n    mach_max: 2.20\n", StringComparison.Ordinal),
+            "dry_mil_sanity", "- band 2.100 .. 2.200 - FAIL\n", "outside band 2.100 .. 2.200",
+        ];
+        yield return
+        [
+            "dry-mil-ps-floor",
+            wide.Replace("    - { altitude_m: 6000.0, mach: 0.90, min_ps_mps: 0.0 }", "    - { altitude_m: 6000.0, mach: 0.90, min_ps_mps: 1000.0 }", StringComparison.Ordinal),
+            "dry_mil_sanity", "below floor 1000.0000 m/s", "dry MIL Ps probe at 6000.0 m, Mach 0.900: dry Ps ",
+        ];
+    }
+
+    [Theory]
+    [MemberData(nameof(NewRevisionGateFailures))]
+    public void NewRevisionGatesFailIndependentlyWhenTheirOwnBandIsTightened(string name, string yaml, string expectedGate, string reportFragment, string failedCheckFragment)
+    {
+        Assert.NotEqual(WideText, yaml);
+        string spec = WriteSpec($"gate-fail-{name}.yaml", yaml);
+        string reportPath = Path.Combine(scratch, $"gate-fail-{name}.md");
+        CliResult result = RunCli("envelope", packs.PacksDirectory, AirframeKey, "9300", spec, reportPath);
+        Assert.Equal(1, result.ExitCode);
+        Assert.Equal("", result.StandardError);
+        string report = result.StandardOutput;
+        Assert.StartsWith("# Envelope acceptance report\n", report, StringComparison.Ordinal);
+        Assert.EndsWith($"acceptance: FAIL (gates: {expectedGate})\n", report, StringComparison.Ordinal);
+        Assert.Contains($"## Gate `{expectedGate}` - FAIL\n", report, StringComparison.Ordinal);
+        Assert.Contains($"| `{expectedGate}` | FAIL |", report, StringComparison.Ordinal);
+        Assert.Contains(reportFragment, report, StringComparison.Ordinal);
+        Assert.Contains(failedCheckFragment, report, StringComparison.Ordinal);
+        foreach (string gate in GateNames.Where(gate => gate != expectedGate))
+        {
+            Assert.Contains($"## Gate `{gate}` - PASS\n", report, StringComparison.Ordinal);
+            Assert.Contains($"| `{gate}` | PASS | none |\n", report, StringComparison.Ordinal);
+        }
+
+        byte[] fileBytes = File.ReadAllBytes(reportPath);
+        Assert.True(fileBytes.AsSpan().SequenceEqual(Encoding.UTF8.GetBytes(report)),
+            "failing report file bytes must equal the stdout report as UTF-8 without BOM");
+    }
+
     public static IEnumerable<object[]> MalformedSpecs()
     {
         string wide = WideText;
         yield return ["unknown-root-key", wide + "\nextra_section: 1\n"];
         yield return ["unknown-probe-key", wide.Replace("mach: 0.90, branch: dry }", "mach: 0.90, branch: dry, extra: 1 }", StringComparison.Ordinal)];
-        yield return ["unknown-sustained-turn-key", wide.Replace("  turn_rate_deg_s_max: 90.0\n", "  turn_rate_deg_s_max: 90.0\n  extra: 1\n", StringComparison.Ordinal)];
+        yield return ["unknown-sustained-turn-key", wide.Replace("    force_nz_max: 30.0\n  mid_altitude:", "    force_nz_max: 30.0\n    extra: 1\n  mid_altitude:", StringComparison.Ordinal)];
         yield return ["wrong-schema-version", wide.Replace("schema_version: 1\n", "schema_version: 2\n", StringComparison.Ordinal)];
         yield return ["fractional-schema-version", wide.Replace("schema_version: 1\n", "schema_version: 1.0\n", StringComparison.Ordinal)];
         yield return ["nan-value", wide.Replace("q_kpa_max: 400.0", "q_kpa_max: .nan", StringComparison.Ordinal)];
@@ -256,8 +414,47 @@ trim_sanity:
         yield return ["inverted-q-band", wide.Replace("q_kpa_min: 0.0", "q_kpa_min: 500.0", StringComparison.Ordinal)];
         yield return ["invalid-branch", wide.Replace("mach: 0.90, branch: dry }", "mach: 0.90, branch: wet }", StringComparison.Ordinal)];
         yield return ["duplicate-key", wide.Replace("branch: dry }", "branch: dry, branch: dry }", StringComparison.Ordinal)];
-        yield return ["sustained-cap-above-declared-max", wide.Replace("  max_load_factor: 9.0\n", "  max_load_factor: 10.0\n", StringComparison.Ordinal)];
+        yield return ["sustained-cap-above-declared-max", wide.Replace("  sea_level:\n    altitude_m: 0.0\n    max_load_factor: 9.0\n", "  sea_level:\n    altitude_m: 0.0\n    max_load_factor: 10.0\n", StringComparison.Ordinal)];
+        yield return ["mid-altitude-cap-above-declared-max", wide.Replace("  mid_altitude:\n    altitude_m: 4600.0\n    max_load_factor: 9.0\n", "  mid_altitude:\n    altitude_m: 4600.0\n    max_load_factor: 10.0\n", StringComparison.Ordinal)];
         yield return ["yaml-syntax-error", wide.Replace("schema_version: 1\n", "schema_version: [1\n", StringComparison.Ordinal)];
+
+        // Transonic elapsed-time band validation.
+        yield return ["missing-elapsed-min", wide.Replace("  elapsed_s_min: 0.0\n", "", StringComparison.Ordinal)];
+        yield return ["missing-elapsed-max", wide.Replace("  elapsed_s_max: 10000.0\n", "", StringComparison.Ordinal)];
+        yield return ["inverted-elapsed-band", wide.Replace("  elapsed_s_min: 0.0\n  elapsed_s_max: 10000.0", "  elapsed_s_min: 100.0\n  elapsed_s_max: 50.0", StringComparison.Ordinal)];
+        yield return ["negative-elapsed-min", wide.Replace("  elapsed_s_min: 0.0\n", "  elapsed_s_min: -1.0\n", StringComparison.Ordinal)];
+
+        // Sustained-turn gates: both altitude entries, force-Nz bands and caps are strict.
+        yield return ["missing-sustained-turn-sea-level", wide.Replace(SeaTurnBlock, "", StringComparison.Ordinal)];
+        yield return ["missing-sustained-turn-mid-altitude", wide.Replace(MidTurnBlock, "", StringComparison.Ordinal)];
+        yield return ["inverted-sea-level-turn-band", wide.Replace(SeaTurnBlock, SeaTurnBlock.Replace("turn_rate_deg_s_min: 0.0", "turn_rate_deg_s_min: 90.0", StringComparison.Ordinal).Replace("turn_rate_deg_s_max: 90.0", "turn_rate_deg_s_max: 10.0", StringComparison.Ordinal), StringComparison.Ordinal)];
+        yield return ["inverted-force-nz-band", wide.Replace(SeaTurnBlock, SeaTurnBlock.Replace("force_nz_min: 0.0", "force_nz_min: 20.0", StringComparison.Ordinal).Replace("force_nz_max: 30.0", "force_nz_max: 10.0", StringComparison.Ordinal), StringComparison.Ordinal)];
+        yield return ["missing-force-nz-fields", wide.Replace(SeaTurnBlock, "  sea_level:\n    altitude_m: 0.0\n    max_load_factor: 9.0\n    turn_rate_deg_s_min: 0.0\n    turn_rate_deg_s_max: 90.0\n", StringComparison.Ordinal)];
+
+        // Installed-thrust gates: required bands and positive references.
+        yield return ["unknown-installed-thrust-key", wide.Replace("    max_ratio_to_icas: 10.0\n", "    max_ratio_to_icas: 10.0\n    extra: 1\n", StringComparison.Ordinal)];
+        yield return ["missing-max-ratio-to-icas", wide.Replace("    max_ratio_to_icas: 10.0\n", "", StringComparison.Ordinal)];
+        yield return ["nonpositive-max-ratio-to-icas", wide.Replace("max_ratio_to_icas: 10.0", "max_ratio_to_icas: 0.0", StringComparison.Ordinal)];
+        yield return ["inverted-ten-km-thrust-band", wide.Replace(TenKmBlock, TenKmBlock.Replace("thrust_kn_min: 1.0", "thrust_kn_min: 300.0", StringComparison.Ordinal), StringComparison.Ordinal)];
+        yield return ["nonpositive-thrust-min", wide.Replace(TenKmBlock, TenKmBlock.Replace("thrust_kn_min: 1.0", "thrust_kn_min: 0.0", StringComparison.Ordinal), StringComparison.Ordinal)];
+        yield return ["non-finite-thrust-bound", wide.Replace(TenKmBlock, TenKmBlock.Replace("thrust_kn_max: 200.0", "thrust_kn_max: 1.0e999", StringComparison.Ordinal), StringComparison.Ordinal)];
+        yield return ["nonpositive-icas-reference", wide.Replace("icas_central_kn: 52.21", "icas_central_kn: 0.0", StringComparison.Ordinal)];
+        yield return ["inverted-eleven-km-thrust-band", wide.Replace(ElevenKmBlock, ElevenKmBlock.Replace("thrust_kn_max: 200.0", "thrust_kn_max: 0.5", StringComparison.Ordinal), StringComparison.Ordinal)];
+        yield return ["missing-ten-km", wide.Replace(TenKmBlock, "", StringComparison.Ordinal)];
+        yield return ["missing-eleven-km", wide.Replace(ElevenKmBlock, "", StringComparison.Ordinal)];
+
+        // Dry-MIL sanity gates: required top-speed band inside the root scan, altitude agreement, probes.
+        yield return ["missing-dry-mil-sanity", wide.Replace("dry_mil_sanity:\n", "dry_mil_sanity_extra:\n", StringComparison.Ordinal)];
+        yield return ["missing-dry-top-speed", wide.Replace("  top_speed:\n    altitude_m: 11000.0\n    mach_min: 0.50\n    mach_max: 2.20\n", "", StringComparison.Ordinal)];
+        yield return ["inverted-dry-top-band", wide.Replace("    mach_min: 0.50\n    mach_max: 2.20\n", "    mach_min: 1.90\n    mach_max: 0.80\n", StringComparison.Ordinal)];
+        yield return ["dry-top-band-outside-root-scan", wide.Replace("    mach_min: 0.50\n    mach_max: 2.20\n", "    mach_min: 0.50\n    mach_max: 2.50\n", StringComparison.Ordinal)];
+        yield return ["dry-top-altitude-mismatch", wide.Replace("  top_speed:\n    altitude_m: 11000.0\n    mach_min: 0.50\n    mach_max: 2.20\n", "  top_speed:\n    altitude_m: 10000.0\n    mach_min: 0.50\n    mach_max: 2.20\n", StringComparison.Ordinal)];
+        yield return ["empty-dry-ps-probes", wide.Replace(DryPsProbesBlock, "  ps_probes: []\n", StringComparison.Ordinal)];
+        yield return ["missing-dry-ps-probes", wide.Replace(DryPsProbesBlock, "", StringComparison.Ordinal)];
+        yield return ["unknown-dry-ps-probe-key", wide.Replace("    - { altitude_m: 6000.0, mach: 0.90, min_ps_mps: 0.0 }", "    - { altitude_m: 6000.0, mach: 0.90, min_ps_mps: 0.0, extra: 1 }", StringComparison.Ordinal)];
+        yield return ["negative-dry-ps-floor", wide.Replace("    - { altitude_m: 6000.0, mach: 0.90, min_ps_mps: 0.0 }", "    - { altitude_m: 6000.0, mach: 0.90, min_ps_mps: -1.0 }", StringComparison.Ordinal)];
+        yield return ["non-finite-dry-ps-floor", wide.Replace("    - { altitude_m: 6000.0, mach: 0.90, min_ps_mps: 0.0 }", "    - { altitude_m: 6000.0, mach: 0.90, min_ps_mps: .nan }", StringComparison.Ordinal)];
+        yield return ["invalid-dry-ps-probe-mach", wide.Replace("    - { altitude_m: 6000.0, mach: 0.90, min_ps_mps: 0.0 }", "    - { altitude_m: 6000.0, mach: 0.0, min_ps_mps: 0.0 }", StringComparison.Ordinal)];
     }
 
     [Theory]
@@ -349,6 +546,19 @@ trim_sanity:
     }
 
     private readonly record struct CliResult(int ExitCode, string StandardOutput, string StandardError);
+
+    private static int CountOccurrences(string text, string value)
+    {
+        int count = 0;
+        int index = 0;
+        while ((index = text.IndexOf(value, index, StringComparison.Ordinal)) >= 0)
+        {
+            count++;
+            index += value.Length;
+        }
+
+        return count;
+    }
 
     private static CliResult RunCli(params string[] arguments)
     {
