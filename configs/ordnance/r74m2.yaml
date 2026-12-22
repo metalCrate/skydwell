@@ -20,8 +20,8 @@ aero:
   dist_from_cm_to_stab_m: 0.25      # [MODEL] positive aft static margin
   wdk_lin: [0.12, 0.25, 0.25]       # [MODEL] axial/transverse rotational damping
   # [MODEL] Cropped-fin WVR drag look with a pronounced transonic peak near
-  # M 1.15; the high-Mach tail is shaped to keep an 11 km M1.2 launch in the
-  # stated M2.7-3.1 peak-speed class instead of running away at low density.
+  # M 1.15; the high-Mach tail rises steeply above M 2.5 to keep 5-11 km launches
+  # in the stated M 2.5-3.0 peak-speed class instead of running away at low density.
   drag_curve:
     - [0.0, 0.33]
     - [0.5, 0.35]
@@ -30,16 +30,16 @@ aero:
     - [1.15, 0.80]
     - [1.5, 0.75]
     - [2.0, 0.80]
-    - [2.5, 0.95]
-    - [3.0, 1.05]
-    - [4.0, 1.10]
+    - [2.5, 1.15]
+    - [3.0, 2.50]
+    - [4.0, 2.75]
 
 motor:
   stages:
     - delay_s: 0.0
       burn_time_s: 6.5              # stretched R-74M2 burn class (5.5-6.0 s on R-74M)
       propellant_mass_kg: 30.0      # [MODEL] leaves 87 kg dry; M2 carries more than M1
-      sea_level_thrust_n: 12000.0   # [MODEL] tuned for ~M2.3-3.1 class in this drag model
+      sea_level_thrust_n: 12000.0   # [MODEL] tuned for M2.5-3.0 at 5-11 km (~M2.16 at sea level)
       vacuum_thrust_n: 12500.0      # [MODEL] ~12 kN class at 11 km; ballpark, not nameplate
 
 guidance:
@@ -87,7 +87,7 @@ ir_seeker:
   mwir_blip_noise_coefficient_wm2: 1.0e-9
   near_uv_blip_noise_coefficient_wm2: 2.0e-13
   near_uv_noise_equivalent_irradiance_wm2: 5.0e-8
-  field_of_view_rad: 0.0305432619099008 # 3.5 deg full FOV half-angle model default
+  field_of_view_rad: 0.0305432619099008 # 1.75 deg half-angle (3.5 deg full FOV) model default
   gimbal_limit_rad: 1.3089969389957472  # +/-75 deg off-boresight
   max_slew_rate_radps: 1.0471975511965976 # ~60 deg/s
   reticle_gain_radps_per_unit: 2.0

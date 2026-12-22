@@ -26,10 +26,10 @@ The R-74M2 asset separates user-supplied 2026-12-22 family baseline targets from
 | `ir_seeker.fpa_update_hz` / `guidance.terminal_hz` | `60.0` Hz (`guidance.midcourse_hz: 0.0`) | User target sheet |
 | `motor.stages[0].burn_time_s` | `6.5` s (`delay_s: 0.0`) | User target sheet (stretched solid motor) |
 | `inertia_kgm2` | `[0.36, 72.0]` kg·m² | `[MODEL]` slender-body estimate (~+11 kg vs R-74M) |
-| `aero` (`cx_k_lin`, `dist_from_cm_to_stab_m`, `wdk_lin`, `drag_curve`) | `1.4`, `0.25` m, `[0.12, 0.25, 0.25]`, 10-point curve peaking at `0.80` (`M 1.15`) | `[MODEL]` high-drag cropped-fin curve tuned so `11 km` `M 1.2` launch stays in `M 2.7–3.1` class |
-| `motor.stages[0]` mass & thrust | `30.0` kg propellant (`87.0` kg dry), `12000.0` N SL / `12500.0` N vac | `[MODEL]` tuned to land in `~Mach 2.5–3.0` peak burnout class (`700–800 m/s` low, `900–1000 m/s` high) |
+| `aero` (`cx_k_lin`, `dist_from_cm_to_stab_m`, `wdk_lin`, `drag_curve`) | `1.4`, `0.25` m, `[0.12, 0.25, 0.25]`, 10-point curve peaking at `0.80` (`M 1.15`) and rising to `1.15`/`2.50`/`2.75` at `M 2.5`/`3.0`/`4.0` | `[MODEL]` high-drag cropped-fin curve tuned so `5–11 km` launches land in `M 2.5–3.0` instead of running away at low density |
+| `motor.stages[0]` mass & thrust | `30.0` kg propellant (`87.0` kg dry), `12000.0` N SL / `12500.0` N vac | `[MODEL]` tuned for `M 2.5–3.0` peak burnout at `5 km` (`M 2.54`, `813.7 m/s`) and `11.1 km` (`M 2.97`, `876.8 m/s`); dense sea-level air limits a `100 m` `M 0.85` shot to `M 2.16` (`734.1 m/s`) |
 | `guidance` control & GNC | `pn_gain: 4.0`, `apn_gain: 2.0`, `cn_alpha_per_rad: 24.0`, `cn_max: 10.0`, `induced_drag_k: 0.08`, `fin_*`, `tvc_max_rad: 0.18`, `max_rate_radps: 6.0`, `rate_kp: 12.0`, `aoa_kp: 5.0`, `ins`, `angle_only_pn`, `lobl_fov_only`, `nominal_closing_speed_mps: 700.0`, `digital_hybrid_gnc`, `ins_or_optical_expansion`, `[roll_rate_damper, imu_ins, vertical_reference]` | `[MODEL]` high-AoA/TVC WVR GNC defaults without GNSS |
-| `ir_seeker` radiometric & IRCCM | `field_of_view_rad: 0.0305432619099008` (`3.5 deg` full FOV half-angle; `ifov_rad = 2*FOV/64`), `coolant_duration_s: 0.0` (closed-cycle), Gen 4 NEI/BLIP/IRCCM/NCC/AGC defaults | `[MODEL]` Gen 4 IIR defaults with dual-band and IRCCM parameters explicit |
+| `ir_seeker` radiometric & IRCCM | `field_of_view_rad: 0.0305432619099008` (`1.75 deg` half-angle / `3.5 deg` full FOV; `ifov_rad = 2*FOV/64`), `coolant_duration_s: 0.0` (closed-cycle), Gen 4 NEI/BLIP/IRCCM/NCC/AGC defaults | `[MODEL]` Gen 4 IIR defaults with dual-band and IRCCM parameters explicit |
 
 ## Engine limits and deferred follow-ons
 
@@ -43,13 +43,13 @@ The MilSim ordnance schema and Gen 4 IIR kernel impose five structural boundarie
 
 ## Config inventory and hash transition
 
-Adding `configs/ordnance/r74m2.yaml` intentionally advances the `configs/` inventory from `16` to `17` `.simdef` packs and updates `ConfigSetHash` from `0x9e3ec49cd3871533` to `0xdf49a30f8054e744`.
+Adding `configs/ordnance/r74m2.yaml` intentionally advances the `configs/` inventory from `16` to `17` `.simdef` packs and updates `ConfigSetHash` from `0x9e3ec49cd3871533` to `0x2f4fb5ed70f418f2`.
 
-- `ordnance/r74m2.simdef` bakes deterministically to `894` bytes (SHA-256 `F2F2F937315E87995193F8ECB569D8F23EA5F619EFE57AB08BE5A44E4B5051A9`).
+- `ordnance/r74m2.simdef` bakes deterministically to `894` bytes (SHA-256 `7FADCF68EF6DEE0E0946A43E7E4752CF5F0FF98EC030B8919FEECDEFBCC76DA5`).
 - `packs.txt` changes from `527` bytes (SHA-256 `432AADFC7CE4A5D6D13FA46903B804FA4D8C56F7C5C1ADD5D36FB10677070190`) to `549` bytes (SHA-256 `E74875B95EB63C4EB5E2EBF009D0F5A49C2556834B5EFAE374D4F7EA7DB65218`).
 - All `16` pre-existing `.simdef` packs retain their exact frozen byte lengths and SHA-256 digests. In `SimTests/B1LegacyGoldenTests.cs`, airframe trajectory positions are unchanged and only the `ConfigSetHash`-dependent trajectory and snapshot digests were refreshed. `SimTests/ReferenceConfigTests.cs` updates the ordnance count from `2` to `3` and adds `ordnance/r74m2.simdef`, and `SimTests/SensorConfigTests.cs` updates the pinned `ConfigSetHash`.
 
-**Note for `daily-audit-cleanup-20261222` (events `1782` / `1784`):** criterion `c4_docs_gates_and_review` of `daily-audit-cleanup-20261222` was registered against the pre-R-74M2 baseline (`0x9e3ec49cd3871533`) and requires leaving `configs/` untouched. Once `r74m2-ballpark-config` lands on `main`, `daily-audit-cleanup-20261222` preserves the new `17`-pack `configs/` baseline at `0xdf49a30f8054e744` without further `configs/` edits.
+**Note for `daily-audit-cleanup-20261222` (events `1782` / `1784`):** criterion `c4_docs_gates_and_review` of `daily-audit-cleanup-20261222` was registered against the pre-R-74M2 baseline (`0x9e3ec49cd3871533`) and requires leaving `configs/` untouched. Once `r74m2-ballpark-config` lands on `main`, `daily-audit-cleanup-20261222` preserves the new `17`-pack `configs/` baseline at `0x2f4fb5ed70f418f2` without further `configs/` edits.
 
 ## Validation evidence
 
@@ -59,14 +59,14 @@ All gates below were run on the candidate state prior to committing (`R74M2Confi
 | --- | --- |
 | `dotnet format --verify-no-changes --no-restore` | exit 0 (only known workspace-load warning) |
 | `dotnet build -c Release -m:1 -nodeReuse:false --nologo` | succeeded, 0 warnings, 0 errors |
-| Full Release suite via `Skydwell.XunitRunner.dll` | **1436 total, 1432 passed, 0 failed, 4 skipped** (`xunit_seconds=74.821`, `wall_seconds=74.967`) |
-| `-p:SimInvariants=true` Release build & suite via `Skydwell.XunitRunner.dll` | build 0 warnings / 0 errors; **1442 total, 1438 passed, 0 failed, 4 skipped** (`xunit_seconds=80.622`, `wall_seconds=80.702`); normal Release rebuilt afterward (0 warnings, 0 errors) |
-| `dotnet run --project SimCli -c Release --no-build -- verify-configs configs/` | exit 0: `atmospheres=1 terrains=1 config-set-hash=0xdf49a30f8054e744 airframes=4` |
+| Full Release suite via `Skydwell.XunitRunner.dll` | **1436 total, 1432 passed, 0 failed, 4 skipped** (`xunit_seconds=70.879`, `wall_seconds=70.966`) |
+| `-p:SimInvariants=true` Release build & suite via `Skydwell.XunitRunner.dll` | build 0 warnings / 0 errors; **1442 total, 1438 passed, 0 failed, 4 skipped** (`xunit_seconds=69.478`, `wall_seconds=69.555`); normal Release rebuilt afterward (0 warnings, 0 errors) |
+| `dotnet run --project SimCli -c Release --no-build -- verify-configs configs/` | exit 0: `atmospheres=1 terrains=1 config-set-hash=0x2f4fb5ed70f418f2 airframes=4` |
 
 ## Independent review
 
-- **Request / run / outcome:** pending independent Pi review on the committed candidate.
-- **Verdict / findings:** pending.
+- **Round 1 (`#1790` / run `93abce99a05d40078cf93ed21b1a6752` / outcome `#1791` on `c5fc2d4cb75ffa5998586c41d4232f415fbb6c77`):** `changes_requested` (`SCOPE: continue`), 1 medium finding (peak-speed test m/s bounds vs Mach 2.5–3.0 class) and 2 low findings (FOV comment wording, missing explicit `midcourse_datalink: false` assertion). Report preserved at [review-1790-93abce99a05d40078cf93ed21b1a6752.md](review-1790-93abce99a05d40078cf93ed21b1a6752.md). All three findings are addressed in the follow-up candidate commit.
+- **Round 2:** pending independent Pi review on the updated candidate commit.
 
 ## Repository hygiene
 

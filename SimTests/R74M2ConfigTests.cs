@@ -33,8 +33,9 @@ public sealed class R74M2ConfigTests
         Assert.Equal(0.33, def.EvaluateCd(0.0), 12);
         Assert.Equal(0.39, def.EvaluateCd(0.8), 12);
         Assert.Equal(0.80, def.EvaluateCd(1.15), 12);
-        Assert.Equal(0.95, def.EvaluateCd(2.5), 12);
-        Assert.Equal(1.10, def.EvaluateCd(4.0), 12);
+        Assert.Equal(1.15, def.EvaluateCd(2.5), 12);
+        Assert.Equal(2.50, def.EvaluateCd(3.0), 12);
+        Assert.Equal(2.75, def.EvaluateCd(4.0), 12);
 
         Assert.Equal(1, def.MotorStages.Length);
         OrdnanceMotorStage stage = def.MotorStages[0];
@@ -63,6 +64,13 @@ public sealed class R74M2ConfigTests
         Assert.Equal(6.0, seeker.AcquisitionSnrThreshold, 12);
         Assert.Equal(3.0, seeker.TrackSnrThreshold, 12);
 
+        string yamlPath = Path.Combine(RepoConfigRoot(), "ordnance", "r74m2.yaml");
+        string yamlText = File.ReadAllText(yamlPath);
+        Assert.Contains("midcourse_datalink: false", yamlText, StringComparison.Ordinal);
+        Assert.DoesNotContain("midcourse_datalink: true", yamlText, StringComparison.Ordinal);
+        Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(
+            yamlText.Replace("midcourse_datalink: false", "midcourse_datalink: true", StringComparison.Ordinal)));
+
         OrdnanceGuidanceDefinition guidance = Assert.IsType<OrdnanceGuidanceDefinition>(def.Guidance);
         Assert.Equal(0.0, guidance.MidcourseHz, 12);
         Assert.Equal(60.0, guidance.TerminalHz, 12);
@@ -90,12 +98,28 @@ public sealed class R74M2ConfigTests
     public void R74M2BallparkMotorAndDragLandInRequestedPeakSpeedClass()
     {
         SimDefSet assets = ConfigBaker.VerifyDirectory(RepoConfigRoot());
-        Assert.InRange(PeakSpeedMps(assets, 100.0, 290.0), 700.0, 800.0);
-        Assert.InRange(PeakSpeedMps(assets, 11100.0, 355.0), 900.0, 1000.0);
+
+        // Medium- and high-altitude launches land squarely in the requested Mach 2.5-3.0 burnout class;
+        // dense sea-level air limits a subsonic M 0.85 shot to the lower M 2.0-2.4 band.
+        (double lowPeakMps, double lowPeakMach) = PeakKinematics(assets, 100.0, 290.0);
+        Assert.InRange(lowPeakMach, 2.0, 2.4);
+        Assert.InRange(lowPeakMps, 680.0, 815.0);
+
+        (double midPeakMps, double midPeakMach) = PeakKinematics(assets, 5000.0, 300.0);
+        Assert.InRange(midPeakMach, 2.5, 3.0);
+        Assert.InRange(midPeakMps, 800.0, 880.0);
+
+        (double highPeakMps, double highPeakMach) = PeakKinematics(assets, 11100.0, 355.0);
+        Assert.InRange(highPeakMach, 2.5, 3.0);
+        Assert.InRange(highPeakMps, 738.0, 885.0);
     }
 
-    private static double PeakSpeedMps(SimDefSet assets, double altitudeM, double launchSpeedMps)
+    private static (double PeakSpeedMps, double PeakMach) PeakKinematics(
+        SimDefSet assets,
+        double altitudeM,
+        double launchSpeedMps)
     {
+        AtmosphereService atmosphere = assets.Atmospheres["standard-atmosphere.simdef"];
         var initial = new OrdnanceState(
             new Vec3d(0, 0, altitudeM),
             new Vec3d(launchSpeedMps, 0, 0),
@@ -104,7 +128,9 @@ public sealed class R74M2ConfigTests
             0.0);
         SimWorld world = SimWorld.CreateOrdnance(
             1.0 / 120.0, 1UL, 16, 16, assets, R74M2Key, "standard-atmosphere.simdef", in initial);
-        double peak = launchSpeedMps;
+        double peakSpeed = launchSpeedMps;
+        double initialSound = atmosphere.Sample(initial.PositionM, 0.0).SpeedOfSoundMps;
+        double peakMach = launchSpeedMps / initialSound;
         for (int tick = 0; tick < 10 * 120; tick++)
         {
             SimWorld.AdvanceSteps(ref world, default, 1, 1.0 / 120.0);
@@ -112,10 +138,13 @@ public sealed class R74M2ConfigTests
                 (world.OrdnanceState.VelocityMps.X * world.OrdnanceState.VelocityMps.X) +
                 (world.OrdnanceState.VelocityMps.Y * world.OrdnanceState.VelocityMps.Y) +
                 (world.OrdnanceState.VelocityMps.Z * world.OrdnanceState.VelocityMps.Z));
-            peak = Math.Max(peak, speed);
+            double sound = atmosphere.Sample(world.OrdnanceState.PositionM, world.OrdnanceState.FlightTimeS)
+                .SpeedOfSoundMps;
+            peakSpeed = Math.Max(peakSpeed, speed);
+            peakMach = Math.Max(peakMach, speed / sound);
         }
 
-        return peak;
+        return (peakSpeed, peakMach);
     }
 
     private static string RepoConfigRoot()
