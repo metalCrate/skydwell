@@ -86,7 +86,7 @@ dotnet calibration/tools/AircraftTuner/bin/Release/net8.0/AircraftTuner.dll tune
   frontier, directional boundaries, retired-band disclosure and margins. F1 baseline before the
   tune failed the target-corner overshoot (0.72063 > 0.70) and 1 km M1.32 load late zero
   crossings (3 > 2).
-- **B2R_4 asset finalization** (this commit): the generator bakes only the reviewed B2R_3 winner
+- **B2R_4 asset finalization** (commit `0c435c50`): the generator bakes only the reviewed B2R_3 winner
   gains - yaw damping 1.20 -> 1.50 s, pitch damping 2.40 -> 2.49 s, load-factor proportional
   0.07 -> 0.0635, integral 0.30 -> 0.3155 /s; roll damping 0.35 s, pitch-tail exponent 1.0 and
   lateral-tail exponent 0.0 were already the authored defaults and are unchanged, so both gain
