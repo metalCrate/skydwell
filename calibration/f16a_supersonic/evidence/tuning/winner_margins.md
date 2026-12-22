@@ -192,3 +192,13 @@ and **not baked or promoted**; the asset bakes only the reviewed B2R_3 winner ab
 statements in this note for that baked winner remain as recorded on the F1 asset and were
 reconfirmed by `validate-spec` and the baseline rows of the final run. The old B2 vI narrative and
 known-bad matrix were replaced in B2R_4; `evidence/README.md` is the current final-asset record.
+
+Authorization clarification (B2R_5 review, 2026-12-22): the pure-`pitch_pull` absolute ceilings
+implemented for B2R_3 are peaks roll 3.0 dps / yaw 2.5 dps / sideslip 0.60 deg and late p2p
+0.25/0.25/0.10. The user confirmed these values during independent review and they are recorded
+as Moldarium clarification event **1753**. Event 1744's initial text listed tighter peaks
+1.0/1.0/0.25, but a max-damping probe still leaves pure pulls peaking at roll 0.77 dps, yaw
+1.403 dps and sideslip 0.565 deg at roll 0.90/yaw 3.00 s (above 1.0/1.0/0.25); the
+user-confirmed 3.0/2.5/0.60 values are the approved scope and no excited-axis ratio or
+longitudinal gate changed with that clarification. The excited-protocol 0.04/0.08/0.08 ratios and
+all longitudinal gates in this note are unchanged.

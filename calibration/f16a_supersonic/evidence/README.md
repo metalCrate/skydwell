@@ -171,7 +171,13 @@ M1.10-1.32. Altitudes 0-13 km (0 m only for the declared high-q probes). The hig
 lateral probes retain the unmodified `0.04` roll-rate, `0.08` yaw-rate and `0.08` sideslip
 late-amplitude ratios; pure pitch-pull lateral gates use the user-approved absolute physical
 ceilings (roll 3.0 dps, yaw 2.5 dps, sideslip 0.60 deg peaks; late peak-to-peak 0.25 / 0.25 /
-0.10) because unexcited cross-axis motion makes a ratio meaningless. All six corners are
+0.10) because unexcited cross-axis motion makes a ratio meaningless. The numeric pure-pull
+ceilings were confirmed by the user during B2R_5 review and recorded as Moldarium clarification
+event 1753: event 1744's initial text proposed tighter peaks 1.0/1.0/0.25, but a max-damping probe
+still leaves pure pulls peaking at roll 0.77 dps, yaw 1.403 dps and sideslip 0.565 deg at
+roll 0.90/yaw 3.00 s (above 1.0/1.0/0.25); the approved implemented scope is 3.0/2.5/0.60 with
+late p2p 0.25/0.25/0.10, and no excited-axis ratio or longitudinal gate changed with that
+clarification. All six corners are
 evaluated on all 29 train cases.
 
 ## Determinism

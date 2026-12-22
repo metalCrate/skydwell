@@ -71,7 +71,12 @@ dotnet calibration/tools/AircraftTuner/bin/Release/net8.0/AircraftTuner.dll tune
 - **B2R_3 retune** (`c1c7aae`, report-only on the F1 asset): the first stop was superseded by the
   user-approved event-1744 scope amendment (absolute physical ceilings for pure `pitch_pull`
   lateral gates; unmodified 0.04/0.08/0.08 ratios on excited lateral protocols; audit's 5 s
-  window unchanged). Under that scope the 80-evaluation hybrid search returned winner index 22:
+  window unchanged). The numeric pure-pull ceilings were confirmed by the user during B2R_5
+  review and recorded as clarification event 1753: peaks roll 3.0 dps / yaw 2.5 dps / sideslip
+  0.60 deg and late peak-to-peak 0.25/0.25/0.10; event 1744's initial 1.0/1.0/0.25 peaks are
+  superseded (a max-damping probe still leaves pure pulls peaking at roll 0.77 dps, yaw 1.403 dps
+  and sideslip 0.565 deg). Under that scope the 80-evaluation hybrid
+  search returned winner index 22:
   `roll_damping_s=0.35` (authored), `yaw_damping_s=1.50`, `pitch_damping_s=2.49`,
   `pitch_tail_exponent=1.0` (authored reciprocal tail), `lateral_tail_exponent=0.0` (authored),
   `pitch_proportional=0.0635`, `pitch_integral=0.3155`. P 16.533899, R 0.032138, total

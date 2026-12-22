@@ -806,7 +806,13 @@ gates:
     - { id: handling_alpha_late_amplitude, category: handling, metric: alpha_deg_late_amplitude_ratio, max: 0.20 }
 
     # --- Pure longitudinal pitch_pull: strict ABSOLUTE physical lateral cross-coupling ceilings ---
-    # Scope amendment (user-approved 2026-12-22, Moldarium amendment event 1744; finding 1743):
+    # Scope amendment (user-approved 2026-12-22, Moldarium amendment event 1744; finding 1743;
+    # numeric ceilings confirmed by the user during B2R_5 review, recorded as clarification event
+    # 1753): event 1744's initial text proposed peaks 1.0/1.0/0.25, but even maximum roll/yaw
+    # damping at the tuned pitch law still leaves pure pulls peaking at roll 0.77 dps, yaw 1.403
+    # dps and sideslip 0.565 deg (above 1.0/1.0/0.25). The approved scope is the physical ceilings
+    # implemented below: peaks 3.0/2.5/0.60 and late p2p 0.25/0.25/0.10; no excited-axis ratio or
+    # longitudinal gate is changed by this clarification.
     # the SL Vmax full-stick pull is a pure longitudinal command with zero roll/yaw stick input.
     # The F1 baseline lateral response there is a microscopic slow drift (0 km M1.1764: roll rate
     # 0 -> +0.0474 dps, yaw rate 0 -> -0.0945 dps, sideslip 0 -> -0.0092 deg over 5 s; all three
