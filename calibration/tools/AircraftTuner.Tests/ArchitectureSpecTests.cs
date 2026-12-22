@@ -42,6 +42,7 @@ public sealed class ArchitectureSpecTests
         string profileCatalog = File.ReadAllText(Path.Combine(TestSupport.TunerDirectory, "Profiles", "ProfileCatalog.cs"));
         Assert.Contains("f16-test", profileCatalog, StringComparison.Ordinal);
         Assert.Contains("synthetic-fbw", profileCatalog, StringComparison.Ordinal);
+        Assert.Contains("f16a-supersonic", profileCatalog, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -96,7 +97,9 @@ public sealed class ArchitectureSpecTests
     [Fact]
     public void SimCoreHasZeroEditsOrUntrackedChangesAgainstApprovedBase()
     {
-        const string approvedBase = "8b0ca8712dfeb89bc1d70ebe1f08773121784893";
+        // Track B1 deliberately changed SimCore (engine-out validation and intake behavior) before
+        // 3e3afdc. Track B2 tuning work builds on that base and must again leave SimCore untouched.
+        const string approvedBase = "3e3afdcbba69178a5bd48d83d9f111f05d90a921";
         (int diffExit, string diffOut, string diffErr) = TestSupport.Git("diff", "--name-only", approvedBase, "--", "SimCore/");
         Assert.True(diffExit == 0, diffErr);
         Assert.Equal(string.Empty, diffOut.Trim());

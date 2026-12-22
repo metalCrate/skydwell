@@ -135,9 +135,9 @@ public static class TuningSpecParser
         mapping.RequireOnly("adapter", "parameters");
         string adapter = mapping.RequireNonEmptyString("adapter");
         IReadOnlyList<SpecMapping> items = mapping.RequireMappingSequence("parameters");
-        if (items.Count < 3 || items.Count > 5)
+        if (items.Count < 3 || items.Count > 8)
         {
-            throw new TuningSpecException($"controller.parameters must define 3 to 5 bounded parameters; found {items.Count}");
+            throw new TuningSpecException($"controller.parameters must define 3 to 8 bounded parameters; found {items.Count}");
         }
 
         var parameters = new List<ParameterSpec>(items.Count);
@@ -598,10 +598,11 @@ public static class TuningSpecParser
     private static EvaluationSpec ParseEvaluation(YamlNode node, ScenarioSuite scenarios)
     {
         var mapping = new SpecMapping(node, "evaluation");
-        mapping.RequireOnly("dt_s", "late_window_s", "settle_band_fraction");
+        mapping.RequireOnly("dt_s", "late_window_s", "settle_band_fraction", "reversal_settle_band_g");
         double dt = mapping.RequireDouble("dt_s");
         double lateWindow = mapping.RequireDouble("late_window_s");
         double band = mapping.RequireDouble("settle_band_fraction");
+        double reversalBand = mapping.OptionalDouble("reversal_settle_band_g", EvaluationSpec.DefaultReversalSettleBandG);
         if (!(dt >= 0.001 && dt <= 0.1))
         {
             throw new TuningSpecException("evaluation.dt_s must lie in [0.001, 0.1]");
@@ -615,6 +616,11 @@ public static class TuningSpecParser
         if (!(band > 0.0 && band <= 0.5))
         {
             throw new TuningSpecException("evaluation.settle_band_fraction must lie in (0, 0.5]");
+        }
+
+        if (!(reversalBand > 0.0 && reversalBand <= 5.0))
+        {
+            throw new TuningSpecException("evaluation.reversal_settle_band_g must lie in (0, 5]");
         }
 
         double minimumDuration = double.MaxValue;
@@ -633,7 +639,7 @@ public static class TuningSpecParser
             throw new TuningSpecException($"evaluation.late_window_s must be smaller than every scenario duration (minimum {minimumDuration.ToString("R", CultureInfo.InvariantCulture)} s)");
         }
 
-        return new EvaluationSpec(dt, lateWindow, band);
+        return new EvaluationSpec(dt, lateWindow, band, reversalBand);
     }
 
     private static SearchSpec ParseSearch(YamlNode node)

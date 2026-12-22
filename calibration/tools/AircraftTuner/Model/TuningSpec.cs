@@ -143,7 +143,11 @@ public sealed record CostTermSpec(
 
 public sealed record SoftCostSpec(IReadOnlyList<CostTermSpec> Terms);
 
-public sealed record EvaluationSpec(double DtS, double LateWindowS, double SettleBandFraction);
+public sealed record EvaluationSpec(double DtS, double LateWindowS, double SettleBandFraction, double ReversalSettleBandG = EvaluationSpec.DefaultReversalSettleBandG)
+{
+    /// <summary>Default absolute load-factor band (g) used to settle the shaped pitch-reversal step.</summary>
+    public const double DefaultReversalSettleBandG = 0.5;
+}
 
 public sealed record SearchSpec(
     SearchMethod Method,

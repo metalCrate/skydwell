@@ -58,6 +58,9 @@ public static class ReportWriter
         builder.AppendLine($"- Airframe pack SHA-256: `{spec.Baseline.AirframePackSha256}`");
         builder.AppendLine($"- Atmosphere pack SHA-256: `{spec.Baseline.AtmospherePackSha256}`");
         builder.AppendLine($"- Controller adapter: `{spec.Controller.Adapter}`");
+        builder.AppendLine(string.Create(
+            CultureInfo.InvariantCulture,
+            $"- Evaluation: `dt_s={spec.Evaluation.DtS:R}`, `late_window_s={spec.Evaluation.LateWindowS:R}`, `settle_band_fraction={spec.Evaluation.SettleBandFraction:R}`, `reversal_settle_band_g={spec.Evaluation.ReversalSettleBandG:R}`"));
         double[] targets = spec.Scenarios.Train.Concat(spec.Scenarios.Holdout)
             .Where(scenario => scenario.TargetLoadFactor.HasValue)
             .Select(scenario => scenario.TargetLoadFactor!.Value)
@@ -162,6 +165,9 @@ public static class ReportWriter
 
         builder.AppendLine();
         builder.AppendLine("Validity is checked before category rules in lexicographic order: finite/unflagged state, then envelope, handling and non-regression rules. Any failure makes the candidate infeasible; soft cost cannot compensate.");
+        builder.AppendLine(string.Create(
+            CultureInfo.InvariantCulture,
+            $"Pitch-reversal evaluation: `pitch_reversal_onset_s` is the `from_s` of the first nonzero-pitch stick segment whose pitch sign differs from the preceding nonzero-pitch segment. The shaped target uses the FBW load-factor soft ceiling/floor; `load_factor_step_overshoot_g` and `load_factor_step_overshoot_pct` compare the post-onset load-factor peak in the commanded direction with that target relative to the shaped step from the last pre-onset sample. `load_factor_settling_time_from_reversal_s` is measured from onset into an absolute `+/-{spec.Evaluation.ReversalSettleBandG:R} g` band around the final shaped target (a trace that ends outside gives duration - onset), and `pitch_elevator_reversal_count` counts whole-trace normalized pitch-surface sign changes outside a 0.01 deadband. These metrics are neutral `0` outside applicable FBW `pitch_reversal` cases, including scripts whose nonzero pitch never changes sign."));
         builder.AppendLine();
         builder.AppendLine("## Baseline versus winner by scenario");
         builder.AppendLine();
@@ -296,6 +302,7 @@ public static class ReportWriter
                 ["dt_s"] = spec.Evaluation.DtS,
                 ["late_window_s"] = spec.Evaluation.LateWindowS,
                 ["settle_band_fraction"] = spec.Evaluation.SettleBandFraction,
+                ["reversal_settle_band_g"] = spec.Evaluation.ReversalSettleBandG,
                 ["train_cases"] = spec.Scenarios.Train.Count,
                 ["holdout_cases"] = spec.Scenarios.Holdout.Count,
                 ["perturbation_corners"] = spec.Perturbations.Select(p => new Dictionary<string, object?>
@@ -572,8 +579,10 @@ public static class ReportWriter
 
     private static IReadOnlyList<string> KeyMetrics(ScenarioProtocol protocol) => protocol switch
     {
-        ScenarioProtocol.PitchPull or ScenarioProtocol.PitchReversal =>
+        ScenarioProtocol.PitchPull =>
             ["load_factor_max", "load_factor_overshoot_ratio", "pitch_rate_dps_peak_abs", "pitch_rate_dps_settling_time_s", "pitch_rate_dps_late_zero_crossings", "load_factor_late_amplitude_ratio"],
+        ScenarioProtocol.PitchReversal =>
+            ["load_factor_max", "pitch_reversal_onset_s", "load_factor_step_overshoot_g", "load_factor_step_overshoot_pct", "load_factor_settling_time_from_reversal_s", "pitch_elevator_reversal_count", "pitch_rate_dps_peak_abs", "pitch_rate_dps_settling_time_s", "pitch_rate_dps_late_zero_crossings", "load_factor_late_amplitude_ratio"],
         ScenarioProtocol.RollPulse =>
             ["roll_rate_dps_peak_abs", "roll_rate_dps_settling_time_s", "roll_rate_dps_late_amplitude_ratio", "sideslip_deg_peak_abs", "yaw_rate_dps_peak_abs"],
         ScenarioProtocol.YawDoublet =>

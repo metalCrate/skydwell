@@ -78,6 +78,11 @@ public static class MetricCatalog
         ("load_factor_target_attainment_ratio", "ratio"),
         ("mean_specific_excess_power_mps", "m/s"),
         ("final_specific_excess_power_mps", "m/s"),
+        ("pitch_elevator_reversal_count", "count"),
+        ("load_factor_step_overshoot_pct", "%"),
+        ("load_factor_step_overshoot_g", "g"),
+        ("load_factor_settling_time_from_reversal_s", "s"),
+        ("pitch_reversal_onset_s", "s"),
     ];
 
     private static readonly string[] AllMetrics = BuildAll();

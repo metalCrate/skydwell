@@ -5,6 +5,205 @@ using SimCore;
 
 namespace AircraftTuner.Engine;
 
+/// <summary>One trace sample as consumed by the pitch-reversal step metrics.</summary>
+public readonly record struct PitchReversalSample(
+    double TimeS,
+    double LoadFactor,
+    double InputPitch,
+    double PitchSurface = 0.0,
+    bool ControlInitialized = true);
+
+/// <summary>Deterministic pitch-reversal measurements; every field is zero outside an applicable FBW reversal.</summary>
+public sealed record PitchReversalResult(
+    double OnsetS,
+    double BeforeCommandG,
+    double TargetCommandG,
+    double StepG,
+    double OvershootG,
+    double OvershootPct,
+    double SettlingTimeS,
+    int ElevatorReversalCount)
+{
+    public static PitchReversalResult Neutral { get; } = new(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0);
+}
+
+/// <summary>
+/// Pitch-reversal step metrics for pitch_reversal scenarios under the FBW load-factor law.
+/// The command-shaping helper mirrors SimCore.ControlLaws.Update so the tuner can compare measured
+/// load factor with the shaped command the simulator actually tracks; SimCore itself is not changed.
+/// </summary>
+public static class PitchReversalCalculator
+{
+    /// <summary>Normalized pitch-surface travel below which surface motion counts as chatter, not a reversal.</summary>
+    public const double ElevatorReversalDeadband = 0.01;
+
+    /// <summary>
+    /// Shaped load-factor command for a stick pitch input, replicating SimCore.ControlLaws.Update:
+    /// clamp the stick to [-1, 1], shape linearly around 1 g, then apply the tanh soft ceiling and
+    /// soft floor with the law's knee. SoftCeiling(v,c,k) = v <= c-k ? v : c-k + k*tanh((v-(c-k))/k);
+    /// SoftFloor(v,c,k) = -SoftCeiling(-v,-c,k).
+    /// </summary>
+    public static double ShapedLoadFactorCommand(double inputPitch, LoadFactorLaw law)
+    {
+        double pitch = Math.Clamp(inputPitch, -1.0, 1.0);
+        double raw = pitch >= 0.0 ? 1.0 + (pitch * (law.MaximumLin - 1.0)) : 1.0 + (pitch * (1.0 - law.MinimumLin));
+        return SoftFloor(SoftCeiling(raw, law.MaximumLin, law.KneeLin), law.MinimumLin, law.KneeLin);
+    }
+
+    /// <summary>
+    /// Reversal onset: start time of the first nonzero-pitch stick segment whose pitch sign differs
+    /// from the preceding nonzero-pitch segment (the actual sign-change/recovery segment).
+    /// Zero-pitch segments do not break the comparison. Returns false when pitch never changes sign.
+    /// </summary>
+    public static bool TryFindReversalOnsetS(IReadOnlyList<StickSegment> stick, out double onsetS)
+    {
+        ArgumentNullException.ThrowIfNull(stick);
+
+        double? precedingPitch = null;
+        foreach (StickSegment segment in stick)
+        {
+            if (segment.Pitch == 0.0)
+            {
+                continue;
+            }
+
+            if (precedingPitch is { } previous && Math.Sign(segment.Pitch) != Math.Sign(previous))
+            {
+                onsetS = segment.FromS;
+                return true;
+            }
+
+            precedingPitch = segment.Pitch;
+        }
+
+        onsetS = 0.0;
+        return false;
+    }
+
+    /// <summary>
+    /// Counts whole-trace elevator reversals from normalized pitch surface positions. Samples with
+    /// |PitchSurface| below the deadband are ignored as chatter, so a slew crossing zero counts once
+    /// even when an intermediate tick lies inside the deadband; a sign change is counted between
+    /// consecutive retained initialized samples. Uninitialized samples are not compared and break the run.
+    /// </summary>
+    public static int CountElevatorReversals(IReadOnlyList<PitchReversalSample> samples, double deadband = ElevatorReversalDeadband)
+    {
+        ArgumentNullException.ThrowIfNull(samples);
+
+        double threshold = deadband > 0.0 && double.IsFinite(deadband) ? deadband : ElevatorReversalDeadband;
+        int reversals = 0;
+        int lastSign = 0;
+        foreach (PitchReversalSample sample in samples)
+        {
+            if (!sample.ControlInitialized)
+            {
+                lastSign = 0;
+                continue;
+            }
+
+            if (Math.Abs(sample.PitchSurface) < threshold)
+            {
+                continue;
+            }
+
+            int sign = sample.PitchSurface > 0.0 ? 1 : -1;
+            if (lastSign != 0 && sign != lastSign)
+            {
+                reversals++;
+            }
+
+            lastSign = sign;
+        }
+
+        return reversals;
+    }
+
+    /// <summary>
+    /// Computes the pitch-reversal metrics for one trace. Outside pitch_reversal scenarios, without an
+    /// FBW load-factor law, or without a stick pitch sign change, the neutral result (all zeros) applies.
+    /// </summary>
+    public static PitchReversalResult Compute(
+        IReadOnlyList<PitchReversalSample> samples,
+        ScenarioSpec scenario,
+        LoadFactorLaw? law,
+        double settleBandG)
+    {
+        ArgumentNullException.ThrowIfNull(samples);
+        ArgumentNullException.ThrowIfNull(scenario);
+
+        if (samples.Count == 0 || scenario.Protocol != ScenarioProtocol.PitchReversal || law is not { } limit ||
+            !TryFindReversalOnsetS(scenario.Stick, out double onsetS))
+        {
+            return PitchReversalResult.Neutral;
+        }
+
+        double band = settleBandG > 0.0 && double.IsFinite(settleBandG) ? settleBandG : EvaluationSpec.DefaultReversalSettleBandG;
+        int elevatorReversals = CountElevatorReversals(samples);
+
+        // Before = shaped command of the last sample strictly before onset; if onset <= 0 (no earlier
+        // sample) fall back to the first sample. Target = shaped command of the final sample.
+        int beforeIndex = -1;
+        for (int index = 0; index < samples.Count; index++)
+        {
+            if (samples[index].TimeS < onsetS)
+            {
+                beforeIndex = index;
+            }
+        }
+
+        if (beforeIndex < 0)
+        {
+            beforeIndex = 0;
+        }
+
+        double before = ShapedLoadFactorCommand(samples[beforeIndex].InputPitch, limit);
+        double target = ShapedLoadFactorCommand(samples[^1].InputPitch, limit);
+        double signedStep = target - before;
+        int direction = Math.Sign(signedStep);
+        double step = Math.Abs(signedStep);
+
+        // Peak after onset in the direction of the commanded step: max load factor for a positive
+        // (push/recovery) step, min load factor for a negative step.
+        double peak = direction < 0 ? double.PositiveInfinity : double.NegativeInfinity;
+        int lastOutside = -1;
+        for (int index = 0; index < samples.Count; index++)
+        {
+            PitchReversalSample sample = samples[index];
+            if (!(sample.TimeS >= onsetS))
+            {
+                continue;
+            }
+
+            if (direction > 0)
+            {
+                peak = Math.Max(peak, sample.LoadFactor);
+            }
+            else if (direction < 0)
+            {
+                peak = Math.Min(peak, sample.LoadFactor);
+            }
+
+            if (Math.Abs(sample.LoadFactor - target) > band)
+            {
+                lastOutside = index;
+            }
+        }
+
+        double overshootG = direction != 0 && double.IsFinite(peak) ? Math.Max(0.0, direction * (peak - target)) : 0.0;
+        double overshootPct = step > 1e-9 ? 100.0 * overshootG / step : 0.0;
+
+        // Settling from onset into the absolute +/-band around the shaped target: the last sample
+        // outside the band sets the time; none outside -> 0; ending outside -> duration - onset.
+        double settlingTimeS = lastOutside < 0 ? 0.0 : samples[lastOutside].TimeS - onsetS;
+        return new PitchReversalResult(onsetS, before, target, step, overshootG, overshootPct, settlingTimeS, elevatorReversals);
+    }
+
+    private static double SoftCeiling(double value, double ceiling, double knee) =>
+        value <= ceiling - knee ? value : ceiling - knee + (knee * Math.Tanh((value - (ceiling - knee)) / knee));
+
+    private static double SoftFloor(double value, double floor, double knee) => -SoftCeiling(-value, -floor, knee);
+}
+
 /// <summary>Computes deterministic handling, control-use and diagnostic metrics from one flight trace.</summary>
 internal static class MetricsCalculator
 {
@@ -151,6 +350,20 @@ internal static class MetricsCalculator
             : 1.0;
         metrics["mean_specific_excess_power_mps"] = psIntervals == 0 ? 0.0 : sumPs / psIntervals;
         metrics["final_specific_excess_power_mps"] = finalPs;
+
+        var reversalSamples = new PitchReversalSample[count];
+        for (int index = 0; index < count; index++)
+        {
+            FlightSample sample = samples[index];
+            reversalSamples[index] = new PitchReversalSample(sample.TimeS, sample.LoadFactor, sample.InputPitch, sample.PitchSurface, sample.ControlInitialized);
+        }
+
+        PitchReversalResult reversal = PitchReversalCalculator.Compute(reversalSamples, run.Scenario, law?.LoadFactor, evaluation.ReversalSettleBandG);
+        metrics["pitch_elevator_reversal_count"] = reversal.ElevatorReversalCount;
+        metrics["load_factor_step_overshoot_pct"] = reversal.OvershootPct;
+        metrics["load_factor_step_overshoot_g"] = reversal.OvershootG;
+        metrics["load_factor_settling_time_from_reversal_s"] = reversal.SettlingTimeS;
+        metrics["pitch_reversal_onset_s"] = reversal.OnsetS;
 
         foreach (string key in new List<string>(metrics.Keys))
         {

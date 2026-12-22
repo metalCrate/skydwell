@@ -173,6 +173,8 @@ public static class Program
                              "yaw_rate_dps_peak_abs", "yaw_rate_dps_settling_time_s", "yaw_rate_dps_late_zero_crossings", "yaw_rate_dps_late_amplitude_ratio",
                              "sideslip_deg_peak_abs", "sideslip_deg_settling_time_s", "sideslip_deg_late_zero_crossings", "sideslip_deg_late_amplitude_ratio",
                              "alpha_deg_peak_abs",
+                             "pitch_reversal_onset_s", "load_factor_step_overshoot_g", "load_factor_step_overshoot_pct",
+                             "load_factor_settling_time_from_reversal_s", "pitch_elevator_reversal_count",
                          })
                 {
                     if (evaluation.Metrics.TryGetValue(metric, out double value))
