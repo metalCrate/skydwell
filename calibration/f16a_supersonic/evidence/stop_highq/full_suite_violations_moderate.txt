@@ -1,0 +1,59 @@
+﻿### baseline P=21.240 R=0.000 total=21.240 n_viol 90
+   handling_load_factor_late_oscillation          n=  5 worst=        3 at train/probe_1km_m132
+   handling_pitch_pull_load_overshoot             n=  1 worst=   0.7206 at train@elevator_power_increased_20pct/train_lowq_aoa_pull_11km_m090
+   handling_roll_rate_late_amplitude              n= 28 worst=   0.2465 at train@aileron_power_reduced_20pct/probe_sl_m118
+   handling_sideslip_late_amplitude               n= 28 worst=    0.103 at train@aileron_power_increased_20pct/probe_sl_m116
+   handling_yaw_rate_late_amplitude               n= 28 worst=   0.2469 at train@elevator_power_reduced_20pct/probe_sl_m125
+### old_b2_winner P=17.906 R=0.305 total=18.211 n_viol 133
+   handling_load_factor_late_oscillation          n=  5 worst=        3 at train/probe_1km_m132
+   handling_pitch_pull_load_overshoot             n=  1 worst=   0.7205 at train@elevator_power_increased_20pct/train_lowq_aoa_pull_11km_m090
+   handling_roll_rate_late_amplitude              n= 43 worst=   0.2702 at train@elevator_power_reduced_20pct/probe_sl_m116
+   handling_sideslip_late_amplitude               n= 42 worst=   0.1506 at train@aileron_power_increased_20pct/probe_sl_m116
+   handling_yaw_rate_late_amplitude               n= 42 worst=   0.2499 at train@elevator_power_reduced_20pct/probe_sl_m125
+### r0.90_y0.50_l1.00 P=36.869 R=5.232 total=42.101 n_viol 100
+   handling_load_factor_late_oscillation          n=  5 worst=        3 at train/probe_1km_m132
+   handling_pitch_pull_load_overshoot             n=  1 worst=   0.7205 at train@elevator_power_increased_20pct/train_lowq_aoa_pull_11km_m090
+   handling_pitch_rate_late_oscillation           n=  7 worst=        4 at holdout/holdout_yaw_doublet_11km_m202
+   handling_roll_rate_late_amplitude              n= 43 worst=   0.1046 at train@aileron_power_reduced_20pct/train_yaw_doublet_11km_m195
+   handling_sideslip_late_amplitude               n=  8 worst=    0.126 at train@aileron_power_increased_20pct/train_roll_pulse_11km_m090
+   handling_sideslip_settling                     n=  8 worst=    4.108 at train@slew_reduced_20pct/train_yaw_doublet_11km_m195
+   handling_yaw_rate_late_amplitude               n= 28 worst=   0.2453 at train@elevator_power_reduced_20pct/probe_sl_m125
+### r0.90_y0.60_l1.00 P=31.214 R=5.191 total=36.405 n_viol 84
+   handling_load_factor_late_oscillation          n=  5 worst=        3 at train/probe_1km_m132
+   handling_pitch_pull_load_overshoot             n=  1 worst=   0.7205 at train@elevator_power_increased_20pct/train_lowq_aoa_pull_11km_m090
+   handling_pitch_rate_late_oscillation           n=  6 worst=        3 at holdout/holdout_yaw_doublet_11km_m202
+   handling_roll_rate_late_amplitude              n= 36 worst=   0.1003 at train@aileron_power_reduced_20pct/probe_sl_m116
+   handling_sideslip_late_amplitude               n=  8 worst=  0.09879 at train@aileron_power_increased_20pct/train_roll_pulse_11km_m090
+   handling_yaw_rate_late_amplitude               n= 28 worst=   0.2452 at train@elevator_power_reduced_20pct/probe_sl_m125
+### r0.75_y0.50_l1.00 P=37.783 R=4.726 total=42.509 n_viol 100
+   handling_load_factor_late_oscillation          n=  5 worst=        3 at train/probe_1km_m132
+   handling_pitch_pull_load_overshoot             n=  1 worst=   0.7206 at train@elevator_power_increased_20pct/train_lowq_aoa_pull_11km_m090
+   handling_pitch_rate_late_oscillation           n=  7 worst=        4 at holdout/holdout_yaw_doublet_11km_m202
+   handling_roll_rate_late_amplitude              n= 43 worst=   0.1047 at train@elevator_power_reduced_20pct/train_yaw_doublet_11km_m195
+   handling_sideslip_late_amplitude               n=  8 worst=   0.1227 at train@elevator_power_increased_20pct/train_roll_pulse_11km_m090
+   handling_sideslip_settling                     n=  8 worst=    4.125 at train@slew_reduced_20pct/train_yaw_doublet_11km_m195
+   handling_yaw_rate_late_amplitude               n= 28 worst=    0.245 at train@elevator_power_reduced_20pct/probe_sl_m125
+### corners_0081 P=1138.366 R=10.396 total=1148.762 n_viol 905
+   envelope_load_factor_max                       n=140 worst=    16.49 at train@elevator_power_increased_20pct/train_subsonic_reversal_1km_m082
+   envelope_load_factor_min                       n= 16 worst=   -8.247 at train@elevator_power_reduced_20pct/train_subsonic_reversal_1km_m082
+   envelope_pitch_rate_peak                       n= 55 worst=    86.53 at train@elevator_power_increased_20pct/train_subsonic_reversal_1km_m082
+   handling_alpha_late_amplitude                  n= 55 worst=        1 at train@elevator_power_increased_20pct/train_roll_pulse_11km_m090
+   handling_alpha_late_oscillation                n=  8 worst=        3 at holdout/holdout_yaw_doublet_11km_m202
+   handling_load_factor_late_amplitude            n= 75 worst=        1 at train@elevator_power_increased_20pct/train_roll_pulse_11km_m090
+   handling_load_factor_late_oscillation          n= 17 worst=        3 at holdout/holdout_yaw_doublet_11km_m202
+   handling_pitch_pull_load_overshoot             n= 60 worst=    1.389 at train@elevator_power_increased_20pct/train_lowq_aoa_pull_11km_m090
+   handling_pitch_rate_late_amplitude             n= 70 worst=        1 at train/train_roll_pulse_11km_m090
+   handling_pitch_rate_late_oscillation           n= 14 worst=        3 at train/train_supersonic_pull_11km_m190
+   handling_pitch_reversal_loaded_overshoot       n= 31 worst=    3.522 at train@elevator_power_increased_20pct/train_subsonic_reversal_1km_m082
+   handling_reversal_elevator_reversals           n= 16 worst=       13 at train@elevator_power_increased_20pct/train_subsonic_reversal_1km_m082
+   handling_reversal_settling                     n= 16 worst=      4.6 at holdout/holdout_subsonic_reversal_1p5km_m085
+   handling_reversal_step_overshoot_g             n= 16 worst=    7.517 at train@elevator_power_increased_20pct/train_subsonic_reversal_1km_m082
+   handling_reversal_step_overshoot_pct           n= 16 worst=    62.89 at train@elevator_power_increased_20pct/train_subsonic_reversal_1km_m082
+   handling_roll_rate_late_amplitude              n= 51 worst=  0.09991 at train@aileron_power_reduced_20pct/train_yaw_doublet_11km_m195
+   handling_roll_rate_settling                    n=  8 worst=     4.15 at holdout/holdout_roll_pulse_lowq_11km_m088
+   handling_sideslip_late_amplitude               n=  8 worst=   0.1509 at train@elevator_power_increased_20pct/train_roll_pulse_11km_m090
+   handling_sideslip_settling                     n=  8 worst=    4.117 at train@slew_reduced_20pct/train_yaw_doublet_11km_m195
+   handling_slew_saturation                       n= 13 worst=   0.7317 at train@slew_reduced_20pct/train_subsonic_reversal_1km_m082
+   handling_yaw_rate_late_amplitude               n= 35 worst=     0.18 at train@elevator_power_reduced_20pct/probe_sl_m125
+   nonregression_pitch_rate_peak                  n=156 worst=    86.53 at train@elevator_power_increased_20pct/train_subsonic_reversal_1km_m082
+   nonregression_sideslip_peak                    n= 21 worst=    2.848 at train@aileron_power_increased_20pct/train_roll_pulse_11km_m090

@@ -172,9 +172,13 @@ fails only kδe = 0.80 settling (2.017 s); untrimmed 4.6 km M0.95 has 3 sign fli
 at M0.95 / 1.00 / 1.05 / 1.10 / 1.15); under kδe = 0.80 the M0.95 point peaks at 8.659 g and then
 decays to 8.437 g (below 8.476 g), so settling reports duration − onset (5.3 s). Trimmed starts are
 worse: reviewer probes at 4.6 km M0.95 / 1.00 / 1.10 give nominal `load_factor_max`
-8.959 / 8.855 / 8.607 g, four elevator sign flips in every corner, and nominal settling
-1.717 / 2.158 / 3.225 s; under kδe = 0.80 they give 8.636 / 8.497 / 8.441 g and 4.6 s
-(duration − onset). Trimmed 1 km M0.85 gives 8.812 g, 1.683 s and four sign flips. At 11 km
+8.959 / 8.855 / 8.607 g, four elevator sign flips at nominal and all other checked corners, and
+nominal settling 1.717 / 2.158 / 3.225 s; the exception is M1.10 at kδe = 0.80, which gives
+2 flips but still fails settling at 4.6 s (duration − onset). Under kδe = 0.80 the three points
+give 8.636 / 8.497 / 8.441 g. Trimmed 4.6 km M0.90 gives LFmin −2.5817 g, LFmax 9.1652 g,
+overshoot 0.18907 g / 1.6289 %, nominal settle 1.4333 s and 4 flips (fails the sign-flip gate at
+nominal; its kδe = 0.80 corner peaks 8.7493 g and settles at 4.6 s = duration − onset). Trimmed
+1 km M0.85 gives 8.812 g, 1.683 s and four sign flips. At 11 km
 M1.9–2.2 the baseline full-stick recovery reaches only about 8.32–8.50 g. Those transonic/supersonic/high-altitude
 regimes are covered by full-stick step pulls, loaded rolling pulls, opposite-stick roll reversals
 and yaw doublets; **no transonic or supersonic full-reversal overshoot/settling claim is made**.
@@ -268,9 +272,12 @@ but are not selected (see residual notes). Highlights:
    settling (2.017 s); untrimmed 4.6 km M0.95 has 3 sign flips, and untrimmed 4.6 km M0.95–1.15
    nominal peaks are ~8.53–9.00 g, but the kδe = 0.80 M0.95 case decays below 8.476 g (5.3 s =
    duration − onset). Trimmed starts fail more broadly: 4.6 km M0.95 / 1.00 / 1.10 give nominal
-   LFmax 8.959 / 8.855 / 8.607 g, four sign flips and nominal settling 1.717 / 2.158 / 3.225 s;
-   kδe = 0.80 gives 8.636 / 8.497 / 8.441 g and 4.6 s; trimmed 1 km M0.85 gives 8.812 g, 1.683 s
-   and four sign flips. At 11 km M1.9–2.2 full-stick recovery peaks near 8.3–8.5 g. Those regimes
+   LFmax 8.959 / 8.855 / 8.607 g, four sign flips at nominal and all other checked corners, and
+   nominal settling 1.717 / 2.158 / 3.225 s; the exception is M1.10 at kδe = 0.80 (2 flips, still
+   4.6 s settling failure). The kδe = 0.80 corner gives LFmax 8.636 / 8.497 / 8.441 g; trimmed 4.6 km
+   M0.90 has nominal LFmax 9.1652 g, settle 1.4333 s and 4 flips (sign-flip gate fails nominal;
+   kδe = 0.80 fails settling at 4.6 s); trimmed 1 km M0.85 gives 8.812 g, 1.683 s and four sign
+   flips. At 11 km M1.9–2.2 full-stick recovery peaks near 8.3–8.5 g. Those regimes
    are covered by step pulls, loaded rolling pulls, roll reversals and yaw doublets, not by a full
    reversal, and no transonic/supersonic full-reversal overshoot or settling claim is made. This is
    a constraint of the frozen baseline and fixed thresholds, recorded rather than worked around.
@@ -278,8 +285,10 @@ but are not selected (see residual notes). Highlights:
    one sign flip (push negative → recovery positive) in every corner. A third tiny positive surface
    excursion (~0.010–0.013 normalized) appears during the push at lower q/higher Mach points (e.g.
    4.6 km M0.95–1.15, 11 km, 500 m M0.86), which is why those points were not chosen for full
-   reversals even where the load factor reached the band. Trimmed starts are worse (4 flips at
-   1 km M0.85 and 4.6 km M1.10). No code or metric semantics were changed.
+   reversals even where the load factor reached the band. Trimmed starts are worse: 4 flips at
+   nominal for 1 km M0.85 and 4.6 km M0.90 / M1.10; M1.10 at kδe = 0.80 gives 2 flips (still
+   fails settling). Trimmed M0.90's nominal settle is 1.4333 s, not 3.225 s (the latter is M1.10
+   nominal). No code or metric semantics were changed.
 3. **Pitch-law boundary.** Within these bounds and planted envelope, flat/over-steep single-parameter
    pitch-tail changes and high roll damping alone remain feasible; the flat tail's high-q gain
    divergence is limited because the envelope's maximum dynamic pressure is about 77 kPa (11 km
