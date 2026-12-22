@@ -59,17 +59,20 @@ public sealed class TuningSession
         BaselineAssets baseline = BaselineLoader.Load(spec);
         CandidateEvaluator evaluator = CandidateEvaluator.Create(spec, baseline, profile.Id);
         CandidateEvaluation baselineEvaluation = evaluator.EvaluateBaseline();
-        if (!baselineEvaluation.TrainFeasible)
+        var waivers = new HashSet<string>(spec.Baseline.GateWaivers, StringComparer.Ordinal);
+        List<GateFailure> unwaivedTrain = baselineEvaluation.Failures.Where(failure => !waivers.Contains(failure.RuleId)).ToList();
+        List<GateFailure> unwaivedHoldout = baselineEvaluation.HoldoutFailures.Where(failure => !waivers.Contains(failure.RuleId)).ToList();
+        if (!baselineEvaluation.TrainFeasible && (unwaivedTrain.Count > 0 || baselineEvaluation.Failures.Count == 0))
         {
-            string detail = baselineEvaluation.Failures.Count == 0
+            string detail = unwaivedTrain.Count == 0
                 ? (baselineEvaluation.BuildError ?? "non-finite cost")
-                : baselineEvaluation.Failures[0].RuleId + " (" + baselineEvaluation.Failures[0].ConditionId + "/" + baselineEvaluation.Failures[0].ScenarioId + "): " + baselineEvaluation.Failures[0].Message;
+                : unwaivedTrain[0].RuleId + " (" + unwaivedTrain[0].ConditionId + "/" + unwaivedTrain[0].ScenarioId + "): " + unwaivedTrain[0].Message;
             throw new TuningSpecException($"frozen baseline is rejected by the declared train/perturbation gates: {detail}");
         }
 
-        if (!baselineEvaluation.HoldoutPassed)
+        if (!baselineEvaluation.HoldoutPassed && (unwaivedHoldout.Count > 0 || baselineEvaluation.HoldoutFailures.Count == 0))
         {
-            GateFailure? first = baselineEvaluation.HoldoutFailures.Count > 0 ? baselineEvaluation.HoldoutFailures[0] : null;
+            GateFailure? first = unwaivedHoldout.Count > 0 ? unwaivedHoldout[0] : null;
             string detail = first is null ? "holdout validation failed" : $"{first.RuleId} ({first.ScenarioId}): {first.Message}";
             throw new TuningSpecException($"frozen baseline is rejected by the declared held-out gates: {detail}");
         }

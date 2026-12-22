@@ -43,9 +43,10 @@ public static class TuningSearch
             throw new ArgumentOutOfRangeException(nameof(budgetOverride), "budget override must lie in [1, 5000]");
         }
 
-        if (screeningOverride is null && spec.Search.ScreenCandidates > budget)
+        int minimumScreenCount = Math.Max(spec.Search.ScreenCandidates, 1 + spec.Search.SeedCandidates.Count);
+        if (screeningOverride is null && minimumScreenCount > budget)
         {
-            throw new ArgumentOutOfRangeException(nameof(budgetOverride), "budget override cannot be smaller than the configured screening count");
+            throw new ArgumentOutOfRangeException(nameof(budgetOverride), "budget override cannot be smaller than the baseline/seed screening count");
         }
 
         int workers = workersOverride ?? spec.Search.Workers;
@@ -59,8 +60,24 @@ public static class TuningSearch
         if (screeningOverride is null)
         {
             int screenCount = spec.Search.ScreenCandidates;
-            var generated = new List<double[]>(screenCount) { defaultUnit };
-            for (int index = 1; index < screenCount; index++)
+            int actualMinimum = Math.Max(screenCount, 1 + spec.Search.SeedCandidates.Count);
+            var generated = new List<double[]>(actualMinimum) { (double[])defaultUnit.Clone() };
+            foreach (IReadOnlyDictionary<string, double> seed in spec.Search.SeedCandidates)
+            {
+                double[] unit = (double[])defaultUnit.Clone();
+                for (int parameterIndex = 0; parameterIndex < spec.Controller.Parameters.Count; parameterIndex++)
+                {
+                    ParameterSpec parameter = spec.Controller.Parameters[parameterIndex];
+                    if (seed.TryGetValue(parameter.Id, out double physical))
+                    {
+                        unit[parameterIndex] = parameter.UnitFromPhysical(physical);
+                    }
+                }
+
+                generated.Add(unit);
+            }
+
+            for (int index = 1; generated.Count < actualMinimum; index++)
             {
                 generated.Add(HaltonPoint(index, dimensions));
             }
@@ -107,7 +124,7 @@ public static class TuningSearch
         var trials = new List<CandidateEvaluation>(budget);
         trials.AddRange(screening);
         CandidateEvaluation best = SelectBest(trials)
-            ?? throw new InvalidOperationException("no feasible baseline or screening candidate exists; frozen baseline must be feasible before search");
+            ?? throw new InvalidOperationException("no feasible baseline, declared seed or low-discrepancy screening candidate exists; supply at least one feasible search.seed_candidates point");
 
         int optimizerEvaluations = 0;
         int restartsRun = 0;

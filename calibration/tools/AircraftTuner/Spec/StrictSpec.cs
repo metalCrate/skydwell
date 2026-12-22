@@ -55,6 +55,8 @@ internal sealed class SpecMapping
 
     public bool Has(string key) => values.ContainsKey(key);
 
+    public IReadOnlyList<string> Keys => new List<string>(values.Keys);
+
     public YamlNode RequireNode(string key)
     {
         if (!values.TryGetValue(key, out YamlNode? node))

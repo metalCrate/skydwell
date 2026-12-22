@@ -72,6 +72,30 @@ public static class ReportWriter
             builder.AppendLine($"- Loaded rolling-pull target load factor(s): {string.Join(", ", targets.Select(value => "`" + value.ToString("R", CultureInfo.InvariantCulture) + " g`"))}; peak load factor is compared with the declared target through `load_factor_target_attainment_ratio = load_factor_max / target_load_factor`.");
         }
 
+        List<GateFailure> baselineFailures = run.BaselineEvaluation.Failures.Concat(run.BaselineEvaluation.HoldoutFailures).ToList();
+        if (spec.Baseline.GateWaivers.Count > 0)
+        {
+            builder.AppendLine();
+            builder.AppendLine("### Baseline gate waivers");
+            builder.AppendLine();
+            builder.AppendLine("Waivers apply to frozen-baseline validation only. The baseline is evaluated under every rule and its actual failures are recorded below; only the listed rule IDs are waived for the baseline. Every candidate and the winner remain subject to every hard rule, and the winner must be train/corner feasible and hold-out clean.");
+            builder.AppendLine();
+            builder.AppendLine($"- Declared waived baseline rule IDs: {string.Join(", ", spec.Baseline.GateWaivers.Select(id => "`" + id + "`"))}");
+            builder.AppendLine($"- Recorded baseline failures on waived rules: `{baselineFailures.Count}` condition-rule pairs (`{baselineFailures.Count(f => f.ConditionId != "holdout")}` train/corner, `{baselineFailures.Count(f => f.ConditionId == "holdout")}` held-out)");
+            builder.AppendLine();
+            builder.AppendLine("| Waived rule | Train/corner baseline failures | Held-out baseline failures |");
+            builder.AppendLine("| --- | ---: | ---: |");
+            foreach (string ruleId in spec.Baseline.GateWaivers)
+            {
+                int trainCount = baselineFailures.Count(failure => failure.RuleId == ruleId && failure.ConditionId != "holdout");
+                int holdoutCount = baselineFailures.Count(failure => failure.RuleId == ruleId && failure.ConditionId == "holdout");
+                builder.AppendLine($"| `{ruleId}` | {trainCount.ToString(CultureInfo.InvariantCulture)} | {holdoutCount.ToString(CultureInfo.InvariantCulture)} |");
+            }
+
+            builder.AppendLine();
+            builder.AppendLine("Per-condition baseline pass/fail is shown in the baseline-versus-winner table below; full failure messages are in `scenarios.csv` and `summary.json`.");
+        }
+
         builder.AppendLine();
         builder.AppendLine("## Parameters");
         builder.AppendLine();
@@ -94,6 +118,13 @@ public static class ReportWriter
         builder.AppendLine($"- Seed: `{search.Seed}`");
         builder.AppendLine($"- Fixed evaluation budget: `{search.Budget}` candidate evaluations");
         builder.AppendLine($"- Evaluations used: `{search.EvaluationsUsed}` (`{search.ScreenCount}` low-discrepancy screening + `{search.OptimizerEvaluations}` shared-optimizer calls)");
+        if (spec.Search.SeedCandidates.Count > 0)
+        {
+            string seeds = string.Join("; ", spec.Search.SeedCandidates.Select((seed, index) =>
+                "seed " + (index + 1).ToString(CultureInfo.InvariantCulture) + ": " + string.Join(", ", seed.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => pair.Key + "=" + pair.Value.ToString("R", CultureInfo.InvariantCulture)))));
+            builder.AppendLine($"- Declared screening seeds (evaluated after the baseline and before Halton fill): `{spec.Search.SeedCandidates.Count}` — {Md(seeds)}");
+        }
+
         builder.AppendLine($"- Restarts run: `{search.RestartsRun}`");
         builder.AppendLine($"- Tolerance: `{search.Tolerance:R}`");
         builder.AppendLine("- Screening candidates are ordered baseline first, then deterministic Halton points. Parallel candidate evaluation assigns results by candidate index; ties keep the lower index.");
@@ -296,6 +327,16 @@ public static class ReportWriter
                 ["airframe_yaml_sha256"] = spec.Baseline.AirframeYamlSha256,
                 ["airframe_pack_sha256"] = spec.Baseline.AirframePackSha256,
                 ["atmosphere_pack_sha256"] = spec.Baseline.AtmospherePackSha256,
+                ["gate_waivers"] = spec.Baseline.GateWaivers.ToArray(),
+                ["known_residual_failures"] = run.BaselineEvaluation.Failures.Concat(run.BaselineEvaluation.HoldoutFailures).Select(failure => new Dictionary<string, object?>
+                {
+                    ["rule"] = failure.RuleId,
+                    ["category"] = failure.Category.ToString(),
+                    ["condition"] = failure.ConditionId,
+                    ["scenario"] = failure.ScenarioId,
+                    ["message"] = failure.Message,
+                    ["waived_for_baseline"] = spec.Baseline.GateWaivers.Contains(failure.RuleId, StringComparer.Ordinal),
+                }).ToArray(),
             },
             ["evaluation"] = new Dictionary<string, object?>
             {
@@ -323,6 +364,7 @@ public static class ReportWriter
                 ["restarts_run"] = search.RestartsRun,
                 ["tolerance"] = search.Tolerance,
                 ["screen_candidates_configured"] = spec.Search.ScreenCandidates,
+                ["seed_candidates"] = spec.Search.SeedCandidates.Select(seed => seed.OrderBy(pair => pair.Key, StringComparer.Ordinal).ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal)).ToArray(),
             },
             ["baseline_evaluation"] = CandidateJson(spec, run.BaselineEvaluation, includeConditions: false),
             ["winner"] = CandidateJson(spec, run.Winner, includeConditions: false),

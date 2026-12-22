@@ -66,7 +66,14 @@ public sealed record BaselineSpec(
     string Id,
     string AirframeYamlSha256,
     string AirframePackSha256,
-    string AtmospherePackSha256);
+    string AtmospherePackSha256)
+{
+    /// <summary>
+    /// Declared hard-rule IDs that the frozen baseline is known to fail.  Waivers apply to baseline
+    /// validation only: every candidate and the winner are still judged against every hard rule.
+    /// </summary>
+    public IReadOnlyList<string> GateWaivers { get; init; } = Array.Empty<string>();
+}
 
 public sealed record ParameterSpec(
     string Id,
@@ -156,7 +163,15 @@ public sealed record SearchSpec(
     double Tolerance,
     ulong Seed,
     int ScreenCandidates,
-    int Workers);
+    int Workers)
+{
+    /// <summary>
+    /// Optional physical parameter maps evaluated as screening trials immediately after the baseline
+    /// and before the Halton fill.  Omitted parameters take their authored defaults.
+    /// </summary>
+    public IReadOnlyList<IReadOnlyDictionary<string, double>> SeedCandidates { get; init; } =
+        Array.Empty<IReadOnlyDictionary<string, double>>();
+}
 
 public sealed record OutputSpec(string Directory);
 

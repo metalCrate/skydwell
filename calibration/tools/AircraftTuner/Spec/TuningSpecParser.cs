@@ -70,7 +70,7 @@ public static class TuningSpecParser
         EvaluationSpec evaluation = ParseEvaluation(root.RequireNode("evaluation"), scenarios);
         SearchSpec search = ParseSearch(root.RequireNode("search"));
         OutputSpec output = ParseOutput(root.RequireNode("output"));
-        ValidateCrossReferences(controller, scenarios, perturbations, gates, softCost);
+        ValidateCrossReferences(baseline, controller, scenarios, perturbations, gates, softCost, search);
 
         return new TuningSpec(
             schemaVersion,
@@ -109,13 +109,28 @@ public static class TuningSpecParser
     private static BaselineSpec ParseBaseline(YamlNode node)
     {
         var mapping = new SpecMapping(node, "baseline");
-        mapping.RequireOnly("id", "airframe_yaml_sha256", "airframe_pack_sha256", "atmosphere_pack_sha256");
+        mapping.RequireOnly("id", "airframe_yaml_sha256", "airframe_pack_sha256", "atmosphere_pack_sha256", "gate_waivers");
         string id = mapping.RequireNonEmptyString("id");
+        IReadOnlyList<string> waivers = mapping.Has("gate_waivers")
+            ? mapping.RequireStringSequence("gate_waivers")
+            : Array.Empty<string>();
+        var seenWaivers = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string ruleId in waivers)
+        {
+            if (!seenWaivers.Add(ruleId))
+            {
+                throw new TuningSpecException($"baseline.gate_waivers repeats rule '{ruleId}'");
+            }
+        }
+
         return new BaselineSpec(
             id,
             RequireSha256(mapping, "airframe_yaml_sha256"),
             RequireSha256(mapping, "airframe_pack_sha256"),
-            RequireSha256(mapping, "atmosphere_pack_sha256"));
+            RequireSha256(mapping, "atmosphere_pack_sha256"))
+        {
+            GateWaivers = waivers,
+        };
     }
 
     private static string RequireSha256(SpecMapping mapping, string key)
@@ -652,7 +667,8 @@ public static class TuningSpecParser
             "tolerance",
             "seed",
             "screen_candidates",
-            "workers");
+            "workers",
+            "seed_candidates");
         SearchMethod method = mapping.RequireNonEmptyString("method") switch
         {
             "pattern_search" => SearchMethod.PatternSearch,
@@ -691,7 +707,35 @@ public static class TuningSpecParser
             throw new TuningSpecException("search.workers must lie in [1, 32]");
         }
 
-        return new SearchSpec(method, maxEvaluations, restarts, tolerance, seed, screenCandidates, workers);
+        var seeds = new List<IReadOnlyDictionary<string, double>>();
+        if (mapping.Has("seed_candidates"))
+        {
+            foreach (SpecMapping seedMapping in mapping.RequireMappingSequence("seed_candidates"))
+            {
+                if (seedMapping.Keys.Count == 0)
+                {
+                    throw new TuningSpecException($"{seedMapping.Context} must set at least one parameter");
+                }
+
+                var values = new Dictionary<string, double>(StringComparer.Ordinal);
+                foreach (string key in seedMapping.Keys)
+                {
+                    values.Add(key, seedMapping.RequireDouble(key));
+                }
+
+                seeds.Add(values);
+            }
+        }
+
+        if (1 + seeds.Count > maxEvaluations)
+        {
+            throw new TuningSpecException("search.seed_candidates plus the baseline seed must fit inside search.max_evaluations");
+        }
+
+        return new SearchSpec(method, maxEvaluations, restarts, tolerance, seed, screenCandidates, workers)
+        {
+            SeedCandidates = seeds,
+        };
     }
 
     private static OutputSpec ParseOutput(YamlNode node)
@@ -702,14 +746,42 @@ public static class TuningSpecParser
     }
 
     private static void ValidateCrossReferences(
+        BaselineSpec baseline,
         ControllerSpec controller,
         ScenarioSuite scenarios,
         IReadOnlyList<PerturbationSpec> perturbations,
         GateSpec gates,
-        SoftCostSpec softCost)
+        SoftCostSpec softCost,
+        SearchSpec search)
     {
         _ = perturbations;
-        _ = controller;
+        var ruleIds = new HashSet<string>(gates.Rules.Select(rule => rule.Id), StringComparer.Ordinal);
+        foreach (string ruleId in baseline.GateWaivers)
+        {
+            if (!ruleIds.Contains(ruleId))
+            {
+                throw new TuningSpecException($"baseline.gate_waivers references unknown rule '{ruleId}'");
+            }
+        }
+
+        for (int index = 0; index < search.SeedCandidates.Count; index++)
+        {
+            foreach ((string id, double value) in search.SeedCandidates[index])
+            {
+                ParameterSpec? parameter = controller.Parameters.SingleOrDefault(p => p.Id == id);
+                if (parameter is null)
+                {
+                    throw new TuningSpecException($"search.seed_candidates[{index}] references unknown parameter '{id}'");
+                }
+
+                if (value < parameter.Min || value > parameter.Max)
+                {
+                    throw new TuningSpecException(
+                        $"search.seed_candidates[{index}].{id}={value.ToString("R", CultureInfo.InvariantCulture)} lies outside [{parameter.Min.ToString("R", CultureInfo.InvariantCulture)}, {parameter.Max.ToString("R", CultureInfo.InvariantCulture)}]");
+                }
+            }
+        }
+
         foreach (GateRuleSpec rule in gates.Rules)
         {
             foreach (ScenarioProtocol protocol in rule.Protocols)

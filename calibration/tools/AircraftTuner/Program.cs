@@ -79,9 +79,23 @@ public static class Program
         stdout.WriteLine($"  scenarios: {spec.Scenarios.Train.Count} train, {spec.Scenarios.Holdout.Count} held-out");
         stdout.WriteLine($"  perturbations: {(spec.Perturbations.Count == 0 ? "none" : string.Join(", ", spec.Perturbations.Select(p => $"{p.Id}={p.Kind}*{p.Multiplier.ToString("R", CultureInfo.InvariantCulture)}")))}");
         stdout.WriteLine($"  gates: {spec.Gates.Rules.Count} hard rules; soft cost terms: {spec.SoftCost.Terms.Count}");
-        stdout.WriteLine($"  search: {spec.Search.Method}, budget {spec.Search.MaxEvaluations}, screen {spec.Search.ScreenCandidates}, restarts {spec.Search.Restarts}, seed {spec.Search.Seed}, tolerance {spec.Search.Tolerance.ToString("R", CultureInfo.InvariantCulture)}");
+        stdout.WriteLine($"  search: {spec.Search.Method}, budget {spec.Search.MaxEvaluations}, screen {spec.Search.ScreenCandidates}, seed candidates {spec.Search.SeedCandidates.Count}, restarts {spec.Search.Restarts}, seed {spec.Search.Seed}, tolerance {spec.Search.Tolerance.ToString("R", CultureInfo.InvariantCulture)}");
         stdout.WriteLine($"  baseline evaluation: train+corner feasible={session.BaselineEvaluation.TrainFeasible}, holdout passed={session.BaselineEvaluation.HoldoutPassed}, total cost={Format(session.BaselineEvaluation.TotalCost)}");
-        stdout.WriteLine("  raw authored assets baked and loaded; frozen hashes matched; default candidate equals authored control; baseline accepted by all declared gates");
+        if (spec.Baseline.GateWaivers.Count > 0)
+        {
+            stdout.WriteLine($"  baseline gate waivers: {string.Join(", ", spec.Baseline.GateWaivers)}");
+            foreach (GateFailure failure in session.BaselineEvaluation.Failures.Concat(session.BaselineEvaluation.HoldoutFailures))
+            {
+                stdout.WriteLine($"    waived baseline failure: {failure.RuleId} ({failure.ConditionId}/{failure.ScenarioId}): {failure.Message}");
+            }
+
+            stdout.WriteLine("  raw authored assets baked and loaded; frozen hashes matched; default candidate equals authored control; baseline accepted on non-waived gates only (candidates and winner are still gated by every rule)");
+        }
+        else
+        {
+            stdout.WriteLine("  raw authored assets baked and loaded; frozen hashes matched; default candidate equals authored control; baseline accepted by all declared gates");
+        }
+
         return 0;
     }
 
@@ -249,6 +263,11 @@ public static class Program
         stdout.WriteLine($"AircraftTuner tune: {run.Session.Spec.Profile} / {run.Session.Spec.Baseline.Id}");
         stdout.WriteLine($"  status: {run.Status}");
         stdout.WriteLine($"  evaluations used: {run.Search.EvaluationsUsed} / {run.Search.Budget}");
+        if (run.Session.Spec.Baseline.GateWaivers.Count > 0)
+        {
+            stdout.WriteLine($"  baseline gate waivers (baseline only; candidates and winner are gated by every rule): {string.Join(", ", run.Session.Spec.Baseline.GateWaivers)}");
+        }
+
         stdout.WriteLine($"  winner index: {run.Winner.Index}; train feasible: {run.Winner.TrainFeasible}; holdout passed: {run.Winner.HoldoutPassed}; recommended for separate review: {run.WinnerValidated}");
         stdout.WriteLine($"  costs: performance={Format(run.Winner.PerformanceCost)}, regularization={Format(run.Winner.RegularizationCost)}, total={Format(run.Winner.TotalCost)}");
         foreach (ParameterSpec parameter in run.Session.Spec.Controller.Parameters)
