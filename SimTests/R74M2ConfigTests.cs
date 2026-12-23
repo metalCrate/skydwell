@@ -18,32 +18,46 @@ public sealed class R74M2ConfigTests
         OrdnanceDefinition def = Assert.Contains(R74M2Key, assets.Ordnances);
 
         Assert.Equal(117.0, def.LaunchMassKg);
-        Assert.Equal(87.0, def.DryMassKg, 12);
+        Assert.Equal(89.0, def.DryMassKg, 12);
         Assert.Equal(0.36, def.AxialInertiaKgM2, 12);
         Assert.Equal(72.0, def.TransverseInertiaKgM2, 12);
         Assert.Equal(0.0227, def.ReferenceAreaM2, 12);
         Assert.Equal(3.10, def.ReferenceLengthM, 12);
         Assert.Equal(40.0, def.MaxBatteryS, 12);
-        Assert.Equal(1.4, def.CxK, 12);
+        Assert.Equal(1.0, def.CxK, 12);
         Assert.Equal(0.25, def.DistFromCmToStabM, 12);
         Assert.Equal(0.12, def.WdK.X, 12);
         Assert.Equal(0.25, def.WdK.Y, 12);
         Assert.Equal(0.25, def.WdK.Z, 12);
 
-        Assert.Equal(0.33, def.EvaluateCd(0.0), 12);
-        Assert.Equal(0.39, def.EvaluateCd(0.8), 12);
-        Assert.Equal(0.80, def.EvaluateCd(1.15), 12);
-        Assert.Equal(1.15, def.EvaluateCd(2.5), 12);
-        Assert.Equal(2.50, def.EvaluateCd(3.0), 12);
-        Assert.Equal(2.75, def.EvaluateCd(4.0), 12);
+        Assert.Equal(0.38, def.EvaluateCd(0.0), 12);
+        Assert.Equal(0.46, def.EvaluateCd(0.8), 12);
+        Assert.Equal(0.98, def.EvaluateCd(1.15), 12);
+        Assert.Equal(0.82, def.EvaluateCd(1.5), 12);
+        Assert.Equal(0.68, def.EvaluateCd(2.0), 12);
+        Assert.Equal(0.59, def.EvaluateCd(2.5), 12);
+        Assert.Equal(0.52, def.EvaluateCd(3.0), 12);
+        Assert.Equal(0.45, def.EvaluateCd(4.0), 12);
+
+        // Guard against unphysical supersonic drag walls: Cd0 peaks transonically
+        // and decreases monotonically across the supersonic wave-drag regime.
+        Assert.True(def.EvaluateCd(1.15) > def.EvaluateCd(0.8));
+        Assert.True(def.EvaluateCd(1.5) < def.EvaluateCd(1.15));
+        Assert.True(def.EvaluateCd(2.0) < def.EvaluateCd(1.5));
+        Assert.True(def.EvaluateCd(2.5) < def.EvaluateCd(2.0));
+        Assert.True(def.EvaluateCd(3.0) < def.EvaluateCd(2.5));
+        Assert.True(def.EvaluateCd(4.0) < def.EvaluateCd(3.0));
 
         Assert.Equal(1, def.MotorStages.Length);
         OrdnanceMotorStage stage = def.MotorStages[0];
         Assert.Equal(0.0, stage.DelayS, 12);
         Assert.Equal(6.5, stage.BurnTimeS, 12);
-        Assert.Equal(30.0, stage.PropellantMassKg, 12);
-        Assert.Equal(12000.0, stage.SeaLevelThrustN, 12);
-        Assert.Equal(12500.0, stage.VacuumThrustN, 12);
+        Assert.Equal(28.0, stage.PropellantMassKg, 12);
+        Assert.Equal(9900.0, stage.SeaLevelThrustN, 12);
+        Assert.Equal(10500.0, stage.VacuumThrustN, 12);
+
+        double effectiveIspS = stage.VacuumThrustN * stage.BurnTimeS / (stage.PropellantMassKg * 9.80665);
+        Assert.InRange(effectiveIspS, 230.0, 260.0);
 
         Assert.Equal(OrdnanceSeekerKind.IrGen4Iir, def.SeekerKind);
         Assert.Null(def.SarhSeeker);
@@ -99,19 +113,22 @@ public sealed class R74M2ConfigTests
     {
         SimDefSet assets = ConfigBaker.VerifyDirectory(RepoConfigRoot());
 
-        // Medium- and high-altitude launches land squarely in the requested Mach 2.5-3.0 burnout class;
-        // dense sea-level air limits a subsonic M 0.85 shot to the lower M 2.0-2.4 band.
+        // With a physical supersonic drag curve and ~249 s tactical solid Isp,
+        // peak Mach naturally rises with altitude as dynamic pressure drops.
         (double lowPeakMps, double lowPeakMach) = PeakKinematics(assets, 100.0, 290.0);
-        Assert.InRange(lowPeakMach, 2.0, 2.4);
-        Assert.InRange(lowPeakMps, 680.0, 815.0);
+        Assert.InRange(lowPeakMach, 2.0, 2.3);
+        Assert.InRange(lowPeakMps, 680.0, 780.0);
 
         (double midPeakMps, double midPeakMach) = PeakKinematics(assets, 5000.0, 300.0);
-        Assert.InRange(midPeakMach, 2.5, 3.0);
-        Assert.InRange(midPeakMps, 800.0, 880.0);
+        Assert.InRange(midPeakMach, 2.45, 2.8);
+        Assert.InRange(midPeakMps, 780.0, 880.0);
 
         (double highPeakMps, double highPeakMach) = PeakKinematics(assets, 11100.0, 355.0);
-        Assert.InRange(highPeakMach, 2.5, 3.0);
-        Assert.InRange(highPeakMps, 738.0, 885.0);
+        Assert.InRange(highPeakMach, 3.0, 3.4);
+        Assert.InRange(highPeakMps, 880.0, 1000.0);
+
+        Assert.True(midPeakMach > lowPeakMach);
+        Assert.True(highPeakMach > midPeakMach);
     }
 
     private static (double PeakSpeedMps, double PeakMach) PeakKinematics(

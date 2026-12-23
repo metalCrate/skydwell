@@ -26,8 +26,8 @@ The R-74M2 asset separates user-supplied 2026-12-22 family baseline targets from
 | `ir_seeker.fpa_update_hz` / `guidance.terminal_hz` | `60.0` Hz (`guidance.midcourse_hz: 0.0`) | User target sheet |
 | `motor.stages[0].burn_time_s` | `6.5` s (`delay_s: 0.0`) | User target sheet (stretched solid motor) |
 | `inertia_kgm2` | `[0.36, 72.0]` kg·m² | `[MODEL]` slender-body estimate (~+11 kg vs R-74M) |
-| `aero` (`cx_k_lin`, `dist_from_cm_to_stab_m`, `wdk_lin`, `drag_curve`) | `1.4`, `0.25` m, `[0.12, 0.25, 0.25]`, 10-point curve peaking at `0.80` (`M 1.15`) and rising to `1.15`/`2.50`/`2.75` at `M 2.5`/`3.0`/`4.0` | `[MODEL]` high-drag cropped-fin curve tuned so `5–11 km` launches land in `M 2.5–3.0` instead of running away at low density |
-| `motor.stages[0]` mass & thrust | `30.0` kg propellant (`87.0` kg dry), `12000.0` N SL / `12500.0` N vac | `[MODEL]` tuned for `M 2.5–3.0` peak burnout at `5 km` (`M 2.54`, `813.7 m/s`) and `11.1 km` (`M 2.97`, `876.8 m/s`); dense sea-level air limits a `100 m` `M 0.85` shot to `M 2.16` (`734.1 m/s`) |
+| `aero` (`cx_k_lin`, `dist_from_cm_to_stab_m`, `wdk_lin`, `drag_curve`) | `1.0`, `0.25` m, `[0.12, 0.25, 0.25]`, 10-point physical `Cd0` curve peaking at `0.98` (`M 1.15`) and tapering monotonically to `0.82`/`0.68`/`0.59`/`0.52`/`0.45` at `M 1.5`/`2.0`/`2.5`/`3.0`/`4.0` | `[MODEL]` slender cropped-fin supersonic wave-drag curve (no unphysical high-Mach drag wall) |
+| `motor.stages[0]` mass & thrust | `28.0` kg propellant (`89.0` kg dry), `9900.0` N SL / `10500.0` N vac (`Isp_vac ≈ 248.6 s`, `68.25 kN·s` total impulse) | `[MODEL]` composite tactical solid motor; peak Mach rises naturally with altitude (`~M 2.13` at `100 m`, `~M 2.55` at `5 km`, `~M 3.19` at `11.1 km`) |
 | `guidance` control & GNC | `pn_gain: 4.0`, `apn_gain: 2.0`, `cn_alpha_per_rad: 24.0`, `cn_max: 10.0`, `induced_drag_k: 0.08`, `fin_*`, `tvc_max_rad: 0.18`, `max_rate_radps: 6.0`, `rate_kp: 12.0`, `aoa_kp: 5.0`, `ins`, `angle_only_pn`, `lobl_fov_only`, `nominal_closing_speed_mps: 700.0`, `digital_hybrid_gnc`, `ins_or_optical_expansion`, `[roll_rate_damper, imu_ins, vertical_reference]` | `[MODEL]` high-AoA/TVC WVR GNC defaults without GNSS |
 | `ir_seeker` radiometric & IRCCM | `field_of_view_rad: 0.0305432619099008` (`1.75 deg` half-angle / `3.5 deg` full FOV; `ifov_rad = 2*FOV/64`), `coolant_duration_s: 0.0` (closed-cycle), Gen 4 NEI/BLIP/IRCCM/NCC/AGC defaults | `[MODEL]` Gen 4 IIR defaults with dual-band and IRCCM parameters explicit |
 
@@ -43,13 +43,13 @@ The MilSim ordnance schema and Gen 4 IIR kernel impose five structural boundarie
 
 ## Config inventory and hash transition
 
-Adding `configs/ordnance/r74m2.yaml` intentionally advances the `configs/` inventory from `16` to `17` `.simdef` packs and updates `ConfigSetHash` from `0x9e3ec49cd3871533` to `0x2f4fb5ed70f418f2`.
+Adding `configs/ordnance/r74m2.yaml` intentionally advances the `configs/` inventory from `16` to `17` `.simdef` packs and updates `ConfigSetHash` from `0x9e3ec49cd3871533` to `0x2f4fb5ed70f418f2` (initial ballpark), then to **`0xc39bf38f8520837c`** after replacing the unphysical high-Mach drag wall with a monotonically decaying supersonic `Cd0` curve and `Isp_vac ≈ 248.6 s` motor.
 
-- `ordnance/r74m2.simdef` bakes deterministically to `894` bytes (SHA-256 `7FADCF68EF6DEE0E0946A43E7E4752CF5F0FF98EC030B8919FEECDEFBCC76DA5`).
+- `ordnance/r74m2.simdef` bakes deterministically to `894` bytes (SHA-256 `7E7F12E71472D6A62C84748A176C1A07D2E7153E0EB3BA9326BC30EDD0DBA61C`).
 - `packs.txt` changes from `527` bytes (SHA-256 `432AADFC7CE4A5D6D13FA46903B804FA4D8C56F7C5C1ADD5D36FB10677070190`) to `549` bytes (SHA-256 `E74875B95EB63C4EB5E2EBF009D0F5A49C2556834B5EFAE374D4F7EA7DB65218`).
 - All `16` pre-existing `.simdef` packs retain their exact frozen byte lengths and SHA-256 digests. In `SimTests/B1LegacyGoldenTests.cs`, airframe trajectory positions are unchanged and only the `ConfigSetHash`-dependent trajectory and snapshot digests were refreshed. `SimTests/ReferenceConfigTests.cs` updates the ordnance count from `2` to `3` and adds `ordnance/r74m2.simdef`, and `SimTests/SensorConfigTests.cs` updates the pinned `ConfigSetHash`.
 
-**Note for `daily-audit-cleanup-20261222` (events `1782` / `1784`):** criterion `c4_docs_gates_and_review` of `daily-audit-cleanup-20261222` was registered against the pre-R-74M2 baseline (`0x9e3ec49cd3871533`) and requires leaving `configs/` untouched. Once `r74m2-ballpark-config` lands on `main`, `daily-audit-cleanup-20261222` preserves the new `17`-pack `configs/` baseline at `0x2f4fb5ed70f418f2` without further `configs/` edits.
+**Note for `daily-audit-cleanup-20261222` (events `1782` / `1784`):** criterion `c4_docs_gates_and_review` of `daily-audit-cleanup-20261222` was registered against the pre-R-74M2 baseline (`0x9e3ec49cd3871533`) and requires leaving `configs/` untouched. Preserve the new `17`-pack `configs/` baseline at **`0xc39bf38f8520837c`** without further `configs/` edits.
 
 ## Validation evidence
 

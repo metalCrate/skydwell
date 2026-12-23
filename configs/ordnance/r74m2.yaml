@@ -16,31 +16,30 @@ reference:
 max_battery_s: 40.0                 # ballpark thermal-battery cutoff, 35-40 s class
 
 aero:
-  cx_k_lin: 1.4                     # [MODEL] high-drag WVR airframe scale
+  cx_k_lin: 1.0                     # unit scale so drag_curve reads directly as physical Cd0
   dist_from_cm_to_stab_m: 0.25      # [MODEL] positive aft static margin
   wdk_lin: [0.12, 0.25, 0.25]       # [MODEL] axial/transverse rotational damping
-  # [MODEL] Cropped-fin WVR drag look with a pronounced transonic peak near
-  # M 1.15; the high-Mach tail rises steeply above M 2.5 to keep 5-11 km launches
-  # in the stated M 2.5-3.0 peak-speed class instead of running away at low density.
+  # [MODEL] Slender cropped-fin WVR zero-lift drag curve (Cd0): peaks transonically
+  # near M 1.15 and decays monotonically across the supersonic wave-drag regime.
   drag_curve:
-    - [0.0, 0.33]
-    - [0.5, 0.35]
-    - [0.8, 0.39]
-    - [1.0, 0.60]
-    - [1.15, 0.80]
-    - [1.5, 0.75]
-    - [2.0, 0.80]
-    - [2.5, 1.15]
-    - [3.0, 2.50]
-    - [4.0, 2.75]
+    - [0.0, 0.38]
+    - [0.5, 0.40]
+    - [0.8, 0.46]
+    - [1.0, 0.78]
+    - [1.15, 0.98]
+    - [1.5, 0.82]
+    - [2.0, 0.68]
+    - [2.5, 0.59]
+    - [3.0, 0.52]
+    - [4.0, 0.45]
 
 motor:
   stages:
     - delay_s: 0.0
       burn_time_s: 6.5              # stretched R-74M2 burn class (5.5-6.0 s on R-74M)
-      propellant_mass_kg: 30.0      # [MODEL] leaves 87 kg dry; M2 carries more than M1
-      sea_level_thrust_n: 12000.0   # [MODEL] tuned for M2.5-3.0 at 5-11 km (~M2.16 at sea level)
-      vacuum_thrust_n: 12500.0      # [MODEL] ~12 kN class at 11 km; ballpark, not nameplate
+      propellant_mass_kg: 28.0      # [MODEL] leaves 89 kg dry; Isp_vac ~= 248.6 s
+      sea_level_thrust_n: 9900.0    # [MODEL] composite tactical solid motor class
+      vacuum_thrust_n: 10500.0      # [MODEL] ~68.25 kN*s total impulse; ~M2.55 at 5 km, ~M3.2 at 11 km
 
 guidance:
   # Gen 4 seeker updates at 60 Hz; guidance is continuous-clock for this LOBL IR

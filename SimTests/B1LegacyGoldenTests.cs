@@ -21,7 +21,7 @@ namespace SimTests;
 public sealed class B1LegacyGoldenTests
 {
     private const double Dt = 1.0 / 120;
-    private const ulong LegacyConfigSetHash = 0x2f4fb5ed70f418f2UL;
+    private const ulong LegacyConfigSetHash = 0xc39bf38f8520837cUL;
 
 #if SIM_INVARIANTS
     private const uint ExpectedBuildId = 2;
@@ -65,7 +65,7 @@ public sealed class B1LegacyGoldenTests
     {
         ["f16-test-airframe.simdef"] = new(25914, "EB814D46BB54B1F24D277AD42640EC7F285D1C44C253BDC45E4BD3B059B425AD"),
         ["flat-grass.simdef"] = new(97, "936130E8846AD69EABB8096A9A1BDB643CEA499D50B4935B4E8D79FDA93383DD"),
-        ["ordnance/r74m2.simdef"] = new(894, "7FADCF68EF6DEE0E0946A43E7E4752CF5F0FF98EC030B8919FEECDEFBCC76DA5"),
+        ["ordnance/r74m2.simdef"] = new(894, "7E7F12E71472D6A62C84748A176C1A07D2E7153E0EB3BA9326BC30EDD0DBA61C"),
         ["radars/an-apg-66.simdef"] = new(1188, "79FA11F0FAF0771E1D3FAAB9AC1638C6A01D5FFD9499BD769FFB1F960DDE1B5F"),
         ["reference/cold-war/mprf-fighter-radar.simdef"] = new(402, "3106BC72172776012ACF0309B8A747A3C546D0FF3DCE3396AF9B33C1BEB355C6"),
         ["reference/cold-war/mprf-fighter.simdef"] = new(549, "4AFA510DE8F9107D3879B54046F4E77E73202B67474EA1FD6AAF69480BEC1320"),
@@ -130,8 +130,8 @@ public sealed class B1LegacyGoldenTests
     // hash changed again when the R-74M2 ballpark asset was intentionally added; positions
     // remain identical and only the ConfigSetHash-dependent state digests below were refreshed.
     [Theory]
-    [InlineData("synthetic-airframe.simdef", 0.05130475211264039, 118.34348740620686, 997.0967892160331, "099C65EF11B9C49D1589E944A2462A8E830CFFF6F8ACC0815D4E9F58F41114C9")]
-    [InlineData("f16-test-airframe.simdef", 0.36797543311317304, 127.20782244921979, 986.7613339337511, "DCC84141EAB0F41D3678F323CA3BEBBBAC631F1BF1353797FDA4446AA2241524")]
+    [InlineData("synthetic-airframe.simdef", 0.05130475211264039, 118.34348740620686, 997.0967892160331, "E7EDBD6699C28E2095F5AE48D787848F53F479464E4913DEA8316618A122F4FD")]
+    [InlineData("f16-test-airframe.simdef", 0.36797543311317304, 127.20782244921979, 986.7613339337511, "CD00F586ADCB89250F245D24E7DE28D85E3746F3AA5E6A859BF5C6A8E02822A9")]
     public void BakedReferenceAirframesMatchTheFrozenRunAirframeTrajectory(string airframeKey, double x, double y, double z, string digest)
     {
         SimDefSet set = SimDef.Load(ConfigBaker.BakeDirectory(RepoConfigRoot()));
@@ -306,9 +306,9 @@ public sealed class B1LegacyGoldenTests
         Assert.Equal(120UL, world.Tick);
 
         byte[] beforeCapture = Digest(in world);
-        Assert.Equal("B56E6291FCAF8528F9EA6B5C24642420510C6FAEEB4FAB5BF4018D86C2093A90", Hex(beforeCapture));
+        Assert.Equal("B2C8624DD5B6727523308C2D4ABD28B208A11B071C3302EE02D7C07F15A79CD7", Hex(beforeCapture));
         SimSnapshot snapshot = SimWorld.CaptureSnapshot(in world);
-        Assert.Equal("B56E6291FCAF8528F9EA6B5C24642420510C6FAEEB4FAB5BF4018D86C2093A90", Hex(Digest(in world)));
+        Assert.Equal("B2C8624DD5B6727523308C2D4ABD28B208A11B071C3302EE02D7C07F15A79CD7", Hex(Digest(in world)));
         SimSnapshotHeader header = snapshot.Header;
         Assert.Equal(18u, header.SchemaVersion);
         Assert.Equal(ExpectedBuildId, header.BuildId);
@@ -325,10 +325,10 @@ public sealed class B1LegacyGoldenTests
 
         SimWorld scratch = SimWorld.CreateMultiBody(Dt, 0UL, 16, 4096, assets.ConfigSetHash);
         Assert.True(SimWorld.TryRestoreSnapshot(in snapshot, ref scratch));
-        Assert.Equal("B56E6291FCAF8528F9EA6B5C24642420510C6FAEEB4FAB5BF4018D86C2093A90", Hex(Digest(in scratch)));
+        Assert.Equal("B2C8624DD5B6727523308C2D4ABD28B208A11B071C3302EE02D7C07F15A79CD7", Hex(Digest(in scratch)));
         SimWorld clone = SimWorld.CreateMultiBody(Dt, 0UL, 16, 4096, assets.ConfigSetHash);
         SimWorld.CloneForScratch(in world, ref clone);
-        Assert.Equal("B56E6291FCAF8528F9EA6B5C24642420510C6FAEEB4FAB5BF4018D86C2093A90", Hex(Digest(in clone)));
+        Assert.Equal("B2C8624DD5B6727523308C2D4ABD28B208A11B071C3302EE02D7C07F15A79CD7", Hex(Digest(in clone)));
 
         var second = new PlayerInput { ThrottleLin = 0.4, RollLin = 0.2 };
         SimWorld.AdvanceSteps(ref world, in second, 60, Dt);
@@ -337,7 +337,7 @@ public sealed class B1LegacyGoldenTests
         Assert.Equal(180UL, world.Tick);
         Assert.Equal(180UL, scratch.Tick);
         Assert.Equal(180UL, clone.Tick);
-        const string FinalDigest = "C3B970181F36FA26A2D70EB9024EFD1E893172FBC64652C4731947122C58F1AE";
+        const string FinalDigest = "837432017CE98695A24BF62627304307218D09B121B67DAD796A3A280966FF70";
         Assert.Equal(FinalDigest, Hex(Digest(in world)));
         Assert.Equal(FinalDigest, Hex(Digest(in scratch)));
         Assert.Equal(FinalDigest, Hex(Digest(in clone)));
