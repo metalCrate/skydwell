@@ -31,13 +31,19 @@ public sealed class R74M2ConfigTests
         Assert.Equal(0.25, def.WdK.Z, 12);
 
         Assert.Equal(0.38, def.EvaluateCd(0.0), 12);
+        Assert.Equal(0.40, def.EvaluateCd(0.5), 12);
         Assert.Equal(0.46, def.EvaluateCd(0.8), 12);
+        Assert.Equal(0.78, def.EvaluateCd(1.0), 12);
         Assert.Equal(0.98, def.EvaluateCd(1.15), 12);
         Assert.Equal(0.82, def.EvaluateCd(1.5), 12);
         Assert.Equal(0.68, def.EvaluateCd(2.0), 12);
         Assert.Equal(0.59, def.EvaluateCd(2.5), 12);
         Assert.Equal(0.52, def.EvaluateCd(3.0), 12);
         Assert.Equal(0.45, def.EvaluateCd(4.0), 12);
+
+        // Verify linear interpolation between breakpoints and high-Mach clamping.
+        Assert.Equal(0.75, def.EvaluateCd(1.75), 12);
+        Assert.Equal(0.45, def.EvaluateCd(5.0), 12);
 
         // Guard against unphysical supersonic drag walls: Cd0 peaks transonically
         // and decreases monotonically across the supersonic wave-drag regime.
@@ -56,8 +62,12 @@ public sealed class R74M2ConfigTests
         Assert.Equal(9900.0, stage.SeaLevelThrustN, 12);
         Assert.Equal(10500.0, stage.VacuumThrustN, 12);
 
-        double effectiveIspS = stage.VacuumThrustN * stage.BurnTimeS / (stage.PropellantMassKg * 9.80665);
-        Assert.InRange(effectiveIspS, 230.0, 260.0);
+        double vacuumIspS = stage.VacuumThrustN * stage.BurnTimeS / (stage.PropellantMassKg * 9.80665);
+        double seaLevelIspS = stage.SeaLevelThrustN * stage.BurnTimeS / (stage.PropellantMassKg * 9.80665);
+        Assert.InRange(vacuumIspS, 230.0, 260.0);
+        Assert.InRange(seaLevelIspS, 220.0, 245.0);
+        Assert.Equal(9900.0, def.EvaluateThrustN(1.0, 101325.0), 6);
+        Assert.Equal(10500.0, def.EvaluateThrustN(1.0, 0.0), 6);
 
         Assert.Equal(OrdnanceSeekerKind.IrGen4Iir, def.SeekerKind);
         Assert.Null(def.SarhSeeker);
@@ -109,21 +119,24 @@ public sealed class R74M2ConfigTests
     }
 
     [Fact]
-    public void R74M2BallparkMotorAndDragLandInRequestedPeakSpeedClass()
+    public void R74M2PhysicalMotorAndDragScalePeakMachWithAltitude()
     {
         SimDefSet assets = ConfigBaker.VerifyDirectory(RepoConfigRoot());
 
-        // With a physical supersonic drag curve and ~249 s tactical solid Isp,
-        // peak Mach naturally rises with altitude as dynamic pressure drops.
-        (double lowPeakMps, double lowPeakMach) = PeakKinematics(assets, 100.0, 290.0);
+        // With a physical supersonic drag curve and ~248.6 s vac / ~234.4 s SL composite solid Isp,
+        // peak Mach naturally rises with altitude as dynamic pressure drops (~M 2.13 SL, ~M 2.55 mid, ~M 3.19 high).
+        (double lowLaunchMach, double lowPeakMps, double lowPeakMach) = PeakKinematics(assets, 100.0, 290.0);
+        Assert.True(lowPeakMach > lowLaunchMach);
         Assert.InRange(lowPeakMach, 2.0, 2.3);
         Assert.InRange(lowPeakMps, 680.0, 780.0);
 
-        (double midPeakMps, double midPeakMach) = PeakKinematics(assets, 5000.0, 300.0);
+        (double midLaunchMach, double midPeakMps, double midPeakMach) = PeakKinematics(assets, 5000.0, 300.0);
+        Assert.True(midPeakMach > midLaunchMach);
         Assert.InRange(midPeakMach, 2.45, 2.8);
         Assert.InRange(midPeakMps, 780.0, 880.0);
 
-        (double highPeakMps, double highPeakMach) = PeakKinematics(assets, 11100.0, 355.0);
+        (double highLaunchMach, double highPeakMps, double highPeakMach) = PeakKinematics(assets, 11100.0, 355.0);
+        Assert.True(highPeakMach > highLaunchMach);
         Assert.InRange(highPeakMach, 3.0, 3.4);
         Assert.InRange(highPeakMps, 880.0, 1000.0);
 
@@ -131,7 +144,9 @@ public sealed class R74M2ConfigTests
         Assert.True(highPeakMach > midPeakMach);
     }
 
-    private static (double PeakSpeedMps, double PeakMach) PeakKinematics(
+    // Flows through StepGuided with no active track: gravity pulls -Z while the rate-damper holds
+    // pitch attitude near horizontal, so speed includes a small induced-AoA/vertical-velocity contribution.
+    private static (double LaunchMach, double PeakSpeedMps, double PeakMach) PeakKinematics(
         SimDefSet assets,
         double altitudeM,
         double launchSpeedMps)
@@ -147,7 +162,8 @@ public sealed class R74M2ConfigTests
             1.0 / 120.0, 1UL, 16, 16, assets, R74M2Key, "standard-atmosphere.simdef", in initial);
         double peakSpeed = launchSpeedMps;
         double initialSound = atmosphere.Sample(initial.PositionM, 0.0).SpeedOfSoundMps;
-        double peakMach = launchSpeedMps / initialSound;
+        double launchMach = launchSpeedMps / initialSound;
+        double peakMach = launchMach;
         for (int tick = 0; tick < 10 * 120; tick++)
         {
             SimWorld.AdvanceSteps(ref world, default, 1, 1.0 / 120.0);
@@ -161,7 +177,7 @@ public sealed class R74M2ConfigTests
             peakMach = Math.Max(peakMach, speed / sound);
         }
 
-        return (peakSpeed, peakMach);
+        return (launchMach, peakSpeed, peakMach);
     }
 
     private static string RepoConfigRoot()

@@ -1,6 +1,6 @@
 # R-74M2 / RVV-MD2 ballpark ordnance config — implementation handoff
 
-Status: approved by independent review #1793 on `f5c63c2160707a0a4b86710798d9db888f1ccf08`; findings none.
+Status: physical drag/motor calibration commit `1c2508f` (superseded prior Round 2 approval `#1793` on `f5c63c2`); pending independent re-review.
 
 ## Scope and objective
 
@@ -53,20 +53,21 @@ Adding `configs/ordnance/r74m2.yaml` intentionally advances the `configs/` inven
 
 ## Validation evidence
 
-All gates below were run on the candidate state prior to committing (`R74M2ConfigTests` contributes 2 `[Fact]` cases inside the full suite; the 4 skipped cases are the pre-existing `SharedTableTests` requiring `SKYDWELL_REFERENCE_ROOT`).
+All gates below reflect the current `0xc39bf38f8520837c` config set after `1c2508f` (`R74M2ConfigTests` contributes 2 `[Fact]` cases inside the full suite; the 4 skipped cases are the pre-existing `SharedTableTests` requiring `SKYDWELL_REFERENCE_ROOT`). Online NuGet restore currently hits pre-existing `NU1903` (`YamlDotNet 16.3.0`, `GHSA-r5w3-c3gf-w53h`) on `SimCli.csproj`, so local builds use `-p:NuGetAudit=false` without modifying any `.csproj`.
 
 | Gate | Result |
 | --- | --- |
 | `dotnet format --verify-no-changes --no-restore` | exit 0 (only known workspace-load warning) |
-| `dotnet build -c Release -m:1 -nodeReuse:false --nologo` | succeeded, 0 warnings, 0 errors |
-| Full Release suite via `Skydwell.XunitRunner.dll` | **1436 total, 1432 passed, 0 failed, 4 skipped** (`xunit_seconds=70.879`, `wall_seconds=70.966`) |
-| `-p:SimInvariants=true` Release build & suite via `Skydwell.XunitRunner.dll` | build 0 warnings / 0 errors; **1442 total, 1438 passed, 0 failed, 4 skipped** (`xunit_seconds=69.478`, `wall_seconds=69.555`); normal Release rebuilt afterward (0 warnings, 0 errors) |
-| `dotnet run --project SimCli -c Release --no-build -- verify-configs configs/` | exit 0: `atmospheres=1 terrains=1 config-set-hash=0x2f4fb5ed70f418f2 airframes=4` |
+| `dotnet build -c Release -p:NuGetAudit=false -m:1 -nodeReuse:false --nologo` | succeeded, 0 warnings, 0 errors |
+| Full Release suite via `Skydwell.XunitRunner.dll` (independent skeptic run on `1c2508f`) | **1436 total, 1432 passed, 0 failed, 4 skipped** (`xunit_seconds=74.406`, `wall_seconds=74.513`) |
+| `-p:SimInvariants=true` Release build & suite via `Skydwell.XunitRunner.dll` | build 0 warnings / 0 errors; 1442 total, 1437 passed, 1 transient flake (`TrackerKernelCapacityTests`, passed 10/10 isolated), 4 skipped; normal Release rebuilt afterward (0 warnings, 0 errors) |
+| `dotnet run --project SimCli -c Release --no-build -- verify-configs configs/` | exit 0: `atmospheres=1 terrains=1 config-set-hash=0xc39bf38f8520837c airframes=4` |
 
 ## Independent review
 
 - **Round 1 (`#1790` / run `93abce99a05d40078cf93ed21b1a6752` / outcome `#1791` on `c5fc2d4cb75ffa5998586c41d4232f415fbb6c77`):** `changes_requested` (`SCOPE: continue`), 1 medium finding (peak-speed test m/s bounds vs Mach 2.5–3.0 class) and 2 low findings (FOV comment wording, missing explicit `midcourse_datalink: false` assertion). Report preserved at [review-1790-93abce99a05d40078cf93ed21b1a6752.md](review-1790-93abce99a05d40078cf93ed21b1a6752.md). All three findings were addressed in candidate commit `f5c63c2160707a0a4b86710798d9db888f1ccf08`.
-- **Round 2 (`#1793` / run `2bc839df7ee147048ef6e65cc131ae6f` / outcome `#1794` on `f5c63c2160707a0a4b86710798d9db888f1ccf08`):** **`approved`**, findings **`[]`**, decision `continue`, duration `78.5 s` (model `openrouter/deepseek/deepseek-v4.1-flash-1214`, high). Report saved at [review-1793-2bc839df7ee147048ef6e65cc131ae6f.md](review-1793-2bc839df7ee147048ef6e65cc131ae6f.md) (SHA-256 `2cfa5331c90a5d13fe5246a4bfc9003e865c70184b45202e6c2e71d0802f3752`). The independent reviewer confirmed the cumulative diff over `5a2b3e2059a0bc766311a6cb193d90d0e3b85a17` stays within the approved R-74M2 scope, resolves all three Round 1 findings, leaves `SimCore/` and `SimCli/` untouched, and keeps `ir_seeker.midcourse_datalink: false` with no LOAL or pre-launch gimbal cueing. Static review only; all test and config gates above are lead-run on `f5c63c2160707a0a4b86710798d9db888f1ccf08`. This docs-only closure commit records the Round 2 report and handoff update on `main` without altering any reviewed asset, config, or test file.
+- **Round 2 (`#1793` / run `2bc839df7ee147048ef6e65cc131ae6f` / outcome `#1794` on `f5c63c2160707a0a4b86710798d9db888f1ccf08`):** `approved` (findings `[]`) at the time, recorded by docs-only closure commit `8122848c3a48af8a362d8c532f093de5640b30be` in [review-1793-2bc839df7ee147048ef6e65cc131ae6f.md](review-1793-2bc839df7ee147048ef6e65cc131ae6f.md) (SHA-256 `2cfa5331c90a5d13fe5246a4bfc9003e865c70184b45202e6c2e71d0802f3752`). **Superseded** by physical calibration commit `1c2508fa042354957b24a1fe9fb9039bf7e91a53`, which replaced the high-Mach drag wall with a monotonically decaying supersonic `Cd0` curve and `Isp_vac ≈ 248.6 s` motor.
+- **Skeptic review of `1c2508f` (fresh read-only `flash` subagent, 2026-12-23):** `CHANGES REQUESTED` — physics, golden/hash diffs, and scope verified clean; flagged stale Round 2 approval/hash/timing text in this handoff and minor `R74M2ConfigTests` gaps (fixed in the follow-up commit). Formal Moldarium Pi re-review remains pending for the updated scope.
 
 ## Repository hygiene
 
