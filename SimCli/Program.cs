@@ -21,7 +21,13 @@ internal static class Program
                     RunReplay();
                     return 0;
                 case ["verify-configs", string source]:
-                    PrintConfigSet(ConfigBaker.VerifyDirectory(source));
+                    SimDefSet verified = ConfigBaker.VerifyDirectory(source);
+                    PrintConfigSet(verified);
+                    foreach (string warning in OrdnancePhysicsLint.CollectWarnings(verified))
+                    {
+                        Console.Error.WriteLine(warning);
+                    }
+
                     return 0;
                 case ["bake-configs", string source, string destination]:
                     PrintConfigSet(ConfigBaker.PublishDirectory(source, destination));
