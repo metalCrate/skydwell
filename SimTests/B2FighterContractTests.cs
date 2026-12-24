@@ -238,7 +238,7 @@ public sealed class B2FighterContractTests
         Vec3d transientObserver = RearObserver(in transient);
         FlightState transientWing = StateOf(multi, wing);
         RadiantPrimitive[] transientScene = CaptureRadiantScene(multi, transientObserver, transientTimeS, environment);
-        Assert.Equal(6, transientScene.Length);
+        Assert.Equal(26, transientScene.Length);
         ThermalSourceProfile transientProfile = LiveProfile(definition, in transient, atmosphere, transientTimeS, throttleLin: 1.0);
         Assert.True(transientProfile.EnginePowerDriven);
         Assert.False(transientProfile.EngineNoFuel);
@@ -259,7 +259,7 @@ public sealed class B2FighterContractTests
         Vec3d fullAbObserver = RearObserver(in fullAb);
         FlightState fullAbWing = StateOf(multi, wing);
         RadiantPrimitive[] fullAbScene = CaptureRadiantScene(multi, fullAbObserver, fullAbTimeS, environment);
-        Assert.Equal(6, fullAbScene.Length);
+        Assert.Equal(26, fullAbScene.Length);
         ThermalSourceProfile fullAbProfile = LiveProfile(definition, in fullAb, atmosphere, fullAbTimeS, throttleLin: 1.0);
         Assert.True(fullAbProfile.EnginePowerDriven);
         Assert.False(fullAbProfile.EngineNoFuel);
@@ -285,7 +285,7 @@ public sealed class B2FighterContractTests
         Vec3d militaryObserver = RearObserver(in military);
         FlightState militaryWing = StateOf(multi, wing);
         RadiantPrimitive[] militaryScene = CaptureRadiantScene(multi, militaryObserver, militaryTimeS, environment);
-        Assert.Equal(6, militaryScene.Length);
+        Assert.Equal(26, militaryScene.Length);
         ThermalSourceProfile militaryProfile = LiveProfile(definition, in military, atmosphere, militaryTimeS, throttleLin: 0.8);
         Assert.True(militaryProfile.EnginePowerDriven);
         Assert.False(militaryProfile.EngineNoFuel);
@@ -378,7 +378,7 @@ public sealed class B2FighterContractTests
             {
                 Vec3d preObserver = RearObserver(in preLead);
                 RadiantPrimitive[] preScene = CaptureRadiantScene(world, preObserver, preTimeS, NightEnvironment(assets));
-                Assert.Equal(6, preScene.Length);
+                Assert.Equal(26, preScene.Length);
                 ComparePrimitives(ExpectedPairScene(definition, in preLead, in preStates[1], atmosphere, preTimeS, 1.0, 1.0, preObserver),
                     preScene, 1e-9);
             }
@@ -442,7 +442,7 @@ public sealed class B2FighterContractTests
             {
                 Vec3d finalObserver = RearObserver(in final);
                 RadiantPrimitive[] finalScene = CaptureRadiantScene(world, finalObserver, finalTimeS, NightEnvironment(assets));
-                Assert.Equal(6, finalScene.Length);
+                Assert.Equal(26, finalScene.Length);
                 Assert.True(FindLeadPlume(finalScene, in final).GetIntensityWsr(SpectralBand.MwirPlume) > 0.0);
                 ComparePrimitives(ExpectedPairScene(definition, in final, in finals[1], atmosphere, finalTimeS, 1.0, 1.0, finalObserver),
                     finalScene, 1e-9);
@@ -962,10 +962,25 @@ public sealed class B2FighterContractTests
     {
         double leadX = leadState.PositionM.X;
         double leadY = leadState.PositionM.Y;
-        return Assert.Single(primitives,
+        RadiantPrimitive[] matches = Array.FindAll(primitives,
             primitive => !primitive.IsOpaqueSolid &&
                 Math.Abs(primitive.PositionM.X - leadX) <= 100.0 &&
                 Math.Abs(primitive.PositionM.Y - leadY) <= 100.0);
+        Assert.NotEmpty(matches);
+        SpectralBandValues total = default;
+        double totalArea = 0.0;
+        for (int i = 0; i < matches.Length; i++)
+        {
+            SpectralBandValues v = matches[i].IntensitiesWsr;
+            for (int b = 0; b < 6; b++)
+            {
+                total[b] += v[b];
+            }
+
+            totalArea += matches[i].ProjectedAreaM2;
+        }
+
+        return matches[0] with { ProjectedAreaM2 = totalArea, IntensitiesWsr = total };
     }
 
     private static RadiantPrimitive FindOpaque(RadiantPrimitive[] primitives, Vec3d positionM) =>

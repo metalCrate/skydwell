@@ -1065,18 +1065,32 @@ public static class ConfigBaker
 
         if (role is ("airframe" or "ordnance") && thermalSource is { } thermalProfile)
         {
-            // Optional role-local section 25 (flags=0, version=1): static thermal-source
-            // template emitted as blind RadiantPrimitive scene sources by the world.
+            // Optional role-local section 25 (flags=0, version=1 or 2): static thermal-source
+            // template emitted as blind RadiantPrimitive scene sources by the world. Emit v1 when
+            // no geometry extension fields are used so existing packs stay byte-identical.
+            bool useV2 = thermalProfile.HasGeometryExtensions;
+            ushort thermalVersion = useV2 ? (ushort)2 : (ushort)1;
+            uint thermalBytes = useV2
+                ? (uint)ThermalSourcePersistence.V2PayloadBytes
+                : (uint)ThermalSourcePersistence.PayloadBytes;
             pack.Position = pack.Length;
             encoding.Write((ushort)25);
             encoding.Write((ushort)0);
-            encoding.Write((ushort)1);
+            encoding.Write(thermalVersion);
             encoding.Write((ushort)0);
-            encoding.Write((uint)ThermalSourcePersistence.PayloadBytes);
+            encoding.Write(thermalBytes);
             using (var thermalStream = new MemoryStream())
             using (var thermalWriter = new BinaryWriter(thermalStream, System.Text.Encoding.UTF8, leaveOpen: true))
             {
-                ThermalSourcePersistence.Write(thermalWriter, thermalProfile);
+                if (useV2)
+                {
+                    ThermalSourcePersistence.WriteV2(thermalWriter, thermalProfile);
+                }
+                else
+                {
+                    ThermalSourcePersistence.Write(thermalWriter, thermalProfile);
+                }
+
                 thermalWriter.Flush();
                 encoding.Write(thermalStream.GetBuffer(), 0, checked((int)thermalStream.Length));
             }
@@ -3004,6 +3018,13 @@ public static class ConfigBaker
             PlumeOcclusionStrength = src.OptionalNumber("plume_occlusion_strength") ?? p.PlumeOcclusionStrength,
             SkinPlanformAreaM2 = src.OptionalNumber("skin_planform_area_m2") ?? p.SkinPlanformAreaM2,
             SkinFrontalAreaM2 = src.OptionalNumber("skin_frontal_area_m2") ?? p.SkinFrontalAreaM2,
+            SkinSideAreaM2 = src.OptionalNumber("skin_side_area_m2") ?? p.SkinSideAreaM2,
+            SkinSegmentCount = src.OptionalInt32("skin_segment_count", p.SkinSegmentCount),
+            PlumeSegmentCount = src.OptionalInt32("plume_segment_count", p.PlumeSegmentCount),
+            PlumeTaperRatio = src.OptionalNumber("plume_taper_ratio") ?? p.PlumeTaperRatio,
+            PlumeFalloffExponent = src.OptionalNumber("plume_falloff_exponent") ?? p.PlumeFalloffExponent,
+            WingSpanM = src.OptionalNumber("wing_span_m") ?? p.WingSpanM,
+            WingAreaM2 = src.OptionalNumber("wing_area_m2") ?? p.WingAreaM2,
             SkinEmissivity = src.OptionalNumber("skin_emissivity") ?? p.SkinEmissivity,
             SkinRecoveryFactor = src.OptionalNumber("skin_recovery_factor") ?? p.SkinRecoveryFactor,
             IntakeCompressorAreaM2 = src.OptionalNumber("intake_compressor_area_m2") ?? p.IntakeCompressorAreaM2,

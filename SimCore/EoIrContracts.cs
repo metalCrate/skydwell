@@ -97,6 +97,11 @@ public readonly struct RadiantPrimitive
     public Vec3d VelocityMps { get; init; }
     public double ProjectedAreaM2 { get; init; }
     public double RadiusM { get; init; }
+    /// <summary>
+    /// Optional geometric rasterization radius (m) for multi-segment primitives whose drawn
+    /// overlap radius exceeds <c>sqrt(ProjectedAreaM2 / pi)</c>. Zero preserves legacy behavior.
+    /// </summary>
+    public double GeometricRadiusM { get; init; }
     public bool IsOpaqueSolid { get; init; }
     public SpectralBandValues IntensitiesWsr { get; init; }
 
@@ -139,6 +144,7 @@ public readonly struct RadiantPrimitive
             VelocityMps = VelocityMps,
             ProjectedAreaM2 = ProjectedAreaM2,
             RadiusM = RadiusM,
+            GeometricRadiusM = GeometricRadiusM,
             IsOpaqueSolid = IsOpaqueSolid,
             IntensitiesWsr = values,
         };

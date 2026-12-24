@@ -76,8 +76,55 @@ public readonly record struct ThermalSourceProfile
 
     public double SkinPlanformAreaM2 { get; init; }
     public double SkinFrontalAreaM2 { get; init; }
+    /// <summary>
+    /// Optional beam/side projected skin area (m²). When zero, <see cref="ThermalSignatureModel"/>
+    /// preserves the legacy frontal-to-planform blend. When positive, side-aspect projection blends
+    /// smoothly from <see cref="SkinFrontalAreaM2"/> (head-on/tail) to <see cref="SkinSideAreaM2"/> (beam).
+    /// </summary>
+    public double SkinSideAreaM2 { get; init; }
+    /// <summary>
+    /// Optional number of overlapping fuselage skin primitives (0 = legacy single CG primitive;
+    /// valid 0..5). When &gt; 1, primitives span continuously from tail/nozzle to nose while
+    /// conserving total projected area and graybody radiant intensity.
+    /// </summary>
+    public int SkinSegmentCount { get; init; }
+    /// <summary>
+    /// Optional number of overlapping exhaust plume primitives (0 = legacy single centered disk;
+    /// valid 0..8). When &gt; 1, primitives start flush at the nozzle exit plane and taper aft
+    /// over <see cref="PlumeLengthM"/> while conserving total band intensities.
+    /// </summary>
+    public int PlumeSegmentCount { get; init; }
+    /// <summary>
+    /// Optional tip-to-root radius ratio for multi-segment plumes (0 = default 0.35; valid (0, 1]).
+    /// </summary>
+    public double PlumeTaperRatio { get; init; }
+    /// <summary>
+    /// Optional axial intensity falloff exponent for multi-segment plumes (0 = uniform; &gt;= 0).
+    /// Higher values concentrate radiance closer to the nozzle exit plane.
+    /// </summary>
+    public double PlumeFalloffExponent { get; init; }
+    /// <summary>
+    /// Optional full wingspan (m) for lateral wing thermal primitives visible from top/underside
+    /// aspects (0 = disabled). Must be paired with <see cref="WingAreaM2"/>.
+    /// </summary>
+    public double WingSpanM { get; init; }
+    /// <summary>
+    /// Optional reference wing planform area (m²) for lateral wing thermal primitives (0 = disabled).
+    /// Projected by <c>|dot(bodyUp, los)|</c> and subtracted from fuselage area to conserve total skin radiance.
+    /// </summary>
+    public double WingAreaM2 { get; init; }
     public double SkinEmissivity { get; init; }
     public double SkinRecoveryFactor { get; init; }
+
+    /// <summary>True when any optional v2 geometry extension field is explicitly populated.</summary>
+    public bool HasGeometryExtensions =>
+        SkinSideAreaM2 > 0.0 ||
+        SkinSegmentCount > 0 ||
+        PlumeSegmentCount > 0 ||
+        PlumeTaperRatio > 0.0 ||
+        PlumeFalloffExponent > 0.0 ||
+        WingSpanM > 0.0 ||
+        WingAreaM2 > 0.0;
 
     public double IntakeCompressorAreaM2 { get; init; }
     public double IntakeCompressorTemperatureK { get; init; }
@@ -244,7 +291,10 @@ public readonly record struct ThermalSourceProfile
 /// </summary>
 public static class ThermalSignatureModel
 {
-    public const int MaxPrimitivesPerSource = 4;
+    public const int MaxSkinSegments = 5;
+    public const int MaxPlumeSegments = 8;
+    public const double DefaultPlumeTaperRatio = 0.35;
+    public const int MaxPrimitivesPerSource = 17; // 1 nozzle + 8 plume + 5 skin + 2 wing + 1 intake
     public const double StefanBoltzmannWm2K4 = 5.670374419e-8;
     public const double SecondRadiationConstantUmK = 1.43878e4;
     public const double StandardPressurePa = 101_325.0;
@@ -544,22 +594,85 @@ public static class ThermalSignatureModel
 
         if (BandSum(in plumeValues, 0, 6) > 0.0)
         {
-            double halfLength = profile.PlumeLengthM * 0.5;
-            destination[written++] = new RadiantPrimitive
+            int plumeSegments = profile.PlumeSegmentCount > 0 ? profile.PlumeSegmentCount : 1;
+            double totalPlumeArea = Math.PI * profile.PlumeRadiusM * profile.PlumeRadiusM * (0.25 + (0.75 * geometry.SinTheta));
+            if (plumeSegments == 1 || profile.PlumeLengthM <= 0.0)
             {
-                PositionM = new Vec3d(
-                    tail.X + (aft.X * halfLength),
-                    tail.Y + (aft.Y * halfLength),
-                    tail.Z + (aft.Z * halfLength)),
-                VelocityMps = profile.VelocityMps,
-                ProjectedAreaM2 = Math.PI * profile.PlumeRadiusM * profile.PlumeRadiusM * (0.25 + (0.75 * geometry.SinTheta)),
-                RadiusM = profile.PlumeRadiusM,
-                IsOpaqueSolid = false,
-                IntensitiesWsr = plumeValues,
-            };
+                double halfLength = profile.PlumeLengthM * 0.5;
+                destination[written++] = new RadiantPrimitive
+                {
+                    PositionM = new Vec3d(
+                        tail.X + (aft.X * halfLength),
+                        tail.Y + (aft.Y * halfLength),
+                        tail.Z + (aft.Z * halfLength)),
+                    VelocityMps = profile.VelocityMps,
+                    ProjectedAreaM2 = totalPlumeArea,
+                    RadiusM = profile.PlumeRadiusM,
+                    IsOpaqueSolid = false,
+                    IntensitiesWsr = plumeValues,
+                };
+            }
+            else
+            {
+                double taperRatio = profile.PlumeTaperRatio > 0.0 ? profile.PlumeTaperRatio : DefaultPlumeTaperRatio;
+                double falloff = profile.PlumeFalloffExponent;
+                double nozzleRadius = profile.NozzleExitAreaM2 > 0.0 ? Math.Sqrt(profile.NozzleExitAreaM2 / Math.PI) : 0.0;
+                double rootRadius = Math.Max(nozzleRadius, profile.PlumeRadiusM);
+                double tipRadius = Math.Min(rootRadius, Math.Max(0.05, rootRadius * taperRatio));
+                double spanM = profile.PlumeLengthM;
+                double plumeSpacingM = spanM / (plumeSegments - 1);
+                Span<double> weights = stackalloc double[MaxPlumeSegments];
+                double weightSum = 0.0;
+                for (int s = 0; s < plumeSegments; s++)
+                {
+                    double frac = (double)s / (plumeSegments - 1);
+                    double w = falloff > 0.0 ? Math.Pow(Math.Max(1.0 - (0.85 * frac), 1e-6), falloff) : 1.0;
+                    weights[s] = w;
+                    weightSum += w;
+                }
+
+                double invWeightSum = weightSum > 0.0 ? 1.0 / weightSum : 1.0 / plumeSegments;
+                double segAreaSum = 0.0;
+                Span<double> segRadii = stackalloc double[MaxPlumeSegments];
+                for (int s = 0; s < plumeSegments; s++)
+                {
+                    double frac = (double)s / (plumeSegments - 1);
+                    double r = rootRadius + ((tipRadius - rootRadius) * frac);
+                    segRadii[s] = r;
+                    segAreaSum += r * r;
+                }
+
+                double invSegAreaSum = segAreaSum > 0.0 ? 1.0 / segAreaSum : 1.0 / plumeSegments;
+                for (int s = 0; s < plumeSegments; s++)
+                {
+                    double frac = (double)s / (plumeSegments - 1);
+                    // Segment 0 starts flush at the nozzle exit plane (tail) with zero dark gap.
+                    double axialOffsetM = frac * spanM;
+                    double w = weights[s] * invWeightSum;
+                    double segArea = totalPlumeArea * (segRadii[s] * segRadii[s]) * invSegAreaSum;
+                    SpectralBandValues segValues = default;
+                    segValues[(int)SpectralBand.Swir] = plumeValues[(int)SpectralBand.Swir] * w;
+                    segValues[(int)SpectralBand.MwirCont] = plumeValues[(int)SpectralBand.MwirCont] * w;
+                    segValues[(int)SpectralBand.MwirPlume] = plumeValues[(int)SpectralBand.MwirPlume] * w;
+                    destination[written++] = new RadiantPrimitive
+                    {
+                        PositionM = new Vec3d(
+                            tail.X + (aft.X * axialOffsetM),
+                            tail.Y + (aft.Y * axialOffsetM),
+                            tail.Z + (aft.Z * axialOffsetM)),
+                        VelocityMps = profile.VelocityMps,
+                        ProjectedAreaM2 = segArea,
+                        RadiusM = segRadii[s],
+                        // Guarantee rasterizer sees continuous tapered overlap without breaking single-segment legacy plumes.
+                        GeometricRadiusM = Math.Max(segRadii[s], plumeSpacingM * 0.55),
+                        IsOpaqueSolid = false,
+                        IntensitiesWsr = segValues,
+                    };
+                }
+            }
         }
 
-        // 3. Aerodynamic skin heating: recovery temperature over the aspect-projected planform.
+        // 3. Aerodynamic skin heating: recovery temperature over the aspect-projected planform/side area.
         double skinArea = SkinAreaForSin(in profile, geometry.SinTheta);
         if (skinArea > 0.0 && profile.SkinEmissivity > 0.0)
         {
@@ -570,15 +683,114 @@ public static class ThermalSignatureModel
             values[(int)SpectralBand.Lwir] = GraybodyBandIntensityWsr(profile.SkinEmissivity, skinArea, SpectralBand.Lwir, skinTemperatureK);
             if (BandSum(in values, 0, 6) > 0.0)
             {
-                destination[written++] = new RadiantPrimitive
+                int skinSegments = profile.SkinSegmentCount > 0 ? profile.SkinSegmentCount : 1;
+                if (skinSegments == 1 || profile.LengthM <= 0.0)
                 {
-                    PositionM = profile.PositionM,
-                    VelocityMps = profile.VelocityMps,
-                    ProjectedAreaM2 = skinArea,
-                    RadiusM = Math.Sqrt(skinArea / Math.PI),
-                    IsOpaqueSolid = true,
-                    IntensitiesWsr = values,
-                };
+                    destination[written++] = new RadiantPrimitive
+                    {
+                        PositionM = profile.PositionM,
+                        VelocityMps = profile.VelocityMps,
+                        ProjectedAreaM2 = skinArea,
+                        RadiusM = Math.Sqrt(skinArea / Math.PI),
+                        IsOpaqueSolid = true,
+                        IntensitiesWsr = values,
+                    };
+                }
+                else
+                {
+                    // Optional lateral wing primitives visible from top/underside aspects.
+                    // Wing area is projected by |dot(bodyUp, los)| and subtracted from the fuselage
+                    // budget so total skin projected area and graybody intensity stay conserved.
+                    bool emitWings = false;
+                    double eachWingArea = 0.0;
+                    double fuselageTotalArea = skinArea;
+                    double fuselageShare = 1.0;
+                    double eachWingShare = 0.0;
+                    Vec3d bodyRight = default;
+                    if (profile.WingSpanM > 0.0 && profile.WingAreaM2 > 0.0)
+                    {
+                        Vec3d bodyUp = FrameRotation.Rotate(profile.BodyToWorld, new Vec3d(0.0, 0.0, 1.0));
+                        Vec3d toObs = Sub(observerPositionM, profile.PositionM);
+                        double obsDist = Math.Sqrt(Dot(toObs, toObs));
+                        double cosTopDown = obsDist > 1e-9 ? Math.Abs(Dot(bodyUp, toObs)) / obsDist : 0.0;
+                        double visibleWingArea = profile.WingAreaM2 * cosTopDown;
+                        if (visibleWingArea > 1e-6)
+                        {
+                            // Cap wing share so the fuselage spine always retains a continuous core.
+                            eachWingShare = Math.Min((visibleWingArea * 0.5) / skinArea, 0.35);
+                            eachWingArea = skinArea * eachWingShare;
+                            fuselageShare = 1.0 - (2.0 * eachWingShare);
+                            fuselageTotalArea = skinArea * fuselageShare;
+                            bodyRight = FrameRotation.Rotate(profile.BodyToWorld, new Vec3d(0.0, 1.0, 0.0));
+                            emitWings = true;
+                        }
+                    }
+
+                    // Distribute overlapping fuselage segments continuously from tail/nozzle to nose,
+                    // conserving total projected area and graybody radiant intensity identically.
+                    double segArea = fuselageTotalArea / skinSegments;
+                    double areaRadius = Math.Sqrt(segArea / Math.PI);
+                    double invCount = fuselageShare / skinSegments;
+                    SpectralBandValues segValues = default;
+                    segValues[(int)SpectralBand.Swir] = values[(int)SpectralBand.Swir] * invCount;
+                    segValues[(int)SpectralBand.MwirCont] = values[(int)SpectralBand.MwirCont] * invCount;
+                    segValues[(int)SpectralBand.Lwir] = values[(int)SpectralBand.Lwir] * invCount;
+                    double insetM = Math.Min(areaRadius * 0.5, profile.LengthM * 0.15);
+                    double spanM = Math.Max(0.0, profile.LengthM - (2.0 * insetM));
+                    double spacingM = spanM / (skinSegments - 1);
+                    // Ensure adjacent segments geometrically overlap even at slim head-on/side areas
+                    // while keeping ProjectedAreaM2 and graybody intensity strictly conserved.
+                    double segRadius = Math.Max(areaRadius, spacingM * 0.55);
+                    for (int s = 0; s < skinSegments; s++)
+                    {
+                        double frac = (double)s / (skinSegments - 1);
+                        double distFromTailM = insetM + (frac * spanM);
+                        destination[written++] = new RadiantPrimitive
+                        {
+                            PositionM = new Vec3d(
+                                tail.X + (forward.X * distFromTailM),
+                                tail.Y + (forward.Y * distFromTailM),
+                                tail.Z + (forward.Z * distFromTailM)),
+                            VelocityMps = profile.VelocityMps,
+                            ProjectedAreaM2 = segArea,
+                            RadiusM = segRadius,
+                            GeometricRadiusM = segRadius,
+                            IsOpaqueSolid = true,
+                            IntensitiesWsr = segValues,
+                        };
+                    }
+
+                    if (emitWings)
+                    {
+                        double wingHalfOffsetM = profile.WingSpanM * 0.25;
+                        double wingGeomRadiusM = Math.Max(Math.Sqrt(eachWingArea / Math.PI), profile.WingSpanM * 0.22);
+                        // Slight aft offset puts wings near F-16 mid-aft fuselage rather than ahead of CG.
+                        Vec3d wingRoot = new(
+                            profile.PositionM.X + (aft.X * (profile.LengthM * 0.08)),
+                            profile.PositionM.Y + (aft.Y * (profile.LengthM * 0.08)),
+                            profile.PositionM.Z + (aft.Z * (profile.LengthM * 0.08)));
+                        SpectralBandValues wingValues = default;
+                        wingValues[(int)SpectralBand.Swir] = values[(int)SpectralBand.Swir] * eachWingShare;
+                        wingValues[(int)SpectralBand.MwirCont] = values[(int)SpectralBand.MwirCont] * eachWingShare;
+                        wingValues[(int)SpectralBand.Lwir] = values[(int)SpectralBand.Lwir] * eachWingShare;
+                        for (int side = -1; side <= 1; side += 2)
+                        {
+                            destination[written++] = new RadiantPrimitive
+                            {
+                                PositionM = new Vec3d(
+                                    wingRoot.X + (side * bodyRight.X * wingHalfOffsetM),
+                                    wingRoot.Y + (side * bodyRight.Y * wingHalfOffsetM),
+                                    wingRoot.Z + (side * bodyRight.Z * wingHalfOffsetM)),
+                                VelocityMps = profile.VelocityMps,
+                                ProjectedAreaM2 = eachWingArea,
+                                RadiusM = wingGeomRadiusM,
+                                GeometricRadiusM = wingGeomRadiusM,
+                                IsOpaqueSolid = true,
+                                IntensitiesWsr = wingValues,
+                            };
+                        }
+                    }
+                }
             }
         }
 
@@ -758,7 +970,8 @@ public static class ThermalSignatureModel
 
     private static double SkinAreaForSin(in ThermalSourceProfile profile, double sinTheta)
     {
-        double area = profile.SkinFrontalAreaM2 + ((profile.SkinPlanformAreaM2 - profile.SkinFrontalAreaM2) * sinTheta);
+        double beamArea = profile.SkinSideAreaM2 > 0.0 ? profile.SkinSideAreaM2 : profile.SkinPlanformAreaM2;
+        double area = profile.SkinFrontalAreaM2 + ((beamArea - profile.SkinFrontalAreaM2) * sinTheta);
         return Math.Max(0.0, area);
     }
 
@@ -956,6 +1169,13 @@ public static class ThermalSignatureModel
             !double.IsFinite(p.PlumeLengthM) || p.PlumeLengthM < 0.0 || !double.IsFinite(p.PlumeRadiusM) || p.PlumeRadiusM < 0.0 ||
             !double.IsFinite(p.PlumeOcclusionStrength) || p.PlumeOcclusionStrength < 0.0 || p.PlumeOcclusionStrength > 1.0 ||
             !NonNegative(p.SkinPlanformAreaM2) || !NonNegative(p.SkinFrontalAreaM2) ||
+            !NonNegative(p.SkinSideAreaM2) ||
+            p.SkinSegmentCount < 0 || p.SkinSegmentCount > MaxSkinSegments ||
+            p.PlumeSegmentCount < 0 || p.PlumeSegmentCount > MaxPlumeSegments ||
+            !double.IsFinite(p.PlumeTaperRatio) || p.PlumeTaperRatio < 0.0 || p.PlumeTaperRatio > 1.0 ||
+            !NonNegative(p.PlumeFalloffExponent) ||
+            !NonNegative(p.WingSpanM) || !NonNegative(p.WingAreaM2) ||
+            ((p.WingSpanM > 0.0) != (p.WingAreaM2 > 0.0)) ||
             !InUnitInterval(p.SkinEmissivity) || !InUnitInterval(p.SkinRecoveryFactor) ||
             !NonNegative(p.IntakeCompressorAreaM2) || !double.IsFinite(p.IntakeCompressorTemperatureK) || p.IntakeCompressorTemperatureK < 0.0 ||
             !InUnitInterval(p.IntakeEmissivity) || !double.IsFinite(p.IntakeHalfAngleRad) || p.IntakeHalfAngleRad <= 0.0 || p.IntakeHalfAngleRad > Math.PI ||

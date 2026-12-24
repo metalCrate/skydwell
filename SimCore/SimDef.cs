@@ -1228,14 +1228,16 @@ public static class SimDef
             }
             else if (id == 25)
             {
-                // Optional role-local airframe/ordnance section 25 (flags=0, version=1):
+                // Optional role-local airframe/ordnance section 25 (flags=0, version=1 or 2):
                 // static thermal-source template. On other roles it is corrupt.
                 if (role is not (SimDefRole.Airframe or SimDefRole.Ordnance))
                 {
                     throw new InvalidDataException("Thermal source section is only valid for airframe or ordnance packs.");
                 }
 
-                if (flags != 0 || version != 1 || payload.Length != ThermalSourcePersistence.PayloadBytes)
+                bool validV1 = version == 1 && payload.Length == ThermalSourcePersistence.PayloadBytes;
+                bool validV2 = version == 2 && payload.Length == ThermalSourcePersistence.V2PayloadBytes;
+                if (flags != 0 || (!validV1 && !validV2))
                 {
                     throw new InvalidDataException("Incompatible thermal source section.");
                 }
@@ -1683,7 +1685,8 @@ public static class SimDef
     {
         try
         {
-            return ThermalSourcePersistence.Read(payload);
+            int version = payload.Length == ThermalSourcePersistence.V2PayloadBytes ? 2 : 1;
+            return ThermalSourcePersistence.Read(payload, version);
         }
         catch (ArgumentException error)
         {

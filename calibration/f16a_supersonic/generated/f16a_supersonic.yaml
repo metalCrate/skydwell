@@ -513,6 +513,15 @@ thermal_source:
   nozzle_idle_temperature_k: 480    # [engineering_estimate_calibrated]
   nozzle_mil_temperature_k: 700    # [engineering_estimate_calibrated]
   nozzle_afterburner_temperature_k: 1050    # [engineering_estimate_calibrated]
+  skin_planform_area_m2: 43    # [engineering_estimate_calibrated]
+  skin_frontal_area_m2: 3.8    # [engineering_estimate_calibrated]
+  skin_side_area_m2: 17.5    # [engineering_estimate_calibrated]
+  skin_segment_count: 5    # [engineering_estimate_calibrated]
+  plume_segment_count: 5    # [engineering_estimate_calibrated]
+  plume_taper_ratio: 0.35    # [engineering_estimate_calibrated]
+  plume_falloff_exponent: 1.5    # [engineering_estimate_calibrated]
+  wing_span_m: 9.144    # [engineering_estimate_calibrated]
+  wing_area_m2: 27.87    # [engineering_estimate_calibrated]
 # [engineering_estimate_calibrated] Generic 9 g / -3 g FBW baseline, using existing SimCore fields only.
 # This is a tuned generic test law, NOT a measured F-16 FLCS CAT I law.  Reciprocal pitch tail extends
 # to 300 kPa; lateral schedule holds roll/yaw damping above 50 kPa.  Pitch slew is 60 deg/s.

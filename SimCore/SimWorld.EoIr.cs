@@ -49,7 +49,7 @@ public sealed partial class SimWorld
 
     private void AllocateEoIrPools(int entityCapacity)
     {
-        eoIrPrimitiveScratch = new RadiantPrimitive[(entityCapacity * 5) + 8];
+        eoIrPrimitiveScratch = new RadiantPrimitive[(entityCapacity * ThermalSignatureModel.MaxPrimitivesPerSource) + 8];
         eoIrThermalScratch = new ThermalSourceProfile[entityCapacity];
         dircmEnvironments = new OpticalEnvironment?[entityCapacity];
         irEnvironments = new OpticalEnvironment?[entityCapacity];

@@ -1863,7 +1863,8 @@ public sealed class CpuIirRasterizer : IIirRasterizer
 
             double offU = Math.Atan2(Dot(dBody, rightB), f);
             double offV = Math.Atan2(Dot(dBody, downB), f);
-            double effRadiusM = Math.Sqrt(Math.Max(pr.ProjectedAreaM2, 0.0) / Pi);
+            double areaRadiusM = Math.Sqrt(Math.Max(pr.ProjectedAreaM2, 0.0) / Pi);
+            double effRadiusM = pr.GeometricRadiusM > areaRadiusM ? pr.GeometricRadiusM : areaRadiusM;
             double rAng = Math.Atan2(effRadiusM, range);
             if (Math.Abs(offU) > halfFovRad + rAng + (2.0 * ifov) || Math.Abs(offV) > halfFovRad + rAng + (2.0 * ifov))
             {
@@ -2070,7 +2071,10 @@ public sealed class CpuIirRasterizer : IIirRasterizer
         // divided by the projected pixel area, evaluated only on a deterministic scanline disk with
         // the top-left fill rule. Additive emitters never touch zBuf; only resolved opaque solids
         // replace the background and write zBuf for front-to-back occlusion.
-        double invArea = 1.0 / Math.Max(area, 1e-9);
+        double normArea = additive && pr.GeometricRadiusM > 0.0
+            ? Pi * proj.EffRadiusM * proj.EffRadiusM
+            : area;
+        double invArea = 1.0 / Math.Max(normArea, 1e-9);
         // Resolved additive emitters use the same surface-brightness normalization as resolved
         // opaque solids: (tau * I / area) * omega. eTgt already carries 1/R^2 for the unresolved
         // flux-conserving splat, so multiplying it here would attenuate resolved plumes/flares

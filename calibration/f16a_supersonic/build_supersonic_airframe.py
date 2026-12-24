@@ -182,6 +182,15 @@ THERMAL_OVERRIDES = [
     ("nozzle_idle_temperature_k", 480.0),
     ("nozzle_mil_temperature_k", 700.0),
     ("nozzle_afterburner_temperature_k", 1050.0),
+    ("skin_planform_area_m2", 43.0),
+    ("skin_frontal_area_m2", 3.8),
+    ("skin_side_area_m2", 17.5),
+    ("skin_segment_count", 5),
+    ("plume_segment_count", 5),
+    ("plume_taper_ratio", 0.35),
+    ("plume_falloff_exponent", 1.5),
+    ("wing_span_m", 9.144),
+    ("wing_area_m2", 27.87),
 ]
 
 

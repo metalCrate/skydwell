@@ -15,8 +15,26 @@ public static class ThermalSourcePersistence
 {
     public const int DoubleCount = 41;
     public const int PayloadBytes = 2 + (DoubleCount * sizeof(double));
+    public const int V2PayloadBytes = PayloadBytes + 2 + (5 * sizeof(double));
 
     public static void Write(BinaryWriter writer, in ThermalSourceProfile p)
+    {
+        WriteV1Core(writer, in p);
+    }
+
+    public static void WriteV2(BinaryWriter writer, in ThermalSourceProfile p)
+    {
+        WriteV1Core(writer, in p);
+        writer.Write((byte)p.SkinSegmentCount);
+        writer.Write((byte)p.PlumeSegmentCount);
+        writer.Write(p.SkinSideAreaM2);
+        writer.Write(p.PlumeTaperRatio);
+        writer.Write(p.PlumeFalloffExponent);
+        writer.Write(p.WingSpanM);
+        writer.Write(p.WingAreaM2);
+    }
+
+    private static void WriteV1Core(BinaryWriter writer, in ThermalSourceProfile p)
     {
         ArgumentNullException.ThrowIfNull(writer);
         ThermalSignatureModel.ValidateProfile(in p);
@@ -65,9 +83,13 @@ public static class ThermalSourcePersistence
         writer.Write(p.RocketPlumeRadiusM);
     }
 
-    public static ThermalSourceProfile Read(ReadOnlySpan<byte> payload)
+    public static ThermalSourceProfile Read(ReadOnlySpan<byte> payload) =>
+        Read(payload, version: 1);
+
+    public static ThermalSourceProfile Read(ReadOnlySpan<byte> payload, int version)
     {
-        if (payload.Length != PayloadBytes)
+        int expectedBytes = version == 2 ? V2PayloadBytes : PayloadBytes;
+        if (version is not (1 or 2) || payload.Length != expectedBytes)
         {
             throw new InvalidDataException("Incompatible thermal source section length.");
         }
@@ -130,6 +152,27 @@ public static class ThermalSourcePersistence
             RocketPlumeLengthM = NextDouble(payload, ref offset),
             RocketPlumeRadiusM = NextDouble(payload, ref offset),
         };
+        if (version == 2)
+        {
+            byte skinSegs = payload[offset++];
+            byte plumeSegs = payload[offset++];
+            double skinSideArea = NextDouble(payload, ref offset);
+            double plumeTaper = NextDouble(payload, ref offset);
+            double plumeFalloff = NextDouble(payload, ref offset);
+            double wingSpan = NextDouble(payload, ref offset);
+            double wingArea = NextDouble(payload, ref offset);
+            profile = profile with
+            {
+                SkinSegmentCount = skinSegs,
+                PlumeSegmentCount = plumeSegs,
+                SkinSideAreaM2 = skinSideArea,
+                PlumeTaperRatio = plumeTaper,
+                PlumeFalloffExponent = plumeFalloff,
+                WingSpanM = wingSpan,
+                WingAreaM2 = wingArea,
+            };
+        }
+
         ThermalSignatureModel.ValidateProfile(in profile);
         return profile;
     }

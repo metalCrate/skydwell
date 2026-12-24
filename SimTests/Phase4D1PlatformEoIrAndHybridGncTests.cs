@@ -644,7 +644,7 @@ public sealed class Phase4D1PlatformEoIrAndHybridGncTests
             FuselageRadiusM = 0.09,
             RocketMotorThrustN = 0.0,
         };
-        RadiantPrimitive[] outPrims = new RadiantPrimitive[4];
+        RadiantPrimitive[] outPrims = new RadiantPrimitive[ThermalSignatureModel.MaxPrimitivesPerSource];
         int written = ThermalSignatureModel.EvaluatePrimitives(
             new ReadOnlySpan<ThermalSourceProfile>(new[] { coastingAam }),
             new Vec3d(0.0, 0.0, 8000.0),
@@ -1317,7 +1317,7 @@ public sealed class Phase4D1PlatformEoIrAndHybridGncTests
 
     private static RadiantPrimitive[] EvaluateRocketPrimitives(ThermalSourceProfile profile, Vec3d observer, out double uvc, out double mwir)
     {
-        var arr = new RadiantPrimitive[16];
+        var arr = new RadiantPrimitive[ThermalSignatureModel.MaxPrimitivesPerSource];
         int w = ThermalSignatureModel.EvaluatePrimitives(new ReadOnlySpan<ThermalSourceProfile>(new[] { profile }), observer, arr);
         uvc = 0.0;
         mwir = 0.0;
@@ -1430,7 +1430,7 @@ public sealed class Phase4D1PlatformEoIrAndHybridGncTests
                 ThrottleLin = 1.0,
                 AfterburnerOn = ab,
             };
-            var arr = new RadiantPrimitive[16];
+            var arr = new RadiantPrimitive[ThermalSignatureModel.MaxPrimitivesPerSource];
             int w = ThermalSignatureModel.EvaluatePrimitives(new ReadOnlySpan<ThermalSourceProfile>(new[] { p }), sensor, arr);
             IrstState state = IrstKernel.InitializeState(123UL);
             var cmd = new IrstCommand { Mode = IrstMode.Search };
