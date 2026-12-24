@@ -103,8 +103,10 @@ YAML inherits the same tags through its comments and `meta.estimates`.
 - `mach_wave_drag.rows[].mach`: same 22-knot `AERO_MACH`: `engineering_estimate_calibrated`.
 - `mach_wave_drag.rows[].delta_cd_wave`: computed for every Mach x C_L knot as
   `WAVE_ZERO_LIFT(M) + WAVE_LIFT_DEPENDENT(M) * C_L^2`; zero at M <= 0.80; zero-lift
-  peak 0.029 near M 1.15; lift-dependent term peaks 0.018 near M 1.05-1.25 and
-  tapers supersonically (`WAVE_KNOTS_M`, `WAVE_ZERO_LIFT`,
+  peak 0.029 near M 1.15; supersonic taper includes a small +0.0010 plateau bump
+  (`0.0235 -> 0.0240 -> 0.0245 -> 0.0235` across M 1.35..1.80) retained from the frozen
+  B2R_1/B2R_4 calibration to preserve high-altitude supersonic drag balance; lift-dependent
+  term peaks 0.018 near M 1.05-1.25 and tapers supersonically (`WAVE_KNOTS_M`, `WAVE_ZERO_LIFT`,
   `WAVE_LIFT_DEPENDENT`): `engineering_estimate_calibrated`. All increments are
   nonnegative. C0 piecewise-linear/bilinear evaluation only.
 
@@ -147,11 +149,14 @@ YAML inherits the same tags through its comments and `meta.estimates`.
   envelope bands and provisional ICAS/NESC cross-checks (see below).
 - `tsfc_dry_kg_per_n_s_table`: `2.08e-5 * (1 + 0.06 M) * (1 + 0.03 (1 -
   sigma_geom(z)))` kg/(N·s): `engineering_estimate_calibrated`; SLS static
-  value 2.08e-5 is inside the user-supplied dry class range.
+  value 2.08e-5 is inside the user-supplied dry class range, and the
+  `1 + 0.03 (1 - sigma_geom(z))` factor applies a +0..+2.7% higher-altitude
+  (low-density) penalty preserved from B2R_4.
 - `tsfc_ab_total_kg_per_n_s_table`: `6.15e-5 * (1 - 0.05 M) * (1 + 0.03 (1 -
   sigma_geom(z)))` kg/(N·s), applied to TOTAL max AB thrust:
   `engineering_estimate_calibrated`; SLS static value 6.15e-5 is inside the
-  user-supplied full-AB class range and exceeds dry TSFC at every knot. Both
+  user-supplied full-AB class range and exceeds dry TSFC at every knot, with
+  the same +0..+2.7% high-altitude/low-density density term. Both
   TSFC tables now use the same geometric-altitude ISA density as the thrust
   tables; the formula forms and SLS anchors are unchanged from B2_1.
 
@@ -167,7 +172,9 @@ ICAS 2008 Fig. 4 central estimate 52.21 kN and +44.8% over the NESC reference
 The old low-Mach ram curve had also been flattened to hold the 4.6 km turn
 inside an earlier band. B2R_1 replaces that calibration as follows.
 
-**Aligned atmosphere helper.** For a table row at geometric altitude `z`:
+**Aligned atmosphere helper.** For a table row at geometric altitude `z`
+(guarded in `isa()` to finite `z >= 0` and geopotential `h <= 20,000 m`, covering
+all `ENGINE_ALT_M <= 18,000 m` rows):
 `h = R_E*z/(R_E + z)` with `R_E = 6356766 m`; `T = 288.15 - 0.0065*h` and
 `p = 101325*(T/288.15)^(9.80665/(0.0065*287.05287))` for `h <= 11000 m`;
 above 11 km the isothermal layer is `T = 216.65 K` and

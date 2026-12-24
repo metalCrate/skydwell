@@ -523,7 +523,84 @@ public sealed class ControlPowerPerturbationTests
             Assert.Contains("cz", error.Message, StringComparison.Ordinal);
             Assert.Contains(kind, error.Message, StringComparison.Ordinal);
             Assert.Contains("at most one control axis", error.Message, StringComparison.Ordinal);
+
+            // Unit multiplier k=1.0 must still validate and reject multi-control-axis tables.
+            CandidateBuildException unitError = Assert.Throws<CandidateBuildException>(() =>
+                adapter.Build(spec, baseline, defaultUnit, new PerturbationSpec("multi_control_unit", kind, 1.0)));
+            Assert.Contains("2 control axes", unitError.Message, StringComparison.Ordinal);
         }
+
+        // Non-target multi-control pairs (aileron+rudder under elevator scaling, elevator+rudder under aileron scaling) are also rejected.
+        const string lateralPair = """
+            - coefficient: cz
+              axes:
+                - { variable: aileron, breakpoints_deg: [-20, 20] }
+                - { variable: rudder, breakpoints_deg: [-30, 30] }
+              values: [-0.05, 0.00, 0.00, 0.05]
+            """;
+        using Fixture lateralFixture = LoadB2Fixture(transform: yaml => ReplaceCzElevatorTerm(yaml, lateralPair));
+        CandidateBuildException lateralError = Assert.Throws<CandidateBuildException>(() =>
+            adapter.Build(lateralFixture.Spec, lateralFixture.Baseline, GenericFbwAdapter.ComputeDefaultUnit(lateralFixture.Spec, lateralFixture.Baseline),
+                new PerturbationSpec("lateral_pair", GenericFbwAdapter.ElevatorControlPowerKind, 0.80)));
+        Assert.Contains("2 control axes", lateralError.Message, StringComparison.Ordinal);
+        Assert.Contains("aileron", lateralError.Message, StringComparison.Ordinal);
+        Assert.Contains("rudder", lateralError.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(0.80)]
+    [InlineData(1.20)]
+    public void RateCoupledControlTermScalesWithNonzeroBodyRatesAndPreservesRateOnlyTerms(double k)
+    {
+        const string rateCoupledTerm = """
+            - coefficient: cz
+              rate: pitch
+              axes:
+                - { variable: elevator, breakpoints_deg: [-24, 0, 24] }
+              values: [-0.12, 0.04, 0.20]
+            """;
+        using Fixture fixture = LoadB2Fixture(transform: yaml => ReplaceCzElevatorTerm(yaml, rateCoupledTerm));
+        var adapter = new GenericFbwAdapter();
+        double[] defaultUnit = GenericFbwAdapter.ComputeDefaultUnit(fixture.Spec, fixture.Baseline);
+        CandidateAsset candidate = adapter.Build(fixture.Spec, fixture.Baseline, defaultUnit,
+            new PerturbationSpec("elevator_power_rate", GenericFbwAdapter.ElevatorControlPowerKind, k));
+
+        AerodynamicTables baselineAero = fixture.Baseline.Definition.Aerodynamics!;
+        AerodynamicTables candidateAero = candidate.Definition.Aerodynamics!;
+        AssertControlPowerAero(elevator: true, k, baselineAero, candidateAero);
+
+        double pitchLimit = baselineAero.Limits.PitchRad;
+        AeroInputs zeroDeflectionWithRate = AeroInputsAt(5.0, 0.0, 0.0, 0.0, 0.0, 0.9, rollRateHat: 0.08, pitchRateHat: -0.05, yawRateHat: 0.04);
+        AeroInputs deflectedWithRate = AeroInputsAt(5.0, 0.0, 0.5 * pitchLimit, 0.0, 0.0, 0.9, rollRateHat: 0.08, pitchRateHat: -0.05, yawRateHat: 0.04);
+        AeroCoefficients baseZero = baselineAero.Evaluate(zeroDeflectionWithRate);
+        AeroCoefficients candZero = candidateAero.Evaluate(zeroDeflectionWithRate);
+        AeroCoefficients baseDefl = baselineAero.Evaluate(deflectedWithRate);
+        AeroCoefficients candDefl = candidateAero.Evaluate(deflectedWithRate);
+        AssertScaledIncrement("Cz", baseDefl.Cz - baseZero.Cz, candDefl.Cz - candZero.Cz, k, 1e-11, "rate-coupled elevator Cz");
+    }
+
+    [Fact]
+    public void NegativeExponentBoundsAreRejectedByValidateForPitchAndLateralSchedules()
+    {
+        string negativeLateral = ParametersYaml(
+            ("roll_damping_s", GenericFbwAdapter.RollDampingTarget, 0.15, 0.90, 0.35, 0.50),
+            ("yaw_damping_s", GenericFbwAdapter.YawDampingTarget, 0.50, 3.00, 1.50, 0.50),
+            ("lateral_tail_exponent", GenericFbwAdapter.LateralTailExponentTarget, -0.50, 1.00, 0.0, 0.50));
+        string assetPath = Path.Combine(TestSupport.Root, B2AssetRelativePath.Replace('/', Path.DirectorySeparatorChar));
+        string yaml = File.ReadAllText(assetPath);
+        using Fixture lateralFixture = LoadFixture(yaml, negativeLateral);
+        TuningSpecException lateralError = Assert.Throws<TuningSpecException>(() =>
+            GenericFbwAdapter.Validate(lateralFixture.Spec, lateralFixture.Baseline));
+        Assert.Contains("lateral tail exponent min must be >= 0.0", lateralError.Message, StringComparison.Ordinal);
+
+        string negativePitch = ParametersYaml(
+            ("roll_damping_s", GenericFbwAdapter.RollDampingTarget, 0.15, 0.90, 0.35, 0.50),
+            ("yaw_damping_s", GenericFbwAdapter.YawDampingTarget, 0.50, 3.00, 1.50, 0.50),
+            ("pitch_tail_exponent", GenericFbwAdapter.PitchTailExponentTarget, -0.50, 1.20, 1.0, 0.50));
+        using Fixture pitchFixture = LoadFixture(yaml, negativePitch);
+        TuningSpecException pitchError = Assert.Throws<TuningSpecException>(() =>
+            GenericFbwAdapter.Validate(pitchFixture.Spec, pitchFixture.Baseline));
+        Assert.Contains("pitch tail exponent min must be >= 0.0", pitchError.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -785,6 +862,12 @@ public sealed class ControlPowerPerturbationTests
         }
     }
 
+    private static readonly (double RollHat, double PitchHat, double YawHat)[] VerificationBodyRates =
+    [
+        (0.0, 0.0, 0.0),
+        (0.08, -0.05, 0.04),
+    ];
+
     private static void AssertControlPowerAero(bool elevator, double k, AerodynamicTables baseline, AerodynamicTables candidate)
     {
         double pitchLimit = baseline.Limits.PitchRad;
@@ -804,59 +887,62 @@ public sealed class ControlPowerPerturbationTests
             {
                 foreach (double mach in VerificationMach)
                 {
-                    string where = $"alpha_deg={alphaDeg.ToString("R", CultureInfo.InvariantCulture)} beta_deg={betaDeg.ToString("R", CultureInfo.InvariantCulture)} mach={mach.ToString("R", CultureInfo.InvariantCulture)} k={k.ToString("R", CultureInfo.InvariantCulture)}";
-                    AeroInputs zeroInputs = AeroInputsAt(alphaDeg, betaDeg, 0.0, 0.0, 0.0, mach);
-                    AeroCoefficients baselineZero = baseline.Evaluate(zeroInputs);
-                    AeroCoefficients candidateZero = candidate.Evaluate(zeroInputs);
-                    AssertCoefficientsEqual(baselineZero, candidateZero, 1e-12, $"zero-{kind} control {where}");
-
-                    foreach (double fraction in VerificationDeflectionFractions)
+                    foreach ((double rollHat, double pitchHat, double yawHat) in VerificationBodyRates)
                     {
-                        double targetDeflection = fraction * targetLimit;
-                        AeroInputs deflectedInputs = elevator
-                            ? AeroInputsAt(alphaDeg, betaDeg, targetDeflection, 0.0, 0.0, mach)
-                            : AeroInputsAt(alphaDeg, betaDeg, 0.0, targetDeflection, 0.0, mach);
-                        AeroCoefficients baselineDeflected = baseline.Evaluate(deflectedInputs);
-                        AeroCoefficients candidateDeflected = candidate.Evaluate(deflectedInputs);
-                        string context = $"{kind} deflection {fraction.ToString("R", CultureInfo.InvariantCulture)} x limit {where}";
-                        AssertScaledIncrement("Cx", baselineDeflected.Cx - baselineZero.Cx, candidateDeflected.Cx - candidateZero.Cx, k, 1e-11, context);
-                        AssertScaledIncrement("Cy", baselineDeflected.Cy - baselineZero.Cy, candidateDeflected.Cy - candidateZero.Cy, k, 1e-11, context);
-                        AssertScaledIncrement("Cz", baselineDeflected.Cz - baselineZero.Cz, candidateDeflected.Cz - candidateZero.Cz, k, 1e-11, context);
-                        AssertScaledIncrement("Cl", baselineDeflected.Cl - baselineZero.Cl, candidateDeflected.Cl - candidateZero.Cl, k, 1e-11, context);
-                        AssertScaledIncrement("Cm", baselineDeflected.Cm - baselineZero.Cm, candidateDeflected.Cm - candidateZero.Cm, k, 1e-11, context);
-                        AssertScaledIncrement("Cn", baselineDeflected.Cn - baselineZero.Cn, candidateDeflected.Cn - candidateZero.Cn, k, 1e-11, context);
-                    }
+                        string where = $"alpha_deg={alphaDeg.ToString("R", CultureInfo.InvariantCulture)} beta_deg={betaDeg.ToString("R", CultureInfo.InvariantCulture)} mach={mach.ToString("R", CultureInfo.InvariantCulture)} rates=({rollHat.ToString("R", CultureInfo.InvariantCulture)},{pitchHat.ToString("R", CultureInfo.InvariantCulture)},{yawHat.ToString("R", CultureInfo.InvariantCulture)}) k={k.ToString("R", CultureInfo.InvariantCulture)}";
+                        AeroInputs zeroInputs = AeroInputsAt(alphaDeg, betaDeg, 0.0, 0.0, 0.0, mach, rollHat, pitchHat, yawHat);
+                        AeroCoefficients baselineZero = baseline.Evaluate(zeroInputs);
+                        AeroCoefficients candidateZero = candidate.Evaluate(zeroInputs);
+                        AssertCoefficientsEqual(baselineZero, candidateZero, 1e-12, $"zero-{kind} control {where}");
 
-                    // Non-target control increments are identical to the baseline, both with the target
-                    // control at zero and at half deflection where the target equilibrium itself differs.
-                    foreach (double targetFraction in new[] { 0.0, 0.5 })
-                    {
-                        double targetDeflection = targetFraction * targetLimit;
-                        for (int controlIndex = 0; controlIndex < nonTargetNames.Length; controlIndex++)
+                        foreach (double fraction in VerificationDeflectionFractions)
                         {
-                            string name = nonTargetNames[controlIndex];
-                            double limit = nonTargetLimits[controlIndex];
-                            foreach (double fraction in NonTargetDeflectionFractions)
+                            double targetDeflection = fraction * targetLimit;
+                            AeroInputs deflectedInputs = elevator
+                                ? AeroInputsAt(alphaDeg, betaDeg, targetDeflection, 0.0, 0.0, mach, rollHat, pitchHat, yawHat)
+                                : AeroInputsAt(alphaDeg, betaDeg, 0.0, targetDeflection, 0.0, mach, rollHat, pitchHat, yawHat);
+                            AeroCoefficients baselineDeflected = baseline.Evaluate(deflectedInputs);
+                            AeroCoefficients candidateDeflected = candidate.Evaluate(deflectedInputs);
+                            string context = $"{kind} deflection {fraction.ToString("R", CultureInfo.InvariantCulture)} x limit {where}";
+                            AssertScaledIncrement("Cx", baselineDeflected.Cx - baselineZero.Cx, candidateDeflected.Cx - candidateZero.Cx, k, 1e-11, context);
+                            AssertScaledIncrement("Cy", baselineDeflected.Cy - baselineZero.Cy, candidateDeflected.Cy - candidateZero.Cy, k, 1e-11, context);
+                            AssertScaledIncrement("Cz", baselineDeflected.Cz - baselineZero.Cz, candidateDeflected.Cz - candidateZero.Cz, k, 1e-11, context);
+                            AssertScaledIncrement("Cl", baselineDeflected.Cl - baselineZero.Cl, candidateDeflected.Cl - candidateZero.Cl, k, 1e-11, context);
+                            AssertScaledIncrement("Cm", baselineDeflected.Cm - baselineZero.Cm, candidateDeflected.Cm - candidateZero.Cm, k, 1e-11, context);
+                            AssertScaledIncrement("Cn", baselineDeflected.Cn - baselineZero.Cn, candidateDeflected.Cn - candidateZero.Cn, k, 1e-11, context);
+                        }
+
+                        // Non-target control increments are identical to the baseline, both with the target
+                        // control at zero and at half deflection where the target equilibrium itself differs.
+                        foreach (double targetFraction in new[] { 0.0, 0.5 })
+                        {
+                            double targetDeflection = targetFraction * targetLimit;
+                            for (int controlIndex = 0; controlIndex < nonTargetNames.Length; controlIndex++)
                             {
-                                double deflection = fraction * limit;
-                                double elevatorRad = elevator ? targetDeflection : name == "elevator" ? deflection : 0.0;
-                                double aileronRad = elevator ? name == "aileron" ? deflection : 0.0 : targetDeflection;
-                                double rudderRad = name == "rudder" ? deflection : 0.0;
-                                AeroInputs referenceInputs = elevator
-                                    ? AeroInputsAt(alphaDeg, betaDeg, targetDeflection, 0.0, 0.0, mach)
-                                    : AeroInputsAt(alphaDeg, betaDeg, 0.0, targetDeflection, 0.0, mach);
-                                AeroInputs deflectedInputs = AeroInputsAt(alphaDeg, betaDeg, elevatorRad, aileronRad, rudderRad, mach);
-                                AeroCoefficients baselineReference = baseline.Evaluate(referenceInputs);
-                                AeroCoefficients candidateReference = candidate.Evaluate(referenceInputs);
-                                AeroCoefficients baselineDeflected = baseline.Evaluate(deflectedInputs);
-                                AeroCoefficients candidateDeflected = candidate.Evaluate(deflectedInputs);
-                                string context = $"non-target {name} increment at {fraction.ToString("R", CultureInfo.InvariantCulture)} x limit with {kind} at {targetFraction.ToString("R", CultureInfo.InvariantCulture)} x limit {where}";
-                                AssertUnchangedIncrement("Cx", baselineDeflected.Cx - baselineReference.Cx, candidateDeflected.Cx - candidateReference.Cx, 1e-12, context);
-                                AssertUnchangedIncrement("Cy", baselineDeflected.Cy - baselineReference.Cy, candidateDeflected.Cy - candidateReference.Cy, 1e-12, context);
-                                AssertUnchangedIncrement("Cz", baselineDeflected.Cz - baselineReference.Cz, candidateDeflected.Cz - candidateReference.Cz, 1e-12, context);
-                                AssertUnchangedIncrement("Cl", baselineDeflected.Cl - baselineReference.Cl, candidateDeflected.Cl - candidateReference.Cl, 1e-12, context);
-                                AssertUnchangedIncrement("Cm", baselineDeflected.Cm - baselineReference.Cm, candidateDeflected.Cm - candidateReference.Cm, 1e-12, context);
-                                AssertUnchangedIncrement("Cn", baselineDeflected.Cn - baselineReference.Cn, candidateDeflected.Cn - candidateReference.Cn, 1e-12, context);
+                                string name = nonTargetNames[controlIndex];
+                                double limit = nonTargetLimits[controlIndex];
+                                foreach (double fraction in NonTargetDeflectionFractions)
+                                {
+                                    double deflection = fraction * limit;
+                                    double elevatorRad = elevator ? targetDeflection : name == "elevator" ? deflection : 0.0;
+                                    double aileronRad = elevator ? name == "aileron" ? deflection : 0.0 : targetDeflection;
+                                    double rudderRad = name == "rudder" ? deflection : 0.0;
+                                    AeroInputs referenceInputs = elevator
+                                        ? AeroInputsAt(alphaDeg, betaDeg, targetDeflection, 0.0, 0.0, mach, rollHat, pitchHat, yawHat)
+                                        : AeroInputsAt(alphaDeg, betaDeg, 0.0, targetDeflection, 0.0, mach, rollHat, pitchHat, yawHat);
+                                    AeroInputs deflectedInputs = AeroInputsAt(alphaDeg, betaDeg, elevatorRad, aileronRad, rudderRad, mach, rollHat, pitchHat, yawHat);
+                                    AeroCoefficients baselineReference = baseline.Evaluate(referenceInputs);
+                                    AeroCoefficients candidateReference = candidate.Evaluate(referenceInputs);
+                                    AeroCoefficients baselineDeflected = baseline.Evaluate(deflectedInputs);
+                                    AeroCoefficients candidateDeflected = candidate.Evaluate(deflectedInputs);
+                                    string context = $"non-target {name} increment at {fraction.ToString("R", CultureInfo.InvariantCulture)} x limit with {kind} at {targetFraction.ToString("R", CultureInfo.InvariantCulture)} x limit {where}";
+                                    AssertUnchangedIncrement("Cx", baselineDeflected.Cx - baselineReference.Cx, candidateDeflected.Cx - candidateReference.Cx, 1e-12, context);
+                                    AssertUnchangedIncrement("Cy", baselineDeflected.Cy - baselineReference.Cy, candidateDeflected.Cy - candidateReference.Cy, 1e-12, context);
+                                    AssertUnchangedIncrement("Cz", baselineDeflected.Cz - baselineReference.Cz, candidateDeflected.Cz - candidateReference.Cz, 1e-12, context);
+                                    AssertUnchangedIncrement("Cl", baselineDeflected.Cl - baselineReference.Cl, candidateDeflected.Cl - candidateReference.Cl, 1e-12, context);
+                                    AssertUnchangedIncrement("Cm", baselineDeflected.Cm - baselineReference.Cm, candidateDeflected.Cm - candidateReference.Cm, 1e-12, context);
+                                    AssertUnchangedIncrement("Cn", baselineDeflected.Cn - baselineReference.Cn, candidateDeflected.Cn - candidateReference.Cn, 1e-12, context);
+                                }
                             }
                         }
                     }
@@ -879,21 +965,33 @@ public sealed class ControlPowerPerturbationTests
             {
                 foreach (double mach in VerificationMach)
                 {
-                    foreach (double fraction in new[] { 0.0, 0.5, -0.5, 1.0, -1.0 })
+                    foreach ((double rollHat, double pitchHat, double yawHat) in VerificationBodyRates)
                     {
-                        AeroInputs inputs = AeroInputsAt(alphaDeg, betaDeg, fraction * pitchLimit, fraction * rollLimit, fraction * yawLimit, mach);
-                        AssertCoefficientsEqual(
-                            baseline.Evaluate(inputs),
-                            candidate.Evaluate(inputs),
-                            relativeTolerance,
-                            $"unchanged aero alpha_deg={alphaDeg.ToString("R", CultureInfo.InvariantCulture)} beta_deg={betaDeg.ToString("R", CultureInfo.InvariantCulture)} mach={mach.ToString("R", CultureInfo.InvariantCulture)} fraction={fraction.ToString("R", CultureInfo.InvariantCulture)}");
+                        foreach (double fraction in new[] { 0.0, 0.5, -0.5, 1.0, -1.0 })
+                        {
+                            AeroInputs inputs = AeroInputsAt(alphaDeg, betaDeg, fraction * pitchLimit, fraction * rollLimit, fraction * yawLimit, mach, rollHat, pitchHat, yawHat);
+                            AssertCoefficientsEqual(
+                                baseline.Evaluate(inputs),
+                                candidate.Evaluate(inputs),
+                                relativeTolerance,
+                                $"unchanged aero alpha_deg={alphaDeg.ToString("R", CultureInfo.InvariantCulture)} beta_deg={betaDeg.ToString("R", CultureInfo.InvariantCulture)} mach={mach.ToString("R", CultureInfo.InvariantCulture)} rates=({rollHat.ToString("R", CultureInfo.InvariantCulture)},{pitchHat.ToString("R", CultureInfo.InvariantCulture)},{yawHat.ToString("R", CultureInfo.InvariantCulture)}) fraction={fraction.ToString("R", CultureInfo.InvariantCulture)}");
+                        }
                     }
                 }
             }
         }
     }
 
-    private static AeroInputs AeroInputsAt(double alphaDeg, double betaDeg, double elevatorRad, double aileronRad, double rudderRad, double mach) =>
+    private static AeroInputs AeroInputsAt(
+        double alphaDeg,
+        double betaDeg,
+        double elevatorRad,
+        double aileronRad,
+        double rudderRad,
+        double mach,
+        double rollRateHat = 0.0,
+        double pitchRateHat = 0.0,
+        double yawRateHat = 0.0) =>
         new(
             alphaDeg * Math.PI / 180.0,
             betaDeg * Math.PI / 180.0,
@@ -901,9 +999,9 @@ public sealed class ControlPowerPerturbationTests
             aileronRad,
             rudderRad,
             mach,
-            RollRateHat: 0.0,
-            PitchRateHat: 0.0,
-            YawRateHat: 0.0);
+            RollRateHat: rollRateHat,
+            PitchRateHat: pitchRateHat,
+            YawRateHat: yawRateHat);
 
     private static void AssertCoefficientsEqual(AeroCoefficients expected, AeroCoefficients actual, double relativeTolerance, string context)
     {

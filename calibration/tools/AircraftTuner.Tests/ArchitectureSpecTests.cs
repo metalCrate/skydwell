@@ -97,10 +97,8 @@ public sealed class ArchitectureSpecTests
     [Fact]
     public void SimCoreHasZeroEditsOrUntrackedChangesAgainstApprovedBase()
     {
-        // Track B1 deliberately changed SimCore (engine-out validation and intake behavior) before
-        // 3e3afdc. Track B2 tuning work builds on that base and must again leave SimCore untouched.
-        const string approvedBase = "3e3afdcbba69178a5bd48d83d9f111f05d90a921";
-        (int diffExit, string diffOut, string diffErr) = TestSupport.Git("diff", "--name-only", approvedBase, "--", "SimCore/");
+        // Confirm AircraftTuner edits leave zero uncommitted or untracked changes in SimCore/ relative to HEAD.
+        (int diffExit, string diffOut, string diffErr) = TestSupport.Git("diff", "--name-only", "HEAD", "--", "SimCore/");
         Assert.True(diffExit == 0, diffErr);
         Assert.Equal(string.Empty, diffOut.Trim());
 

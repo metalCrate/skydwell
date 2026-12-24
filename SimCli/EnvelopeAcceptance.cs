@@ -144,7 +144,7 @@ internal sealed class EnvelopeSpec
                 "dry_mil_sanity.top_speed.altitude_m must equal top_speed.high.altitude_m so the dry MIL level top speed is compared with the AB top speed at the same altitude.");
         }
 
-        TrimSanitySpec trimSanity = ParseTrimSanity(RequiredMapping(root, "trim_sanity", "envelope spec root"));
+        TrimSanitySpec trimSanity = ParseTrimSanity(RequiredMapping(root, "trim_sanity", "envelope spec root"), maxLoadFactor);
         return new EnvelopeSpec
         {
             MaxLoadFactor = maxLoadFactor,
@@ -496,7 +496,7 @@ internal sealed class EnvelopeSpec
         return probes;
     }
 
-    private static TrimSanitySpec ParseTrimSanity(YamlMappingNode map)
+    private static TrimSanitySpec ParseTrimSanity(YamlMappingNode map, double declaredMaxLoadFactor)
     {
         const string context = "trim_sanity";
         RejectUnknownKeys(map, TrimSanityKeys, context);
@@ -506,8 +506,8 @@ internal sealed class EnvelopeSpec
             throw new InvalidDataException($"{context}.max_residual must be nonnegative.");
         }
 
-        TrimProbeSpec[] levelProbes = ParseProbes(RequiredSequence(map, "level_probes", context), context, turn: false);
-        TrimProbeSpec[] turnProbes = ParseProbes(RequiredSequence(map, "turn_probes", context), context, turn: true);
+        TrimProbeSpec[] levelProbes = ParseProbes(RequiredSequence(map, "level_probes", context), context, turn: false, declaredMaxLoadFactor);
+        TrimProbeSpec[] turnProbes = ParseProbes(RequiredSequence(map, "turn_probes", context), context, turn: true, declaredMaxLoadFactor);
         GapProbeSpec gapProbe = ParseGapProbe(RequiredMapping(map, "gap_probe", context));
         return new TrimSanitySpec
         {
@@ -518,7 +518,7 @@ internal sealed class EnvelopeSpec
         };
     }
 
-    private static TrimProbeSpec[] ParseProbes(YamlSequenceNode sequence, string parentContext, bool turn)
+    private static TrimProbeSpec[] ParseProbes(YamlSequenceNode sequence, string parentContext, bool turn, double declaredMaxLoadFactor)
     {
         if (sequence.Children.Count > 256)
         {
@@ -539,9 +539,18 @@ internal sealed class EnvelopeSpec
             double altitude = RequiredAltitude(probe, "altitude_m", context);
             double mach = RequiredMach(probe, "mach", context);
             double? loadFactor = turn ? RequiredNumber(probe, "load_factor", context) : null;
-            if (loadFactor is { } n && !(n >= 1))
+            if (loadFactor is { } n)
             {
-                throw new InvalidDataException($"{context}.load_factor must be at least 1.");
+                if (!(n >= 1))
+                {
+                    throw new InvalidDataException($"{context}.load_factor must be at least 1.");
+                }
+
+                if (n > declaredMaxLoadFactor)
+                {
+                    throw new InvalidDataException(
+                        $"{context}.load_factor {n.ToString("R", CultureInfo.InvariantCulture)} exceeds the declared max_load_factor {declaredMaxLoadFactor.ToString("R", CultureInfo.InvariantCulture)}.");
+                }
             }
 
             string branch = RequiredBranch(probe, context);
@@ -1661,6 +1670,7 @@ internal static class EnvelopeAcceptance
         b.Append("- 11 km ratio gate: model/ICAS <= max_ratio_to_icas; the objective's no-+60% runaway ceiling is ratio 1.600, so the declared ratio gate is the tighter cross-check\n\n");
         b.Append("| point | altitude m | Mach | TAS m/s | T_ab_max kN | ThrustAtThrottle(1) kN | T_mil dry kN | ThrustAtThrottle(u_mil) kN | ICAS central kN | model/ICAS | NESC ref kN | model/NESC | result |\n");
         b.Append("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |\n");
+        var details = new StringBuilder();
         int passed = 0;
         foreach ((string name, ThrustPointSpec point) in points)
         {
@@ -1725,47 +1735,31 @@ internal static class EnvelopeAcceptance
                 .Append(F(point.IcasCentralKn, 4)).Append(" | ").Append(F(ratioIcas, 4)).Append(" | ")
                 .Append(F(point.NescReferenceKn, 4)).Append(" | ").Append(F(ratioNesc, 4)).Append(" | ")
                 .Append(Status(ok)).Append(" |\n");
-        }
 
-        b.Append('\n');
-        foreach ((string name, ThrustPointSpec point) in points)
-        {
-            double sound = solver.SpeedOfSoundMps(point.AltitudeM);
-            double speed = point.Mach * sound;
-            dual.Sample(point.AltitudeM, point.Mach, out double idle, out double mil, out _, out double abMax, out _);
-            double fullThrottle = solver.ThrustAtThrottle(point.AltitudeM, speed, 1.0);
-            double military = solver.ThrustAtThrottle(point.AltitudeM, speed, uMil);
-            double abKn = abMax / 1000.0;
-            double milKn = mil / 1000.0;
-            double ratioIcas = abKn / point.IcasCentralKn;
-            double ratioNesc = abKn / point.NescReferenceKn;
-            double abTol = ThrustCrossCheckRelTol * Math.Max(1.0, Math.Abs(abMax));
-            double milTol = ThrustCrossCheckRelTol * Math.Max(1.0, Math.Abs(mil));
-            bool crossAbOk = Math.Abs(fullThrottle - abMax) <= abTol;
-            bool crossMilOk = Math.Abs(military - mil) <= milTol;
-            bool bandOk = abKn >= point.ThrustKnMin && abKn <= point.ThrustKnMax;
-            b.Append("- ").Append(name).Append(" (").Append(F(point.AltitudeM, 1)).Append(" m, Mach ").Append(F(point.Mach, 3))
+            details.Append("- ").Append(name).Append(" (").Append(F(point.AltitudeM, 1)).Append(" m, Mach ").Append(F(point.Mach, 3))
                 .Append(", TAS ").Append(F(speed, 3)).Append(" m/s): T_ab_max = ").Append(F(abKn, 4)).Append(" kN - band ")
                 .Append(F(point.ThrustKnMin, 3)).Append(" .. ").Append(F(point.ThrustKnMax, 3)).Append(" kN - ").Append(Status(bandOk)).Append('\n');
-            b.Append("  - ICAS central ").Append(F(point.IcasCentralKn, 4)).Append(" kN -> model/ICAS ratio ").Append(F(ratioIcas, 4));
-            if (point.MaxRatioToIcas is { } maxRatio)
+            details.Append("  - ICAS central ").Append(F(point.IcasCentralKn, 4)).Append(" kN -> model/ICAS ratio ").Append(F(ratioIcas, 4));
+            if (point.MaxRatioToIcas is { } detailMaxRatio)
             {
-                bool ratioOk = ratioIcas > 0 && ratioIcas <= maxRatio;
-                b.Append(" - gate <= ").Append(F(maxRatio, 4)).Append(" (objective no-+60% runaway ceiling ratio 1.600; declared ratio gate is tighter) - ").Append(Status(ratioOk));
+                details.Append(" - gate <= ").Append(F(detailMaxRatio, 4)).Append(" (objective no-+60% runaway ceiling ratio 1.600; declared ratio gate is tighter) - ").Append(Status(ratioOk));
             }
             else
             {
-                b.Append(" (diagnostic cross-check, not gated)");
+                details.Append(" (diagnostic cross-check, not gated)");
             }
 
-            b.Append("; NESC reference ").Append(F(point.NescReferenceKn, 4)).Append(" kN -> model/NESC ratio ")
+            details.Append("; NESC reference ").Append(F(point.NescReferenceKn, 4)).Append(" kN -> model/NESC ratio ")
                 .Append(F(ratioNesc, 4)).Append(" (diagnostic)\n");
-            b.Append("  - cross-check: DualRegimePropulsion.Sample T_ab_max ").Append(F(abMax, 4)).Append(" N vs ThrustAtThrottle(1) ")
+            details.Append("  - cross-check: DualRegimePropulsion.Sample T_ab_max ").Append(F(abMax, 4)).Append(" N vs ThrustAtThrottle(1) ")
                 .Append(F(fullThrottle, 4)).Append(" N (|diff| ").Append(F(Math.Abs(fullThrottle - abMax), 6)).Append(" N <= ")
                 .Append(F(abTol, 6)).Append(" N) - ").Append(Status(crossAbOk)).Append("; T_mil dry diagnostic ").Append(F(milKn, 4))
                 .Append(" kN vs ThrustAtThrottle(u_mil) ").Append(F(military, 4)).Append(" N (|diff| ")
                 .Append(F(Math.Abs(military - mil), 6)).Append(" N <= ").Append(F(milTol, 6)).Append(" N) - ").Append(Status(crossMilOk)).Append('\n');
         }
+
+        b.Append('\n');
+        b.Append(details);
 
         b.Append("- points passing: ").Append(passed.ToString(CultureInfo.InvariantCulture)).Append('/')
             .Append(points.Length.ToString(CultureInfo.InvariantCulture)).Append('\n');

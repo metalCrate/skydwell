@@ -4663,8 +4663,15 @@ public static class ConfigBaker
                 return null;
             }
 
-            if (!double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out double value) ||
-                double.IsNaN(value) || value <= 0.0)
+            string trimmed = raw.Trim();
+            if (string.Equals(trimmed, "Infinity", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(trimmed, "+Infinity", StringComparison.OrdinalIgnoreCase))
+            {
+                return double.PositiveInfinity;
+            }
+
+            if (!double.TryParse(trimmed, NumberStyles.Float, CultureInfo.InvariantCulture, out double value) ||
+                !double.IsFinite(value) || value <= 0.0)
             {
                 throw new InvalidDataException($"'{name}' must be a positive finite number or +Infinity.");
             }

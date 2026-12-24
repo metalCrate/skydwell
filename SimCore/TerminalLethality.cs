@@ -288,6 +288,7 @@ public static class TerminalLethality
         ulong bestTick = 0;
         ulong bestRngHash = 0;
         double bestMiss = double.PositiveInfinity;
+        bool evaluatedAnyStep = false;
 
         for (int i = 0; i < maxSteps; i++)
         {
@@ -296,6 +297,7 @@ public static class TerminalLethality
                 break;
             }
 
+            evaluatedAnyStep = true;
             ulong tickBefore = world.Tick;
             OrdnanceState weaponBefore = world.OrdnanceState;
             Vec3d targetStart = targetPos;
@@ -364,6 +366,24 @@ public static class TerminalLethality
             }
         }
 
+        if (!evaluatedAnyStep)
+        {
+            bestTick = world.Tick;
+            bestRngHash = ComputeRngHash(in rng);
+            bestBefore = world.OrdnanceState;
+            bestAfter = bestBefore;
+            bestTargetStart = targetPos;
+            bestTargetEnd = targetPos;
+            double missDistanceM = Length(Subtract(targetPos, bestBefore.PositionM));
+            bestOutcome = new LethalityOutcome(
+                Armed: false,
+                Detonated: false,
+                new SweptCpaResult(0.0, bestBefore.FlightTimeS, missDistanceM, bestBefore.PositionM, targetPos),
+                FragDensityPerM2: 0.0,
+                DepositedEnergyJ: 0.0,
+                Kills: SubsystemKills.None);
+        }
+
         if (failureReplayStream is not null)
         {
             WriteFailureReplay(
@@ -379,7 +399,9 @@ public static class TerminalLethality
                 bestTargetStart,
                 bestTargetEnd,
                 ReadOnlySpan<CausalEvent>.Empty,
-                bestOutcome.Armed ? "Shot missed without detonation" : "Fuze unarmed at closest approach");
+                !evaluatedAnyStep
+                    ? "Ordnance battery expired before step"
+                    : bestOutcome.Armed ? "Shot missed without detonation" : "Fuze unarmed at closest approach");
         }
 
         return bestOutcome;

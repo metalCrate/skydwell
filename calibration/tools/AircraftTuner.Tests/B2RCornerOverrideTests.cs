@@ -205,4 +205,73 @@ public sealed class B2RCornerOverrideTests
         Assert.Contains("corner override `train_pitch_pull_trimmed` @ `slew_increased_20pct`: max 101", report, StringComparison.Ordinal);
         Assert.Contains("| `" + ProbeRuleId + "` | handling | `load_factor_late_zero_crossings` | pitch_pull | max 100; corner override", report, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void OverrideReplacesAllBaseLimitsIncludingMinAndBaselineRelativeLimits()
+    {
+        TuningRunResult run = TestSupport.SyntheticRun.Value;
+        TuningSpec spec = run.Session.Spec;
+        ScenarioSpec target = spec.Scenarios.Train.Single(scenario => scenario.Id == "train_pitch_pull_trimmed");
+        ScenarioEvaluation baseline = run.BaselineEvaluation.Find("train", target.Id)!;
+        double baseOvershoot = baseline.Metrics["load_factor_overshoot_ratio"];
+
+        var rule = new GateRuleSpec(
+            ProbeRuleId,
+            GateCategory.NonRegression,
+            "load_factor_overshoot_ratio",
+            new[] { ScenarioProtocol.PitchPull },
+            0.50,
+            1.00,
+            0.05,
+            null)
+        {
+            CornerOverrides =
+            [
+                // Replace all base limits (min 0.50, max 1.00, baseline_max_regression_fraction 0.05) with only a looser min 0.10.
+                new GateCornerOverride(target.Id, "slew_increased_20pct", 0.10, null, null, null),
+                // Replace with baseline_max_regression_fraction 0.50.
+                new GateCornerOverride(target.Id, "slew_reduced_20pct", null, null, 0.50, null),
+            ],
+        };
+        var gates = new GateSpec(new[] { rule });
+
+        IReadOnlyDictionary<string, double> With(double value)
+        {
+            var metrics = new Dictionary<string, double>(baseline.Metrics, StringComparer.Ordinal);
+            metrics["load_factor_overshoot_ratio"] = value;
+            return metrics;
+        }
+
+        IReadOnlyList<GateFailure> Gate(string conditionId, string perturbationId, double value) =>
+            GateEngine.EvaluateScenario(target, conditionId, "train", perturbationId, With(value), null, run.BaselineReference, gates);
+
+        // On slew_increased_20pct, base max (1.00) and regression limit are completely replaced by min 0.10.
+        Assert.Empty(Gate("train@slew_increased_20pct", "slew_increased_20pct", 1.50));
+        GateFailure belowOverrideMin = Assert.Single(Gate("train@slew_increased_20pct", "slew_increased_20pct", 0.05));
+        Assert.Contains("below min 0.1", belowOverrideMin.Message, StringComparison.Ordinal);
+
+        // Nominal still enforces base min 0.50 and baseline_max_regression_fraction 0.05.
+        Assert.NotEmpty(Gate("train", "nominal", 0.40));
+        Assert.NotEmpty(Gate("train", "nominal", baseOvershoot * 1.10));
+
+        // On slew_reduced_20pct, baseline_max_regression_fraction 0.50 replaces base limits.
+        ScenarioEvaluation cornerBaseline = run.BaselineEvaluation.Find("train@slew_reduced_20pct", target.Id)!;
+        double cornerBaseOvershoot = cornerBaseline.Metrics["load_factor_overshoot_ratio"];
+        Assert.Empty(Gate("train@slew_reduced_20pct", "slew_reduced_20pct", cornerBaseOvershoot * 1.25));
+        GateFailure regressionOver = Assert.Single(Gate("train@slew_reduced_20pct", "slew_reduced_20pct", cornerBaseOvershoot * 1.60 + 0.01));
+        Assert.Contains("regresses beyond baseline", regressionOver.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("train_pitch_pull_trimmed", "nominal", "          max: 101.0\n", "not declared in perturbations")]
+    [InlineData("train_pitch_pull_trimmed", "slew_increased_20pct", "          baseline_max_regression_fraction: -0.1\n", "baseline_max_regression_fraction must lie in [0, 5]")]
+    [InlineData("train_pitch_pull_trimmed", "slew_increased_20pct", "          baseline_max_regression_fraction: 5.1\n", "baseline_max_regression_fraction must lie in [0, 5]")]
+    [InlineData("train_pitch_pull_trimmed", "slew_increased_20pct", "          baseline_min_retention_fraction: -0.1\n", "baseline_min_retention_fraction must lie in [0, 1)")]
+    [InlineData("train_pitch_pull_trimmed", "slew_increased_20pct", "          baseline_min_retention_fraction: 1.0\n", "baseline_min_retention_fraction must lie in [0, 1)")]
+    public void InvalidOverrideBoundsAndNominalPerturbationAreRejected(string scenario, string perturbation, string limits, string expected)
+    {
+        string rule = ProbeRule(Override(scenario, perturbation, limits));
+        TuningSpecException error = LoadFailure(rule);
+        Assert.Contains(expected, error.Message, StringComparison.Ordinal);
+    }
 }

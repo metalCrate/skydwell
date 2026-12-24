@@ -83,7 +83,7 @@ public sealed class Phase4BEoIrAssetTests
             thermal_source:
               profile: default_aircraft
               afterburner_on: true
-              nozzle_mil_temperature_k: 950.0
+              nozzle_mil_temperature_k: 750.0
               plume_mwir_plume_mil_wsr: 420.0
             """;
         string baseYaml = TableAirframe();
@@ -110,7 +110,7 @@ public sealed class Phase4BEoIrAssetTests
             Assert.NotNull(airframe.ThermalSource);
             ThermalSourceProfile profile = airframe.ThermalSource!.Value;
             Assert.True(profile.AfterburnerOn);
-            Assert.Equal(950.0, profile.NozzleMilTemperatureK);
+            Assert.Equal(750.0, profile.NozzleMilTemperatureK);
             Assert.Equal(420.0, profile.PlumeMwirPlumeMilWsr);
             Assert.Single(airframe.SensorMounts);
             Assert.Equal(SensorMountKind.Dircm, airframe.SensorMounts[0].Kind);
@@ -150,6 +150,8 @@ public sealed class Phase4BEoIrAssetTests
             Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(baseYaml + "\nthermal_source:\n  kind: rocket_motor\n  rocket_motor_reference_thrust_n: 0.0\n"));
             Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(baseYaml + "\nthermal_source:\n  profile: exotic_ufo\n"));
             Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(baseYaml + "\nthermal_source:\n  afterburner_on: maybe\n"));
+            // Inverted nozzle temperature ordering (T_idle <= T_mil <= T_ab) is rejected at bake time.
+            Assert.Throws<InvalidDataException>(() => ConfigBaker.Bake(baseYaml + "\nthermal_source:\n  profile: default_aircraft\n  nozzle_mil_temperature_k: 950.0\n"));
 
             // Round-trip of the baked thermal source: second bake of the same YAML is byte-identical.
             byte[] airPack = ConfigBaker.Bake(withMount);

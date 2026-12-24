@@ -963,6 +963,9 @@ public sealed class OrdnanceDefinition
         return copy;
     }
 
+    internal static double BatteryStepToleranceS(double maxBatteryS, double dt) =>
+        1e-9 * Math.Max(dt, maxBatteryS);
+
     /// <summary>
     /// True when another complete fixed-timestep integration is within the battery lifetime.
     /// The step endpoint at the lifetime is inclusive, matching the DLZ evaluator's step cap.
@@ -984,7 +987,7 @@ public sealed class OrdnanceDefinition
             return true;
         }
 
-        double toleranceS = 1e-9 * Math.Max(dt, MaxBatteryS);
+        double toleranceS = BatteryStepToleranceS(MaxBatteryS, dt);
         return flightTimeS + dt <= MaxBatteryS + toleranceS;
     }
 

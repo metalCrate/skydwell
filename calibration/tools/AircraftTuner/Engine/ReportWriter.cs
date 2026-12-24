@@ -6,6 +6,7 @@ using System.Linq;
 using System.Text;
 using System.Text.Json;
 using AircraftTuner.Model;
+using AircraftTuner.Profiles;
 
 namespace AircraftTuner.Engine;
 
@@ -117,17 +118,41 @@ public static class ReportWriter
         builder.AppendLine($"- Method: `{search.Method}`");
         builder.AppendLine($"- Seed: `{search.Seed}`");
         builder.AppendLine($"- Fixed evaluation budget: `{search.Budget}` candidate evaluations");
-        builder.AppendLine($"- Evaluations used: `{search.EvaluationsUsed}` (`{search.ScreenCount}` low-discrepancy screening + `{search.OptimizerEvaluations}` shared-optimizer calls)");
-        if (spec.Search.SeedCandidates.Count > 0)
+        if (spec.Search.SeedCandidates.Count == 0)
         {
+            builder.AppendLine($"- Evaluations used: `{search.EvaluationsUsed}` (`{search.ScreenCount}` low-discrepancy screening + `{search.OptimizerEvaluations}` shared-optimizer calls)");
+        }
+        else
+        {
+            int seedCount = spec.Search.SeedCandidates.Count;
+            int haltonCount = Math.Max(0, search.ScreenCount - 1 - seedCount);
+            string expandedNote = search.ScreenCount > spec.Search.ScreenCandidates
+                ? $", expanded from configured {spec.Search.ScreenCandidates}"
+                : string.Empty;
+            string haltonPart = haltonCount > 0 ? $" + {haltonCount} Halton" : ", 0 Halton";
+            builder.AppendLine($"- Evaluations used: `{search.EvaluationsUsed}` (`{search.ScreenCount}` screening [1 baseline + {seedCount} seed(s){haltonPart}{expandedNote}] + `{search.OptimizerEvaluations}` shared-optimizer calls)");
             string seeds = string.Join("; ", spec.Search.SeedCandidates.Select((seed, index) =>
                 "seed " + (index + 1).ToString(CultureInfo.InvariantCulture) + ": " + string.Join(", ", seed.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => pair.Key + "=" + pair.Value.ToString("R", CultureInfo.InvariantCulture)))));
-            builder.AppendLine($"- Declared screening seeds (evaluated after the baseline and before Halton fill): `{spec.Search.SeedCandidates.Count}` — {Md(seeds)}");
+            string fillNote = haltonCount > 0
+                ? "evaluated after the baseline and before Halton fill"
+                : "evaluated after the baseline; no Halton fill needed";
+            builder.AppendLine($"- Declared screening seeds ({fillNote}): `{seedCount}` — {Md(seeds)}");
         }
 
         builder.AppendLine($"- Restarts run: `{search.RestartsRun}`");
         builder.AppendLine($"- Tolerance: `{search.Tolerance:R}`");
-        builder.AppendLine("- Screening candidates are ordered baseline first, then deterministic Halton points. Parallel candidate evaluation assigns results by candidate index; ties keep the lower index.");
+        if (spec.Search.SeedCandidates.Count == 0)
+        {
+            builder.AppendLine("- Screening candidates are ordered baseline first, then deterministic Halton points. Parallel candidate evaluation assigns results by candidate index; ties keep the lower index.");
+        }
+        else if (search.ScreenCount > 1 + spec.Search.SeedCandidates.Count)
+        {
+            builder.AppendLine("- Screening candidates are ordered baseline first, then declared seed candidates, then deterministic Halton points. Parallel candidate evaluation assigns results by candidate index; ties keep the lower index.");
+        }
+        else
+        {
+            builder.AppendLine("- Screening candidates are ordered baseline first, then declared seed candidates (no Halton fill points were needed). Parallel candidate evaluation assigns results by candidate index; ties keep the lower index.");
+        }
         builder.AppendLine("- Infeasible candidates have objective `+inf`; regularization is `sum(weight * (unit - default_unit)^2)` and is added only to train nominal soft cost.");
         builder.AppendLine();
         builder.AppendLine("## Winner and validation");
@@ -286,7 +311,7 @@ public static class ReportWriter
         builder.AppendLine("## Scope, limits and promotion boundary");
         builder.AppendLine();
         builder.AppendLine("- Thresholds are test-side engineering limits declared by the strict spec; they are not universal MIL-STD, structural-clearance, gain/phase-margin, store or CG claims.");
-        builder.AppendLine("- Supported perturbations are first-class schema inputs and are evaluated as hard gates only when configured. `actuator_slew_scale` perturbs the three existing actuator slew fields; `mass_scale` perturbs `mass_kg` alone as ballast at the reference CG. CG shift, store changes, delay and other unsupported perturbations are not claimed or simulated.");
+        builder.AppendLine($"- {FormatPerturbationBoilerplate(spec.Profile)}");
         builder.AppendLine("- Energy / specific excess power metrics are diagnostics only and never enter gates or soft cost.");
         builder.AppendLine("- No candidate is written into `configs/`; no self-tuning, runtime feedback or SimCore change is introduced. Promotion requires a separate approved objective, reviewed config diff and independent project-bound review.");
         builder.AppendLine("- Only deterministic report content is written. Wall-clock timings and worker counts are never written, so repeated runs and different worker counts produce bit-identical files.");
@@ -704,6 +729,46 @@ public static class ReportWriter
         }
 
         return "\"" + value.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";
+    }
+
+    private static string FormatPerturbationBoilerplate(string profileId)
+    {
+        IReadOnlyDictionary<string, string>? supported = null;
+        try
+        {
+            supported = ProfileCatalog.Resolve(profileId).SupportedPerturbations;
+        }
+        catch (TuningSpecException)
+        {
+            supported = null;
+        }
+
+        var parts = new List<string>
+        {
+            "Supported perturbations are first-class schema inputs and are evaluated as hard gates only when configured.",
+        };
+        if (supported is null || supported.ContainsKey("actuator_slew_scale"))
+        {
+            parts.Add("`actuator_slew_scale` perturbs the three existing actuator slew fields.");
+        }
+
+        if (supported is not null && supported.ContainsKey("mass_scale"))
+        {
+            parts.Add("`mass_scale` perturbs `mass_kg` alone as ballast at the reference CG.");
+        }
+
+        if (supported is not null && supported.ContainsKey("elevator_control_power_scale"))
+        {
+            parts.Add("`elevator_control_power_scale` scales only single-control-axis elevator aerodynamic increments (`T0 + k * (T - T0)`).");
+        }
+
+        if (supported is not null && supported.ContainsKey("aileron_control_power_scale"))
+        {
+            parts.Add("`aileron_control_power_scale` scales only single-control-axis aileron aerodynamic increments (`T0 + k * (T - T0)`).");
+        }
+
+        parts.Add("CG shift, store changes, delay and other unsupported perturbations are not claimed or simulated.");
+        return string.Join(" ", parts);
     }
 
     private static string Md(string value) => value.Replace("|", "\\|", StringComparison.Ordinal).Replace("\r", " ", StringComparison.Ordinal).Replace("\n", " ", StringComparison.Ordinal);

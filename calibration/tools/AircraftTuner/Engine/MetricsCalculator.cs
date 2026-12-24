@@ -95,7 +95,7 @@ public static class PitchReversalCalculator
         int lastSign = 0;
         foreach (PitchReversalSample sample in samples)
         {
-            if (!sample.ControlInitialized)
+            if (!sample.ControlInitialized || !double.IsFinite(sample.PitchSurface))
             {
                 lastSign = 0;
                 continue;
@@ -140,27 +140,32 @@ public static class PitchReversalCalculator
         double band = settleBandG > 0.0 && double.IsFinite(settleBandG) ? settleBandG : EvaluationSpec.DefaultReversalSettleBandG;
         int elevatorReversals = CountElevatorReversals(samples);
 
-        // Before = shaped command of the last sample strictly before onset; if onset <= 0 (no earlier
-        // sample) fall back to the first sample. Target = shaped command of the final sample.
-        int beforeIndex = -1;
+        // Before = shaped command of the last nonzero-pitch sample strictly before onset (zero-pitch
+        // segments do not break the reversal comparison, so fall back to any earlier sample only when
+        // no nonzero-pitch sample precedes onset). Target = shaped command of the final sample.
+        int beforeNonZeroIndex = -1;
+        int beforeAnyIndex = -1;
         for (int index = 0; index < samples.Count; index++)
         {
             if (samples[index].TimeS < onsetS)
             {
-                beforeIndex = index;
+                beforeAnyIndex = index;
+                if (samples[index].InputPitch != 0.0)
+                {
+                    beforeNonZeroIndex = index;
+                }
             }
         }
 
-        if (beforeIndex < 0)
-        {
-            beforeIndex = 0;
-        }
+        int beforeIndex = beforeNonZeroIndex >= 0
+            ? beforeNonZeroIndex
+            : (beforeAnyIndex >= 0 ? beforeAnyIndex : 0);
 
         double before = ShapedLoadFactorCommand(samples[beforeIndex].InputPitch, limit);
         double target = ShapedLoadFactorCommand(samples[^1].InputPitch, limit);
         double signedStep = target - before;
-        int direction = Math.Sign(signedStep);
-        double step = Math.Abs(signedStep);
+        int direction = double.IsFinite(signedStep) ? Math.Sign(signedStep) : 0;
+        double step = double.IsFinite(signedStep) ? Math.Abs(signedStep) : 0.0;
 
         // Peak after onset in the direction of the commanded step: max load factor for a positive
         // (push/recovery) step, min load factor for a negative step.
@@ -192,9 +197,10 @@ public static class PitchReversalCalculator
         double overshootG = direction != 0 && double.IsFinite(peak) ? Math.Max(0.0, direction * (peak - target)) : 0.0;
         double overshootPct = step > 1e-9 ? 100.0 * overshootG / step : 0.0;
 
-        // Settling from onset into the absolute +/-band around the shaped target: the last sample
-        // outside the band sets the time; none outside -> 0; ending outside -> duration - onset.
-        double settlingTimeS = lastOutside < 0 ? 0.0 : samples[lastOutside].TimeS - onsetS;
+        // Settling from onset into the absolute +/-band around the shaped target: when direction == 0
+        // (no net commanded step) settling is zero; otherwise the last post-onset sample outside the
+        // band sets the time (none outside -> 0; ending outside -> duration - onset).
+        double settlingTimeS = direction != 0 && lastOutside >= 0 ? samples[lastOutside].TimeS - onsetS : 0.0;
         return new PitchReversalResult(onsetS, before, target, step, overshootG, overshootPct, settlingTimeS, elevatorReversals);
     }
 

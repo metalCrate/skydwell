@@ -452,10 +452,12 @@ public static class DlzBaker
             SimWorld world = SimWorld.CreateOrdnance(grid.Dt, cellSeed, 4, 8, assets, ordKey, airKey, in initial);
             var rng = Xoroshiro128Plus.FromSeed(cellSeed);
             WarheadParameters warhead = grid.Warhead;
+            double effectiveBatteryS = Math.Min(grid.MaxBatteryS, assets.Ordnances[ordKey].MaxBatteryS);
             int effectiveMaxSteps = maxSteps;
-            if (!double.IsPositiveInfinity(grid.MaxBatteryS))
+            if (!double.IsPositiveInfinity(effectiveBatteryS))
             {
-                double batteryStepLimit = Math.Floor((grid.MaxBatteryS / grid.Dt) + 1e-9);
+                double toleranceS = OrdnanceDefinition.BatteryStepToleranceS(effectiveBatteryS, grid.Dt);
+                double batteryStepLimit = Math.Floor((effectiveBatteryS + toleranceS) / grid.Dt);
                 effectiveMaxSteps = !double.IsFinite(batteryStepLimit) || batteryStepLimit >= maxSteps
                     ? maxSteps
                     : Math.Max(0, (int)batteryStepLimit);

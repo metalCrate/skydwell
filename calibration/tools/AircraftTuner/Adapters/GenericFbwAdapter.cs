@@ -377,8 +377,12 @@ public sealed class GenericFbwAdapter : IControllerAdapter
                 }
             }
         }
+        else
+        {
+            VerifyGainScheduleEqual("pitch", baselineLaw.GainSchedule, candidateLaw.GainSchedule);
+        }
 
-        if (lateralExponent > 0.0)
+        if (Math.Abs(lateralExponent) > 1e-12)
         {
             GainKnot[] expected = BuildLateralKnots(baselineLaw, lateralExponent);
             ReadOnlySpan<GainKnot> actual = candidateLaw.LateralGainSchedule;
@@ -394,6 +398,18 @@ public sealed class GenericFbwAdapter : IControllerAdapter
                 {
                     throw new CandidateBuildException($"candidate bake lateral knot {index} does not match the mapped shape");
                 }
+            }
+        }
+        else
+        {
+            if (baselineLaw.HasLateralGainSchedule != candidateLaw.HasLateralGainSchedule)
+            {
+                throw new CandidateBuildException("candidate bake unexpectedly changed lateral gain schedule presence");
+            }
+
+            if (baselineLaw.HasLateralGainSchedule)
+            {
+                VerifyGainScheduleEqual("lateral", baselineLaw.LateralGainSchedule, candidateLaw.LateralGainSchedule);
             }
         }
 
@@ -433,11 +449,25 @@ public sealed class GenericFbwAdapter : IControllerAdapter
     private static readonly double[] RepresentativeAlphaFractions = [0.15, 0.5, 0.85];
     private static readonly double[] RepresentativeBetaFractions = [0.2, 0.5, 0.8];
     private static readonly double[] RepresentativeMach = [0.6, 0.95, 1.8];
+    private static readonly (double RollHat, double PitchHat, double YawHat)[] RepresentativeBodyRates =
+    [
+        (0.0, 0.0, 0.0),
+        (0.08, -0.05, 0.04),
+    ];
     private static readonly double[] TargetDeflectionFractions = [0.25, 0.5, 0.75, 1.0, -0.25, -0.5, -0.75, -1.0];
     private static readonly double[] NonTargetDeflectionFractions = [0.5, -0.5, 1.0, -1.0];
 
-    private static AeroInputs AeroAt(double alphaRad, double betaRad, double elevatorRad, double aileronRad, double rudderRad, double mach) =>
-        new(alphaRad, betaRad, elevatorRad, aileronRad, rudderRad, mach, RollRateHat: 0.0, PitchRateHat: 0.0, YawRateHat: 0.0);
+    private static AeroInputs AeroAt(
+        double alphaRad,
+        double betaRad,
+        double elevatorRad,
+        double aileronRad,
+        double rudderRad,
+        double mach,
+        double rollRateHat = 0.0,
+        double pitchRateHat = 0.0,
+        double yawRateHat = 0.0) =>
+        new(alphaRad, betaRad, elevatorRad, aileronRad, rudderRad, mach, RollRateHat: rollRateHat, PitchRateHat: pitchRateHat, YawRateHat: yawRateHat);
 
     private static double[] RepresentativeAlpha(AerodynamicTables tables) =>
         RepresentativeSamples(tables.Alpha.MinimumRad, tables.Alpha.MaximumRad, RepresentativeAlphaFractions);
@@ -546,69 +576,72 @@ public sealed class GenericFbwAdapter : IControllerAdapter
             {
                 foreach (double mach in RepresentativeMach)
                 {
-                    string where = $"alpha={alpha.ToString("R", CultureInfo.InvariantCulture)} rad, beta={beta.ToString("R", CultureInfo.InvariantCulture)} rad, mach={mach.ToString("R", CultureInfo.InvariantCulture)}";
-                    AeroInputs zeroInputs = AeroAt(alpha, beta, 0.0, 0.0, 0.0, mach);
-                    AeroCoefficients baselineZero = baselineAero.Evaluate(zeroInputs);
-                    AeroCoefficients candidateZero = candidateAero.Evaluate(zeroInputs);
-                    VerifyCoefficientsEqual(kind, "zero-control coefficients", where, baselineZero, candidateZero);
-
-                    foreach (double fraction in TargetDeflectionFractions)
+                    foreach ((double rollHat, double pitchHat, double yawHat) in RepresentativeBodyRates)
                     {
-                        double deflection = fraction * targetLimit;
-                        AeroInputs deflectedInputs = elevator
-                            ? AeroAt(alpha, beta, deflection, 0.0, 0.0, mach)
-                            : AeroAt(alpha, beta, 0.0, deflection, 0.0, mach);
-                        AeroCoefficients baselineDeflected = baselineAero.Evaluate(deflectedInputs);
-                        AeroCoefficients candidateDeflected = candidateAero.Evaluate(deflectedInputs);
-                        VerifyIncrementsScaled(
-                            kind,
-                            $"{(elevator ? "elevator" : "aileron")} deflection {fraction.ToString("R", CultureInfo.InvariantCulture)} x limit",
-                            where,
-                            baselineZero,
-                            baselineDeflected,
-                            candidateZero,
-                            candidateDeflected,
-                            k);
-                    }
+                        string where = $"alpha={alpha.ToString("R", CultureInfo.InvariantCulture)} rad, beta={beta.ToString("R", CultureInfo.InvariantCulture)} rad, mach={mach.ToString("R", CultureInfo.InvariantCulture)}, rates=({rollHat.ToString("R", CultureInfo.InvariantCulture)},{pitchHat.ToString("R", CultureInfo.InvariantCulture)},{yawHat.ToString("R", CultureInfo.InvariantCulture)})";
+                        AeroInputs zeroInputs = AeroAt(alpha, beta, 0.0, 0.0, 0.0, mach, rollHat, pitchHat, yawHat);
+                        AeroCoefficients baselineZero = baselineAero.Evaluate(zeroInputs);
+                        AeroCoefficients candidateZero = candidateAero.Evaluate(zeroInputs);
+                        VerifyCoefficientsEqual(kind, "zero-control coefficients", where, baselineZero, candidateZero);
 
-                    // Non-target control increments must be unchanged both with the target control at zero
-                    // and with the target control deflected. The target equilibrium itself may differ.
-                    double halfTarget = 0.5 * targetLimit;
-                    AeroInputs halfTargetInputs = elevator
-                        ? AeroAt(alpha, beta, halfTarget, 0.0, 0.0, mach)
-                        : AeroAt(alpha, beta, 0.0, halfTarget, 0.0, mach);
-                    AeroCoefficients baselineHalfTarget = baselineAero.Evaluate(halfTargetInputs);
-                    AeroCoefficients candidateHalfTarget = candidateAero.Evaluate(halfTargetInputs);
-                    foreach (double fraction in NonTargetDeflectionFractions)
-                    {
-                        if (elevator)
+                        foreach (double fraction in TargetDeflectionFractions)
                         {
-                            foreach ((string name, double limit) in new[] { ("aileron", rollLimit), ("rudder", yawLimit) })
-                            {
-                                double deflection = fraction * limit;
-                                AeroInputs atZero = name == "aileron"
-                                    ? AeroAt(alpha, beta, 0.0, deflection, 0.0, mach)
-                                    : AeroAt(alpha, beta, 0.0, 0.0, deflection, mach);
-                                AeroInputs atHalf = name == "aileron"
-                                    ? AeroAt(alpha, beta, halfTarget, deflection, 0.0, mach)
-                                    : AeroAt(alpha, beta, halfTarget, 0.0, deflection, mach);
-                                VerifyNonTargetIncrement(kind, name, fraction, where, baselineAero, candidateAero, baselineZero, candidateZero, atZero);
-                                VerifyNonTargetIncrement(kind, name, fraction, where, baselineAero, candidateAero, baselineHalfTarget, candidateHalfTarget, atHalf);
-                            }
+                            double deflection = fraction * targetLimit;
+                            AeroInputs deflectedInputs = elevator
+                                ? AeroAt(alpha, beta, deflection, 0.0, 0.0, mach, rollHat, pitchHat, yawHat)
+                                : AeroAt(alpha, beta, 0.0, deflection, 0.0, mach, rollHat, pitchHat, yawHat);
+                            AeroCoefficients baselineDeflected = baselineAero.Evaluate(deflectedInputs);
+                            AeroCoefficients candidateDeflected = candidateAero.Evaluate(deflectedInputs);
+                            VerifyIncrementsScaled(
+                                kind,
+                                $"{(elevator ? "elevator" : "aileron")} deflection {fraction.ToString("R", CultureInfo.InvariantCulture)} x limit",
+                                where,
+                                baselineZero,
+                                baselineDeflected,
+                                candidateZero,
+                                candidateDeflected,
+                                k);
                         }
-                        else
+
+                        // Non-target control increments must be unchanged both with the target control at zero
+                        // and with the target control deflected. The target equilibrium itself may differ.
+                        double halfTarget = 0.5 * targetLimit;
+                        AeroInputs halfTargetInputs = elevator
+                            ? AeroAt(alpha, beta, halfTarget, 0.0, 0.0, mach, rollHat, pitchHat, yawHat)
+                            : AeroAt(alpha, beta, 0.0, halfTarget, 0.0, mach, rollHat, pitchHat, yawHat);
+                        AeroCoefficients baselineHalfTarget = baselineAero.Evaluate(halfTargetInputs);
+                        AeroCoefficients candidateHalfTarget = candidateAero.Evaluate(halfTargetInputs);
+                        foreach (double fraction in NonTargetDeflectionFractions)
                         {
-                            foreach ((string name, double limit) in new[] { ("elevator", pitchLimit), ("rudder", yawLimit) })
+                            if (elevator)
                             {
-                                double deflection = fraction * limit;
-                                AeroInputs atZero = name == "elevator"
-                                    ? AeroAt(alpha, beta, deflection, 0.0, 0.0, mach)
-                                    : AeroAt(alpha, beta, 0.0, 0.0, deflection, mach);
-                                AeroInputs atHalf = name == "elevator"
-                                    ? AeroAt(alpha, beta, deflection, halfTarget, 0.0, mach)
-                                    : AeroAt(alpha, beta, 0.0, halfTarget, deflection, mach);
-                                VerifyNonTargetIncrement(kind, name, fraction, where, baselineAero, candidateAero, baselineZero, candidateZero, atZero);
-                                VerifyNonTargetIncrement(kind, name, fraction, where, baselineAero, candidateAero, baselineHalfTarget, candidateHalfTarget, atHalf);
+                                foreach ((string name, double limit) in new[] { ("aileron", rollLimit), ("rudder", yawLimit) })
+                                {
+                                    double deflection = fraction * limit;
+                                    AeroInputs atZero = name == "aileron"
+                                        ? AeroAt(alpha, beta, 0.0, deflection, 0.0, mach, rollHat, pitchHat, yawHat)
+                                        : AeroAt(alpha, beta, 0.0, 0.0, deflection, mach, rollHat, pitchHat, yawHat);
+                                    AeroInputs atHalf = name == "aileron"
+                                        ? AeroAt(alpha, beta, halfTarget, deflection, 0.0, mach, rollHat, pitchHat, yawHat)
+                                        : AeroAt(alpha, beta, halfTarget, 0.0, deflection, mach, rollHat, pitchHat, yawHat);
+                                    VerifyNonTargetIncrement(kind, name, fraction, where, baselineAero, candidateAero, baselineZero, candidateZero, atZero);
+                                    VerifyNonTargetIncrement(kind, name, fraction, where, baselineAero, candidateAero, baselineHalfTarget, candidateHalfTarget, atHalf);
+                                }
+                            }
+                            else
+                            {
+                                foreach ((string name, double limit) in new[] { ("elevator", pitchLimit), ("rudder", yawLimit) })
+                                {
+                                    double deflection = fraction * limit;
+                                    AeroInputs atZero = name == "elevator"
+                                        ? AeroAt(alpha, beta, deflection, 0.0, 0.0, mach, rollHat, pitchHat, yawHat)
+                                        : AeroAt(alpha, beta, 0.0, 0.0, deflection, mach, rollHat, pitchHat, yawHat);
+                                    AeroInputs atHalf = name == "elevator"
+                                        ? AeroAt(alpha, beta, deflection, halfTarget, 0.0, mach, rollHat, pitchHat, yawHat)
+                                        : AeroAt(alpha, beta, 0.0, halfTarget, deflection, mach, rollHat, pitchHat, yawHat);
+                                    VerifyNonTargetIncrement(kind, name, fraction, where, baselineAero, candidateAero, baselineZero, candidateZero, atZero);
+                                    VerifyNonTargetIncrement(kind, name, fraction, where, baselineAero, candidateAero, baselineHalfTarget, candidateHalfTarget, atHalf);
+                                }
                             }
                         }
                     }
@@ -669,16 +702,19 @@ public sealed class GenericFbwAdapter : IControllerAdapter
             {
                 foreach (double mach in RepresentativeMach)
                 {
-                    string where = $"alpha={alpha.ToString("R", CultureInfo.InvariantCulture)} rad, beta={beta.ToString("R", CultureInfo.InvariantCulture)} rad, mach={mach.ToString("R", CultureInfo.InvariantCulture)}";
-                    foreach (double fraction in new[] { 0.0, 0.5, -0.5, 1.0, -1.0 })
+                    foreach ((double rollHat, double pitchHat, double yawHat) in RepresentativeBodyRates)
                     {
-                        AeroInputs inputs = AeroAt(alpha, beta, fraction * pitchLimit, fraction * rollLimit, fraction * yawLimit, mach);
-                        VerifyCoefficientsEqual(
-                            kind,
-                            $"aerodynamic coefficients at control fraction {fraction.ToString("R", CultureInfo.InvariantCulture)}",
-                            where,
-                            baselineAero.Evaluate(inputs),
-                            candidateAero.Evaluate(inputs));
+                        string where = $"alpha={alpha.ToString("R", CultureInfo.InvariantCulture)} rad, beta={beta.ToString("R", CultureInfo.InvariantCulture)} rad, mach={mach.ToString("R", CultureInfo.InvariantCulture)}, rates=({rollHat.ToString("R", CultureInfo.InvariantCulture)},{pitchHat.ToString("R", CultureInfo.InvariantCulture)},{yawHat.ToString("R", CultureInfo.InvariantCulture)})";
+                        foreach (double fraction in new[] { 0.0, 0.5, -0.5, 1.0, -1.0 })
+                        {
+                            AeroInputs inputs = AeroAt(alpha, beta, fraction * pitchLimit, fraction * rollLimit, fraction * yawLimit, mach, rollHat, pitchHat, yawHat);
+                            VerifyCoefficientsEqual(
+                                kind,
+                                $"aerodynamic coefficients at control fraction {fraction.ToString("R", CultureInfo.InvariantCulture)}",
+                                where,
+                                baselineAero.Evaluate(inputs),
+                                candidateAero.Evaluate(inputs));
+                        }
                     }
                 }
             }
@@ -1360,10 +1396,32 @@ public sealed class GenericFbwAdapter : IControllerAdapter
         return knots.ToArray();
     }
 
+    private static void VerifyGainScheduleEqual(string axisName, ReadOnlySpan<GainKnot> baseline, ReadOnlySpan<GainKnot> candidate)
+    {
+        if (candidate.Length != baseline.Length)
+        {
+            throw new CandidateBuildException($"candidate bake changed the number of {axisName} gain knots unexpectedly");
+        }
+
+        for (int index = 0; index < baseline.Length; index++)
+        {
+            if (candidate[index].DynamicPressurePa != baseline[index].DynamicPressurePa ||
+                Math.Abs(candidate[index].GainMultiplierLin - baseline[index].GainMultiplierLin) > 1e-12 * Math.Max(1.0, baseline[index].GainMultiplierLin))
+            {
+                throw new CandidateBuildException($"candidate bake {axisName} knot {index} unexpectedly changed from baseline");
+            }
+        }
+    }
+
     private static void ValidatePitchSchedule(ControlSystem law, TuningSpec spec, ParameterSpec parameter)
     {
         _ = spec;
-        _ = parameter;
+        if (parameter.Min < 0.0)
+        {
+            throw new TuningSpecException(
+                $"controller.parameters[{parameter.Id}]: pitch tail exponent min must be >= 0.0 so the gain schedule stays strictly falling");
+        }
+
         ValidatePitchScheduleShape(law);
     }
 
@@ -1397,7 +1455,12 @@ public sealed class GenericFbwAdapter : IControllerAdapter
     private static void ValidateLateralSchedule(ControlSystem law, TuningSpec spec, ParameterSpec parameter)
     {
         _ = spec;
-        _ = parameter;
+        if (parameter.Min < 0.0)
+        {
+            throw new TuningSpecException(
+                $"controller.parameters[{parameter.Id}]: lateral tail exponent min must be >= 0.0 so the lateral gain schedule stays strictly falling");
+        }
+
         ValidateLateralScheduleShape(law);
     }
 

@@ -942,6 +942,8 @@ public static class ThermalSignatureModel
             !double.IsFinite(p.NozzleIdleTemperatureK) || p.NozzleIdleTemperatureK < 0.0 ||
             !double.IsFinite(p.NozzleMilTemperatureK) || p.NozzleMilTemperatureK < 0.0 ||
             !double.IsFinite(p.NozzleAfterburnerTemperatureK) || p.NozzleAfterburnerTemperatureK < 0.0 ||
+            p.NozzleIdleTemperatureK > p.NozzleMilTemperatureK ||
+            p.NozzleMilTemperatureK > p.NozzleAfterburnerTemperatureK ||
             !double.IsFinite(p.NozzleCavityHalfAngleRad) || p.NozzleCavityHalfAngleRad <= 0.0 || p.NozzleCavityHalfAngleRad > Math.PI ||
             !double.IsFinite(p.NozzleCavityExponent) || p.NozzleCavityExponent <= 0.0 ||
             !double.IsFinite(p.NozzleVentralMaskStart) || !double.IsFinite(p.NozzleVentralMaskEnd) ||

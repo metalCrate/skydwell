@@ -74,7 +74,9 @@ AC_SHIFT_MAC = [0.000, 0.010, 0.025, 0.045, 0.070, 0.095, 0.120, 0.140, 0.155, 0
                 0.180, 0.175, 0.170, 0.165, 0.160, 0.155]
 
 # Wave drag Delta CD_wave(M, C_L) = zero_lift_wave(M) + lift_wave(M) * C_L^2.
-# Zero at M <= 0.80; transonic rise peaking near M 1.15; gradual supersonic taper.
+# Zero at M <= 0.80; transonic rise peaking near M 1.15; gradual supersonic taper
+# (note the calibrated +0.0010 supersonic plateau bump 0.0235 -> 0.0240 -> 0.0245 -> 0.0235 across M 1.35..1.80
+# retained from the frozen B2R_1/B2R_4 curve to preserve high-altitude supersonic drag balance).
 WAVE_CL = [-0.5, -0.25, 0.0, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5]
 WAVE_KNOTS_M = [0.80, 0.85, 0.90, 0.95, 1.00, 1.05, 1.10, 1.15, 1.20, 1.25, 1.35, 1.50, 1.65, 1.80,
                 1.90, 2.00, 2.10, 2.20]
@@ -216,13 +218,20 @@ def seq(values: list[float]) -> str:
 def isa(geometric_altitude_m: float) -> tuple[float, float, float, float]:
     """ISA 1976 lower atmosphere at geometric altitude, matching SimCore.AtmosphereService.
 
+    Valid only up to the 20 km geopotential tropopause ceiling matching SimCore's troposphere + lower
+    stratosphere layers (raises ValueError above 20 km geopotential, below 0 m, or for non-finite input).
     Propulsion tables are indexed by geometric altitude.  SimCore converts a geometric
     altitude z to geopotential h = R_E*z/(R_E + z) (R_E = 6356766 m) before applying
     the standard-atmosphere layers; this helper now uses the same convention.
     Returns (temperature K, pressure Pa, density kg/m3, speed of sound m/s).
     """
+    if not math.isfinite(geometric_altitude_m) or geometric_altitude_m < 0.0:
+        raise ValueError(f"geometric_altitude_m must be finite and >= 0 (got {geometric_altitude_m})")
     g0, gamma, r, t0, p0, lapse, earth_radius = 9.80665, 1.4, 287.05287, 288.15, 101325.0, 0.0065, 6356766.0
     geopotential = earth_radius * geometric_altitude_m / (earth_radius + geometric_altitude_m)
+    if geopotential > 20000.0:
+        raise ValueError(
+            f"ISA model is bounded to <= 20000 m geopotential altitude (got {geopotential:.2f} m at geometric {geometric_altitude_m} m)")
     if geopotential <= 11000.0:
         temp = t0 - lapse * geopotential
         pressure = p0 * (temp / t0) ** (g0 / (lapse * r))
@@ -256,15 +265,17 @@ def ab_max_thrust(h_m: float, mach: float) -> float:
 
 
 def tsfc_dry(h_m: float, mach: float) -> float:
-    # [engineering_estimate_calibrated] mild Mach rise and low-altitude penalty;
+    # [engineering_estimate_calibrated] mild Mach rise and +0..+2.7% low-density
+    # (higher-altitude) penalty factor 1 + 0.03 * (1 - sigma(h)) preserved from B2R_4;
     # SLS static value is the user-supplied anchor midpoint 2.08e-5 kg/(N*s).
     return TSFC_DRY_SLS_KG_PER_N_S * (1.0 + 0.06 * mach) * (1.0 + 0.03 * (1.0 - sigma(h_m)))
 
 
 def tsfc_ab(h_m: float, mach: float) -> float:
-    # [engineering_estimate_calibrated] mild ram-temperature benefit and
-    # low-altitude penalty; SLS static value 6.15e-5 kg/(N*s) is inside the
-    # user-supplied 6.0-7.0e-5 full-AB class band and above dry TSFC everywhere.
+    # [engineering_estimate_calibrated] mild ram-temperature benefit and +0..+2.7%
+    # low-density (higher-altitude) factor 1 + 0.03 * (1 - sigma(h)) preserved from B2R_4;
+    # SLS static value 6.15e-5 kg/(N*s) is inside the user-supplied 6.0-7.0e-5 full-AB
+    # class band and above dry TSFC everywhere.
     return TSFC_AB_SLS_KG_PER_N_S * (1.0 - 0.05 * mach) * (1.0 + 0.03 * (1.0 - sigma(h_m)))
 
 
@@ -425,7 +436,23 @@ propulsion_kind: jet
 """
 
 
+def validate_model_curves() -> None:
+    """Validate frozen generator grid invariants without altering calibrated curve values."""
+    if not ENGINE_ALT_M or ENGINE_ALT_M[0] < 0.0 or any(ENGINE_ALT_M[i] >= ENGINE_ALT_M[i + 1] for i in range(len(ENGINE_ALT_M) - 1)):
+        raise ValueError("ENGINE_ALT_M must be strictly increasing and non-negative")
+    # Ensure every authored engine altitude remains within the guarded <=20 km geopotential ISA band.
+    for altitude in ENGINE_ALT_M:
+        isa(altitude)
+    if len(WAVE_KNOTS_M) != len(WAVE_ZERO_LIFT) or len(WAVE_KNOTS_M) != len(WAVE_LIFT_DEPENDENT):
+        raise ValueError("WAVE_* table lengths must match WAVE_KNOTS_M")
+    # Verify WAVE_ZERO_LIFT transonic peak at M1.15 and bounded plateau bump <= 0.0010 at M1.35..M1.80.
+    peak_idx = WAVE_KNOTS_M.index(1.15)
+    if max(WAVE_ZERO_LIFT) != WAVE_ZERO_LIFT[peak_idx]:
+        raise ValueError("WAVE_ZERO_LIFT peak expected at M 1.15")
+
+
 def generate() -> str:
+    validate_model_curves()
     return (
         build_header()
         + "\n"

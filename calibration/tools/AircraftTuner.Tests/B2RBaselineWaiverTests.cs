@@ -75,6 +75,9 @@ public sealed class B2RBaselineWaiverTests
     [InlineData("gate_waivers: [not_a_declared_rule]", "unknown rule 'not_a_declared_rule'")]
     [InlineData("gate_waivers: [handling_pitch_load_late_oscillation, handling_pitch_load_late_oscillation]", "repeats rule 'handling_pitch_load_late_oscillation'")]
     [InlineData("gate_waivers: [\"\"]", "must be a non-empty string")]
+    [InlineData("gate_waivers: [validity.state_finite]", "cannot waive validity rule 'validity.state_finite'")]
+    [InlineData("gate_waivers: [validity.simulation]", "cannot waive validity rule 'validity.simulation'")]
+    [InlineData("gate_waivers: [validity.aero_flags]", "cannot waive validity rule 'validity.aero_flags'")]
     public void InvalidBaselineWaiversAreRejected(string waiverLine, string expectedMessage)
     {
         string text = SyntheticText().Replace(
@@ -208,5 +211,81 @@ public sealed class B2RBaselineWaiverTests
         Assert.Equal(0.65, outcome.Trials[5].Parameters["roll_damping_s"]);
 
         Assert.Throws<ArgumentOutOfRangeException>(() => session.RunSearch(workersOverride: 1, budgetOverride: 5));
+    }
+
+    [Fact]
+    public void ReservedNominalPerturbationIdAndValidityRuleIdAreRejected()
+    {
+        string nominalPerturbation = SyntheticText().Replace(
+            "  - id: slew_reduced_20pct\n",
+            "  - id: nominal\n",
+            StringComparison.Ordinal);
+        string nominalTemp = TestSupport.WriteTempFile(nominalPerturbation, ".tune.yaml");
+        TuningSpecException nominalError = Assert.Throws<TuningSpecException>(() => TuningSpecParser.Load(nominalTemp, TestSupport.Root));
+        Assert.Contains("perturbation id 'nominal' is reserved", nominalError.Message, StringComparison.Ordinal);
+
+        string validityRule = AddRulesAfterHeader(SyntheticText(), ImpossibleRule("validity.custom_override"));
+        string validityTemp = TestSupport.WriteTempFile(validityRule, ".tune.yaml");
+        TuningSpecException validityError = Assert.Throws<TuningSpecException>(() => TuningSpecParser.Load(validityTemp, TestSupport.Root));
+        Assert.Contains("reserved validity rule id 'validity.custom_override'", validityError.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ScreeningConsumingFullBudgetOrExceedingConfiguredScreenCountReportsAccurately()
+    {
+        // Configure screen_candidates=4, max_evaluations=6, and 5 seeds (1 + 5 = 6 == budget > screen_candidates).
+        string text = SyntheticText()
+            .Replace("  max_evaluations: 24\n", "  max_evaluations: 6\n", StringComparison.Ordinal)
+            .Replace("  screen_candidates: 5\n", "  screen_candidates: 4\n", StringComparison.Ordinal);
+        text = AddSearchBlockLine(text,
+            "  seed_candidates:\n" +
+            "    - {roll_damping_s: 0.45}\n" +
+            "    - {roll_damping_s: 0.50}\n" +
+            "    - {roll_damping_s: 0.55}\n" +
+            "    - {roll_damping_s: 0.60}\n" +
+            "    - {roll_damping_s: 0.65}\n");
+        string temp = TestSupport.WriteTempFile(text, ".tune.yaml");
+        TuningSession session = TuningSession.Load(temp, TestSupport.Root);
+        TuningRunResult run = session.RunTune(workersOverride: 1);
+
+        Assert.Equal(6, run.Search.Budget);
+        Assert.Equal(6, run.Search.EvaluationsUsed);
+        Assert.Equal(6, run.Search.ScreenCount);
+        Assert.Equal(0, run.Search.OptimizerEvaluations);
+        Assert.Equal(0, run.Search.RestartsRun);
+        Assert.All(run.Search.Trials, trial => Assert.Equal("screen", trial.Source));
+
+        IReadOnlyDictionary<string, string> files = ReportWriter.Render(run);
+        string report = files[ReportWriter.ReportFile];
+        Assert.Contains("6` screening [1 baseline + 5 seed(s), 0 Halton, expanded from configured 4] + `0` shared-optimizer calls", report, StringComparison.Ordinal);
+        Assert.Contains("no Halton fill needed", report, StringComparison.Ordinal);
+        Assert.Contains("no Halton fill points were needed", report, StringComparison.Ordinal);
+
+        using System.Text.Json.JsonDocument document = System.Text.Json.JsonDocument.Parse(files[ReportWriter.SummaryFile]);
+        System.Text.Json.JsonElement search = document.RootElement.GetProperty("search");
+        Assert.Equal(6, search.GetProperty("screen_candidates").GetInt32());
+        Assert.Equal(4, search.GetProperty("screen_candidates_configured").GetInt32());
+        Assert.Equal(0, search.GetProperty("optimizer_evaluations").GetInt32());
+        Assert.Equal(0, search.GetProperty("restarts_run").GetInt32());
+    }
+
+    [Fact]
+    public void HaltonPointsUseEightDistinctPrimesWithoutCollapsingSixToEightDimensions()
+    {
+        double[] first = TuningSearch.HaltonPoint(1, 8);
+        double[] second = TuningSearch.HaltonPoint(2, 8);
+        double[] expectedFirst = [1.0 / 2.0, 1.0 / 3.0, 1.0 / 5.0, 1.0 / 7.0, 1.0 / 11.0, 1.0 / 13.0, 1.0 / 17.0, 1.0 / 19.0];
+        for (int dimension = 0; dimension < 8; dimension++)
+        {
+            Assert.Equal(expectedFirst[dimension], first[dimension], 12);
+        }
+
+        // Dimensions 5..7 must remain distinct from dimensions 0..2 at every index.
+        Assert.NotEqual(first[0], first[5]);
+        Assert.NotEqual(first[1], first[6]);
+        Assert.NotEqual(first[2], first[7]);
+        Assert.NotEqual(second[0], second[5]);
+        Assert.NotEqual(second[1], second[6]);
+        Assert.NotEqual(second[2], second[7]);
     }
 }

@@ -913,4 +913,131 @@ public sealed class DlzTests
             }
         }
     }
+
+    [Fact]
+    public void DlzBakerUsesTighterOfGridAndAssetBatteryAndMatchesCoreStepTolerance()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"skydwell-dlz-asset-batt-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            // Case 1: Asset max_battery_s alone (grid max_battery_s unset / Infinity) restricts DLZ.
+            SimDefSet shortAsset = BuildSyntheticGuidedAssetsWithBattery(tempDir, "0.15");
+            DlzGridConfig openGrid = DlzBaker.ParseGrid(CoarseGridYaml);
+            byte[] assetShortPack = DlzBaker.Bake(shortAsset, "ord.simdef", "air.simdef", openGrid, parallel: false);
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), assetShortPack);
+            foreach (DlzRangeBracket cell in SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"].Cells)
+            {
+                Assert.Equal(0.0, cell.RMaxM);
+            }
+
+            // Case 2: Tighter-of precedence:
+            // 2a: Grid gives 10.0 s, asset gives 0.15 s -> effective 0.15 s zeroes envelope.
+            DlzGridConfig looseGrid = DlzBaker.ParseGrid(CoarseGridYaml + "\nmax_battery_s: 10.0\n");
+            byte[] tighterAssetPack = DlzBaker.Bake(shortAsset, "ord.simdef", "air.simdef", looseGrid, parallel: false);
+            Assert.Equal(assetShortPack, tighterAssetPack);
+
+            // 2b: Asset gives 10.0 s, grid gives 0.15 s -> effective 0.15 s zeroes envelope;
+            // whereas grid 10.0 s + asset 10.0 s retains positive envelope.
+            SimDefSet longAsset = BuildSyntheticGuidedAssetsWithBattery(tempDir, "10.0");
+            byte[] bothLoosePack = DlzBaker.Bake(longAsset, "ord.simdef", "air.simdef", looseGrid, parallel: false);
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), bothLoosePack);
+            Assert.True(SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"]
+                .Evaluate(5000.0, 1.2, 5000.0, 0.8, 0.0).RMaxM > 2000.0);
+
+            DlzGridConfig tightGrid = DlzBaker.ParseGrid(CoarseGridYaml + "\nmax_battery_s: 0.15\n");
+            byte[] tighterGridPack = DlzBaker.Bake(longAsset, "ord.simdef", "air.simdef", tightGrid, parallel: false);
+            File.WriteAllBytes(Path.Combine(tempDir, "dlz.simdef"), tighterGridPack);
+            foreach (DlzRangeBracket cell in SimDef.LoadDirectory(tempDir, PackFiles).DlzTables["dlz.simdef"].Cells)
+            {
+                Assert.Equal(0.0, cell.RMaxM);
+            }
+
+            // Case 3: Shared tolerance alignment between OrdnanceDefinition.HasBatteryBudgetForStep
+            // and DlzBaker's Math.Floor((effectiveBatteryS + tol) / dt) step budget.
+            const double dt = 0.05;
+            double nominalFiveSteps = 5.0 * dt;
+            double tol = OrdnanceDefinition.BatteryStepToleranceS(nominalFiveSteps, dt);
+            double justInsideTolerance = nominalFiveSteps - (0.5 * tol);
+            double justOutsideTolerance = nominalFiveSteps - (2.0 * tol);
+
+            var ordInside = new OrdnanceDefinition(
+                85.0, 0.25, 42.0, 0.0127, 2.87, 1.0, 0.25, new Vec3d(0.1, 0.2, 0.2),
+                [new(0.0, 0.25), new(3.0, 0.42)],
+                [new(0.0, 3.0, 27.0, 12000.0, 13500.0)],
+                maxBatteryS: justInsideTolerance);
+            Assert.True(ordInside.HasBatteryBudgetForStep(4.0 * dt, dt));
+            Assert.Equal(5, (int)Math.Floor((justInsideTolerance + tol) / dt));
+
+            var ordOutside = new OrdnanceDefinition(
+                85.0, 0.25, 42.0, 0.0127, 2.87, 1.0, 0.25, new Vec3d(0.1, 0.2, 0.2),
+                [new(0.0, 0.25), new(3.0, 0.42)],
+                [new(0.0, 3.0, 27.0, 12000.0, 13500.0)],
+                maxBatteryS: justOutsideTolerance);
+            Assert.False(ordOutside.HasBatteryBudgetForStep(4.0 * dt, dt));
+            Assert.Equal(4, (int)Math.Floor((justOutsideTolerance + OrdnanceDefinition.BatteryStepToleranceS(justOutsideTolerance, dt)) / dt));
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, true);
+            }
+        }
+    }
+
+    private static SimDefSet BuildSyntheticGuidedAssetsWithBattery(string tempDir, string maxBatteryLiteral)
+    {
+        string airYaml = Path.Combine(AppContext.BaseDirectory, "FlightFixtures", "air.yaml");
+        string ordYaml = $"""
+            role: ordnance
+            launch_mass_kg: 85.0
+            inertia_kgm2: [0.25, 42.0]
+            reference:
+              area_m2: 0.0127
+              length_m: 2.87
+            max_battery_s: {maxBatteryLiteral}
+            aero:
+              cx_k_lin: 1.0
+              dist_from_cm_to_stab_m: 0.25
+              wdk_lin: [0.1, 0.2, 0.2]
+              drag_curve:
+                - [0.0, 0.25]
+                - [0.8, 0.28]
+                - [1.2, 0.65]
+                - [3.0, 0.42]
+            motor:
+              stages:
+                - delay_s: 0.0
+                  burn_time_s: 3.0
+                  propellant_mass_kg: 27.0
+                  sea_level_thrust_n: 12000.0
+                  vacuum_thrust_n: 13500.0
+            guidance:
+              midcourse_hz: 25.0
+              terminal_hz: 80.0
+              pn_gain: 4.0
+              apn_gain: 2.0
+              cn_alpha_per_rad: 24.0
+              cn_max: 10.0
+              induced_drag_k: 0.03
+              fin_cn_per_rad: 6.0
+              fin_arm_m: 1.1
+              fin_max_rad: 0.35
+              fin_rate_radps: 8.0
+              tvc_max_rad: 0.20
+              tvc_rate_radps: 8.0
+              tvc_arm_m: 1.3
+              max_accel_mps2: 400.0
+              max_aoa_rad: 0.45
+              max_rate_radps: 6.0
+              handoff_cone_rad: 1.0471975511965976
+              rate_kp: 12.0
+              aoa_kp: 5.0
+            """;
+
+        File.WriteAllBytes(Path.Combine(tempDir, "air.simdef"), ConfigBaker.Bake(File.ReadAllText(airYaml)));
+        File.WriteAllBytes(Path.Combine(tempDir, "ord.simdef"), ConfigBaker.Bake(ordYaml));
+        return SimDef.LoadDirectory(tempDir, ["air.simdef", "ord.simdef"]);
+    }
 }

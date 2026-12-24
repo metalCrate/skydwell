@@ -788,6 +788,87 @@ public sealed class PitchReversalMetricsTests
         Assert.Empty(GateEngine.EvaluateScenario(pull, "train", "train", "nominal", pullMetrics, null, run.BaselineReference, gates));
     }
 
+    [Fact]
+    public void ZeroStepDirectionZeroSettlingTimeIsZeroEvenWhenIntermediateTraceLeavesBand()
+    {
+        ScenarioSpec roundTrip = Reversal(
+            new StickSegment(0.0, 0.5, 0.4, 0.0, 0.0),
+            new StickSegment(0.5, 1.0, -0.4, 0.0, 0.0),
+            new StickSegment(1.0, 2.0, 0.4, 0.0, 0.0));
+        // Before and target are both 4.2 g (direction == 0), while intermediate load factor drops to 0.0 g
+        // (far outside 4.2 +/- 0.5 g). Because there is no net step, settling time and overshoot must stay 0.
+        List<PitchReversalSample> dipped = Trace(
+            (0.0, 4.20, 0.4, 0.40),
+            (0.4, 4.20, 0.4, 0.40),
+            (0.5, 3.00, -0.4, 0.20),
+            (0.8, 0.00, -0.4, -0.30),
+            (1.0, 1.50, 0.4, -0.10),
+            (1.5, 4.20, 0.4, 0.40),
+            (2.0, 4.20, 0.4, 0.40));
+        PitchReversalResult result = PitchReversalCalculator.Compute(dipped, roundTrip, StepLaw, 0.5);
+        Assert.Equal(0.5, result.OnsetS, 12);
+        Assert.Equal(4.2, result.BeforeCommandG, 12);
+        Assert.Equal(4.2, result.TargetCommandG, 12);
+        Assert.Equal(0.0, result.StepG, 12);
+        Assert.Equal(0.0, result.OvershootG, 12);
+        Assert.Equal(0.0, result.OvershootPct, 12);
+        Assert.Equal(0.0, result.SettlingTimeS, 12);
+    }
+
+    [Fact]
+    public void ZeroPitchSegmentImmediatelyBeforeReversalPreservesPrecedingNonzeroPitchCommand()
+    {
+        ScenarioSpec withZeroSegment = Reversal(
+            new StickSegment(0.0, 0.4, -0.5, 0.0, 0.0),
+            new StickSegment(0.4, 0.6, 0.0, 0.2, 0.0),
+            new StickSegment(0.6, 2.0, 0.8, 0.0, 0.0));
+        List<PitchReversalSample> samples = Trace(
+            (0.0, -1.0, -0.5, -0.30),
+            (0.3, -1.0, -0.5, -0.30),
+            (0.4, 0.0, 0.0, -0.10),
+            (0.5, 0.5, 0.0, -0.05),
+            (0.6, 1.0, 0.8, 0.00),
+            (1.0, 7.8, 0.8, 0.20),
+            (1.5, 7.4, 0.8, 0.20),
+            (2.0, 7.4, 0.8, 0.20));
+
+        double expectedBefore = PitchReversalCalculator.ShapedLoadFactorCommand(-0.5, StepLaw);
+        double expectedTarget = PitchReversalCalculator.ShapedLoadFactorCommand(0.8, StepLaw);
+        PitchReversalResult result = PitchReversalCalculator.Compute(samples, withZeroSegment, StepLaw, 0.5);
+
+        Assert.Equal(0.6, result.OnsetS, 12);
+        Assert.Equal(expectedBefore, result.BeforeCommandG, 12);
+        Assert.Equal(expectedTarget, result.TargetCommandG, 12);
+        Assert.Equal(expectedTarget - expectedBefore, result.StepG, 12);
+        Assert.Equal(7.8 - expectedTarget, result.OvershootG, 12);
+        Assert.Equal(1, result.ElevatorReversalCount);
+    }
+
+    [Fact]
+    public void NonFinitePitchSurfaceBreaksRunWithoutCountingAsNegativeSignFlip()
+    {
+        Assert.Equal(0, PitchReversalCalculator.CountElevatorReversals(
+        [
+            Surface(0.30), Surface(double.NaN), Surface(0.30),
+        ]));
+        Assert.Equal(0, PitchReversalCalculator.CountElevatorReversals(
+        [
+            Surface(0.30), Surface(double.NaN), Surface(-0.30),
+        ]));
+        Assert.Equal(0, PitchReversalCalculator.CountElevatorReversals(
+        [
+            Surface(0.30), Surface(double.PositiveInfinity), Surface(-0.30),
+        ]));
+        Assert.Equal(0, PitchReversalCalculator.CountElevatorReversals(
+        [
+            Surface(0.30), Surface(double.NegativeInfinity), Surface(-0.30),
+        ]));
+        Assert.Equal(1, PitchReversalCalculator.CountElevatorReversals(
+        [
+            Surface(double.NaN), Surface(-0.30), Surface(0.30),
+        ]));
+    }
+
     private static string WithEvaluationKey(string spec, string line)
     {
         const string anchor = "  settle_band_fraction: 0.05\n";

@@ -117,6 +117,11 @@ public static class TuningSpecParser
         var seenWaivers = new HashSet<string>(StringComparer.Ordinal);
         foreach (string ruleId in waivers)
         {
+            if (ruleId.StartsWith("validity.", StringComparison.Ordinal))
+            {
+                throw new TuningSpecException($"baseline.gate_waivers cannot waive validity rule '{ruleId}'");
+            }
+
             if (!seenWaivers.Add(ruleId))
             {
                 throw new TuningSpecException($"baseline.gate_waivers repeats rule '{ruleId}'");
@@ -442,6 +447,11 @@ public static class TuningSpecParser
             item.RequireOnly("id", "kind", "multiplier");
             string at = $"perturbations[{index}]";
             string id = item.RequireIdentifier("id");
+            if (string.Equals(id, "nominal", StringComparison.Ordinal))
+            {
+                throw new TuningSpecException($"{at}: perturbation id 'nominal' is reserved");
+            }
+
             if (!ids.Add(id))
             {
                 throw new TuningSpecException($"perturbations has duplicate id '{id}'");
@@ -486,6 +496,11 @@ public static class TuningSpecParser
                 "baseline_min_retention_fraction",
                 "corner_overrides");
             string id = item.RequireIdentifier("id");
+            if (id.StartsWith("validity.", StringComparison.Ordinal))
+            {
+                throw new TuningSpecException($"gates.rules cannot declare reserved validity rule id '{id}'");
+            }
+
             if (!ids.Add(id))
             {
                 throw new TuningSpecException($"gates.rules has duplicate id '{id}'");

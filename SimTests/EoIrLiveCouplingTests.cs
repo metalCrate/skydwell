@@ -622,6 +622,104 @@ public sealed class EoIrLiveCouplingTests
         }
     }
 
+    [Fact]
+    public void ValidateProfileEnforcesMonotonicNozzleTemperatures()
+    {
+        ThermalSourceProfile valid = BaseProfile() with
+        {
+            NozzleIdleTemperatureK = 500.0,
+            NozzleMilTemperatureK = 600.0,
+            NozzleAfterburnerTemperatureK = 800.0,
+        };
+        ThermalSignatureModel.ValidateProfile(in valid);
+
+        ThermalSourceProfile equalTemps = valid with
+        {
+            NozzleIdleTemperatureK = 600.0,
+            NozzleMilTemperatureK = 600.0,
+            NozzleAfterburnerTemperatureK = 600.0,
+        };
+        ThermalSignatureModel.ValidateProfile(in equalTemps);
+
+        ThermalSourceProfile idleAboveMil = valid with { NozzleIdleTemperatureK = 650.0 };
+        Assert.Throws<ArgumentOutOfRangeException>(() => ThermalSignatureModel.ValidateProfile(in idleAboveMil));
+
+        ThermalSourceProfile milAboveAb = valid with { NozzleMilTemperatureK = 850.0 };
+        Assert.Throws<ArgumentOutOfRangeException>(() => ThermalSignatureModel.ValidateProfile(in milAboveAb));
+    }
+
+    [Fact]
+    public void MidFlightFuelExhaustionTransitionsLiveSceneAndMatchesCloneSnapshotHash()
+    {
+        SimDefSet assets = DualAssets();
+        AirframeDefinition definition = assets.Airframes["dual.simdef"];
+        IAtmosphereService atmosphere = assets.Atmospheres["air.simdef"];
+        double capacityKg = definition.Fuel!.Value.CapacityKg;
+
+        // Start with 0.08 kg of fuel left so the live fighter burns through it mid-flight.
+        FlightState initial = State(new Vec3d(510, 0, 0), 5000) with
+        {
+            FuelBurnedKg = capacityKg - 0.08,
+            Engine = new DualRegimeState(true, 1.0, 1.0),
+        };
+        SimWorld world = SimWorld.CreateMultiBody(Dt, 59UL, 8, 32, assets.ConfigSetHash);
+        EntityHandle aircraft = world.SpawnAirframe(assets, "dual.simdef", "air.simdef", null, in initial);
+        world.SetEoIrSunDirectionWorld(new Vec3d(0, 0, -1));
+        world.SetAirframeInput(aircraft, new PlayerInput { ThrottleLin = 1.0 });
+        OpticalEnvironment environment = NightEnvironment(assets);
+
+        // Step 1: still has fuel -> plume present, hot nozzle.
+        SimWorld.AdvanceSteps(ref world, default, 1, Dt);
+        Assert.True(world.TryGetAirframeState(aircraft, out FlightState fueledState, out _));
+        Assert.True(fueledState.FuelBurnedKg < capacityKg);
+        RadiantPrimitive[] fueledScene = CaptureRadiantScene(world, Astern, world.Tick * Dt, environment);
+        Assert.Single(fueledScene, p => !p.IsOpaqueSolid);
+
+        // Step until fuel crosses to capacity.
+        int exhaustedAtStep = -1;
+        for (int step = 2; step <= 60; step++)
+        {
+            SimWorld.AdvanceSteps(ref world, default, 1, Dt);
+            Assert.True(world.TryGetAirframeState(aircraft, out FlightState current, out _));
+            if (current.FuelBurnedKg >= capacityKg)
+            {
+                exhaustedAtStep = step;
+                break;
+            }
+        }
+        Assert.True(exhaustedAtStep > 1, "Expected mid-flight fuel exhaustion within 60 steps.");
+
+        // Snapshot, clone, and state-hash across exhaustion match bit-for-bit.
+        SimWorld clone = SimWorld.CreateMultiBody(Dt, 0UL, 8, 32, assets.ConfigSetHash);
+        SimWorld.CloneForScratch(in world, ref clone);
+        SimSnapshot snapshot = SimWorld.CaptureSnapshot(in world);
+        SimWorld restored = SimWorld.CreateMultiBody(Dt, 0UL, 8, 32, assets.ConfigSetHash);
+        Assert.True(SimWorld.TryRestoreSnapshot(in snapshot, ref restored));
+
+        byte[] liveHash = new byte[32];
+        byte[] cloneHash = new byte[32];
+        byte[] restoredHash = new byte[32];
+        SimWorld.ComputeStateHash(in world, liveHash);
+        SimWorld.ComputeStateHash(in clone, cloneHash);
+        SimWorld.ComputeStateHash(in restored, restoredHash);
+        Assert.Equal(liveHash, cloneHash);
+        Assert.Equal(liveHash, restoredHash);
+
+        // Live scene now omits the plume and drops nozzle temperature to ambient.
+        Assert.True(world.TryGetAirframeState(aircraft, out FlightState dryState, out _));
+        double dryTimeS = world.Tick * Dt;
+        RadiantPrimitive[] exhaustedScene = CaptureRadiantScene(world, Astern, dryTimeS, environment);
+        Assert.DoesNotContain(exhaustedScene, p => !p.IsOpaqueSolid);
+        ThermalSourceProfile expectedProfile = LiveProfile(definition, in dryState, atmosphere, dryTimeS, throttleLin: 1.0);
+        Assert.True(expectedProfile.EngineNoFuel);
+        ComparePrimitives(Evaluate(expectedProfile, Astern), exhaustedScene, 1e-9);
+
+        // Zero-dt FlightDynamics.Step guard: preserves state, fuel, engine fractions, and produces a finite scene.
+        var setup = new FlightSetup(definition, atmosphere, "dual.simdef", "air.simdef");
+        FlightState zeroDtAfter = FlightDynamics.Step(setup, dryState, new PlayerInput { ThrottleLin = 1.0 }, dryTimeS, dt: 0.0, out _);
+        Assert.Equal(dryState, zeroDtAfter);
+    }
+
     // ---------------------------------------------------------------------------------------------
     // Helpers.
     // ---------------------------------------------------------------------------------------------

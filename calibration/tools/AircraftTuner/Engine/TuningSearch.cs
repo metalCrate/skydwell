@@ -27,7 +27,7 @@ public sealed record SearchOutcome(
 /// </summary>
 public static class TuningSearch
 {
-    private static readonly int[] HaltonBases = [2, 3, 5, 7, 11];
+    private static readonly int[] HaltonBases = [2, 3, 5, 7, 11, 13, 17, 19];
 
     public static SearchOutcome Run(
         TuningSpec spec,
@@ -59,9 +59,7 @@ public static class TuningSearch
         IReadOnlyList<double[]> screeningUnits;
         if (screeningOverride is null)
         {
-            int screenCount = spec.Search.ScreenCandidates;
-            int actualMinimum = Math.Max(screenCount, 1 + spec.Search.SeedCandidates.Count);
-            var generated = new List<double[]>(actualMinimum) { (double[])defaultUnit.Clone() };
+            var generated = new List<double[]>(minimumScreenCount) { (double[])defaultUnit.Clone() };
             foreach (IReadOnlyDictionary<string, double> seed in spec.Search.SeedCandidates)
             {
                 double[] unit = (double[])defaultUnit.Clone();
@@ -77,7 +75,7 @@ public static class TuningSearch
                 generated.Add(unit);
             }
 
-            for (int index = 1; generated.Count < actualMinimum; index++)
+            for (int index = 1; generated.Count < minimumScreenCount; index++)
             {
                 generated.Add(HaltonPoint(index, dimensions));
             }
@@ -239,7 +237,7 @@ public static class TuningSearch
             .Take(count)
             .ToArray();
 
-    internal static double[] HaltonPoint(int index, int dimensions)
+    public static double[] HaltonPoint(int index, int dimensions)
     {
         double[] point = new double[dimensions];
         for (int dimension = 0; dimension < dimensions; dimension++)

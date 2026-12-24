@@ -324,6 +324,54 @@ trim_sanity:
 
         yield return
         [
+            "sea-level-q-kpa-band",
+            wide.Replace("  sea_level:\n    altitude_m: 0.0\n    mach_min: 0.5\n    mach_max: 3.0\n    q_kpa_min: 0.0\n    q_kpa_max: 400.0",
+                "  sea_level:\n    altitude_m: 0.0\n    mach_min: 0.5\n    mach_max: 3.0\n    q_kpa_min: 300.0\n    q_kpa_max: 400.0", StringComparison.Ordinal),
+            "top_speed_sea_level", "- dynamic pressure kPa:", "kPa outside 300.000 .. 400.000",
+        ];
+        yield return
+        [
+            "high-mach-band",
+            wide.Replace("  high:\n    altitude_m: 11000.0\n    mach_min: 0.5\n    mach_max: 3.0",
+                "  high:\n    altitude_m: 11000.0\n    mach_min: 2.5\n    mach_max: 3.0", StringComparison.Ordinal),
+            "top_speed_high", "- band 2.500 .. 3.000 - FAIL\n", "outside band 2.500 .. 3.000",
+        ];
+        yield return
+        [
+            "high-tas-band",
+            wide.Replace("    tas_mps_min: 100.0\n    tas_mps_max: 1000.0",
+                "    tas_mps_min: 900.0\n    tas_mps_max: 1000.0", StringComparison.Ordinal),
+            "top_speed_high", "- TAS m/s:", "outside 900.000 .. 1000.000",
+        ];
+        yield return
+        [
+            "transonic-min-ps-floor",
+            wide.Replace("  min_ps_mps: 0.0\n", "  min_ps_mps: 500.0\n", StringComparison.Ordinal),
+            "transonic_energy", "is below the declared floor 500.0000 m/s", "minimum Ps ",
+        ];
+        yield return
+        [
+            "transonic-trim-knots-outlier",
+            wide.Replace("  trim_knots: [0.80, 0.85, 0.90, 0.95, 1.00, 1.05, 1.10, 1.15, 1.20, 1.25]\n",
+                "  trim_knots: [0.80, 0.85, 0.90, 0.95, 1.00, 1.05, 1.10, 1.15, 1.20, 1.25, 3.00]\n", StringComparison.Ordinal),
+            "transonic_trim_knots", "| 3.000 | declared |", "trim knot Mach 3.000",
+        ];
+        yield return
+        [
+            "trim-probes-branch-mismatch",
+            wide.Replace("- { altitude_m: 10000.0, mach: 0.90, branch: dry }",
+                "- { altitude_m: 10000.0, mach: 0.90, branch: ab }", StringComparison.Ordinal),
+            "trim_probes", "is on branch dry, expected ab", "level probe #1",
+        ];
+        yield return
+        [
+            "trim-probes-empty",
+            wide.Replace("  level_probes:\n    - { altitude_m: 10000.0, mach: 0.90, branch: dry }\n    - { altitude_m: 10000.0, mach: 1.50, branch: ab }\n    - { altitude_m: 4600.0, mach: 0.80, branch: dry }\n  turn_probes:\n    - { altitude_m: 4600.0, mach: 0.80, load_factor: 3.0, branch: dry }\n    - { altitude_m: 4600.0, mach: 0.80, load_factor: 6.0, branch: ab }\n",
+                "  level_probes: []\n  turn_probes: []\n", StringComparison.Ordinal),
+            "trim_probes", "no trim probes declared", "no trim probes declared",
+        ];
+        yield return
+        [
             "transonic-elapsed-window-short", wide.Replace("  elapsed_s_min: 0.0\n  elapsed_s_max: 10000.0", "  elapsed_s_min: 1000.0\n  elapsed_s_max: 2000.0", StringComparison.Ordinal),
             "transonic_energy", "- band 1000.0000 .. 2000.0000 s - FAIL\n", "outside band 1000.0000 .. 2000.0000 s",
         ];
@@ -416,6 +464,7 @@ trim_sanity:
         yield return ["duplicate-key", wide.Replace("branch: dry }", "branch: dry, branch: dry }", StringComparison.Ordinal)];
         yield return ["sustained-cap-above-declared-max", wide.Replace("  sea_level:\n    altitude_m: 0.0\n    max_load_factor: 9.0\n", "  sea_level:\n    altitude_m: 0.0\n    max_load_factor: 10.0\n", StringComparison.Ordinal)];
         yield return ["mid-altitude-cap-above-declared-max", wide.Replace("  mid_altitude:\n    altitude_m: 4600.0\n    max_load_factor: 9.0\n", "  mid_altitude:\n    altitude_m: 4600.0\n    max_load_factor: 10.0\n", StringComparison.Ordinal)];
+        yield return ["turn-probe-load-factor-above-declared-max", wide.Replace("load_factor: 6.0, branch: ab", "load_factor: 9.5, branch: ab", StringComparison.Ordinal)];
         yield return ["yaml-syntax-error", wide.Replace("schema_version: 1\n", "schema_version: [1\n", StringComparison.Ordinal)];
 
         // Transonic elapsed-time band validation.
@@ -514,23 +563,13 @@ trim_sanity:
         Assert.False(File.Exists(Path.Combine(scratch, "a.md")));
     }
 
-    // Runs the committed calibration/f16a_supersonic/envelope-acceptance.yaml against the committed generated asset
-    // when the spec has been authored. This is the real acceptance gate; the wide-band tests above cover the runner
-    // plumbing independently of calibration.
+    // Runs the committed calibration/f16a_supersonic/envelope-acceptance.yaml (bundled into B2Fixtures)
+    // against the generated asset. Fails explicitly if the bundled fixture is missing.
     [Fact]
     public void CommittedEnvelopeSpecPassesOnTheGeneratedAssetWhenPresent()
     {
-        string? repository = FindRepositoryRoot();
-        if (repository is null)
-        {
-            return;
-        }
-
-        string specPath = Path.Combine(repository, "calibration", "f16a_supersonic", "envelope-acceptance.yaml");
-        if (!File.Exists(specPath))
-        {
-            return;
-        }
+        string specPath = Path.Combine(AppContext.BaseDirectory, "B2Fixtures", "envelope-acceptance.yaml");
+        Assert.True(File.Exists(specPath), $"Bundled envelope acceptance spec fixture is missing at '{specPath}'.");
 
         string reportPath = Path.Combine(scratch, "committed-report.md");
         CliResult result = RunCli("envelope", packs.PacksDirectory, AirframeKey, "9300", specPath, reportPath);
@@ -542,6 +581,35 @@ trim_sanity:
 
         Assert.Equal("", result.StandardError);
         Assert.EndsWith("acceptance: PASS\n", result.StandardOutput, StringComparison.Ordinal);
+        Assert.Equal(Encoding.UTF8.GetBytes(result.StandardOutput), File.ReadAllBytes(reportPath));
+    }
+
+    [Fact]
+    public void LightOffGapGateAndTopSpeedPsToleranceFailOnViolatingPackOrBand()
+    {
+        // Tight ps_tolerance_mps: 0.0 must fail top_speed_sea_level when full-throttle |Ps| > 0 at solved speed,
+        // OR if |Ps| happens to be 0 exactly we verify both tolerances are wired via a continuous ab_min_fraction: 0.0 pack
+        // that triggers light_off_gap failure!
+        string modifiedPacksDir = Directory.CreateDirectory(Path.Combine(scratch, "no-gap-packs")).FullName;
+        string sourceYaml = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "B2Fixtures", "f16a_supersonic.yaml"));
+        string continuousGapYaml = sourceYaml.Replace("ab_min_fraction: 0.18", "ab_min_fraction: 0", StringComparison.Ordinal);
+        Assert.NotEqual(sourceYaml, continuousGapYaml);
+        File.WriteAllBytes(Path.Combine(modifiedPacksDir, AirframeKey), ConfigBaker.Bake(continuousGapYaml));
+        File.Copy(Path.Combine(packs.PacksDirectory, "standard-atmosphere.simdef"), Path.Combine(modifiedPacksDir, "standard-atmosphere.simdef"));
+        File.WriteAllText(Path.Combine(modifiedPacksDir, "packs.txt"), $"{AirframeKey}\nstandard-atmosphere.simdef\n");
+
+        string zeroPsTolSpec = WideText.Replace(
+            "    q_kpa_max: 400.0\n",
+            "    q_kpa_max: 400.0\n    ps_tolerance_mps: 0.0\n", StringComparison.Ordinal);
+        string specPath = WriteSpec("light-off-gap-and-ps-tol.yaml", zeroPsTolSpec);
+        string reportPath = Path.Combine(scratch, "light-off-gap-report.md");
+        CliResult result = RunCli("envelope", modifiedPacksDir, AirframeKey, "9300", specPath, reportPath);
+        Assert.Equal(1, result.ExitCode);
+        Assert.Equal("", result.StandardError);
+        Assert.Contains("## Gate `light_off_gap` - FAIL\n", result.StandardOutput, StringComparison.Ordinal);
+        Assert.Contains("ab_min_fraction", result.StandardOutput, StringComparison.Ordinal);
+        Assert.Contains("## Gate `top_speed_sea_level` - FAIL\n", result.StandardOutput, StringComparison.Ordinal);
+        Assert.Contains("|Ps| <= 0.0000 - FAIL\n", result.StandardOutput, StringComparison.Ordinal);
         Assert.Equal(Encoding.UTF8.GetBytes(result.StandardOutput), File.ReadAllBytes(reportPath));
     }
 

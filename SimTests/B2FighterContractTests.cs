@@ -248,7 +248,7 @@ public sealed class B2FighterContractTests
         ComparePrimitives(ExpectedPairScene(definition, in transient, in transientWing, atmosphere, transientTimeS, 1.0, 1.0, transientObserver),
             transientScene, 1e-9);
         RadiantPrimitive transientPlume = FindLeadPlume(transientScene, in transient);
-        RadiantPrimitive transientNozzle = FindOpaque(transientScene, NozzleX(in transient, definition));
+        RadiantPrimitive transientNozzle = FindOpaque(transientScene, NozzlePosition(in transient, definition));
 
         // Run out to full afterburner: the scene must follow the engine to the hot endpoint.
         SimWorld.AdvanceSteps(ref multi, default, 240, Dt);
@@ -266,7 +266,7 @@ public sealed class B2FighterContractTests
         ComparePrimitives(ExpectedPairScene(definition, in fullAb, in fullAbWing, atmosphere, fullAbTimeS, 1.0, 1.0, fullAbObserver),
             fullAbScene, 1e-9);
         RadiantPrimitive fullAbPlume = FindLeadPlume(fullAbScene, in fullAb);
-        RadiantPrimitive fullAbNozzle = FindOpaque(fullAbScene, NozzleX(in fullAb, definition));
+        RadiantPrimitive fullAbNozzle = FindOpaque(fullAbScene, NozzlePosition(in fullAb, definition));
         double fullAbMach = MachAt(in fullAb, atmosphere, fullAbTimeS);
         Assert.True(fullAbMach > 1.0, $"Full-afterburner B2 flight should be supersonic; got Mach {fullAbMach:R}.");
         Assert.True(fullAbPlume.GetIntensityWsr(SpectralBand.MwirPlume) > 0.0);
@@ -293,7 +293,7 @@ public sealed class B2FighterContractTests
         ComparePrimitives(ExpectedPairScene(definition, in military, in militaryWing, atmosphere, militaryTimeS, 0.8, 0.8, militaryObserver),
             militaryScene, 1e-9);
         RadiantPrimitive militaryPlume = FindLeadPlume(militaryScene, in military);
-        RadiantPrimitive militaryNozzle = FindOpaque(militaryScene, NozzleX(in military, definition));
+        RadiantPrimitive militaryNozzle = FindOpaque(militaryScene, NozzlePosition(in military, definition));
         // The engine-driven military scene is SWIR-rich and cooler than full afterburner; the authored
         // afterburner_on: false flag would have produced a dry idle scene instead.
         Assert.True(militaryPlume.GetIntensityWsr(SpectralBand.Swir) > fullAbPlume.GetIntensityWsr(SpectralBand.Swir));
@@ -309,7 +309,7 @@ public sealed class B2FighterContractTests
         Assert.True(military.FuelBurnedKg > fullAb.FuelBurnedKg);
         Assert.True(FuelCapacityKg - military.FuelBurnedKg > 0.0);
         Assert.True(MassKg(in military) < 9300.0 && MassKg(in military) > 9000.0);
-        Assert.NotEqual(military.PositionM.X, wingFinal.PositionM.X);
+        Assert.NotEqual(military.PositionM, wingFinal.PositionM);
     }
 
     // ---- 2. warmed-tick allocation gates ------------------------------------------------------
@@ -538,7 +538,7 @@ public sealed class B2FighterContractTests
         Assert.True(leadState.FuelBurnedKg > CombatFuelBurnedKg && wingState.FuelBurnedKg > CombatFuelBurnedKg);
         Assert.True(leadState.FuelBurnedKg > wingState.FuelBurnedKg);
         Assert.True(leadState.Control.Initialized && wingState.Control.Initialized);
-        Assert.NotEqual(leadState.PositionM.X, wingState.PositionM.X);
+        Assert.NotEqual(leadState.PositionM, wingState.PositionM);
         Assert.True(wingState.PositionM.Z > leadState.PositionM.Z);
 
         string multiDigest = Hex(Digest(in multiA));
@@ -794,14 +794,14 @@ public sealed class B2FighterContractTests
         return (set.Airframes[B2Key], set);
     }
 
-    // Pinned combat loading at 5000 m: 9300 kg gross (7300 kg dry + 2000 kg remaining fuel), supersonic.
+    // Pinned combat loading at 5000 m: 9300 kg gross (7300 kg dry + 2000 kg remaining fuel), supersonic north (+Y).
     private static FlightState CombatInitial() =>
-        new(new Vec3d(0, 0, 5000), new Vec3d(420, 0, 0), new Quatd(0, 0, 0, 1), default) { FuelBurnedKg = CombatFuelBurnedKg };
+        new(new Vec3d(0, 0, 5000), new Vec3d(0, 420, 0), FrameRotation.BodyToWorld(0, 0, 0), default) { FuelBurnedKg = CombatFuelBurnedKg };
 
     private static (EntityHandle Lead, EntityHandle Wing) SpawnB2Pair(SimDefSet assets, SimWorld world)
     {
         EntityHandle lead = world.SpawnAirframe(assets, B2Key, AtmosphereKey, null, CombatInitial(), faction: 1);
-        FlightState wingInitial = new(new Vec3d(1200, 60, 5100), new Vec3d(435, 0, 0), new Quatd(0, 0, 0, 1), default)
+        FlightState wingInitial = new(new Vec3d(60, 1200, 5100), new Vec3d(0, 435, 0), FrameRotation.BodyToWorld(0, 0, 0), default)
         {
             FuelBurnedKg = CombatFuelBurnedKg,
         };
@@ -850,12 +850,16 @@ public sealed class B2FighterContractTests
     }
 
     private static Vec3d RearObserver(in FlightState state) =>
-        new(state.PositionM.X - RearObserverRangeM, state.PositionM.Y, state.PositionM.Z);
+        new(state.PositionM.X, state.PositionM.Y - RearObserverRangeM, state.PositionM.Z);
 
-    private static double NozzleX(in FlightState state, AirframeDefinition definition)
+    private static Vec3d NozzlePosition(in FlightState state, AirframeDefinition definition)
     {
         Vec3d forward = FrameRotation.Rotate(state.BodyToWorld, new Vec3d(1, 0, 0));
-        return state.PositionM.X - (forward.X * definition.ThermalSource!.Value.LengthM * 0.5);
+        double halfLength = definition.ThermalSource!.Value.LengthM * 0.5;
+        return new(
+            state.PositionM.X - (forward.X * halfLength),
+            state.PositionM.Y - (forward.Y * halfLength),
+            state.PositionM.Z - (forward.Z * halfLength));
     }
 
     private static void AssertLiveThermalProfile(ThermalSourceProfile profile, in FlightState state, AirframeDefinition definition)
@@ -957,12 +961,18 @@ public sealed class B2FighterContractTests
     private static RadiantPrimitive FindLeadPlume(RadiantPrimitive[] primitives, in FlightState leadState)
     {
         double leadX = leadState.PositionM.X;
+        double leadY = leadState.PositionM.Y;
         return Assert.Single(primitives,
-            primitive => !primitive.IsOpaqueSolid && Math.Abs(primitive.PositionM.X - leadX) <= 100.0);
+            primitive => !primitive.IsOpaqueSolid &&
+                Math.Abs(primitive.PositionM.X - leadX) <= 100.0 &&
+                Math.Abs(primitive.PositionM.Y - leadY) <= 100.0);
     }
 
-    private static RadiantPrimitive FindOpaque(RadiantPrimitive[] primitives, double positionX) =>
-        Assert.Single(primitives, primitive => primitive.IsOpaqueSolid && Math.Abs(primitive.PositionM.X - positionX) <= 1e-9);
+    private static RadiantPrimitive FindOpaque(RadiantPrimitive[] primitives, Vec3d positionM) =>
+        Assert.Single(primitives, primitive => primitive.IsOpaqueSolid &&
+            Math.Abs(primitive.PositionM.X - positionM.X) <= 1e-9 &&
+            Math.Abs(primitive.PositionM.Y - positionM.Y) <= 1e-9 &&
+            Math.Abs(primitive.PositionM.Z - positionM.Z) <= 1e-9);
 
     private static void ComparePrimitives(RadiantPrimitive[] expected, RadiantPrimitive[] actual, double relativeTolerance)
     {

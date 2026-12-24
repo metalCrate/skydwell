@@ -799,8 +799,6 @@ public sealed class EoIrEnvironmentTests
         ThermalSourceProfile darkAfterburner = dark with
         {
             AfterburnerOn = true,
-            NozzleIdleTemperatureK = 650.0,
-            NozzleMilTemperatureK = 900.0,
         };
         RadiantPrimitive[] abRear = Evaluate(darkAfterburner, new Vec3d(0.0, -100.0, 1000.0));
         Assert.Equal(2, abRear.Length);
