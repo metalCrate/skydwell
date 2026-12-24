@@ -45,7 +45,7 @@ public readonly record struct ScenarioOptions(
 public sealed class IirDemoSim
 {
     public const double Dt = 1.0 / 120.0;
-    public const int TicksPerDisplayFrame = 4;
+    public const int TicksPerDisplayFrame = 2; // Aligns display cadence with R-74M2's 60 Hz FPA.
     public const double MaxDurationS = 12.0;
 
     private const int EntityCapacity = 24;
@@ -53,7 +53,9 @@ public sealed class IirDemoSim
     private const ulong EngagementSeed = 1234UL;
     private const double LaunchRangeM = 6000.0;
     private const double SideLaunchRangeM = 4000.0;
-    private const double TargetThrottle = 0.85;
+    // Dual-regime F-16A mil_throttle is 0.8: 0.8 commands dry MIL (AbPowerFrac == 0), 1.0 commands full AB.
+    private const double TargetMilThrottle = 0.8;
+    private const double TargetAbThrottle = 1.0;
     private const double AltitudeM = 5000.0;
     // Local speed of sound in the 5 km standard atmosphere is ~320.55 m/s.
     private const double EncounterSpeedOfSoundMps = 320.55;
@@ -74,24 +76,36 @@ public sealed class IirDemoSim
     private const double IntervalEjectionMps = 30.0;
     private const double InverseSqrtTwo = 0.7071067811865476;
 
-    // Viewer-owned autopilot choices. The surfaces are still integrated by real FlightDynamics.
+    // Viewer-owned pilot commands for the F-16A's FBW control law.
+    // ControlLaws.cs maps PitchLin >= 0 to [1 g, +max g] (pull-up) and PitchLin < 0 to [min g, 1 g) (push-down).
     private const double TurnAwayMaxBankRad = 1.05;
-    private const double TurnAwayBankGain = 2.8;
-    private const double TurnAwayRollRateDamping = 0.18;
-    private const double TurnManeuverPitchInput = -0.30;
-    private const double StraightPitchTrim = 0.24;
-    private const double StraightPitchGain = 4.0;
-    private const double StraightPitchRateDamping = 0.3;
+    private const double TurnAwayBankGain = 2.0;
+    private const double TurnAwayRollRateDamping = 0.25;
+    private const double TurnManeuverPitchInput = 1.0; // Full +9 g pull for crisp turns
     private const double StraightRollGain = 0.8;
-    private const double StraightRollRateDamping = 0.08;
-    private const double DefenseRollInput = 0.20 * 0.33;
-    private const double DefensePitchInput = -0.35;
+    private const double StraightRollRateDamping = 0.15;
+    private const double DefenseRollInput = 1.0;   // Max roll input for vigorous FBW roll
+    private const double DefensePitchInput = 1.0;  // Max positive-g pitch-UP pull input
     private const double StandardGravityMps2 = 9.80665;
-    // Truth evaluation of the physical gimbal bearing on rendered frames. This is a diagnostic
-    // convention, not a seeker input: the simulation remains blind to the target/flare truth.
+    // Truth evaluation and R-74M2 failure-mode thresholds (anchored to configs/ordnance/r74m2.yaml).
     private const double TruthTrackConeDeg = 1.5;
     private const double TruthFlareSeductionMinFraction = 0.25;
+    private const double TruthTerminalFlareMinFraction = 0.35;
     private const double TruthOnTargetMinFraction = 0.50;
+    private const double LowEnergySpeedMps = EncounterSpeedOfSoundMps; // Mach 1.0 at 5 km ISA
+    private const double MissileGLimitNearG = 24.0;                     // Near R-74M2 high-speed lateral limit
+    private const double MissileGLimitCpaG = 20.0;                      // High sustained lateral G right at CPA
+    // R-74M2 aero reference constants at 5 km ISA for dynamic-pressure-aware available-G classification.
+    private const double MissileDryMassKg = 89.0;
+    private const double MissileRefAreaM2 = 0.0227;
+    private const double MissileCnMax = 10.0;
+    private const double MissileStructuralMaxG = 60.0;
+    private const double EncounterAirDensityKgM3 = 0.7364;
+    private const double GravityMps2 = 9.80665;
+    private const double FinMaxNearRad = 0.33;                          // r74m2 fin_max_rad = 0.35 rad
+    private const double HighLosRateDegS = 55.0;                        // Near r74m2 max_slew_rate_radps = 60 deg/s
+    private const int SustainedLimitTicks = 5;                          // >= 42 ms sustained saturation/limit
+    private const double TerminalWindowS = 1.0;
     private const double DegreesPerRadian = 180.0 / Math.PI;
 
     private static readonly FieldInfo WorldRasterizerField =
@@ -132,6 +146,7 @@ public sealed class IirDemoSim
 
     private bool _finished;
     private bool _exploded;
+    private bool _batteryExpired;
     private bool _targetDestroyed;
     private bool _dircmStarted;
     private bool _dircmReleased;
@@ -172,6 +187,33 @@ public sealed class IirDemoSim
     private Vec3d _previousTargetVelocityMps;
     private Quatd _previousMissileAttitude;
     private Quatd _previousTargetAttitude;
+    private Vec3d _previousGimbalDirBody;
+    private bool _havePreviousGimbal;
+    private double _runningPeakGimbalOffBoresightDeg;
+    private double _runningPeakGimbalSlewDegS;
+    private double _runningPeakLosRateDegS;
+    private double _runningPeakCmdRateRadps;
+    private bool _runningEverFinSaturated;
+    private int _consecGimbalLimitTicks;
+    private int _consecSlewSatTicks;
+    private bool _runningSustainedGimbalLimit;
+    private bool _runningSustainedSlewSat;
+    private bool _runningEverSatBreak;
+    private double _lastSatEventTimeS = -1.0;
+    private double _cpaPeakGimbalOffBoresightDeg;
+    private double _cpaPeakGimbalSlewDegS;
+    private double _cpaPeakLosRateDegS;
+    private double _cpaPeakCmdRateRadps;
+    private double _cpaPeakMissileLateralGLoad;
+    private double _cpaMissileSpeedMps;
+    private double _cpaMissileLateralGLoad;
+    private bool _cpaEverFinSaturated;
+    private bool _cpaSustainedGimbalLimit;
+    private bool _cpaSustainedSlewSat;
+    private bool _cpaEverSatBreak;
+    private double _cpaLastSatEventTimeS = -1.0;
+    private bool _cpaActiveCoastSat;
+    private double _currentMissileLateralGLoad;
     private bool _havePreviousMissileState;
     private bool _havePreviousTargetState;
     private Vec3d _explosionPos;
@@ -221,7 +263,17 @@ public sealed class IirDemoSim
         int UntrackedFrames,
         int MissMemoryFrames,
         double TargetTrackFraction,
-        double FlareLockFraction);
+        double FlareLockFraction,
+        bool BatteryExpired = false,
+        string FailureDetail = "",
+        double CpaMissileSpeedMps = 0.0,
+        double CpaMissileLateralGLoad = 0.0,
+        double PeakGimbalOffBoresightDeg = 0.0,
+        double PeakGimbalSlewDegS = 0.0,
+        double PeakLosRateDegS = 0.0,
+        double PeakCmdRateRadps = 0.0,
+        bool EverFinSaturated = false,
+        double TerminalTargetTrackFraction = 0.0);
 
     private enum TruthTrackClass
     {
@@ -373,6 +425,8 @@ public sealed class IirDemoSim
         Reset();
     }
 
+    private double ActiveTargetThrottle => _options.Afterburner ? TargetAbThrottle : TargetMilThrottle;
+
     public void Reset()
     {
         _assets = ViewerAssets.Load(_caps);
@@ -388,11 +442,11 @@ public sealed class IirDemoSim
             default);
         _target = _world.SpawnAirframe(
             _assets,
-            _options.Afterburner ? "airframe_ab.simdef" : "airframe_mil.simdef",
-            "air.simdef",
+            ViewerAssets.AirframeAssetKey,
+            ViewerAssets.AtmosphereAssetKey,
             null,
             in targetState);
-        _lastInput = new PlayerInput { ThrottleLin = TargetThrottle };
+        _lastInput = new PlayerInput { ThrottleLin = ActiveTargetThrottle };
         _world.SetAirframeInput(_target, in _lastInput);
 
         if (_options.DircmPod)
@@ -403,7 +457,7 @@ public sealed class IirDemoSim
                 new Quatd(0.0, 0.0, 0.0, 1.0),
                 default,
                 0.0);
-            _pod = _world.SpawnOrdnance(_assets, "pod.simdef", "air.simdef", in podState);
+            _pod = _world.SpawnOrdnance(_assets, ViewerAssets.PodAssetKey, ViewerAssets.AtmosphereAssetKey, in podState);
         }
         else
         {
@@ -419,8 +473,8 @@ public sealed class IirDemoSim
         var warhead = new WarheadParameters(0.2, ProximityRadiusM, 0.7, 5.0, 100.0, 2.0);
         _missile = _world.SpawnOrdnance(
             _assets,
-            "missile.simdef",
-            "air.simdef",
+            ViewerAssets.MissileAssetKey,
+            ViewerAssets.AtmosphereAssetKey,
             in missileState,
             warhead: in warhead,
             hasWarhead: true,
@@ -430,6 +484,7 @@ public sealed class IirDemoSim
         _flareDots.Clear();
         _finished = false;
         _exploded = false;
+        _batteryExpired = false;
         _targetDestroyed = false;
         _dircmStarted = false;
         _dircmReleased = false;
@@ -472,6 +527,33 @@ public sealed class IirDemoSim
         _previousTargetVelocityMps = default;
         _previousMissileAttitude = default;
         _previousTargetAttitude = default;
+        _previousGimbalDirBody = default;
+        _havePreviousGimbal = false;
+        _runningPeakGimbalOffBoresightDeg = 0.0;
+        _runningPeakGimbalSlewDegS = 0.0;
+        _runningPeakLosRateDegS = 0.0;
+        _runningPeakCmdRateRadps = 0.0;
+        _runningEverFinSaturated = false;
+        _consecGimbalLimitTicks = 0;
+        _consecSlewSatTicks = 0;
+        _runningSustainedGimbalLimit = false;
+        _runningSustainedSlewSat = false;
+        _runningEverSatBreak = false;
+        _lastSatEventTimeS = -1.0;
+        _cpaPeakGimbalOffBoresightDeg = 0.0;
+        _cpaPeakGimbalSlewDegS = 0.0;
+        _cpaPeakLosRateDegS = 0.0;
+        _cpaPeakCmdRateRadps = 0.0;
+        _cpaPeakMissileLateralGLoad = 0.0;
+        _cpaMissileSpeedMps = 0.0;
+        _cpaMissileLateralGLoad = 0.0;
+        _cpaEverFinSaturated = false;
+        _cpaSustainedGimbalLimit = false;
+        _cpaSustainedSlewSat = false;
+        _cpaEverSatBreak = false;
+        _cpaLastSatEventTimeS = -1.0;
+        _cpaActiveCoastSat = false;
+        _currentMissileLateralGLoad = 0.0;
         _explosionPos = default;
         _fuzeReason = ReasonCode.None;
         _lastSeeker = default;
@@ -490,6 +572,7 @@ public sealed class IirDemoSim
         {
             _previousMissileVelocityMps = initialMissile.VelocityMps;
             _previousMissileAttitude = initialMissile.BodyToWorld;
+            _cpaMissileSpeedMps = Norm(initialMissile.VelocityMps);
             _havePreviousMissileState = true;
         }
         if (_world.TryGetAirframeState(_target, out FlightState initialTarget, out _))
@@ -497,6 +580,11 @@ public sealed class IirDemoSim
             _previousTargetVelocityMps = initialTarget.VelocityMps;
             _previousTargetAttitude = initialTarget.BodyToWorld;
             _havePreviousTargetState = true;
+            if (_havePreviousMissileState)
+            {
+                _minRangeM = Distance(initialMissile.PositionM, initialTarget.PositionM);
+                _rangeM = _minRangeM;
+            }
         }
 
         // Match the old viewer's reset behavior: a reset lands on a fresh, populated frame.
@@ -512,11 +600,12 @@ public sealed class IirDemoSim
         _ => (new Vec3d(LaunchRangeM, 0.0, AltitudeM), new Vec3d(TargetSpeedMps, 0.0, 0.0)),
     };
 
-    // Identity is +X forward. A rotation about world +Z yaws body +X into the initial heading.
+    // SimWorld stores FRD-to-ENU attitude. Convert ENU heading (atan2(y, x): 0=+X East, +pi/2=+Y North)
+    // to NED yaw (pi/2 - enuYaw) so body +Z (down/belly) points ENU -Z (down), not inverted.
     private static Quatd HeadingQuaternion(double forwardX, double forwardY)
     {
-        double yaw = Math.Atan2(forwardY, forwardX);
-        return new Quatd(0.0, 0.0, Math.Sin(yaw * 0.5), Math.Cos(yaw * 0.5));
+        double nedYaw = (Math.PI * 0.5) - Math.Atan2(forwardY, forwardX);
+        return FrameRotation.BodyToWorld(nedYaw, 0.0, 0.0);
     }
 
     public void StepFrame()
@@ -566,7 +655,7 @@ public sealed class IirDemoSim
 
     private void ApplyTargetControls()
     {
-        var input = new PlayerInput { ThrottleLin = TargetThrottle };
+        var input = new PlayerInput { ThrottleLin = ActiveTargetThrottle };
         FlightState target = default;
         OrdnanceState missile = default;
         bool haveTarget = _world.Entities.IsAlive(_target) &&
@@ -580,23 +669,21 @@ public sealed class IirDemoSim
 
         if (_options.Behavior == PlaneBehavior.Straight)
         {
-            // The bare synthetic airframe is not trimmable hands-off: it pitches nose-down when
-            // only throttle is supplied. A viewer-owned stability-augmentation law holds wings
-            // level and the nose on the horizon using the real elevator/aileron PlayerInputs.
-            Vec3d forward = FrameRotation.Rotate(target.BodyToWorld, new Vec3d(1.0, 0.0, 0.0));
+            // F-16A FBW commands +1 g level flight at PitchLin = 0. Keep wings level upright with roll damping.
+            // True FRD-to-ENU roll angle phi (+ = right wing down, same sign as +p / +RollLin).
             Vec3d wing = FrameRotation.Rotate(target.BodyToWorld, new Vec3d(0.0, 1.0, 0.0));
-            double pitchRad = Math.Asin(Math.Clamp(forward.Z, -1.0, 1.0));
-            double bankRad = Math.Atan2(wing.Z, Math.Sqrt((wing.X * wing.X) + (wing.Y * wing.Y)));
+            Vec3d down = FrameRotation.Rotate(target.BodyToWorld, new Vec3d(0.0, 0.0, 1.0));
+            double phiRad = Math.Atan2(-wing.Z, -down.Z);
             input = input with
             {
-                RollLin = Math.Clamp((-bankRad * StraightRollGain) - (target.BodyRatesRadps.X * StraightRollRateDamping), -1.0, 1.0),
-                PitchLin = Math.Clamp(-StraightPitchTrim + (pitchRad * StraightPitchGain) - (target.BodyRatesRadps.Y * StraightPitchRateDamping), -1.0, 1.0),
+                RollLin = Math.Clamp((-phiRad * StraightRollGain) - (target.BodyRatesRadps.X * StraightRollRateDamping), -1.0, 1.0),
+                PitchLin = 0.0,
             };
         }
         else if ((_options.Behavior == PlaneBehavior.TurnAway || _options.Behavior == PlaneBehavior.TurnToward) && haveMissile)
         {
             // Bank toward the side that rotates the nose away from (TurnAway) or into
-            // (TurnToward) the live missile bearing, then pull with a steady ~-0.3 pitch input.
+            // (TurnToward) the live missile bearing, then command positive g pull under FBW.
             Vec3d bearing = _options.Behavior == PlaneBehavior.TurnAway
                 ? Relative(target.PositionM, missile.PositionM)
                 : Relative(missile.PositionM, target.PositionM);
@@ -610,18 +697,19 @@ public sealed class IirDemoSim
                 error = Math.PI;
             }
 
+            // True FRD-to-ENU roll angle phi (+ = right wing down, matches +p / +RollLin;
+            // positive ENU heading error requires left bank phi < 0).
             Vec3d wing = FrameRotation.Rotate(target.BodyToWorld, new Vec3d(0.0, 1.0, 0.0));
-            double pitchRad = Math.Asin(Math.Clamp(forward.Z, -1.0, 1.0));
-            double bankRad = Math.Atan2(wing.Z, Math.Sqrt((wing.X * wing.X) + (wing.Y * wing.Y)));
-            double desiredBankRad = -Math.Clamp(error * 3.0, -1.0, 1.0) * TurnAwayMaxBankRad;
-            double bankReady = Math.Clamp(Math.Abs(bankRad) / 0.55, 0.0, 1.0);
+            Vec3d down = FrameRotation.Rotate(target.BodyToWorld, new Vec3d(0.0, 0.0, 1.0));
+            double phiRad = Math.Atan2(-wing.Z, -down.Z);
+            double desiredPhiRad = -Math.Clamp(error * 3.0, -1.0, 1.0) * TurnAwayMaxBankRad;
+            double bankReady = Math.Clamp(Math.Abs(phiRad) / 0.55, 0.0, 1.0);
             double urgency = Math.Clamp(Math.Abs(error) / 0.25, 0.0, 1.0);
             double maneuver = urgency * bankReady;
-            double stabilizedPitch = -StraightPitchTrim + (pitchRad * StraightPitchGain) - (target.BodyRatesRadps.Y * StraightPitchRateDamping);
             input = input with
             {
-                RollLin = Math.Clamp(((desiredBankRad - bankRad) * TurnAwayBankGain) - (target.BodyRatesRadps.X * TurnAwayRollRateDamping), -1.0, 1.0),
-                PitchLin = Math.Clamp((TurnManeuverPitchInput * maneuver) + (stabilizedPitch * (1.0 - maneuver)), -1.0, 1.0),
+                RollLin = Math.Clamp(((desiredPhiRad - phiRad) * TurnAwayBankGain) - (target.BodyRatesRadps.X * TurnAwayRollRateDamping), -1.0, 1.0),
+                PitchLin = Math.Clamp(TurnManeuverPitchInput * maneuver, -1.0, 1.0),
             };
         }
         else if (_options.Behavior == PlaneBehavior.ConstantRollPitchDefense)
@@ -709,8 +797,8 @@ public sealed class IirDemoSim
 
         _world.DispenseFlare(
             _assets,
-            "spectral.simdef",
-            "air.simdef",
+            ViewerAssets.FlareAssetKey,
+            ViewerAssets.AtmosphereAssetKey,
             _target,
             out _,
             flareCount: count,
@@ -755,6 +843,10 @@ public sealed class IirDemoSim
             {
                 _flareHandles.Add(evt.Target);
             }
+            else if (evt.Code == EventCode.BatteryExpired && evt.Subject == _missile)
+            {
+                _batteryExpired = true;
+            }
             else if (evt.Code == EventCode.FuzeTriggered && evt.Target == _target && evt.Subject == _missile)
             {
                 _exploded = true;
@@ -782,6 +874,68 @@ public sealed class IirDemoSim
             _lastSeeker = seeker;
             _lastDiag = diag;
             _haveSeeker = true;
+            double gimbalNorm = Norm(seeker.GimbalDirBody);
+            if (gimbalNorm > 1.0e-9)
+            {
+                Vec3d gUnit = new(seeker.GimbalDirBody.X / gimbalNorm, seeker.GimbalDirBody.Y / gimbalNorm, seeker.GimbalDirBody.Z / gimbalNorm);
+                double offBoresightDeg = Math.Acos(Math.Clamp(gUnit.X, -1.0, 1.0)) * DegreesPerRadian;
+                if (offBoresightDeg > _runningPeakGimbalOffBoresightDeg)
+                {
+                    _runningPeakGimbalOffBoresightDeg = offBoresightDeg;
+                }
+
+                if (_havePreviousGimbal)
+                {
+                    double dot = Math.Clamp((gUnit.X * _previousGimbalDirBody.X) + (gUnit.Y * _previousGimbalDirBody.Y) + (gUnit.Z * _previousGimbalDirBody.Z), -1.0, 1.0);
+                    double slewDegS = Math.Acos(dot) * DegreesPerRadian / Dt;
+                    if (slewDegS > _runningPeakGimbalSlewDegS)
+                    {
+                        _runningPeakGimbalSlewDegS = slewDegS;
+                    }
+                }
+
+                _previousGimbalDirBody = gUnit;
+                _havePreviousGimbal = true;
+            }
+
+            double losRateDegS = Norm(seeker.LosRateWorldRadps) * DegreesPerRadian;
+            if (losRateDegS > _runningPeakLosRateDegS)
+            {
+                _runningPeakLosRateDegS = losRateDegS;
+            }
+
+            if (diag.GimbalAtLimit)
+            {
+                _consecGimbalLimitTicks++;
+                if (_consecGimbalLimitTicks >= SustainedLimitTicks)
+                {
+                    _runningSustainedGimbalLimit = true;
+                }
+            }
+            else
+            {
+                _consecGimbalLimitTicks = 0;
+            }
+
+            if (diag.SlewSaturated)
+            {
+                _consecSlewSatTicks++;
+                if (_consecSlewSatTicks >= SustainedLimitTicks)
+                {
+                    _runningSustainedSlewSat = true;
+                }
+            }
+            else
+            {
+                _consecSlewSatTicks = 0;
+            }
+
+            if (diag.SaturationBreak || diag.InertialCoastBySaturation)
+            {
+                _runningEverSatBreak |= diag.SaturationBreak;
+                _lastSatEventTimeS = _world.Tick * Dt;
+            }
+
             _everCoastSat |= diag.InertialCoastBySaturation;
             _everCoastNcc |= diag.InertialCoastByNcc;
             _everResolved |= diag.ResolvedRegime;
@@ -833,9 +987,21 @@ public sealed class IirDemoSim
             _lastMissile = missile;
             _lastGuidance = guidance;
             _haveGuidance = true;
+            double cmdRate = Math.Sqrt((guidance.CmdRatePitchRadps * guidance.CmdRatePitchRadps) + (guidance.CmdRateYawRadps * guidance.CmdRateYawRadps));
+            if (cmdRate > _runningPeakCmdRateRadps)
+            {
+                _runningPeakCmdRateRadps = cmdRate;
+            }
+
+            if (Math.Abs(guidance.FinPitchRad) >= FinMaxNearRad || Math.Abs(guidance.FinYawRad) >= FinMaxNearRad)
+            {
+                _runningEverFinSaturated = true;
+            }
+
             if (_havePreviousMissileState)
             {
                 var g = SpecificLoadG(missile.VelocityMps, _previousMissileVelocityMps, _previousMissileAttitude);
+                _currentMissileLateralGLoad = g.Lateral;
                 _peakMissileGLoad = Math.Max(_peakMissileGLoad, g.Total);
                 _peakMissileLateralGLoad = Math.Max(_peakMissileLateralGLoad, g.Lateral);
             }
@@ -900,6 +1066,20 @@ public sealed class IirDemoSim
             {
                 _minRangeM = range;
                 _cpaTimeS = _world.Tick * Dt;
+                // Latch pre-CPA peaks so post-CPA fly-by spikes never pollute failure classification.
+                _cpaPeakGimbalOffBoresightDeg = _runningPeakGimbalOffBoresightDeg;
+                _cpaPeakGimbalSlewDegS = _runningPeakGimbalSlewDegS;
+                _cpaPeakLosRateDegS = _runningPeakLosRateDegS;
+                _cpaPeakCmdRateRadps = _runningPeakCmdRateRadps;
+                _cpaPeakMissileLateralGLoad = _peakMissileLateralGLoad;
+                _cpaMissileSpeedMps = Norm(_lastMissile.VelocityMps);
+                _cpaMissileLateralGLoad = _currentMissileLateralGLoad;
+                _cpaEverFinSaturated = _runningEverFinSaturated;
+                _cpaSustainedGimbalLimit = _runningSustainedGimbalLimit;
+                _cpaSustainedSlewSat = _runningSustainedSlewSat;
+                _cpaEverSatBreak = _runningEverSatBreak;
+                _cpaLastSatEventTimeS = _lastSatEventTimeS;
+                _cpaActiveCoastSat = _activeCoastSat;
             }
 
             if (_lastDiag.FrameUpdated)
@@ -1029,6 +1209,10 @@ public sealed class IirDemoSim
         int targetTrackFrames = 0;
         int flareLockFrames = 0;
         int missMemoryFrames = 0;
+        int terminalRenderedFrames = 0;
+        int terminalTargetTrackFrames = 0;
+        int terminalFlareLockFrames = 0;
+        double terminalStartS = Math.Max(0.0, _cpaTimeS - TerminalWindowS);
         foreach (TruthFrameSample sample in _truthFrames)
         {
             // Frame cadence includes post-CPA coasting; terminal metrics stop at closest approach.
@@ -1038,6 +1222,12 @@ public sealed class IirDemoSim
             }
 
             renderedFrames++;
+            bool inTerminal = sample.TimeS >= terminalStartS - 1.0e-9;
+            if (inTerminal)
+            {
+                terminalRenderedFrames++;
+            }
+
             if (sample.MissMemory)
             {
                 missMemoryFrames++;
@@ -1047,9 +1237,17 @@ public sealed class IirDemoSim
             {
                 case TruthTrackClass.Target:
                     targetTrackFrames++;
+                    if (inTerminal)
+                    {
+                        terminalTargetTrackFrames++;
+                    }
                     break;
                 case TruthTrackClass.Flare:
                     flareLockFrames++;
+                    if (inTerminal)
+                    {
+                        terminalFlareLockFrames++;
+                    }
                     break;
             }
         }
@@ -1057,23 +1255,92 @@ public sealed class IirDemoSim
         int untrackedFrames = renderedFrames - targetTrackFrames - flareLockFrames;
         double targetTrackFraction = renderedFrames > 0 ? (double)targetTrackFrames / renderedFrames : 0.0;
         double flareLockFraction = renderedFrames > 0 ? (double)flareLockFrames / renderedFrames : 0.0;
+        double terminalTargetTrackFraction = terminalRenderedFrames > 0 ? (double)terminalTargetTrackFrames / terminalRenderedFrames : 0.0;
+        double terminalFlareLockFraction = terminalRenderedFrames > 0 ? (double)terminalFlareLockFrames / terminalRenderedFrames : 0.0;
 
-        // Diagnostic miss causes use sustained truth-directed tracking rather than one final
-        // rendered frame. A flare miss requires more flare-directed than target-directed frames
-        // and at least 25% flare-directed frames; an on-target miss requires at least 50%
-        // target-directed frames. These viewer thresholds never feed back into SimWorld.
-        string outcome = _targetDestroyed
-            ? "Hit"
-            : flareLockFrames > targetTrackFrames && flareLockFraction >= TruthFlareSeductionMinFraction
-                ? "Miss_FlareSeduced"
-                : targetTrackFraction >= TruthOnTargetMinFraction
-                    ? "Miss_OnTarget"
-                    : "Miss_LostTrack";
+        // Diagnostic miss causes use pre-CPA telemetry and sustained truth-directed tracking.
+        // Priority order prevents a secondary symptom from masking the primary cause.
+        bool dircmTerminalEffect = _options.DircmPod &&
+            (_cpaActiveCoastSat || ((_cpaEverSatBreak || _everCoastSat) && _cpaLastSatEventTimeS >= terminalStartS && terminalTargetTrackFraction < TruthOnTargetMinFraction));
+        bool flareSeduced = (flareLockFrames > targetTrackFrames && flareLockFraction >= TruthFlareSeductionMinFraction) ||
+            (terminalFlareLockFraction >= TruthTerminalFlareMinFraction && terminalFlareLockFraction > terminalTargetTrackFraction);
+        bool lowEnergy = _cpaMissileSpeedMps > 0.0 && _cpaMissileSpeedMps < LowEnergySpeedMps;
+        double dynamicPressurePa = 0.5 * EncounterAirDensityKgM3 * _cpaMissileSpeedMps * _cpaMissileSpeedMps;
+        double availableAeroG = Math.Min(MissileStructuralMaxG, (dynamicPressurePa * MissileRefAreaM2 * MissileCnMax) / (MissileDryMassKg * GravityMps2));
+        double cpaGLimitThresholdG = availableAeroG > 0.0 ? Math.Min(MissileGLimitCpaG, 0.65 * availableAeroG) : MissileGLimitCpaG;
+        double peakGLimitThresholdG = availableAeroG > 0.0 ? Math.Min(MissileGLimitNearG, 0.80 * availableAeroG) : MissileGLimitNearG;
+        bool seekerRateLoss = terminalTargetTrackFraction < TruthOnTargetMinFraction &&
+            (_cpaSustainedGimbalLimit || _cpaSustainedSlewSat || (_everLocked && _cpaPeakLosRateDegS >= HighLosRateDegS));
+        bool fuzeGeometryMiss = _minRangeM <= ProximityRadiusM && !_exploded && !_targetDestroyed;
+        bool gSaturated = _cpaPeakMissileLateralGLoad >= peakGLimitThresholdG || _cpaMissileLateralGLoad >= cpaGLimitThresholdG || _cpaEverFinSaturated;
+        bool cleanTerminalTrack = targetTrackFraction >= TruthOnTargetMinFraction && terminalTargetTrackFraction >= TruthOnTargetMinFraction;
+
+        string outcome;
+        string failureDetail;
+        if (_targetDestroyed)
+        {
+            outcome = "Hit";
+            failureDetail = "hit";
+        }
+        else if (_exploded)
+        {
+            outcome = "Hit_Sublethal";
+            failureDetail = string.Create(CultureInfo.InvariantCulture, $"fuze_min={_minRangeM:F1}m_kills={_targetKills}");
+        }
+        else if (_batteryExpired)
+        {
+            outcome = "Miss_BatteryExpired";
+            failureDetail = "battery_expired";
+        }
+        else if (dircmTerminalEffect)
+        {
+            outcome = "Miss_DircmSaturation";
+            failureDetail = _cpaActiveCoastSat ? "dircm_coast_at_cpa" : "dircm_sat_terminal";
+        }
+        else if (flareSeduced)
+        {
+            outcome = "Miss_FlareSeduced";
+            failureDetail = string.Create(CultureInfo.InvariantCulture, $"flare={flareLockFraction:F2}_termFlare={terminalFlareLockFraction:F2}");
+        }
+        else if (lowEnergy)
+        {
+            outcome = "Miss_LowEnergy";
+            failureDetail = string.Create(CultureInfo.InvariantCulture, $"cpa_v={_cpaMissileSpeedMps:F0}mps");
+        }
+        else if (seekerRateLoss)
+        {
+            outcome = "Miss_SeekerRate";
+            failureDetail = _cpaSustainedGimbalLimit
+                ? string.Create(CultureInfo.InvariantCulture, $"gimbal_limit={_cpaPeakGimbalOffBoresightDeg:F1}deg")
+                : _cpaSustainedSlewSat
+                    ? string.Create(CultureInfo.InvariantCulture, $"slew_sat={_cpaPeakGimbalSlewDegS:F1}deg/s")
+                    : string.Create(CultureInfo.InvariantCulture, $"losRate={_cpaPeakLosRateDegS:F1}deg/s_term={terminalTargetTrackFraction:F2}");
+        }
+        else if (fuzeGeometryMiss)
+        {
+            outcome = "Miss_FuzeGeometry";
+            failureDetail = string.Create(CultureInfo.InvariantCulture, $"min={_minRangeM:F2}m_cpaLatG={_cpaMissileLateralGLoad:F1}_term={terminalTargetTrackFraction:F2}");
+        }
+        else if (cleanTerminalTrack && gSaturated)
+        {
+            outcome = "Miss_G_Limited";
+            failureDetail = string.Create(CultureInfo.InvariantCulture, $"cpaLatG={_cpaMissileLateralGLoad:F1}_pkLatG={_cpaPeakMissileLateralGLoad:F1}_availG={availableAeroG:F1}_finSat={(_cpaEverFinSaturated ? 1 : 0)}");
+        }
+        else if (cleanTerminalTrack)
+        {
+            outcome = "Miss_OnTarget";
+            failureDetail = string.Create(CultureInfo.InvariantCulture, $"tracked={targetTrackFraction:F2}_term={terminalTargetTrackFraction:F2}_min={_minRangeM:F1}m");
+        }
+        else
+        {
+            outcome = "Miss_LostTrack";
+            failureDetail = !_everLocked ? "never_locked" : string.Create(CultureInfo.InvariantCulture, $"track={targetTrackFraction:F2}_term={terminalTargetTrackFraction:F2}");
+        }
 
         return new HeadlessResult(
             _exploded,
             _targetDestroyed,
-            _targetDestroyed ? _targetKills.ToString() : "None",
+            (_targetDestroyed || _exploded) ? _targetKills.ToString() : "None",
             _minRangeM,
             _minRangeM,
             _world.Tick * Dt,
@@ -1088,7 +1355,7 @@ public sealed class IirDemoSim
             _firstFlareReleaseS,
             _peakMissileGLoad,
             _peakPlaneGLoad,
-            _peakMissileLateralGLoad,
+            _cpaPeakMissileLateralGLoad,
             _peakPlaneNormalGLoad,
             outcome,
             _cpaTimeS,
@@ -1098,7 +1365,17 @@ public sealed class IirDemoSim
             untrackedFrames,
             missMemoryFrames,
             targetTrackFraction,
-            flareLockFraction);
+            flareLockFraction,
+            _batteryExpired,
+            failureDetail,
+            _cpaMissileSpeedMps,
+            _cpaMissileLateralGLoad,
+            _cpaPeakGimbalOffBoresightDeg,
+            _cpaPeakGimbalSlewDegS,
+            _cpaPeakLosRateDegS,
+            _cpaPeakCmdRateRadps,
+            _cpaEverFinSaturated,
+            terminalTargetTrackFraction);
     }
 
     /// <summary>Headless frame-by-frame diagnostic used to tune viewer-owned scenarios.</summary>
@@ -1147,7 +1424,7 @@ public sealed class IirDemoSim
                         string primitiveText = string.Join("; ", primitives.Where(p => p.TotalRadiometricIntensityWsr > 0.0).Select(p => string.Create(CultureInfo.InvariantCulture, $"r={p.RadiusM:F2}m A={p.ProjectedAreaM2:F2}m2 opaque={p.IsOpaqueSolid} mwirC={p.GetIntensityWsr(SpectralBand.MwirCont):E2} mwirP={p.GetIntensityWsr(SpectralBand.MwirPlume):E2} swir={p.GetIntensityWsr(SpectralBand.Swir):E2}")));
                         thermal = string.Create(
                             CultureInfo.InvariantCulture,
-                            $" thermalProfile(T={tp.AmbientTemperatureK:F1}K M={tp.Mach:F3} throttle={tp.ThrottleLin:F2} AB={tp.AfterburnerOn} skinArea={tp.SkinPlanformAreaM2:F1}/{tp.SkinFrontalAreaM2:F1} eps={tp.SkinEmissivity:F2} r={tp.SkinRecoveryFactor:F2} skinT={ThermalSignatureModel.ComputeSkinTemperatureK(tp.AmbientTemperatureK, tp.Mach, tp.SkinRecoveryFactor):F1}K) prims=[{primitiveText}]");
+                            $" thermalProfile(T={tp.AmbientTemperatureK:F1}K M={tp.Mach:F3} throttle={tp.ThrottleLin:F2} engDriven={tp.EnginePowerDriven} dry={tp.EngineDryPowerFrac:F2} ab={tp.EngineAbPowerFrac:F2} noFuel={tp.EngineNoFuel} skinArea={tp.SkinPlanformAreaM2:F1}/{tp.SkinFrontalAreaM2:F1} eps={tp.SkinEmissivity:F2} r={tp.SkinRecoveryFactor:F2} skinT={ThermalSignatureModel.ComputeSkinTemperatureK(tp.AmbientTemperatureK, tp.Mach, tp.SkinRecoveryFactor):F1}K) prims=[{primitiveText}]");
                     }
                 }
 
@@ -1157,7 +1434,7 @@ public sealed class IirDemoSim
             }
         }
 
-        trace.Add($"END tick={_world.Tick} t={_world.Tick * Dt:F3}s fuze={_exploded} destroyed={_targetDestroyed} minRange={_minRangeM:F2}m flares={_flareHandles.Count} locked={_everLocked} resolved={_everResolved} maxCoastTrig={_everMaxCoastTriggers}");
+        trace.Add($"END tick={_world.Tick} t={_world.Tick * Dt:F3}s fuze={_exploded} destroyed={_targetDestroyed} batteryExpired={_batteryExpired} minRange={_minRangeM:F2}m flares={_flareHandles.Count} locked={_everLocked} resolved={_everResolved} maxCoastTrig={_everMaxCoastTriggers}");
         return trace;
     }
 
@@ -1166,6 +1443,8 @@ public sealed class IirDemoSim
         double phi = Math.PI / 180.0;
         double missileSpeed = Norm(_lastMissile.VelocityMps);
         double targetSpeed = Norm(_lastTarget.VelocityMps);
+        double missileMach = SpeedToMach(missileSpeed, _lastMissile.PositionM.Z);
+        double targetMach = SpeedToMach(targetSpeed, _lastTarget.PositionM.Z);
         double navDrift = Norm(_lastNav.InsDriftPositionM);
         Vec3d targetPos = _lastTarget.PositionM;
         Vec3d missilePos = _lastMissile.PositionM;
@@ -1257,7 +1536,9 @@ public sealed class IirDemoSim
                 guidanceElapsedS = _lastGuidance.GuidanceElapsedS,
                 hobsLatched = _lastGuidance.HobsLatched,
                 missileSpeedMps = missileSpeed,
+                missileMach = missileMach,
                 targetSpeedMps = targetSpeed,
+                targetMach = targetMach,
                 hybridValid = _haveHybrid && _lastHybrid.Valid,
                 fusedChannelCount = _lastHybrid.FusedChannelCount,
                 activeSourceSlot = _lastHybrid.ActiveSourceSlot,
@@ -1267,6 +1548,8 @@ public sealed class IirDemoSim
                 navGnssAided = _haveNav && _lastNav.GnssAided,
                 targetDestroyed = _targetDestroyed,
                 targetKills = _targetKills.ToString(),
+                batteryExpired = _batteryExpired,
+                flightTimeS = _lastMissile.FlightTimeS,
             },
             scene = new
             {
@@ -1315,6 +1598,7 @@ public sealed class IirDemoSim
             {
                 exploded = _exploded,
                 planeHit = _targetDestroyed,
+                batteryExpired = _batteryExpired,
                 kills = _targetKills.ToString(),
                 cpaM = _minRangeM,
                 energyJ = 0.0,
@@ -1357,6 +1641,14 @@ public sealed class IirDemoSim
             Norm(properAcceleration) / StandardGravityMps2,
             Math.Sqrt((body.Y * body.Y) + (body.Z * body.Z)) / StandardGravityMps2,
             Math.Abs(body.Z) / StandardGravityMps2);
+    }
+
+    private static double SpeedToMach(double speedMps, double altitudeM)
+    {
+        double h = Math.Clamp(altitudeM, 0.0, 11000.0);
+        double tempK = 288.15 - (0.0065 * h);
+        double soundMps = Math.Sqrt(1.4 * 287.05287 * tempK);
+        return soundMps > 1e-6 ? speedMps / soundMps : 0.0;
     }
 
     private static Vec3d Relative(Vec3d to, Vec3d from) => new(to.X - from.X, to.Y - from.Y, to.Z - from.Z);

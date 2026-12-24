@@ -671,4 +671,111 @@ public sealed class TerminalLethalityTests
             }
         }
     }
+
+    [Fact]
+    public void LeadFuzedBeltInterceptsHeadOnWvrAndSupersonicBvrWithoutWideningCone()
+    {
+        var warhead = new WarheadParameters(0.2, 12.0, 0.7, 5.0, 100.0, 2.0);
+        const double dt = 1.0 / 120.0;
+
+        // 1. Head-on WVR (~1,530 m/s closure, 3.8 m CPA, non-zero nose-up AoA pitching nose away from belt).
+        var rngWvr = Xoroshiro128Plus.FromSeed(101);
+        double aoeRad = 0.08; // ~4.6 deg pitch/AoA (far beyond old 0.26 deg CPA margin)
+        Vec3d pitchedFwd = new(Math.Cos(aoeRad), -Math.Sin(aoeRad), 0.0);
+        LethalityOutcome wvr = TerminalLethality.Evaluate(
+            in warhead,
+            new Vec3d(0.0, 0.0, 5000.0),
+            new Vec3d(1050.0 * dt, 0.0, 5000.0),
+            pitchedFwd,
+            new Vec3d(6.375, 3.8, 5000.0),
+            new Vec3d(6.375 - (480.0 * dt), 3.8, 5000.0),
+            flightTimeStartS: 2.0,
+            dt: dt,
+            closingSpeedMps: 1530.0,
+            ref rngWvr);
+        Assert.True(wvr.Armed);
+        Assert.True(wvr.Detonated, "Head-on WVR pass inside 12 m with AoA must lead-fuze cleanly with 0.7 rad cone.");
+
+        // 2. Supersonic BVR head-on (~2,200 m/s closure, 4.0 m CPA).
+        var rngBvr = Xoroshiro128Plus.FromSeed(202);
+        LethalityOutcome bvr = TerminalLethality.Evaluate(
+            in warhead,
+            new Vec3d(0.0, 0.0, 10000.0),
+            new Vec3d(1400.0 * dt, 0.0, 10000.0),
+            new Vec3d(1.0, 0.0, 0.0),
+            new Vec3d(9.17, 4.0, 10000.0),
+            new Vec3d(9.17 - (800.0 * dt), 4.0, 10000.0),
+            flightTimeStartS: 5.0,
+            dt: dt,
+            closingSpeedMps: 2200.0,
+            ref rngBvr);
+        Assert.True(bvr.Armed);
+        Assert.True(bvr.Detonated, "Supersonic BVR head-on pass inside 12 m must lead-fuze cleanly with 0.7 rad cone.");
+
+        // 3. True proximity miss (13.0 m CPA > 12.0 m radius) must not fuze.
+        var rngMiss = Xoroshiro128Plus.FromSeed(303);
+        LethalityOutcome miss = TerminalLethality.Evaluate(
+            in warhead,
+            new Vec3d(0.0, 0.0, 5000.0),
+            new Vec3d(1050.0 * dt, 0.0, 5000.0),
+            new Vec3d(1.0, 0.0, 0.0),
+            new Vec3d(6.375, 13.0, 5000.0),
+            new Vec3d(6.375 - (480.0 * dt), 13.0, 5000.0),
+            flightTimeStartS: 2.0,
+            dt: dt,
+            closingSpeedMps: 1530.0,
+            ref rngMiss);
+        Assert.True(miss.Armed);
+        Assert.False(miss.Detonated);
+
+        // 4. Tail-chase pass (~400 m/s closure, 4.0 m CPA) preserves fuzing and determinism.
+        var rngTail1 = Xoroshiro128Plus.FromSeed(404);
+        var rngTail2 = Xoroshiro128Plus.FromSeed(404);
+        LethalityOutcome tail1 = TerminalLethality.Evaluate(
+            in warhead,
+            new Vec3d(0.0, 0.0, 5000.0),
+            new Vec3d(900.0 * dt, 0.0, 5000.0),
+            new Vec3d(1.0, 0.0, 0.0),
+            new Vec3d(1.66, 4.0, 5000.0),
+            new Vec3d(1.66 + (500.0 * dt), 4.0, 5000.0),
+            flightTimeStartS: 2.0,
+            dt: dt,
+            closingSpeedMps: 400.0,
+            ref rngTail1);
+        LethalityOutcome tail2 = TerminalLethality.Evaluate(
+            in warhead,
+            new Vec3d(0.0, 0.0, 5000.0),
+            new Vec3d(900.0 * dt, 0.0, 5000.0),
+            new Vec3d(1.0, 0.0, 0.0),
+            new Vec3d(1.66, 4.0, 5000.0),
+            new Vec3d(1.66 + (500.0 * dt), 4.0, 5000.0),
+            flightTimeStartS: 2.0,
+            dt: dt,
+            closingSpeedMps: 400.0,
+            ref rngTail2);
+        Assert.True(tail1.Detonated);
+        Assert.Equal(tail1, tail2);
+
+        // 5. Arming-boundary check: CPA is just past ArmingDelayS (2.0005 s > 2.0 s).
+        //    With nose pitched ~14.3 deg away from the target, both CPA (angle = 104.3 deg) and the
+        //    clamped arming instant tauMin = -0.0005 s (angle ~ 92.9 deg) lie aft of the 89.74 deg rear
+        //    belt edge, whereas unconstrained pre-arming lead (tauDet < -0.002 s) would cross into the belt.
+        //    Clamping tauMin to ArmingDelayS must therefore prevent premature detonation.
+        var armingWarhead = new WarheadParameters(2.0, 12.0, 0.7, 5.0, 100.0, 2.0);
+        var rngArm = Xoroshiro128Plus.FromSeed(505);
+        Vec3d steeperFwd = new(Math.Cos(0.25), -Math.Sin(0.25), 0.0);
+        LethalityOutcome earlyLead = TerminalLethality.Evaluate(
+            in armingWarhead,
+            new Vec3d(0.0, 0.0, 5000.0),
+            new Vec3d(1050.0 * dt, 0.0, 5000.0),
+            steeperFwd,
+            new Vec3d(6.375, 3.8, 5000.0),
+            new Vec3d(6.375 - (480.0 * dt), 3.8, 5000.0),
+            flightTimeStartS: 2.0 - (0.5 * dt) + 0.0005,
+            dt: dt,
+            closingSpeedMps: 1530.0,
+            ref rngArm);
+        Assert.True(earlyLead.Armed);
+        Assert.False(earlyLead.Detonated, "Lead-fuzing must not detonate at tauDet before ArmingDelayS.");
+    }
 }

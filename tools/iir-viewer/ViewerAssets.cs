@@ -1,69 +1,35 @@
+using System.Text.RegularExpressions;
 using SimCli;
 using SimCore;
 
 namespace IirViewer;
 
 /// <summary>
-/// Viewer-owned scenario fixtures, baked at runtime through the existing public SimCli.ConfigBaker.
-/// Nothing here changes a production asset or a SimCore/SimCli source file.
+/// Loads the repository's canonical F-16A supersonic airframe, R-74M2 ordnance, and
+/// standard-atmosphere YAML configs and bakes them at runtime through SimCli.ConfigBaker.
+/// Only the spectral flare and diagnostic DIRCM pod remain viewer-owned synthetic fixtures.
+/// Nothing here modifies any production config or SimCore/SimCli source file.
 /// </summary>
 internal static class ViewerAssets
 {
-    private const string AtmosphereYaml = """
-        role: atmosphere
-        origin_altitude_m: 0
-        seed: 42
-        wind:
-          - altitude_m: 0
-            velocity: { x_mps: 0, y_mps: 0, z_mps: 0 }
-          - altitude_m: 2000
-            velocity: { x_mps: 5, y_mps: 0, z_mps: 0 }
-        """;
+    public const string AtmosphereAssetKey = "air.simdef";
+    public const string AirframeAssetKey = "f16a_supersonic.simdef";
+    public const string MissileAssetKey = "r74m2.simdef";
+    public const string FlareAssetKey = "spectral.simdef";
+    public const string PodAssetKey = "pod.simdef";
+    public const string DircmAssetKey = "dircm.simdef";
 
-    // Copied from configs/synthetic-airframe.yaml so the standalone viewer needs no runtime path.
-    private const string SyntheticAirframeYaml = """
-        role: airframe
-        meta:
-          schema_version: 1
-          status: draft
-          sources: []
-          estimates:
-            - "Every value is synthetic test data and describes no real aircraft."
-        mass_kg: 1000
-        inertia: { x_kg_m2: 1600, y_kg_m2: 2100, z_kg_m2: 3200 }
-        maximum_thrust_n: 1800
-        right_wing:
-          offset: { x_m: 0, y_m: 3, z_m: 0 }
-          area_m2: 8
-          lift_zero_lin: 0.25
-          lift_slope_per_rad: 4.5
-          drag_zero_lin: 0.03
-          induced_drag_lin: 0.05
-          incidence_limit_deg: 15
-          control_limit_rad: 0.2
-        horizontal_tail:
-          offset: { x_m: -4, y_m: 0, z_m: 0 }
-          area_m2: 2
-          lift_zero_lin: 0
-          lift_slope_per_rad: 2.8
-          drag_zero_lin: 0.02
-          induced_drag_lin: 0.05
-          incidence_limit_rad: 0.25
-          control_limit_rad: 0.25
-        vertical_tail:
-          offset: { x_m: -4, y_m: 0, z_m: -0.5 }
-          area_m2: 1.5
-          lift_zero_lin: 0
-          lift_slope_per_rad: 2.8
-          drag_zero_lin: 0.02
-          induced_drag_lin: 0.05
-          incidence_limit_rad: 0.25
-          control_limit_rad: 0.2
-        fuselage:
-          offset: { x_m: 0, y_m: 0, z_m: 0 }
-          area_m2: 1
-          drag_zero_lin: 0.3
-        """;
+    private const string AtmosphereRelPath = "configs/standard-atmosphere.yaml";
+    private const string AirframeRelPath = "calibration/f16a_supersonic/generated/f16a_supersonic.yaml";
+    private const string MissileRelPath = "configs/ordnance/r74m2.yaml";
+
+    private const string AtmosphereBundledRelPath = "configs/standard-atmosphere.yaml";
+    private const string AirframeBundledRelPath = "configs/f16a_supersonic.yaml";
+    private const string MissileBundledRelPath = "configs/r74m2.yaml";
+
+    private static readonly Regex CapabilityPresetLineRegex = new(
+        @"^(?<indent>[ \t]*)capability_preset\s*:.*$",
+        RegexOptions.Multiline | RegexOptions.Compiled);
 
     private const string SpectralFlareYaml = """
         role: ballistic
@@ -88,10 +54,10 @@ internal static class ViewerAssets
           thruster_burn_s: 0.8
           uvc_peak_wsr: 0
           near_uv_peak_wsr: 0
-          swir_peak_wsr: 65.0
-          mwir_cont_peak_wsr: 80.0
-          mwir_plume_peak_wsr: 600.0
-          lwir_peak_wsr: 80.0
+          swir_peak_wsr: 400.0
+          mwir_cont_peak_wsr: 246.0
+          mwir_plume_peak_wsr: 0.0
+          lwir_peak_wsr: 100.0
         """;
 
     // Viewer-owned firing platform for the DIRCM scenario. It is a real SimWorld ordnance entity
@@ -131,6 +97,10 @@ internal static class ViewerAssets
 
     private static readonly Dictionary<int, SimDefSet> Cache = new();
 
+    public static string AtmosphereSourcePath { get; private set; } = string.Empty;
+    public static string AirframeSourcePath { get; private set; } = string.Empty;
+    public static string MissileSourcePath { get; private set; } = string.Empty;
+
     public static SimDefSet Load(IirCapabilityFlags caps)
     {
         int key = (int)caps;
@@ -141,97 +111,80 @@ internal static class ViewerAssets
                 return cached;
             }
 
+            string atmospherePath = ResolveConfigPath(AtmosphereRelPath, AtmosphereBundledRelPath);
+            string airframePath = ResolveConfigPath(AirframeRelPath, AirframeBundledRelPath);
+            string missilePath = ResolveConfigPath(MissileRelPath, MissileBundledRelPath);
+
+            AtmosphereSourcePath = atmospherePath;
+            AirframeSourcePath = airframePath;
+            MissileSourcePath = missilePath;
+
+            string atmosphereYaml = File.ReadAllText(atmospherePath);
+            string airframeYaml = File.ReadAllText(airframePath);
+            string missileYaml = ApplyCapabilityOverride(File.ReadAllText(missilePath), caps);
+
             SimDefSet loaded = SimDef.Load(new Dictionary<string, ReadOnlyMemory<byte>>
             {
-                ["air.simdef"] = ConfigBaker.Bake(AtmosphereYaml),
-                ["airframe_ab.simdef"] = ConfigBaker.Bake(TargetAirframeYaml(afterburner: true)),
-                ["airframe_mil.simdef"] = ConfigBaker.Bake(TargetAirframeYaml(afterburner: false)),
-                ["missile.simdef"] = ConfigBaker.Bake(MissileYaml(caps)),
-                ["spectral.simdef"] = ConfigBaker.Bake(SpectralFlareYaml),
-                ["pod.simdef"] = ConfigBaker.Bake(DircmPodYaml),
-                ["dircm.simdef"] = ConfigBaker.Bake(DircmYaml),
+                [AtmosphereAssetKey] = ConfigBaker.Bake(atmosphereYaml),
+                [AirframeAssetKey] = ConfigBaker.Bake(airframeYaml),
+                [MissileAssetKey] = ConfigBaker.Bake(missileYaml),
+                [FlareAssetKey] = ConfigBaker.Bake(SpectralFlareYaml),
+                [PodAssetKey] = ConfigBaker.Bake(DircmPodYaml),
+                [DircmAssetKey] = ConfigBaker.Bake(DircmYaml),
             });
             Cache.Add(key, loaded);
             return loaded;
         }
     }
 
-    private static string TargetAirframeYaml(bool afterburner) =>
-        SyntheticAirframeYaml + "\n" + $"""
-            thermal_source:
-              profile: default_aircraft
-              afterburner_on: {(afterburner ? "true" : "false")}
-              # Viewer-owned fighter-sized fixture geometry/surface finish (not production config).
-              # The generic default's 12/3 m2 skin areas are much smaller than the exposed
-              # fuselage/wing/tail surfaces of a roughly F-16-sized aircraft. Use a
-              # representative ~40 m2 planform and 8 m2 rear projection, weathered-paint
-              # emissivity and turbulent boundary-layer recovery. Both variants still use the
-              # real thermal model's recovery temperature; no artificial skin glow is injected.
-              length_m: 15.0
-              fuselage_radius_m: 1.0
-              skin_planform_area_m2: 40.0
-              skin_frontal_area_m2: 8.0
-              skin_emissivity: 0.92
-              skin_recovery_factor: 0.90
-            """;
+    private static string ResolveConfigPath(string repoRelativePath, string bundledRelativePath)
+    {
+        string cwdCandidate = Path.Combine(Directory.GetCurrentDirectory(), repoRelativePath.Replace('/', Path.DirectorySeparatorChar));
+        if (File.Exists(cwdCandidate))
+        {
+            return Path.GetFullPath(cwdCandidate);
+        }
 
-    private static string MissileYaml(IirCapabilityFlags caps)
+        string? dir = AppContext.BaseDirectory;
+        for (int depth = 0; depth < 6 && !string.IsNullOrEmpty(dir); depth++)
+        {
+            string repoCandidate = Path.Combine(dir, repoRelativePath.Replace('/', Path.DirectorySeparatorChar));
+            if (File.Exists(repoCandidate))
+            {
+                return Path.GetFullPath(repoCandidate);
+            }
+
+            dir = Directory.GetParent(dir)?.FullName;
+        }
+
+        string bundledCandidate = Path.Combine(AppContext.BaseDirectory, bundledRelativePath.Replace('/', Path.DirectorySeparatorChar));
+        if (File.Exists(bundledCandidate))
+        {
+            return Path.GetFullPath(bundledCandidate);
+        }
+
+        throw new FileNotFoundException(
+            $"Could not locate required Skydwell config '{repoRelativePath}' (or bundled '{bundledRelativePath}').");
+    }
+
+    private static string ApplyCapabilityOverride(string missileYaml, IirCapabilityFlags caps)
     {
         string capabilityList = caps == IirCapabilityFlags.None
             ? "[none]"
             : "[" + string.Join(", ", NamesFor(caps)) + "]";
-        return $"""
-            role: ordnance
-            launch_mass_kg: 85.0
-            inertia_kgm2: [0.25, 42.0]
-            reference:
-              area_m2: 0.0127
-              length_m: 2.87
-            aero:
-              cx_k_lin: 1.0
-              dist_from_cm_to_stab_m: 0.25
-              wdk_lin: [0.1, 0.2, 0.2]
-              drag_curve:
-                - [0.0, 0.25]
-                - [0.8, 0.28]
-                - [1.2, 0.65]
-                - [3.0, 0.42]
-            motor:
-              stages:
-                - delay_s: 0.0
-                  burn_time_s: 4.0
-                  propellant_mass_kg: 27.0
-                  sea_level_thrust_n: 12000.0
-                  vacuum_thrust_n: 13500.0
-            guidance:
-              midcourse_hz: 0.0
-              terminal_hz: 0.0
-              pn_gain: 4.0
-              apn_gain: 2.0
-              cn_alpha_per_rad: 24.0
-              cn_max: 10.0
-              induced_drag_k: 0.03
-              fin_cn_per_rad: 6.0
-              fin_arm_m: 1.1
-              fin_max_rad: 0.35
-              fin_rate_radps: 8.0
-              tvc_max_rad: 0.2
-              tvc_rate_radps: 8.0
-              tvc_arm_m: 1.3
-              max_accel_mps2: 400.0
-              max_aoa_rad: 0.45
-              max_rate_radps: 6.0
-              handoff_cone_rad: 1.0471975511965976
-              rate_kp: 12.0
-              aoa_kp: 5.0
-              guidance_computer: digital_hybrid_gnc
-              closing_speed_source: ins_or_optical_expansion
-              nominal_closing_speed_mps: 520.0
-              nav_sensors: [imu_ins, vertical_reference, roll_rate_damper]
-            ir_seeker:
-              kind: gen4_iir
-              iir_capabilities: {capabilityList}
-            """;
+
+        Match match = CapabilityPresetLineRegex.Match(missileYaml);
+        if (!match.Success)
+        {
+            throw new InvalidDataException(
+                "Expected 'ir_seeker.capability_preset' line in r74m2.yaml when applying in-memory IIR capability override.");
+        }
+
+        string indent = match.Groups["indent"].Value;
+        return CapabilityPresetLineRegex.Replace(
+            missileYaml,
+            $"{indent}iir_capabilities: {capabilityList}",
+            count: 1);
     }
 
     private static IEnumerable<string> NamesFor(IirCapabilityFlags caps)

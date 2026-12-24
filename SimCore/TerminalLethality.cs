@@ -151,18 +151,90 @@ public static class TerminalLethality
         double coneFactor = 1.0;
         if (!directHit && cpa.MissDistanceM > 1e-6)
         {
-            Vec3d dir = SimMath.SafeNormalize(toTarget);
-            double cosAngle = Dot(fwd, dir);
-            double angle = SimMath.SafeAcos(cosAngle);
             // In the target frame the radial ejection belt is swept forward by the
             // weapon's relative velocity: a fragment velocity is v_rel + v_frag.
             // The belt axis tilts forward from abeam by atan2(v_rel_forward, V_frag).
-            double tiltRad = Math.Atan2(Dot(relVelMps, fwd), DefaultFragEjectionVelocityMps);
+            double vRelFwd = Dot(relVelMps, fwd);
+            double tiltRad = Math.Atan2(vRelFwd, DefaultFragEjectionVelocityMps);
             double beltAxisAngle = (Math.PI * 0.5) - tiltRad;
-            double radialOffset = Math.Abs(angle - beltAxisAngle);
+
+            // Lead-fuzed belt intersection along the pre-CPA linear approach segment
+            // tau in [tauEntry, 0] inside the proximity-fuze sphere. When a head-on
+            // target reaches perpendicular CPA (angle ~90 deg) slightly aft of the
+            // swept belt axis, earlier detonation within ProximityRadiusM aligns the
+            // belt with the target without widening FragConeHalfAngleRad.
+            double tauDet = 0.0;
+            Vec3d detVector = toTarget;
+            double detRange = cpa.MissDistanceM;
+            double angleCpa = SimMath.SafeAcos(Dot(fwd, SimMath.SafeNormalize(toTarget)));
+            double radialOffset = Math.Abs(angleCpa - beltAxisAngle);
+
+            if (!contactOnly && cpa.FractionS > 1e-12 && vRelFwd > 1e-6 && relSpeedMps > 1e-9 &&
+                cpa.MissDistanceM < warhead.ProximityRadiusM && angleCpa > beltAxisAngle)
+            {
+                double maxLeadSq = (warhead.ProximityRadiusM * warhead.ProximityRadiusM) -
+                    (cpa.MissDistanceM * cpa.MissDistanceM);
+                double tauEntry = maxLeadSq > 0.0 ? -Math.Sqrt(maxLeadSq) / relSpeedMps : 0.0;
+                // Enforce arming at the actual detonation instant (cpa.FlightTimeS + tauDet >= ArmingDelayS and >= 0).
+                // Intentionally do NOT clamp to flightTimeStartS so small-FractionS passes still find the pre-boundary crossing.
+                double tauMin = Math.Max(tauEntry, Math.Max(0.0, warhead.ArmingDelayS) - cpa.FlightTimeS);
+                if (tauMin < 0.0)
+                {
+                    Vec3d entryVec = Subtract(toTarget, Scale(relVelMps, tauMin));
+                    double entryRange = Length(entryVec);
+                    double angleEntry = entryRange > 1e-9
+                        ? SimMath.SafeAcos(Dot(fwd, Scale(entryVec, 1.0 / entryRange)))
+                        : angleCpa;
+
+                    if (angleEntry <= beltAxisAngle)
+                    {
+                        // Bracket [lo=tauMin, hi=0] straddles beltAxisAngle; bisect to exact alignment.
+                        double lo = tauMin;
+                        double hi = 0.0;
+                        for (int iter = 0; iter < 24; iter++)
+                        {
+                            double mid = 0.5 * (lo + hi);
+                            Vec3d midVec = Subtract(toTarget, Scale(relVelMps, mid));
+                            double midRange = Length(midVec);
+                            double midAngle = midRange > 1e-9
+                                ? SimMath.SafeAcos(Dot(fwd, Scale(midVec, 1.0 / midRange)))
+                                : angleCpa;
+                            if (midAngle <= beltAxisAngle)
+                            {
+                                lo = mid;
+                            }
+                            else
+                            {
+                                hi = mid;
+                            }
+                        }
+
+                        tauDet = 0.5 * (lo + hi);
+                        detVector = Subtract(toTarget, Scale(relVelMps, tauDet));
+                        detRange = Length(detVector);
+                        radialOffset = detRange > 1e-9
+                            ? Math.Abs(SimMath.SafeAcos(Dot(fwd, Scale(detVector, 1.0 / detRange))) - beltAxisAngle)
+                            : radialOffset;
+                    }
+                    else if (Math.Abs(angleEntry - beltAxisAngle) < radialOffset)
+                    {
+                        // Best available lead point is right at proximity-sphere entry / arming boundary.
+                        tauDet = tauMin;
+                        detVector = entryVec;
+                        detRange = entryRange;
+                        radialOffset = Math.Abs(angleEntry - beltAxisAngle);
+                    }
+                }
+            }
+
             if (radialOffset > warhead.FragConeHalfAngleRad)
             {
                 return new LethalityOutcome(armed, false, cpa, 0.0, 0.0, SubsystemKills.None);
+            }
+
+            if (detRange > rEff)
+            {
+                rEff = detRange;
             }
 
             double normalized = SimMath.SafeDiv(radialOffset, warhead.FragConeHalfAngleRad, 1.0);

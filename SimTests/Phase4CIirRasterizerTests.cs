@@ -3106,4 +3106,89 @@ public sealed class Phase4CIirRasterizerTests
             Assert.Equal(sourceFlare, otherFlare);
         }
     }
+
+    [Fact]
+    public void DualBandTogglePreservesBitIdenticalBand1NoiseAndRngState()
+    {
+        IrSeekerSpec baseSpec = IrSeekerSpec.Default(IrSeekerKind.Gen4Iir);
+        IrSeekerSpec withDualBand = baseSpec with { IirCapabilityFlags = baseSpec.IirCapabilityFlags | IirCapabilityFlags.DualBandSpectralGate };
+        IrSeekerSpec withoutDualBand = baseSpec with { IirCapabilityFlags = baseSpec.IirCapabilityFlags & ~IirCapabilityFlags.DualBandSpectralGate };
+        OpticalEnvironment env = NightEnvironment();
+        Quatd identity = new(0.0, 0.0, 0.0, 1.0);
+        const double dt = 1.0 / 30.0;
+        var primitives = new RadiantPrimitive[1];
+        var noBeams = Array.Empty<DircmBeam>();
+        IrSeekerState stateOn = default;
+        IrSeekerState stateOff = default;
+
+        for (int t = 0; t < 20; t++)
+        {
+            double time = t * dt;
+            Vec3d sensorPos = new(0.0, 0.0, 5000.0);
+            Vec3d targetPos = new(2500.0 - (400.0 * time), 12.0, 5000.0);
+            primitives[0] = MakePrimitive(targetPos, 15.0, 1200.0);
+            EvalTick(withDualBand, ref stateOn, primitives, noBeams, env, sensorPos, default, identity, time, dt, out _, out IrSeekerDiagnostics diagOn, noiseSeed: 12345UL);
+            EvalTick(withoutDualBand, ref stateOff, primitives, noBeams, env, sensorPos, default, identity, time, dt, out _, out IrSeekerDiagnostics diagOff, noiseSeed: 12345UL);
+
+            Assert.Equal(stateOff.Iir.NoiseState0, stateOn.Iir.NoiseState0);
+            Assert.Equal(stateOff.Iir.NoiseState1, stateOn.Iir.NoiseState1);
+            Assert.Equal(diagOff.FramePeakFluxWm2, diagOn.FramePeakFluxWm2);
+            Assert.Equal(diagOff.MaxBlobPeakWm2, diagOn.MaxBlobPeakWm2);
+            Assert.Equal(diagOff.MaxBlobSnr, diagOn.MaxBlobSnr);
+            Assert.Equal(diagOff.TargetCentroidU, diagOn.TargetCentroidU);
+            Assert.Equal(diagOff.TargetCentroidV, diagOn.TargetCentroidV);
+        }
+    }
+
+    [Fact]
+    public void NccTemplateAdaptationFreezesOnUnresolvedAndCompetingBlob()
+    {
+        IrSeekerSpec spec = IrSeekerSpec.Default(IrSeekerKind.Gen4Iir);
+        OpticalEnvironment env = NightEnvironment();
+        Quatd identity = new(0.0, 0.0, 0.0, 1.0);
+        const double dt = 1.0 / 30.0;
+        var noBeams = Array.Empty<DircmBeam>();
+        IrSeekerState state = default;
+
+        // 1. Far unresolved target must never initialize or overwrite the NCC template.
+        var farPrim = new[] { MakePrimitive(new Vec3d(12000.0, 0.0, 5000.0), 1.0, 2500.0) };
+        for (int t = 0; t < 10; t++)
+        {
+            EvalTick(spec, ref state, farPrim, noBeams, env, new Vec3d(0.0, 0.0, 5000.0), default, identity, t * dt, dt, out _, out IrSeekerDiagnostics farDiag);
+            if (farDiag.FrameUpdated && !farDiag.ResolvedRegime)
+            {
+                Assert.False(state.Iir.TemplateValid);
+            }
+        }
+
+        // 2. Acquire a clean resolved target so a template exists.
+        var cleanPrim = new[] { MakePrimitive(new Vec3d(600.0, 0.0, 5000.0), 20.0, 1200.0) };
+        for (int t = 10; t < 20; t++)
+        {
+            EvalTick(spec, ref state, cleanPrim, noBeams, env, new Vec3d(0.0, 0.0, 5000.0), default, identity, t * dt, dt, out _, out _);
+        }
+
+        Assert.True(state.Iir.TemplateValid);
+        IirTemplate9x9 frozenTemplate = state.Iir.Template;
+
+        // 3. A dimmer (< 25% flux) spectrally compatible nearby sub-blob must NOT freeze legitimate adaptation.
+        var dimSubBlob = new[]
+        {
+            MakePrimitive(new Vec3d(595.0, 0.0, 5000.0), 20.0, 1200.0),
+            MakePrimitive(new Vec3d(597.0, 3.0, 5000.0), 10.0, 120.0),
+        };
+        EvalTick(spec, ref state, dimSubBlob, noBeams, env, new Vec3d(0.0, 0.0, 5000.0), default, identity, 20 * dt, dt, out _, out IrSeekerDiagnostics dimDiag);
+        Assert.True(dimDiag.Ncc > CpuIirRasterizer.TemplateAdaptMinNcc, $"Expected clean NCC > {CpuIirRasterizer.TemplateAdaptMinNcc}, got {dimDiag.Ncc:F3}.");
+        IirTemplate9x9 adaptedTemplate = state.Iir.Template;
+        Assert.NotEqual(frozenTemplate, adaptedTemplate);
+
+        // 4. Inject a bright competing non-ringing flare blob right beside the target: template must stay frozen.
+        var contested = new[]
+        {
+            MakePrimitive(new Vec3d(595.0, 0.0, 5000.0), 20.0, 1200.0),
+            MakePrimitive(new Vec3d(597.0, 3.0, 5000.0), 10.0, 1400.0),
+        };
+        EvalTick(spec, ref state, contested, noBeams, env, new Vec3d(0.0, 0.0, 5000.0), default, identity, 21 * dt, dt, out _, out _);
+        Assert.Equal(adaptedTemplate, state.Iir.Template);
+    }
 }

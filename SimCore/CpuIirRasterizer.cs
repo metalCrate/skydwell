@@ -435,12 +435,16 @@ public sealed class CpuIirRasterizer : IIirRasterizer
 
         if (dualBand)
         {
+            // Derive a domain-separated local PRNG state for Band 2 without advancing Band 1's
+            // (noise0, noise1) state, so toggling dualBand preserves bit-identical Band 1 noise.
+            ulong specSeed = noise0 ^ (noise1 * 0x9E3779B97F4A7C15UL) ^ 0x517CC1B727220A95UL;
+            SeedXoshiro(specSeed, out ulong specNoise0, out ulong specNoise1);
             for (int i = 0; i < PixelCount; i++)
             {
                 double signal = _spectralBuf[i] * agcGain;
                 double sigma = Math.Sqrt((spec.NoiseEquivalentIrradianceWm2 * spec.NoiseEquivalentIrradianceWm2) +
                     (spec.SwirBlipNoiseCoefficientWm2 * Math.Max(signal, 0.0)));
-                double z = NextStandardNormal(ref noise0, ref noise1);
+                double z = NextStandardNormal(ref specNoise0, ref specNoise1);
                 double value = signal + (sigma * z);
                 if (value >= eSat)
                 {
@@ -878,7 +882,52 @@ public sealed class CpuIirRasterizer : IIirRasterizer
                     nccEvaluated = true;
                 }
 
-                if (!templateNewlyCreated && ncc > TemplateAdaptMinNcc && satFraction < TemplateAdaptMaxSaturation && !BrightnessJump(select.Magnitude, state.LastFluxMagnitude))
+                // Freeze continuous template adaptation (alpha = 0) when coasting or during
+                // competing non-ringing decoy / spectral / brightness / saturation transients
+                // inside the 9x9 NCC template window. Unresolved blobs are already excluded by
+                // chosenResolved (DiameterPx >= ResolvedDiameterPx). Dimmer spectrally compatible
+                // airframe sub-blobs do not freeze scale adaptation at close range.
+                double adaptClearancePx = Math.Max(4.0, Math.Max(4.0 * patchStep, select.DiameterPx));
+                bool hasCompetingDecoy = false;
+                for (int bi = 0; bi < _blobCount; bi++)
+                {
+                    IirBlob b = _blobs[bi];
+                    if (b.IsRingingHalo || b.Area <= 0 || !(b.Magnitude > 0.0f))
+                    {
+                        continue;
+                    }
+
+                    // Skip the selected blob itself.
+                    if (b.U == select.U && b.V == select.V && b.Area == select.Area && b.Magnitude == select.Magnitude)
+                    {
+                        continue;
+                    }
+
+                    if (Distance(b.U, b.V, select.U, select.V) > adaptClearancePx)
+                    {
+                        continue;
+                    }
+
+                    bool competingFlux = b.Magnitude >= (0.25f * select.Magnitude);
+                    bool spectralDecoy = dualBand && !SpectralCompatible(in spec, prior, b);
+                    if (competingFlux || spectralDecoy)
+                    {
+                        hasCompetingDecoy = true;
+                        break;
+                    }
+                }
+
+                bool cleanSingleBlob = !hasCompetingDecoy;
+                bool spectralClean = !dualBand || SpectralCompatible(in spec, prior, select);
+                if (!templateNewlyCreated &&
+                    !wasCoasting &&
+                    !coastBySatFrame &&
+                    !coastByNccFrame &&
+                    cleanSingleBlob &&
+                    spectralClean &&
+                    ncc > TemplateAdaptMinNcc &&
+                    satFraction < TemplateAdaptMaxSaturation &&
+                    !BrightnessJump(select.Magnitude, state.LastFluxMagnitude))
                 {
                     if (ExtractNormalizedPatch(_radBuf, select.U, select.V, patchStep, _patch))
                     {
