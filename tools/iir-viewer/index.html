@@ -232,6 +232,7 @@
       <div class="stat"><div class="label">AGC Gain</div><div class="val" id="vAgc">—</div></div>
       <div class="stat"><div class="label">Peak Radiance</div><div class="val" id="vMax">—</div></div>
       <div class="stat"><div class="label">Missile Speed (SimWorld)</div><div class="val" id="vMissileSpeed">—</div></div>
+      <div class="stat"><div class="label">Target Speed (SimWorld)</div><div class="val" id="vTargetSpeed">—</div></div>
       <div class="stat"><div class="label">Published Closing Speed</div><div class="val" id="vClosing">—</div></div>
       <div class="stat"><div class="label">Guidance Command Rate</div><div class="val" id="vCmd">—</div></div>
       <div class="stat"><div class="label">Fin Deflection P / Y</div><div class="val" id="vFin">—</div></div>
@@ -435,7 +436,12 @@ function drawFrame(d) {
   document.getElementById('vAgc').textContent = d.agcGain.toFixed(3);
   document.getElementById('vMax').textContent = d.maxVal.toExponential(2);
   const g = d.guidance || {};
-  document.getElementById('vMissileSpeed').textContent = Number.isFinite(g.missileSpeedMps) ? g.missileSpeedMps.toFixed(0) + ' m/s' : '—';
+  document.getElementById('vMissileSpeed').textContent = Number.isFinite(g.missileSpeedMps)
+    ? `M ${(g.missileMach ?? 0).toFixed(2)} (${g.missileSpeedMps.toFixed(0)} m/s)`
+    : '—';
+  document.getElementById('vTargetSpeed').textContent = Number.isFinite(g.targetSpeedMps)
+    ? `M ${(g.targetMach ?? 0).toFixed(2)} (${g.targetSpeedMps.toFixed(0)} m/s)`
+    : '—';
   document.getElementById('vClosing').textContent = d.closingSpeedMps > 0
     ? d.closingSpeedMps.toFixed(0) + ' m/s (' + d.closingSource.replace('InsOrOpticalExpansion', 'INS/optical') + ')'
     : '—';
@@ -704,12 +710,13 @@ let iso = null;
 let isoError = null;
 
 function isoPosition(p) {
-  // World X east → Three X, world altitude Z → Three Y up, world Y lateral → Three Z.
-  return new THREE.Vector3(p.x - ISO_CENTER_X, p.z - ISO_CENTER_Z, p.y);
+  // Proper right-handed rotation (det = +1): world +X → Three +X, world +Z (up) → Three +Y (up),
+  // world +Y (left) → Three -Z (left). Using +y mirrors the entire 3D isometric view.
+  return new THREE.Vector3(p.x - ISO_CENTER_X, p.z - ISO_CENTER_Z, -p.y);
 }
 
 function isoDirection(v) {
-  const d = new THREE.Vector3(v.vx ?? v.x ?? 0, v.vz ?? v.z ?? 0, v.vy ?? v.y ?? 0);
+  const d = new THREE.Vector3(v.vx ?? v.x ?? 0, v.vz ?? v.z ?? 0, -(v.vy ?? v.y ?? 0));
   return d.lengthSq() > 1e-12 ? d.normalize() : new THREE.Vector3(1, 0, 0);
 }
 
@@ -754,8 +761,8 @@ function frameIsoCamera(shell, scene) {
 }
 
 function isoVector(v) {
-  // Raw SimWorld direction (world X, Y lateral, Z up) → Three axes (X, Y up, Z lateral).
-  return new THREE.Vector3(v.x ?? 0, v.z ?? 0, v.y ?? 0);
+  // Proper right-handed rotation (det = +1): world (X, Y left, Z up) → Three (X, Z up, -Y left).
+  return new THREE.Vector3(v.x ?? 0, v.z ?? 0, -(v.y ?? 0));
 }
 
 function makeMatcapTexture(r, g, b) {

@@ -1,40 +1,85 @@
 # Real-SimWorld IIR viewer
 
-A standalone, non-invasive diagnostic display for the Gen 4 64×64 imaging-infrared
-seeker. Unlike the earlier viewer-owned PN demo, this harness runs the actual multi-body
-`SimCore.SimWorld`: the seeker, tracker, inertial coast, guidance computer, missile flight
-and proximity fuze are production systems, not viewer approximations.
+A standalone, non-invasive diagnostic display and headless test harness for the Gen 4 64×64
+imaging-infrared seeker. It runs the actual multi-body `SimCore.SimWorld` using the
+repository's canonical supersonic dual-regime **F-16A** airframe
+(`calibration/f16a_supersonic/generated/f16a_supersonic.yaml`), **R-74M2** ordnance
+(`configs/ordnance/r74m2.yaml`), and standard atmosphere (`configs/standard-atmosphere.yaml`).
 
 No file under `SimCore`, `SimCli`, `SimTests`, `configs`, `Docs` or any other production
-location is modified. The only project changes are inside this untracked `tools/iir-viewer`
-directory.
+location is modified. Only the spectral flare and diagnostic DIRCM pod remain viewer-owned
+synthetic fixtures.
 
 ## Run
 
 From the repository root:
 
 ```powershell
-dotnet run --project tools/iir-viewer/IirViewer.csproj -c Release
+dotnet run --project tools/iir-viewer/IirViewer.csproj -c Release -p:NuGetAudit=false
 ```
 
 Open <http://127.0.0.1:5044/>. Use `--port <port>` to change the port.
 
-The 64x64/128x128 thermal display and its centroid marker are rotated 180 degrees from the raw sensor buffer for presentation. The viewer's world pose uses +Z up while the seeker frame is indexed in sensor/FRD coordinates; drawing it unrotated puts a physically lower target above the crosshair and mirrors its lateral offset. The rotation is display-only: guidance, tracking, diagnostics and truth metrics still consume the unmodified SimCore frame. A physical check at side aspect, t=0.3 s: the target is left and slightly below the missile (bearing dot physical right=-0.0253, dot physical up=-0.00087), raw centroid is (U=32.244 right, V=31.229 up), and the displayed marker at ((63-32.244+0.5)*8, (63-31.229+0.5)*8) is left and below centre.
+*(Note: `-p:NuGetAudit=false` is only needed if NuGet flags the repo-pinned `YamlDotNet 16.3.0` advisory `NU1903` during restore.)*
+
+### Headless-only mode
+
+Pass `--headless` to guarantee deterministic execution without binding an HTTP listener or
+requiring UI/browser assets (returns exit code `0` on pass, non-zero on failure):
 
 ```powershell
+# Default headless run (same as --headless --smoke)
+dotnet run --project tools/iir-viewer/IirViewer.csproj -c Release --no-build -- --headless
+
 # Deterministic headless validation of all real guided scenarios
-dotnet run --project tools/iir-viewer/IirViewer.csproj -c Release --no-build -- --smoke
+dotnet run --project tools/iir-viewer/IirViewer.csproj -c Release --no-build -- --headless --smoke
 
-# Frame-by-frame seeker/flight/flare/DIRCM trace for a preset or custom option set
-dotnet run --project tools/iir-viewer/IirViewer.csproj -c Release --no-build -- --trace mil_flare_coast
-dotnet run --project tools/iir-viewer/IirViewer.csproj -c Release --no-build -- --probe side on none turn_away
+# Single named preset summary as JSON
+dotnet run --project tools/iir-viewer/IirViewer.csproj -c Release --no-build -- --headless --run ab_intercept
 
-# All 54 combinations: 3 aspects × 2 afterburner signatures × 3 flare modes × 3 plane behaviours
-dotnet run --project tools/iir-viewer/IirViewer.csproj -c Release --no-build -- --matrix
+# Frame-by-frame seeker/flight/flare/DIRCM/thermal trace
+dotnet run --project tools/iir-viewer/IirViewer.csproj -c Release --no-build -- --headless --trace mil_flare_coast
+dotnet run --project tools/iir-viewer/IirViewer.csproj -c Release --no-build -- --headless --probe side on none turn_away
 
-# Real-world capability sweep: 4 quick presets × 128 masks = 512 runs (writes ablation_512.csv)
-dotnet run --project tools/iir-viewer/IirViewer.csproj -c Release --no-build -- --ablation
+# All 72 combinations: 3 aspects × 2 throttle regimes (dry MIL 0.8 / AB 1.0) × 3 flare modes × 4 plane behaviours
+dotnet run --project tools/iir-viewer/IirViewer.csproj -c Release --no-build -- --headless --matrix
+
+# Capability sweeps
+dotnet run --project tools/iir-viewer/IirViewer.csproj -c Release --no-build -- --headless --ablation tools/iir-viewer/ablation_512.csv
+dotnet run --project tools/iir-viewer/IirViewer.csproj -c Release --no-build -- --headless --ablation-grid tools/iir-viewer/ablation_all_vs_none.csv
 ```
+
+## F-16A + R-74M2 unification summary
+
+- **Assets (`ViewerAssets.cs`):** Loads and bakes `f16a_supersonic.yaml`, `r74m2.yaml`, and
+  `standard-atmosphere.yaml` via `SimCli.ConfigBaker.Bake`. Capability-mask counterfactuals
+  override `ir_seeker.capability_preset` with `ir_seeker.iir_capabilities` in memory without
+  mutating production YAML files. `IirViewer.csproj` also copies these three configs beside
+  the output binary so headless runs work from any directory.
+- **Dual-regime thermal coupling:** Target `afterburner=off` commands `ThrottleLin = 0.8`
+  (`mil_throttle`, `DryPowerFrac = 1.0`, `AbPowerFrac = 0.0`, no plume); `afterburner=on`
+  commands `ThrottleLin = 1.0` (`AbPowerFrac = 1.0`). Both flow through `SimWorld.EoIr.cs`'s
+  `EnginePowerDriven` path.
+- **FBW pilot commands:** Because `f16a_supersonic.yaml` uses `control.mode: fbw`
+  (`9 g / -3 g`), `Straight` commands `PitchLin = 0.0` (+1 g level) and maneuvering modes
+  command positive `PitchLin = +0.35` (~3.8–4.1 g pull).
+- **60 Hz seeker + live battery expiry:** `TicksPerDisplayFrame` is `2` (60 Hz at 120 Hz tick
+  rate) to match R-74M2's `fpa_update_hz: 60.0`. `IirWorldSim` listens for
+  `EventCode.BatteryExpired` and surfaces `batteryExpired` / `flightTimeS` in headless and JSON
+  telemetry.
+- **Refreshed 144-case builder-grid ablation (`ablation_all_vs_none.csv`, post-`d683201`):**
+  - `all` (mask `127`, `AdvancedMultiBlobDualBand`): **30/72 hits**, 22 `Miss_OnTarget`,
+    9 `Miss_FlareSeduced`, 11 `Miss_LostTrack` (`75.714%` target-directed frames, `10.890%`
+    flare-directed frames, `37/72` NCC coast).
+  - `none` (mask `0`): **29/72 hits**, 28 `Miss_OnTarget`, 14 `Miss_FlareSeduced`,
+    1 `Miss_LostTrack` (`81.082%` target-directed frames, `13.641%` flare-directed frames,
+    `0/72` NCC coast).
+  - Verified with `python tools/iir-viewer/verify_ablation.py tools/iir-viewer/ablation_all_vs_none.csv` (`PASS`).
+- **Refreshed 512-run capability sweep (`ablation_512.csv`, post-`d683201`):**
+  - `ab_intercept`: `128/128`, `ab_flare_salvo`: `128/128`, `mil_flare_coast`: `96/128`,
+    `dircm_glare`: `128/128` (**480/512** total in `78.96 s`).
+
+The 64x64/128x128 thermal display and its centroid marker are rotated 180 degrees from the raw sensor buffer for presentation. The viewer's world pose uses +Z up while the seeker frame is indexed in sensor/FRD coordinates; drawing it unrotated puts a physically lower target above the crosshair and mirrors its lateral offset. The rotation is display-only: guidance, tracking, diagnostics and truth metrics still consume the unmodified SimCore frame. A physical check at side aspect, t=0.3 s: the target is left and slightly below the missile (bearing dot physical right=-0.0253, dot physical up=-0.00087), raw centroid is (U=32.244 right, V=31.229 up), and the displayed marker at ((63-32.244+0.5)*8, (63-31.229+0.5)*8) is left and below centre.
 
 ## What is real, and what the viewer owns
 

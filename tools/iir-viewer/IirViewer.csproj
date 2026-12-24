@@ -15,5 +15,8 @@
     <None Update="vendor\**\*" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\assets\models\r77_test0.fbx" Link="assets\models\r77_test0.fbx" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\assets\models\f16_test0.fbx" Link="assets\models\f16_test0.fbx" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\configs\standard-atmosphere.yaml" Link="configs\standard-atmosphere.yaml" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\configs\ordnance\r74m2.yaml" Link="configs\ordnance\r74m2.yaml" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\calibration\f16a_supersonic\generated\f16a_supersonic.yaml" Link="configs\f16a_supersonic.yaml" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
