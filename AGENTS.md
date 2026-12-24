@@ -16,6 +16,7 @@
   known file. Moldarium search is for "was this decided or tried before?", not for grep.
 - Before creating, replacing or restructuring a document in `Docs/`, read `Docs/WRITING-DOCS.md`.
 - Register a Moldarium objective (`objective_register`) and obtain user approval (`moldarium objective approve --as-user <event_id>`) before starting a new feature or calibration slice so reviews carry a confirmed objective link. For offline radar calibration with `RadarFitter`, follow [Docs/moldarium-procedure.md](Docs/moldarium-procedure.md).
+- For approved objective work, call `batch_start` for the criterion before implementing. Pass its `batch_id` to `review_request`. When the criterion is ready for verification, call `batch_complete` with the candidate commit and checkable evidence. The user verifies the criterion separately.
 
 ## Skydwell review rule — no self-approval
 
