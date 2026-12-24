@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <RootNamespace>RadarViewer</RootNamespace>
+    <AssemblyName>RadarViewer</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\SimCore\SimCore.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Update="index.html" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,1559 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Radar Viewer — Skydwell</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --sidebar-w: 284px;
+      --bg: #040908;
+      --panel: #08110f;
+      --panel-raised: #0d1915;
+      --line: rgba(155, 197, 174, 0.14);
+      --line-strong: rgba(170, 222, 193, 0.27);
+      --text: #e9f3eb;
+      --soft: #b4c9bc;
+      --muted: #82998d;
+      --faint: #536d60;
+      --accent: #a3efc5;
+      --accent-bright: #d1ffe7;
+      --accent-ink: #092218;
+      --return: #f4ffed;
+      --amber: #ffc766;
+      --coral: #ff9986;
+      --serial: "Cascadia Mono", "Consolas", "Lucida Console", monospace;
+      --display: "Bahnschrift", "Segoe UI Variable Display", "Segoe UI", sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; margin: 0; }
+    body {
+      overflow: hidden;
+      color: var(--text);
+      background: var(--bg);
+      font-family: var(--display);
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+    }
+    button { font: inherit; }
+    button, input { -webkit-tap-highlight-color: transparent; }
+
+    #app {
+      display: grid;
+      grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
+      width: 100vw;
+      height: 100vh;
+      min-height: 570px;
+      overflow: hidden;
+    }
+
+    /* ─────────────── Side rail ─────────────── */
+    .sidebar {
+      position: relative;
+      z-index: 4;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      overflow: hidden;
+      background:
+        radial-gradient(420px 220px at 12% 0%, rgba(91, 173, 135, 0.09), transparent 68%),
+        linear-gradient(180deg, #0b1714 0%, #09120f 52%, #060d0b 100%);
+      border-right: 1px solid var(--line);
+      box-shadow: 16px 0 48px rgba(0, 0, 0, 0.23);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 22px 23px 18px;
+      flex: 0 0 auto;
+      border-bottom: 1px solid var(--line);
+    }
+    .brand-mark {
+      position: relative;
+      display: grid;
+      place-items: center;
+      width: 37px;
+      height: 37px;
+      flex: 0 0 37px;
+      color: var(--accent);
+      background: rgba(132, 224, 179, 0.06);
+      border: 1px solid rgba(163, 239, 197, 0.24);
+      border-radius: 11px;
+      box-shadow: inset 0 0 18px rgba(140, 233, 190, 0.06), 0 5px 20px rgba(0, 0, 0, 0.2);
+    }
+    .brand-meta { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+    .brand-meta small {
+      color: var(--accent);
+      font: 600 9px/1.25 var(--serial);
+      letter-spacing: 0.17em;
+      text-transform: uppercase;
+    }
+    .brand-meta strong { font-size: 16px; font-weight: 600; letter-spacing: 0.035em; white-space: nowrap; }
+
+    .side-scroll {
+      flex: 1 1 auto;
+      min-height: 0;
+      padding: 22px 19px 15px;
+      overflow-x: hidden;
+      overflow-y: auto;
+      scrollbar-width: thin;
+      scrollbar-color: rgba(154, 206, 177, 0.26) transparent;
+    }
+    .block + .block { margin-top: 20px; }
+    .block-heading {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin: 0 2px 10px;
+      color: var(--muted);
+      font: 600 9.5px/1.35 var(--serial);
+      letter-spacing: 0.17em;
+      text-transform: uppercase;
+    }
+    .block-heading span:last-child { color: var(--faint); letter-spacing: 0.08em; }
+
+    .mode-list { display: grid; gap: 8px; }
+    .mode-card {
+      appearance: none;
+      display: grid;
+      grid-template-columns: 37px minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 10px;
+      width: 100%;
+      padding: 11px 11px 11px 12px;
+      color: var(--text);
+      text-align: left;
+      cursor: pointer;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: rgba(117, 158, 137, 0.035);
+      transition: border-color 160ms ease, background 160ms ease, transform 160ms ease, box-shadow 160ms ease;
+    }
+    .mode-card:hover { border-color: var(--line-strong); background: rgba(125, 180, 151, 0.065); }
+    .mode-card:active { transform: translateY(1px); }
+    .mode-card:focus-visible, .btn:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+    .mode-card[aria-pressed="true"] {
+      border-color: rgba(156, 238, 194, 0.46);
+      background: linear-gradient(105deg, rgba(99, 178, 138, 0.17), rgba(101, 170, 138, 0.035));
+      box-shadow: inset 3px 0 0 var(--accent), 0 8px 24px rgba(0, 0, 0, 0.15);
+    }
+    .mode-icon {
+      display: grid;
+      place-items: center;
+      width: 37px;
+      height: 37px;
+      color: var(--muted);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: rgba(4, 11, 9, 0.45);
+      transition: color 160ms ease, border-color 160ms ease, background 160ms ease;
+    }
+    .mode-card[aria-pressed="true"] .mode-icon {
+      color: var(--accent);
+      border-color: rgba(162, 239, 198, 0.3);
+      background: rgba(117, 204, 162, 0.09);
+    }
+    .mode-copy { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+    .mode-name { font-size: 14.5px; font-weight: 600; letter-spacing: 0.025em; white-space: nowrap; }
+    .mode-sub { color: var(--muted); font-size: 11px; letter-spacing: 0.015em; white-space: nowrap; }
+    .mode-badge {
+      padding: 4px 5px;
+      color: var(--faint);
+      font: 600 8.5px/1 var(--serial);
+      letter-spacing: 0.055em;
+      white-space: nowrap;
+      border: 1px solid var(--line);
+      border-radius: 5px;
+    }
+    .mode-card[aria-pressed="true"] .mode-badge { color: var(--accent); border-color: rgba(163, 239, 197, 0.23); }
+
+    .transport { display: grid; grid-template-columns: 1.42fr 1fr 1fr; gap: 7px; }
+    .btn {
+      appearance: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      min-height: 41px;
+      padding: 0 9px;
+      color: var(--soft);
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.025em;
+      white-space: nowrap;
+      cursor: pointer;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: rgba(135, 171, 152, 0.04);
+      transition: color 140ms ease, border-color 140ms ease, background 140ms ease, transform 100ms ease;
+    }
+    .btn:hover { color: var(--text); border-color: var(--line-strong); background: rgba(133, 194, 162, 0.085); }
+    .btn:active { transform: translateY(1px); }
+    .btn svg { width: 14px; height: 14px; flex: 0 0 14px; fill: currentColor; }
+    .btn.primary {
+      color: var(--accent-ink);
+      border-color: transparent;
+      background: var(--accent);
+      box-shadow: 0 6px 20px rgba(131, 228, 181, 0.12);
+    }
+    .btn.primary:hover { color: #051b12; background: #b8f8d5; }
+
+    .toggles { display: grid; grid-template-columns: 1fr 1fr; gap: 9px 10px; padding: 0 2px; }
+    .layer {
+      position: relative;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-height: 19px;
+      color: var(--soft);
+      font-size: 12px;
+      letter-spacing: 0.012em;
+      cursor: pointer;
+      user-select: none;
+    }
+    .layer input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+    .layer .box {
+      position: relative;
+      display: inline-block;
+      width: 15px;
+      height: 15px;
+      flex: 0 0 15px;
+      border: 1px solid rgba(156, 194, 172, 0.32);
+      border-radius: 4px;
+      background: rgba(4, 11, 9, 0.34);
+      transition: background 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+    }
+    .layer .box::after {
+      content: "";
+      position: absolute;
+      left: 4px;
+      top: 1px;
+      width: 5px;
+      height: 8px;
+      border: solid var(--accent-ink);
+      border-width: 0 1.7px 1.7px 0;
+      opacity: 0;
+      transform: rotate(42deg) scale(0.6);
+      transition: opacity 110ms ease, transform 110ms ease;
+    }
+    .layer input:checked + .box {
+      border-color: var(--accent);
+      background: var(--accent);
+      box-shadow: 0 0 11px rgba(156, 238, 193, 0.14);
+    }
+    .layer input:checked + .box::after { opacity: 1; transform: rotate(42deg) scale(1); }
+    .layer input:focus-visible + .box { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .layer .key { margin-left: auto; color: var(--faint); font: 8.5px var(--serial); }
+    .layer.truth-layer { color: var(--muted); }
+
+    .legend { display: grid; gap: 8px; padding: 0 1px; }
+    .legend-row {
+      display: grid;
+      grid-template-columns: 35px minmax(0, 1fr);
+      align-items: center;
+      gap: 8px;
+      color: var(--soft);
+      font-size: 11.5px;
+      line-height: 1.25;
+      letter-spacing: 0.012em;
+    }
+    .legend-icon { display: grid; place-items: center; width: 35px; height: 17px; }
+    .legend-icon svg { display: block; overflow: visible; }
+    .legend-row em { color: var(--faint); font: normal 9px var(--serial); letter-spacing: 0.02em; }
+    .legend-row.coast-row { color: #e8d5a7; }
+    .legend-row.tentative-row { color: #cbdcd2; }
+
+    .side-footer {
+      display: flex;
+      align-items: flex-start;
+      gap: 9px;
+      flex: 0 0 auto;
+      margin-top: 0;
+      padding: 14px 21px 16px;
+      color: var(--muted);
+      font-size: 10.5px;
+      line-height: 1.45;
+      border-top: 1px solid var(--line);
+      background: rgba(4, 10, 8, 0.32);
+    }
+    .side-footer svg { flex: 0 0 14px; width: 14px; height: 14px; margin-top: 1px; color: var(--accent); }
+    .side-footer strong { display: block; color: var(--soft); font: 600 9px/1.45 var(--serial); letter-spacing: 0.08em; text-transform: uppercase; }
+    .side-footer span { display: block; }
+
+    /* ─────────────── Scope surface ─────────────── */
+    .scope-shell {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      min-height: 0;
+      overflow: hidden;
+      background:
+        radial-gradient(ellipse 70% 64% at 50% 76%, rgba(24, 60, 47, 0.38), transparent 71%),
+        radial-gradient(ellipse 120% 80% at 50% 105%, rgba(20, 44, 35, 0.48), transparent 69%),
+        #050c0a;
+    }
+    .scope-topbar {
+      position: relative;
+      z-index: 3;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 22px;
+      min-height: 78px;
+      flex: 0 0 auto;
+      padding: 12px 28px 12px 29px;
+      border-bottom: 1px solid var(--line);
+      background: linear-gradient(180deg, rgba(7, 15, 13, 0.9), rgba(6, 13, 11, 0.66));
+    }
+    .scope-id { display: flex; align-items: center; gap: 14px; min-width: 0; }
+    .beacon {
+      position: relative;
+      width: 9px;
+      height: 9px;
+      flex: 0 0 9px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 0 3px rgba(163, 239, 197, 0.09), 0 0 14px rgba(163, 239, 197, 0.56);
+    }
+    .beacon::after {
+      content: "";
+      position: absolute;
+      inset: -4px;
+      border: 1px solid rgba(163, 239, 197, 0.4);
+      border-radius: 50%;
+      animation: beacon-pulse 2.6s ease-out infinite;
+    }
+    .is-paused .beacon { background: var(--muted); box-shadow: 0 0 0 3px rgba(135, 159, 145, 0.09); }
+    .is-paused .beacon::after { display: none; }
+    .is-offline .beacon { background: var(--coral); box-shadow: 0 0 0 3px rgba(255, 153, 134, 0.09); }
+    .is-offline .beacon::after { border-color: rgba(255, 153, 134, 0.34); animation: none; opacity: 0.35; }
+    @keyframes beacon-pulse {
+      0% { transform: scale(0.7); opacity: 0.9; }
+      75%, 100% { transform: scale(2.25); opacity: 0; }
+    }
+    .scope-id-copy { min-width: 0; }
+    .eyebrow {
+      color: var(--accent);
+      font: 600 9.5px/1.45 var(--serial);
+      letter-spacing: 0.17em;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+    .scope-title {
+      margin: 2px 0 0;
+      font-size: clamp(21px, 2vw, 26px);
+      font-weight: 600;
+      line-height: 1.08;
+      letter-spacing: 0.045em;
+      white-space: nowrap;
+    }
+    .preset-desc {
+      margin: 5px 0 0;
+      color: var(--muted);
+      max-width: 565px;
+      overflow: hidden;
+      font-size: 11.5px;
+      line-height: 1.3;
+      letter-spacing: 0.012em;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .hud-chips { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 7px; max-width: 50%; }
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 9px;
+      color: var(--soft);
+      font: 600 8.5px/1.2 var(--serial);
+      letter-spacing: 0.075em;
+      white-space: nowrap;
+      text-transform: uppercase;
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      background: rgba(127, 173, 149, 0.045);
+    }
+    .chip.accent { color: var(--accent); border-color: rgba(163, 239, 197, 0.22); background: rgba(123, 205, 163, 0.055); }
+    .chip .pip { width: 4px; height: 4px; border-radius: 50%; background: currentColor; }
+
+    .stage { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; isolation: isolate; }
+    #scope { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+    .stage::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      z-index: 1;
+      pointer-events: none;
+      opacity: 0.15;
+      background: repeating-linear-gradient(to bottom, rgba(213, 247, 228, 0.08) 0, rgba(213, 247, 228, 0.08) 1px, transparent 1px, transparent 4px);
+      mix-blend-mode: soft-light;
+    }
+    .stage-caption {
+      position: absolute;
+      z-index: 2;
+      top: 21px;
+      left: 28px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      pointer-events: none;
+    }
+    .stage-caption small { color: var(--faint); font: 600 8.5px/1.3 var(--serial); letter-spacing: 0.16em; text-transform: uppercase; }
+    .stage-caption strong { color: var(--muted); font: 500 10px/1.3 var(--serial); letter-spacing: 0.13em; text-transform: uppercase; }
+    .stage-caption strong span { color: var(--accent); }
+
+    .scope-stats {
+      position: absolute;
+      z-index: 3;
+      right: 29px;
+      bottom: 21px;
+      display: flex;
+      align-items: stretch;
+      gap: 20px;
+      padding: 13px 19px 13px 21px;
+      border: 1px solid var(--line);
+      border-radius: 13px;
+      background: linear-gradient(115deg, rgba(8, 20, 16, 0.72), rgba(6, 15, 12, 0.34));
+      box-shadow: 0 15px 36px rgba(0, 0, 0, 0.17), inset 0 1px 0 rgba(233, 255, 241, 0.035);
+      backdrop-filter: blur(8px);
+      pointer-events: none;
+    }
+    .stat { display: flex; flex-direction: column; gap: 6px; min-width: 88px; }
+    .stat-label { color: var(--muted); font: 600 9px/1.2 var(--serial); letter-spacing: 0.155em; text-transform: uppercase; }
+    .stat-value { display: flex; align-items: baseline; gap: 6px; white-space: nowrap; }
+    .stat-value strong { color: #f1f9ef; font: 500 clamp(28px, 3vw, 39px)/0.92 var(--serial); letter-spacing: -0.055em; text-shadow: 0 0 22px rgba(195, 255, 223, 0.11); }
+    .stat-value em { color: var(--muted); font: normal 10px/1 var(--serial); letter-spacing: 0.03em; }
+    .stat.track-stat .stat-value strong { color: var(--accent-bright); min-width: 47px; }
+    .stat-sub { overflow: hidden; max-width: 180px; color: var(--accent); font: 600 8.5px/1.3 var(--serial); letter-spacing: 0.072em; text-overflow: ellipsis; text-transform: uppercase; white-space: nowrap; }
+    .stat-rule { width: 1px; background: var(--line); }
+
+    .offline-banner {
+      position: absolute;
+      z-index: 4;
+      left: 50%;
+      top: 28px;
+      display: none;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 13px;
+      color: #ffd8cd;
+      font: 600 9px/1.3 var(--serial);
+      letter-spacing: 0.11em;
+      text-transform: uppercase;
+      white-space: nowrap;
+      background: rgba(48, 19, 15, 0.9);
+      border: 1px solid rgba(255, 153, 134, 0.3);
+      border-radius: 8px;
+      transform: translateX(-50%);
+    }
+    .is-offline .offline-banner { display: inline-flex; }
+
+    .scope-footer {
+      position: relative;
+      z-index: 3;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 22px;
+      min-height: 82px;
+      flex: 0 0 auto;
+      padding: 12px 29px;
+      border-top: 1px solid var(--line);
+      background: linear-gradient(180deg, rgba(7, 15, 13, 0.78), rgba(5, 12, 10, 0.95));
+    }
+    .pulse {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+    }
+    .pulse-glyph {
+      display: grid;
+      place-items: center;
+      width: 34px;
+      height: 34px;
+      flex: 0 0 34px;
+      color: var(--accent);
+      border: 1px solid rgba(163, 239, 197, 0.21);
+      border-radius: 10px;
+      background: rgba(141, 226, 184, 0.055);
+    }
+    .pulse-copy { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+    .pulse-copy small { color: var(--muted); font: 600 8.5px/1.2 var(--serial); letter-spacing: 0.155em; text-transform: uppercase; }
+    .pulse-line { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+    .pulse-line strong { color: var(--soft); overflow: hidden; font-size: 13px; font-weight: 500; line-height: 1.25; letter-spacing: 0.035em; text-overflow: ellipsis; white-space: nowrap; }
+    .pulse-line span { color: var(--accent); overflow: hidden; font: 10px/1.25 var(--serial); letter-spacing: 0.015em; text-overflow: ellipsis; white-space: nowrap; }
+    .readouts { display: flex; align-items: center; gap: 21px; flex: 0 0 auto; }
+    .readout { display: flex; flex-direction: column; gap: 5px; min-width: 54px; }
+    .readout span { color: var(--muted); font: 600 8px/1.25 var(--serial); letter-spacing: 0.115em; text-transform: uppercase; white-space: nowrap; }
+    .readout strong { color: var(--soft); font: 500 13px/1.2 var(--serial); letter-spacing: -0.015em; white-space: nowrap; }
+    .readout strong i { color: var(--faint); font-style: normal; font-size: 10px; }
+
+    /* ─────────────── Smaller windows ─────────────── */
+    @media (max-height: 770px) and (min-width: 761px) {
+      .brand { padding: 16px 20px 14px; }
+      .brand-mark { width: 34px; height: 34px; flex-basis: 34px; }
+      .side-scroll { padding: 16px 17px 11px; }
+      .block + .block { margin-top: 15px; }
+      .block-heading { margin-bottom: 8px; }
+      .mode-card { padding-top: 9px; padding-bottom: 9px; }
+      .legend { gap: 6px; }
+      .side-footer { padding: 11px 19px 12px; }
+      .scope-topbar { min-height: 72px; }
+      .scope-footer { min-height: 72px; }
+      .scope-stats { bottom: 15px; padding-top: 11px; padding-bottom: 11px; }
+    }
+    @media (max-width: 1120px) and (min-width: 761px) {
+      :root { --sidebar-w: 268px; }
+      .scope-topbar { padding-left: 23px; padding-right: 22px; gap: 14px; }
+      .scope-footer { padding-left: 23px; padding-right: 22px; gap: 15px; }
+      .hud-chips { max-width: 49%; gap: 5px; }
+      .chip { padding: 5px 7px; font-size: 8px; }
+      .preset-desc { max-width: 390px; }
+      .readouts { gap: 14px; }
+      .scope-stats { right: 21px; }
+      .pulse-line span { max-width: 240px; }
+    }
+    @media (max-width: 920px) and (min-width: 761px) {
+      .preset-desc { display: none; }
+      .hud-chips .chip:not(.accent) { display: none; }
+    }
+    @media (max-width: 760px) {
+      html, body { height: auto; overflow: auto; }
+      #app { display: block; height: auto; min-height: 100vh; overflow: visible; }
+      .sidebar { overflow: visible; border-right: 0; border-bottom: 1px solid var(--line); }
+      .side-scroll { overflow: visible; padding-bottom: 8px; }
+      .block + .block { margin-top: 14px; }
+      .mode-list { grid-template-columns: 1fr 1fr; }
+      .mode-card { grid-template-columns: 34px minmax(0, 1fr); }
+      .mode-badge { display: none; }
+      .legend { grid-template-columns: 1fr 1fr; gap: 8px 14px; }
+      .side-footer { display: none; }
+      .scope-shell { min-height: 0; }
+      .scope-topbar { align-items: flex-start; flex-direction: column; gap: 9px; padding: 17px 20px 15px; }
+      .hud-chips { justify-content: flex-start; max-width: none; }
+      .preset-desc { max-width: calc(100vw - 40px); white-space: normal; }
+      .stage { height: 560px; flex: none; }
+      .stage-caption { top: 14px; left: 18px; }
+      .scope-stats { right: 16px; bottom: 14px; padding: 10px 14px; gap: 14px; }
+      .scope-footer { align-items: flex-start; flex-direction: column; gap: 14px; padding: 16px 20px 18px; min-height: 0; }
+      .readouts { flex-wrap: wrap; gap: 14px 22px; }
+      .pulse-line { flex-wrap: wrap; gap: 4px 10px; }
+      .pulse-line strong, .pulse-line span { white-space: normal; }
+      .stage::after { opacity: 0.1; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .beacon::after { animation: none; display: none; }
+      * { transition-duration: 0.01ms !important; }
+    }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <aside class="sidebar" aria-label="Radar viewer controls">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="25" height="25" viewBox="0 0 28 28" fill="none">
+            <path d="M5.2 16.6a9.6 9.6 0 0 1 17.6 0" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+            <path d="M8.4 16.6a6.35 6.35 0 0 1 11.2 0" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" opacity=".68"/>
+            <path d="M11.5 16.6a3.2 3.2 0 0 1 5 0" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" opacity=".52"/>
+            <path d="M14 16.1v6.2M10.4 22.3h7.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+            <circle cx="14" cy="16.2" r="1.5" fill="currentColor"/>
+          </svg>
+        </div>
+        <div class="brand-meta">
+          <small>SKYDWELL / INSTRUMENT LAB</small>
+          <strong>Radar Viewer</strong>
+        </div>
+      </div>
+
+      <div class="side-scroll">
+        <section class="block" aria-labelledby="preset-heading">
+          <div class="block-heading" id="preset-heading"><span>Radar preset</span><span>01 / 02</span></div>
+          <div class="mode-list" role="group" aria-label="Radar preset">
+            <button class="mode-card" type="button" data-mode="aesa" aria-pressed="true">
+              <span class="mode-icon" aria-hidden="true">
+                <svg width="23" height="23" viewBox="0 0 24 24" fill="none">
+                  <g fill="currentColor"><circle cx="5" cy="7" r="1.2"/><circle cx="9.3" cy="7" r="1.2"/><circle cx="13.6" cy="7" r="1.2" opacity=".55"/><circle cx="4.1" cy="11" r="1.2"/><circle cx="8.4" cy="11" r="1.2"/><circle cx="12.7" cy="11" r="1.2"/><circle cx="17" cy="11" r="1.2" opacity=".55"/><circle cx="7.5" cy="14.35" r="1.2"/><circle cx="11.8" cy="14.35" r="1.2"/><circle cx="16.1" cy="14.35" r="1.2" opacity=".55"/><circle cx="10.9" cy="17.7" r="1.2"/><circle cx="15.2" cy="17.7" r="1.2" opacity=".55"/></g>
+                  <path d="M18.3 4.4 15 12.6M17.6 7.3l3.5-2.1M16.2 10.4l4.3.2" stroke="currentColor" stroke-width="1.15" stroke-linecap="round" opacity=".72"/>
+                </svg>
+              </span>
+              <span class="mode-copy"><span class="mode-name">AESA · TWS</span><span class="mode-sub">Electronic steering</span></span>
+              <span class="mode-badge">ESA</span>
+            </button>
+            <button class="mode-card" type="button" data-mode="mechanical" aria-pressed="false">
+              <span class="mode-icon" aria-hidden="true">
+                <svg width="23" height="23" viewBox="0 0 24 24" fill="none">
+                  <path d="M20.6 13.65A9 9 0 1 0 5.05 18.8" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" opacity=".5"/>
+                  <path d="M4.45 10.1A6.1 6.1 0 0 1 13.9 5.65" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"/>
+                  <path d="M10 12.7 19.8 3.6" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"/>
+                  <circle cx="10.55" cy="12.15" r="2.05" stroke="currentColor" stroke-width="1.25"/>
+                  <path d="M6.6 17.9 4.6 18.9" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+                </svg>
+              </span>
+              <span class="mode-copy"><span class="mode-name">MECHANICAL · MSA</span><span class="mode-sub">Single-bar raster</span></span>
+              <span class="mode-badge">MSA</span>
+            </button>
+          </div>
+        </section>
+
+        <section class="block" aria-label="Transport controls">
+          <div class="block-heading"><span>Transport</span><span>SPACE</span></div>
+          <div class="transport">
+            <button class="btn primary" id="playButton" type="button" aria-label="Pause">
+              <svg id="playIcon" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="2.4" width="3.4" height="11.2" rx="0.5"/><rect x="9.6" y="2.4" width="3.4" height="11.2" rx="0.5"/></svg>
+              <span id="playLabel">Pause</span>
+            </button>
+            <button class="btn" id="stepButton" type="button" title="Advance one display frame (S)">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2.6 10.3 8 3 13.4Z"/><rect x="11" y="2.7" width="2" height="10.6" rx="0.5"/></svg>
+              <span>Step</span>
+            </button>
+            <button class="btn" id="resetButton" type="button" title="Reset scenario (R)">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2a5.8 5.8 0 1 0 5.45 7.75.85.85 0 0 0-1.59-.58A4.17 4.17 0 1 1 8 3.8c.83 0 1.59.24 2.23.65L8.7 5.75a.55.55 0 0 0 .39.94h3.48a.58.58 0 0 0 .58-.58V2.63a.55.55 0 0 0-.94-.39L10.92 3.05A5.75 5.75 0 0 0 8 2.2Z"/></svg>
+              <span>Reset</span>
+            </button>
+          </div>
+        </section>
+
+        <section class="block" aria-label="Trace layers">
+          <div class="block-heading"><span>Trace layers</span><span>LOCAL</span></div>
+          <div class="toggles">
+            <label class="layer"><input type="checkbox" data-layer="beams" checked><span class="box"></span><span>Dwell rays</span><span class="key">B</span></label>
+            <label class="layer"><input type="checkbox" data-layer="returns" checked><span class="box"></span><span>Returns</span><span class="key">D</span></label>
+            <label class="layer"><input type="checkbox" data-layer="tracks" checked><span class="box"></span><span>Tracks</span><span class="key">T</span></label>
+            <label class="layer"><input type="checkbox" data-layer="vectors" checked><span class="box"></span><span>Vectors</span><span class="key">V</span></label>
+            <label class="layer truth-layer"><input type="checkbox" data-layer="truth"><span class="box"></span><span>Ground truth</span><span class="key">G</span></label>
+          </div>
+        </section>
+
+        <section class="block" id="inspector" style="font:12px/1.5 var(--serial);color:var(--soft)">
+          <div class="block-heading"><label for="pick">Track inspector</label>
+            <select id="pick" style="color:#aff7dc;background:#112529;border:1px solid #41605e;padding:4px"></select>
+          </div>
+          <canvas id="detail" width="480" height="360" style="display:block;width:100%;height:auto;background:#081618;border-radius:8px"></canvas>
+          <div id="comparison"></div>
+          <div id="models"></div>
+          <canvas id="weights" width="480" height="90" style="width:100%;height:auto;background:#081618"></canvas>
+          <div id="lesson"></div>
+        </section>
+
+        <section class="block" aria-label="Scope legend">
+          <div class="block-heading"><span>Plot legend</span><span>SIMCORE OUTPUT</span></div>
+          <div class="legend">
+            <div class="legend-row">
+              <span class="legend-icon" aria-hidden="true">
+                <svg width="35" height="17" viewBox="0 0 35 17"><defs><linearGradient id="legendBeam" x1="3" y1="14" x2="27" y2="4" gradientUnits="userSpaceOnUse"><stop stop-color="#dfe8cf" stop-opacity=".08"/><stop offset=".62" stop-color="#dfe8cf" stop-opacity=".8"/><stop offset="1" stop-color="#dfe8cf" stop-opacity=".12"/></linearGradient></defs><path d="M3.4 15.2 21.1 2.1l10.2 4.1Z" fill="url(#legendBeam)"/><path d="M3.4 15.2 28.5 5.1" stroke="#e4ebd7" stroke-width=".8" opacity=".72"/></svg>
+              </span>
+              <span>Scheduled dwell <em>· actual footprint</em></span>
+            </div>
+            <div class="legend-row">
+              <span class="legend-icon" aria-hidden="true"><svg width="35" height="17" viewBox="0 0 35 17"><circle cx="17.5" cy="8.5" r="4.2" fill="#f4ffed" opacity=".16"/><circle cx="17.5" cy="8.5" r="2.05" fill="#f4ffed"/></svg></span>
+              <span>Accepted return <em>· measured</em></span>
+            </div>
+            <div class="legend-row tentative-row">
+              <span class="legend-icon" aria-hidden="true"><svg width="35" height="17" viewBox="0 0 35 17"><path d="m17.5 3.2 5.3 10.6H12.2Z" fill="rgba(205,229,214,.05)" stroke="#cbdcd2" stroke-width="1.45" stroke-linejoin="round"/></svg></span>
+              <span>Tentative track <em>· acquisition window</em></span>
+            </div>
+            <div class="legend-row">
+              <span class="legend-icon" aria-hidden="true"><svg width="35" height="17" viewBox="0 0 35 17"><path d="m17.5 2.8 6 11.5H11.5Z" fill="#c1ffde" stroke="#0b2a1d" stroke-width=".8" stroke-linejoin="round"/></svg></span>
+              <span>Firm track <em>· filtered estimate</em></span>
+            </div>
+            <div class="legend-row coast-row">
+              <span class="legend-icon" aria-hidden="true"><svg width="35" height="17" viewBox="0 0 35 17"><path d="m17.5 3.2 5.3 10.6H12.2Z" fill="rgba(255,199,102,.07)" stroke="#ffc766" stroke-width="1.45" stroke-linejoin="round"/></svg></span>
+              <span>Coasting track <em>· predicted only</em></span>
+            </div>
+            <div class="legend-row">
+              <span class="legend-icon" aria-hidden="true"><svg width="35" height="17" viewBox="0 0 35 17"><path d="M3 12.5h18" stroke="#a3efc5" stroke-width="1.2" opacity=".7"/><path d="m21.2 8.5 8.3 3.5-8.3 3.2 1.8-3.3Z" fill="#c1ffde"/></svg></span>
+              <span>Velocity vector <em>· estimated, 15 s</em></span>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <div class="side-footer">
+        <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 1.4 13.2 3.6v4.05c0 3.12-2.13 5.59-5.2 6.95-3.07-1.36-5.2-3.83-5.2-6.95V3.6L8 1.4Z" stroke="currentColor" stroke-width="1.15"/><path d="m5.55 7.9 1.75 1.75 3.25-3.5" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <div><strong>Non-invasive by design</strong><span>Viewer-owned air picture · existing public SimCore radar kernels · no simulator edits</span></div>
+      </div>
+    </aside>
+
+    <main class="scope-shell" id="scopeShell">
+      <header class="scope-topbar">
+        <div class="scope-id">
+          <span class="beacon" aria-hidden="true"></span>
+          <div class="scope-id-copy">
+            <div class="eyebrow" id="presetEyebrow">ELECTRONICALLY SCANNED ARRAY</div>
+            <h1 class="scope-title" id="presetName">AESA · TWS</h1>
+            <p class="preset-desc" id="presetDescription">Shared T/R aperture. Target revisits and a search fence compete for dwell time and module allocation.</p>
+          </div>
+        </div>
+        <div class="hud-chips" aria-label="Radar setup">
+          <span class="chip accent"><i class="pip"></i><span id="steeringChip">ELECTRONIC STEERING</span></span>
+          <span class="chip" id="hardwareChip">1,200 T/R MODULES</span>
+          <span class="chip" id="bandChip">X-BAND / LPI AGILE</span>
+        </div>
+      </header>
+
+      <section class="stage" id="stage" aria-label="Radar azimuth-range plot">
+        <canvas id="scope" aria-label="Live radar beam, return, track and velocity vector plot"></canvas>
+        <div class="stage-caption" aria-hidden="true"><small>RELATIVE PLOT / AZIMUTH · RANGE</small><strong>NOSE <span>000°</span> · SECTOR <span id="sectorCaption">±60°</span></strong></div>
+        <div class="offline-banner" id="offlineBanner" role="status">Viewer link lost · retrying</div>
+        <div class="scope-stats" aria-live="off">
+          <div class="stat">
+            <span class="stat-label">Time</span>
+            <div class="stat-value"><strong id="timeValue">--.-</strong><em>s</em></div>
+            <span class="stat-sub" id="timeSub">SIM RUN / T+</span>
+          </div>
+          <div class="stat-rule" aria-hidden="true"></div>
+          <div class="stat track-stat">
+            <span class="stat-label">Targets</span>
+            <div class="stat-value"><strong id="trackValue">--</strong><em>tracks</em></div>
+            <span class="stat-sub" id="trackSub">AWAITING FIRST FRAME</span>
+          </div>
+        </div>
+      </section>
+
+      <footer class="scope-footer">
+        <div class="pulse">
+          <div class="pulse-glyph" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 22 22" fill="none"><path d="M2.7 17.6h16.6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" opacity=".5"/><path d="M4.4 12.7h1.2c2 0 1.9-6.1 3.4-6.1 1.35 0 1.25 10.5 2.75 10.5 1.65 0 1.35-8.3 2.8-8.3 1.1 0 1 5.9 2.45 5.9h1.75" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </div>
+          <div class="pulse-copy">
+            <small>Latest scheduled emission</small>
+            <div class="pulse-line"><strong id="pulseTitle">AWAITING LINK</strong><span id="pulseMeta">—</span></div>
+          </div>
+        </div>
+        <div class="readouts">
+          <div class="readout"><span>Accepted dots</span><strong id="acceptedValue">—</strong></div>
+          <div class="readout"><span>Retained rays</span><strong id="beamValue">—</strong></div>
+          <div class="readout"><span>Track files</span><strong id="lifecycleValue">—</strong></div>
+        </div>
+      </footer>
+    </main>
+  </div>
+
+  <script>
+  (() => {
+    "use strict";
+
+    const $ = (id) => document.getElementById(id);
+    const TAU = Math.PI * 2;
+    const DEG = 180 / Math.PI;
+    const canvas = $("scope");
+    const ctx = canvas.getContext("2d");
+    const stage = $("stage");
+    const scopeShell = $("scopeShell");
+    const modeCards = Array.from(document.querySelectorAll(".mode-card"));
+    const layerInputs = Array.from(document.querySelectorAll("[data-layer]"));
+    const playButton = $("playButton");
+    const playLabel = $("playLabel");
+    const playIcon = $("playIcon");
+
+    const ui = {
+      eyebrow: $("presetEyebrow"), name: $("presetName"), description: $("presetDescription"),
+      steering: $("steeringChip"), hardware: $("hardwareChip"), band: $("bandChip"),
+      sector: $("sectorCaption"), time: $("timeValue"), timeSub: $("timeSub"),
+      track: $("trackValue"), trackSub: $("trackSub"), pulseTitle: $("pulseTitle"),
+      pulseMeta: $("pulseMeta"), accepted: $("acceptedValue"), beam: $("beamValue"),
+      lifecycle: $("lifecycleValue")
+    };
+
+    const state = {
+      frame: null,
+      online: false,
+      inFlight: false,
+      pollTimer: 0,
+      refreshSeq: 0,
+      layers: { beams: true, returns: true, tracks: true, vectors: true, truth: false },
+      view: { width: 0, height: 0, ox: 0, oy: 0, radius: 1, dpr: 1 }
+    };
+
+    const ICON_PAUSE = '<rect x="3" y="2.4" width="3.4" height="11.2" rx="0.5"/><rect x="9.6" y="2.4" width="3.4" height="11.2" rx="0.5"/>';
+    const ICON_PLAY = '<path d="M3.5 2.3 13.2 8 3.5 13.7Z"/>';
+
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    const padTime = (s) => clamp(s, 0, 9999.99).toFixed(1).padStart(4, "0");
+    const round1 = (n) => (Math.round(n * 10) / 10).toFixed(1);
+    const nint = (n) => Math.round(n).toLocaleString("en-US");
+
+    // ── Canvas geometry ────────────────────────────────────────────────────
+    function resizeCanvas() {
+      const rect = stage.getBoundingClientRect();
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = Math.max(1, Math.round(rect.width * dpr));
+      const h = Math.max(1, Math.round(rect.height * dpr));
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+      }
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      state.view.width = rect.width;
+      state.view.height = rect.height;
+      state.view.dpr = dpr;
+    }
+
+    function computeView(frame) {
+      const v = state.view;
+      const half = frame ? frame.preset.sectorHalfAngleRad : Math.PI / 3;
+      const padSide = v.width < 600 ? 18 : (v.width < 900 ? 28 : 39);
+      const bottom = v.height < 480 ? 24 : 30;
+      const topPad = v.height < 480 ? 27 : 38;
+      v.ox = v.width * 0.5;
+      v.oy = v.height - bottom;
+      const horizontal = (v.width * 0.5 - padSide) / Math.sin(half);
+      const vertical = v.oy - topPad;
+      v.radius = Math.max(20, Math.min(horizontal, vertical));
+    }
+
+    function polar(azRad, rangeM, frame) {
+      const v = state.view;
+      const r = v.radius * clamp(rangeM / frame.preset.maxRangeM, 0, 1.3);
+      return [v.ox + Math.sin(azRad) * r, v.oy - Math.cos(azRad) * r];
+    }
+
+    function sectorPath(frame, radius) {
+      const v = state.view;
+      const half = frame ? frame.preset.sectorHalfAngleRad : Math.PI / 3;
+      ctx.beginPath();
+      ctx.moveTo(v.ox, v.oy);
+      ctx.arc(v.ox, v.oy, radius, -Math.PI / 2 - half, -Math.PI / 2 + half);
+      ctx.closePath();
+    }
+
+    // ── Scope furniture ────────────────────────────────────────────────────
+    function drawGrid(frame) {
+      const v = state.view;
+      const half = frame.preset.sectorHalfAngleRad;
+      const radius = v.radius;
+      const start = -Math.PI / 2 - half;
+      const end = -Math.PI / 2 + half;
+
+      // Survey surface fill.
+      const fill = ctx.createRadialGradient(v.ox, v.oy, radius * 0.06, v.ox, v.oy - radius * 0.26, radius * 1.1);
+      fill.addColorStop(0, "rgba(69, 121, 98, 0.085)");
+      fill.addColorStop(0.48, "rgba(31, 69, 54, 0.085)");
+      fill.addColorStop(1, "rgba(8, 26, 20, 0.20)");
+      sectorPath(frame, radius);
+      ctx.fillStyle = fill;
+      ctx.fill();
+
+      // Bearing spokes.
+      ctx.save();
+      ctx.lineCap = "round";
+      for (let deg = -60; deg <= 60; deg += 10) {
+        if (deg % 30 !== 0 && Math.abs(deg) > Math.round(half * DEG) + 0.01) continue;
+        const az = deg / DEG;
+        if (Math.abs(az) > half + 0.001) continue;
+        const major = deg === 0 || deg % 30 === 0;
+        ctx.beginPath();
+        ctx.moveTo(v.ox, v.oy);
+        ctx.lineTo(v.ox + Math.sin(az) * radius, v.oy - Math.cos(az) * radius);
+        ctx.strokeStyle = deg === 0 ? "rgba(165, 212, 186, 0.20)" : (major ? "rgba(155, 200, 175, 0.125)" : "rgba(155, 200, 175, 0.055)");
+        ctx.lineWidth = deg === 0 ? 1.05 : 0.8;
+        ctx.setLineDash(deg === 0 ? [] : [1.5, 6.5]);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+
+      // Range rings.
+      for (const ring of frame.rangeRingsM) {
+        const rr = radius * (ring / frame.preset.maxRangeM);
+        if (rr <= 0 || rr > radius * 1.0001) continue;
+        ctx.beginPath();
+        ctx.arc(v.ox, v.oy, rr, start, end);
+        ctx.strokeStyle = ring >= frame.preset.maxRangeM - 1 ? "rgba(166, 220, 189, 0.32)" : "rgba(155, 202, 177, 0.17)";
+        ctx.lineWidth = ring >= frame.preset.maxRangeM - 1 ? 1.25 : 0.9;
+        ctx.stroke();
+      }
+
+      // Sector boundary and outer scale ticks.
+      ctx.beginPath();
+      ctx.moveTo(v.ox, v.oy);
+      ctx.lineTo(v.ox + Math.sin(-half) * radius, v.oy - Math.cos(-half) * radius);
+      ctx.moveTo(v.ox, v.oy);
+      ctx.lineTo(v.ox + Math.sin(half) * radius, v.oy - Math.cos(half) * radius);
+      ctx.strokeStyle = "rgba(166, 220, 189, 0.27)";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      for (let deg = -60; deg <= 60; deg += 5) {
+        const az = deg / DEG;
+        if (Math.abs(az) > half + 0.001) continue;
+        const major = deg % 30 === 0;
+        const mid = deg % 10 === 0;
+        const r1 = radius + 1;
+        const r2 = radius + (major ? 8 : (mid ? 6 : 3.2));
+        ctx.beginPath();
+        ctx.moveTo(v.ox + Math.sin(az) * r1, v.oy - Math.cos(az) * r1);
+        ctx.lineTo(v.ox + Math.sin(az) * r2, v.oy - Math.cos(az) * r2);
+        ctx.strokeStyle = major ? "rgba(177, 226, 200, 0.50)" : "rgba(153, 195, 174, 0.27)";
+        ctx.lineWidth = major ? 1 : 0.75;
+        ctx.stroke();
+      }
+
+      // Ring labels on a quiet interior bearing.
+      ctx.font = '500 9px "Cascadia Mono", Consolas, monospace';
+      ctx.textBaseline = "middle";
+      ctx.textAlign = "center";
+      for (const ring of frame.rangeRingsM) {
+        const rr = radius * (ring / frame.preset.maxRangeM);
+        if (rr > radius * 0.35) {
+          const az = -36 / DEG;
+          const x = v.ox + Math.sin(az) * rr;
+          const y = v.oy - Math.cos(az) * rr;
+          const label = (ring / 1000) + (ring >= frame.preset.maxRangeM - 1 ? " KM" : "");
+          const tw = ctx.measureText(label).width + 10;
+          ctx.fillStyle = "rgba(6, 19, 15, 0.74)";
+          ctx.beginPath();
+          ctx.roundRect(x - tw * 0.5, y - 7, tw, 14, 3);
+          ctx.fill();
+          ctx.fillStyle = "rgba(160, 195, 175, 0.66)";
+          ctx.fillText(label, x, y + 0.5);
+        }
+      }
+
+      // Bearing captions around the arc.
+      ctx.font = '500 9px "Cascadia Mono", Consolas, monospace';
+      for (const deg of [-60, -30, 0, 30, 60]) {
+        const az = deg / DEG;
+        if (Math.abs(az) > half + 0.001) continue;
+        const label = deg === 0 ? "000" : (deg > 0 ? "+" : "−") + String(Math.abs(deg)).padStart(2, "0");
+        const x = v.ox + Math.sin(az) * (radius - 15);
+        const y = v.oy - Math.cos(az) * (radius - 15);
+        ctx.fillStyle = deg === 0 ? "rgba(188, 230, 207, 0.72)" : "rgba(142, 180, 160, 0.58)";
+        ctx.fillText(label, x, y);
+      }
+      ctx.restore();
+    }
+
+    // ── Trace layers ───────────────────────────────────────────────────────
+    function drawBeams(frame) {
+      if (!state.layers.beams) return;
+      const v = state.view;
+      const lifetime = Math.max(frame.beamAfterglowS, 0.05);
+      ctx.save();
+      sectorPath(frame, v.radius);
+      ctx.clip();
+      for (const beam of frame.beams) {
+        const age = Math.max(0, frame.simTimeS - beam.timeS);
+        const freshness = 1 - age / lifetime;
+        if (freshness <= 0) continue;
+        const fade = Math.pow(freshness, frame.preset.isEsa ? 1.55 : 0.80);
+        const search = beam.kind === "search";
+        const rgb = search ? "121, 174, 148" : "220, 225, 195";
+        // A mechanical dwell revisits a bearing once per sweep, so its single
+        // wedge needs more weight than overlapping ESA revisit afterglows.
+        const baseAlpha = search ? 0.235 : (frame.preset.isEsa ? 0.102 : 0.25);
+        const alpha = baseAlpha * fade;
+        const center = beam.azRad - Math.PI / 2;
+        const half = clamp(beam.halfWidthRad, 0.003, 0.38);
+        const gradient = ctx.createRadialGradient(v.ox, v.oy, v.radius * 0.025, v.ox, v.oy, v.radius);
+        gradient.addColorStop(0, `rgba(${rgb},${(alpha * 0.12).toFixed(4)})`);
+        gradient.addColorStop(0.36, `rgba(${rgb},${(alpha * 0.58).toFixed(4)})`);
+        gradient.addColorStop(0.82, `rgba(${rgb},${(alpha * 0.86).toFixed(4)})`);
+        gradient.addColorStop(0.975, `rgba(${rgb},${(alpha * 0.42).toFixed(4)})`);
+        gradient.addColorStop(1, `rgba(${rgb},0)`);
+        ctx.beginPath();
+        ctx.moveTo(v.ox, v.oy);
+        ctx.arc(v.ox, v.oy, v.radius, center - half, center + half);
+        ctx.closePath();
+        ctx.fillStyle = gradient;
+        ctx.fill();
+
+        if (freshness > 0.13) {
+          const rayAlpha = (search ? 0.24 : 0.17) * Math.pow(freshness, frame.preset.isEsa ? 1.25 : 0.82);
+          ctx.beginPath();
+          ctx.moveTo(v.ox, v.oy);
+          ctx.lineTo(v.ox + Math.sin(beam.azRad) * v.radius * 0.982, v.oy - Math.cos(beam.azRad) * v.radius * 0.982);
+          ctx.strokeStyle = `rgba(${rgb},${rayAlpha.toFixed(4)})`;
+          ctx.lineWidth = search ? 1.05 : 0.72;
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+
+    function drawReturns(frame) {
+      if (!state.layers.returns) return;
+      const v = state.view;
+      const lifetime = Math.max(frame.returnAfterglowS, 0.05);
+      ctx.save();
+      sectorPath(frame, v.radius * 1.008);
+      ctx.clip();
+      for (const plot of frame.returns) {
+        if (!Number.isFinite(plot.rangeM) || plot.rangeM <= 0 || !Number.isFinite(plot.azRad)) continue;
+        const age = Math.max(0, frame.simTimeS - plot.timeS);
+        const freshness = 1 - age / lifetime;
+        if (freshness <= 0) continue;
+        if (Math.abs(plot.azRad) > frame.preset.sectorHalfAngleRad + 0.035) continue;
+        const [x, y] = polar(plot.azRad, plot.rangeM, frame);
+        const fade = Math.pow(freshness, frame.preset.isEsa ? 0.76 : 0.58);
+        if (plot.accepted) {
+          if (freshness > 0.76) {
+            const halo = ctx.createRadialGradient(x, y, 0, x, y, 9);
+            halo.addColorStop(0, `rgba(238,255,234,${(0.27 * fade).toFixed(4)})`);
+            halo.addColorStop(0.4, `rgba(196,255,220,${(0.11 * fade).toFixed(4)})`);
+            halo.addColorStop(1, "rgba(190,255,215,0)");
+            ctx.fillStyle = halo;
+            ctx.beginPath();
+            ctx.arc(x, y, 9, 0, TAU);
+            ctx.fill();
+          }
+          ctx.beginPath();
+          ctx.arc(x, y, 1.8 + 1.0 * Math.pow(freshness, 2.2), 0, TAU);
+          ctx.fillStyle = `rgba(244,255,237,${(0.42 + 0.58 * fade).toFixed(4)})`;
+          ctx.fill();
+        } else {
+          // CCM-rejected returns are shown as a faint coral cross rather than a dot.
+          const s = 2.8;
+          ctx.beginPath();
+          ctx.moveTo(x - s, y - s); ctx.lineTo(x + s, y + s);
+          ctx.moveTo(x + s, y - s); ctx.lineTo(x - s, y + s);
+          ctx.strokeStyle = `rgba(255,153,134,${(0.4 + 0.5 * fade).toFixed(4)})`;
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+
+    function drawSymbol(x, y, dirX, dirY, size, filled, color, dashed) {
+      const px = -dirY;
+      const py = dirX;
+      const tipX = x + dirX * size;
+      const tipY = y + dirY * size;
+      const baseX = x - dirX * size * 0.78;
+      const baseY = y - dirY * size * 0.78;
+      const wingX = px * size * 0.64;
+      const wingY = py * size * 0.64;
+      ctx.beginPath();
+      ctx.moveTo(tipX, tipY);
+      ctx.lineTo(baseX + wingX, baseY + wingY);
+      ctx.lineTo(baseX - wingX, baseY - wingY);
+      ctx.closePath();
+      if (filled) {
+        ctx.fillStyle = color;
+        ctx.fill();
+        ctx.strokeStyle = "rgba(4, 22, 15, 0.88)";
+        ctx.lineWidth = 0.85;
+        ctx.lineJoin = "round";
+        ctx.stroke();
+      } else {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.45;
+        ctx.lineJoin = "round";
+        ctx.setLineDash(dashed ? [2.1, 1.8] : []);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
+
+    function drawVectors(frame) {
+      if (!state.layers.vectors || !state.layers.tracks) return;
+      const v = state.view;
+      ctx.save();
+      sectorPath(frame, v.radius * 1.015);
+      ctx.clip();
+      for (const trk of frame.tracks) {
+        if (trk.state === "tentative") continue;
+        const speed = Math.hypot(trk.velEastMps, trk.velNorthMps);
+        if (!Number.isFinite(speed) || speed < 4) continue;
+        const [x, y] = polar(trk.azRad, trk.rangeM, frame);
+        const dirX = trk.velEastMps / speed;
+        const dirY = -trk.velNorthMps / speed;
+        const pixelsPerM = v.radius / frame.preset.maxRangeM;
+        const length = Math.min(v.radius * 0.155, Math.max(7, speed * frame.vectorHorizonS * pixelsPerM));
+        const tailX = x - dirX * length;
+        const tailY = y - dirY * length;
+        const coasting = trk.state !== "firm";
+        const rgb = coasting ? "255, 199, 102" : "150, 242, 201";
+        const gradient = ctx.createLinearGradient(tailX, tailY, x, y);
+        gradient.addColorStop(0, `rgba(${rgb},0.06)`);
+        gradient.addColorStop(0.55, `rgba(${rgb},${coasting ? 0.48 : 0.70})`);
+        gradient.addColorStop(1, `rgba(${rgb},${coasting ? 0.82 : 0.96})`);
+        ctx.beginPath();
+        ctx.moveTo(tailX, tailY);
+        ctx.lineTo(x, y);
+        ctx.strokeStyle = gradient;
+        ctx.lineWidth = coasting ? 1.18 : 1.35;
+        ctx.lineCap = "round";
+        ctx.setLineDash(coasting ? [3.2, 3.7] : []);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      ctx.restore();
+    }
+
+    function drawTracks(frame) {
+      if (!state.layers.tracks) return;
+      const v = state.view;
+      ctx.save();
+      ctx.font = '600 9px "Cascadia Mono", Consolas, monospace';
+      ctx.textBaseline = "middle";
+      for (const trk of frame.tracks) {
+        if (!Number.isFinite(trk.rangeM) || !Number.isFinite(trk.azRad)) continue;
+        if (Math.abs(trk.azRad) > frame.preset.sectorHalfAngleRad + 0.055 || trk.rangeM > frame.preset.maxRangeM * 1.03) continue;
+        const [x, y] = polar(trk.azRad, trk.rangeM, frame);
+        if (String(trk.trackId) === $("pick").value) {
+          ctx.save();
+          ctx.strokeStyle = "#97ffe4";
+          ctx.beginPath();
+          ctx.arc(x, y, 14, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+        const speed = Math.hypot(trk.velEastMps, trk.velNorthMps);
+        let dirX = 0;
+        let dirY = -1;
+        if (Number.isFinite(speed) && speed > 1) {
+          dirX = trk.velEastMps / speed;
+          dirY = -trk.velNorthMps / speed;
+        }
+        const coasting = trk.state === "coasting";
+        const tentative = trk.state === "tentative";
+        const isFirm = !coasting && !tentative;
+        const color = coasting ? "#ffc766" : (tentative ? "#cbded4" : "#c1ffde");
+        const size = isFirm ? 7.5 : 6.35;
+        ctx.save();
+        if (isFirm) {
+          ctx.shadowColor = "rgba(155, 249, 205, 0.6)";
+          ctx.shadowBlur = 7;
+        } else if (coasting) {
+          ctx.shadowColor = "rgba(255, 190, 96, 0.4)";
+          ctx.shadowBlur = 5;
+        }
+        drawSymbol(x, y, dirX, dirY, size, isFirm, color, coasting);
+        ctx.restore();
+
+        const tag = "T" + String(trk.trackId).padStart(2, "0");
+        const gap = size + 7;
+        let lx = x + gap;
+        if (dirX > 0.35) lx = x - gap - ctx.measureText(tag).width;
+        else if (Math.abs(dirX) > 0.35) lx = x - ctx.measureText(tag).width * 0.5;
+        let ly = clamp(y - gap * 0.85, 13, v.height - 13);
+        ctx.fillStyle = coasting ? "rgba(255,205,124,0.85)" : (tentative ? "rgba(196,218,207,0.78)" : "rgba(179,233,205,0.76)");
+        ctx.fillText(tag, clamp(lx, 8, v.width - 34), ly);
+      }
+      ctx.restore();
+    }
+
+    function drawTruth(frame) {
+      if (!state.layers.truth) return;
+      const v = state.view;
+      ctx.save();
+      sectorPath(frame, v.radius * 1.015);
+      ctx.clip();
+      ctx.font = '600 8.5px "Cascadia Mono", Consolas, monospace';
+      ctx.textBaseline = "middle";
+      for (const t of frame.truth) {
+        if (Math.abs(t.azRad) > frame.preset.sectorHalfAngleRad || t.rangeM > frame.preset.maxRangeM) continue;
+        const [x, y] = polar(t.azRad, t.rangeM, frame);
+        const speed = Math.hypot(t.velEastMps, t.velNorthMps);
+        if (speed > 1) {
+          const dx = t.velEastMps / speed;
+          const dy = -t.velNorthMps / speed;
+          const len = Math.min(v.radius * 0.13, Math.max(5, speed * frame.vectorHorizonS * (v.radius / frame.preset.maxRangeM)));
+          ctx.beginPath();
+          ctx.moveTo(x - dx * len, y - dy * len);
+          ctx.lineTo(x, y);
+          ctx.strokeStyle = "rgba(255,153,134,0.48)";
+          ctx.lineWidth = 1;
+          ctx.setLineDash([1.75, 3.35]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+        ctx.beginPath();
+        ctx.arc(x, y, 4.3, 0, TAU);
+        ctx.strokeStyle = "rgba(255,153,134,0.82)";
+        ctx.lineWidth = 1.05;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(x, y, 1.05, 0, TAU);
+        ctx.fillStyle = "rgba(255,166,150,0.93)";
+        ctx.fill();
+        ctx.fillStyle = "rgba(255,176,160,0.8)";
+        ctx.fillText("G" + String(t.id).padStart(2, "0"), x + 7, y - 7);
+      }
+      ctx.restore();
+    }
+
+    function drawOwnShip(frame) {
+      const v = state.view;
+      const ox = v.ox;
+      const oy = v.oy;
+      // Emitter origin.
+      const pulse = ctx.createRadialGradient(ox, oy, 0, ox, oy, 25);
+      pulse.addColorStop(0, "rgba(220,255,235,0.72)");
+      pulse.addColorStop(0.18, "rgba(164,241,200,0.34)");
+      pulse.addColorStop(0.58, "rgba(142,223,184,0.08)");
+      pulse.addColorStop(1, "rgba(132,219,176,0)");
+      ctx.fillStyle = pulse;
+      ctx.beginPath();
+      ctx.arc(ox, oy, 25, 0, TAU);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(ox, oy, 2.3, 0, TAU);
+      ctx.fillStyle = "#e9ffe8";
+      ctx.fill();
+
+      // Own aircraft silhouette, pointing along the zero bearing.
+      ctx.save();
+      ctx.translate(ox, oy + 22);
+      ctx.shadowColor = "rgba(171, 248, 206, 0.62)";
+      ctx.shadowBlur = 15;
+      ctx.beginPath();
+      ctx.moveTo(0, -19.5);
+      ctx.bezierCurveTo(1.4, -17.2, 2.5, -12.2, 3.1, -5.5);
+      ctx.lineTo(23.7, 3.6);
+      ctx.lineTo(24.1, 6.6);
+      ctx.lineTo(3.7, 3.1);
+      ctx.lineTo(3.0, 9.9);
+      ctx.lineTo(10.4, 15.2);
+      ctx.lineTo(10.4, 17.8);
+      ctx.lineTo(1.8, 15.8);
+      ctx.lineTo(0, 18.5);
+      ctx.lineTo(-1.8, 15.8);
+      ctx.lineTo(-10.4, 17.8);
+      ctx.lineTo(-10.4, 15.2);
+      ctx.lineTo(-3.0, 9.9);
+      ctx.lineTo(-3.7, 3.1);
+      ctx.lineTo(-24.1, 6.6);
+      ctx.lineTo(-23.7, 3.6);
+      ctx.lineTo(-3.1, -5.5);
+      ctx.bezierCurveTo(-2.5, -12.2, -1.4, -17.2, 0, -19.5);
+      ctx.closePath();
+      const body = ctx.createLinearGradient(0, -20, 0, 18);
+      body.addColorStop(0, "#fbfff2");
+      body.addColorStop(0.56, "#e6f6e3");
+      body.addColorStop(1, "#b9d7c3");
+      ctx.fillStyle = body;
+      ctx.fill();
+      ctx.restore();
+      ctx.beginPath();
+      ctx.moveTo(ox, oy + 28);
+      ctx.lineTo(ox, oy + 44);
+      ctx.strokeStyle = "rgba(148, 202, 172, 0.16)";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+
+    function drawFrame(now) {
+      const frame = state.frame;
+      if (!frame) return;
+      const v = state.view;
+      if (!v.width || !v.height) return;
+      ctx.setTransform(v.dpr, 0, 0, v.dpr, 0, 0);
+      ctx.clearRect(0, 0, v.width, v.height);
+      computeView(frame);
+      drawGrid(frame);
+      drawBeams(frame);
+      drawOwnShip(frame);
+      drawReturns(frame);
+      drawVectors(frame);
+      drawTracks(frame);
+      drawTruth(frame);
+    }
+
+    // ── Chrome / telemetry ─────────────────────────────────────────────────
+    function latestBeam(frame) {
+      if (!frame.beams.length) return null;
+      let latest = frame.beams[frame.beams.length - 1];
+      for (let i = frame.beams.length - 2; i >= 0; i--) {
+        if (frame.beams[i].timeS > latest.timeS) latest = frame.beams[i];
+      }
+      return latest;
+    }
+
+    function describeLatest(beam, frame) {
+      if (!beam) return ["NO EMISSION YET", "—"];
+      const age = Math.max(0, frame.simTimeS - beam.timeS);
+      const kind = beam.kind === "search" ? "SEARCH FENCE" : "TRACK REVISIT";
+      const mode = beam.mode === "RWS" ? "RWS" : (beam.mode === "TWS" ? "TWS" : beam.mode);
+      const azDeg = beam.azRad * DEG;
+      const fp = round1(beam.halfWidthRad * 2 * DEG);
+      const split = frame.preset.isEsa ? ` · T/R ${Math.round(beam.trFraction * 100)}%` : "";
+      const title = `${kind} · ${mode}`;
+      const meta = `${azDeg >= 0 ? "+" : "−"}${round1(Math.abs(azDeg)).padStart(4, "0")}° · ${round1(beam.dwellMs)} ms · footprint ${fp}°${split} · ${age < 0.12 ? "LIVE" : (age.toFixed(1) + " s ago")}`;
+      return [title, meta];
+    }
+
+    const pick = $("pick");
+    const historyByTrack = new Map();
+    let lastMode, lastTime;
+    pick.onchange = () => inspectTrack(state.frame);
+    canvas.addEventListener("click", event => {
+      if (!state.frame || !state.layers.tracks) return;
+      let nearest = 20;
+      for (const t of state.frame.tracks) {
+        const [x,y] = polar(t.azRad,t.rangeM,state.frame);
+        const d = Math.hypot(x-event.offsetX,y-event.offsetY);
+        if (d < nearest) {
+          nearest = d;
+          pick.value = String(t.trackId);
+        }
+      }
+      inspectTrack(state.frame);
+    });
+
+    function inspectTrack(frame) {
+      const {tracks,simTimeS:now,mode} = frame;
+      if (mode !== lastMode || now < lastTime) {
+        historyByTrack.clear();
+        pick.replaceChildren();
+      }
+      lastMode = mode;
+      lastTime = now;
+      const ids = tracks.map(t => String(t.trackId));
+      for (const id of historyByTrack.keys()) if (!ids.includes(id)) historyByTrack.delete(id);
+      if (ids.join() !== Array.from(pick.options,o => o.value).join()) {
+        const old = pick.value;
+        pick.replaceChildren(...ids.map(id => new Option("#"+id,id)));
+        if (ids.includes(old)) pick.value = old;
+      }
+      for (const t of tracks) {
+        const id = String(t.trackId);
+        const samples = historyByTrack.get(id) || [];
+        if (samples.at(-1)?.time !== now) samples.push({time:now,cv:t.filter.models?.cv});
+        while (samples.length > 360 || samples[0].time < now-10) samples.shift();
+        historyByTrack.set(id,samples);
+      }
+      const t = tracks[pick.selectedIndex];
+      const g = $("detail").getContext("2d");
+      g.setTransform(2,0,0,2,0,0);
+      g.clearRect(0,0,240,180);
+      $("weights").hidden = !t?.filter.models;
+      $("models").textContent = $("lesson").textContent = "";
+      $("comparison").textContent = "Waiting for a track";
+      if (!t) return;
+      const f = t.filter, m = f.models;
+      const truth = frame.truth.find(p => p.id === t.targetHint);
+      const error = truth && Math.hypot(truth.eastM-f.east,truth.northM-f.north);
+      // Eigenvalues of the horizontal covariance. North points up on the canvas.
+      const half = (f.varEast+f.varNorth)/2;
+      const gap = Math.hypot((f.varEast-f.varNorth)/2,f.covEN);
+      const major = 2*Math.sqrt(half+gap), minor = 2*Math.sqrt(Math.max(0,half-gap));
+      const angle = -Math.atan2(2*f.covEN,f.varEast-f.varNorth)/2;
+      const extent = Math.max(1,major,error || 0,
+        m ? Math.hypot(m.cvEast-f.east,m.cvNorth-f.north) : 0,
+        m ? Math.hypot(m.caEast-f.east,m.caNorth-f.north) : 0);
+      const scale = 68/extent;
+      g.strokeStyle = "#274245";
+      g.beginPath();
+      g.moveTo(0,90); g.lineTo(240,90); g.moveTo(120,0); g.lineTo(120,180); g.stroke();
+      g.font = "11px monospace";
+      g.fillStyle = "#a0c9cb";
+      g.fillText("N ↑   E →",8,15);
+      g.fillText("2σ ellipse",163,15);
+      g.fillText(Math.round(50/scale*10)/10+" m",8,167);
+      g.fillRect(8,171,50,1);
+      g.beginPath();
+      g.ellipse(120,90,major*scale,minor*scale,angle,0,2*Math.PI);
+      g.fillStyle = "#69ebc124"; g.fill();
+      g.strokeStyle = "#67dcba"; g.stroke();
+      function mark(e,n,symbol,color) {
+        g.fillStyle = color;
+        g.font = "bold 15px monospace";
+        g.textAlign = "center";
+        g.fillText(symbol,120+(e-f.east)*scale,95-(n-f.north)*scale);
+      }
+      if (m) {
+        mark(m.cvEast,m.cvNorth,"○","#81caff");
+        mark(m.caEast,m.caNorth,"△","#ffbf75");
+      }
+      if (truth) mark(truth.eastM,truth.northM,"×","#fff");
+      mark(f.east,f.north,"•","#67dcba");
+      $("comparison").textContent = "• Estimate · "+t.state+" · "+(truth ?
+        "× Truth T"+truth.id+" (hint) · "+error.toFixed(1)+" m horizontal error" : "No truth match");
+      $("lesson").textContent = "The ellipse shows twice the estimated standard deviation along each axis. A wider ellipse means greater uncertainty.";
+      if (!m) {
+        $("models").textContent = "Alpha-beta · single model, approximate uncertainty";
+        return;
+      }
+      $("models").innerHTML = '<span style="color:#81caff">○ Velocity '+(100*m.cv).toFixed(1)+'%</span> · <span style="color:#ffbf75">△ Accel '+(100*m.ca).toFixed(1)+'%</span>';
+      const chart = $("weights").getContext("2d");
+      chart.clearRect(0,0,480,90);
+      const samples = historyByTrack.get(pick.value);
+      for (const [i,sample] of samples.entries()) {
+        const x = 478-47.8*(now-sample.time);
+        const width = Math.max(2,47.8*((samples[i+1]?.time ?? now)-sample.time));
+        chart.fillStyle = "#81caff";
+        chart.fillRect(x,0,width,90*sample.cv);
+        chart.fillStyle = "#ffbf75";
+        chart.fillRect(x,90*sample.cv,width,90*(1-sample.cv));
+      }
+      $("lesson").textContent = "Last 10 s → now. The IMM blends constant velocity and constant acceleration estimates by their probabilities. "+$("lesson").textContent;
+    }
+
+    function updateChrome(frame) {
+      inspectTrack(frame);
+      const p = frame.preset;
+      const s = frame.stats;
+      ui.eyebrow.textContent = p.eyebrow;
+      ui.name.textContent = p.name;
+      ui.description.textContent = p.description;
+      ui.steering.textContent = p.steeringLabel;
+      ui.hardware.textContent = p.isEsa ? `${nint(p.trModules)} T/R MODULES` : `${p.bars} GIMBAL BAR${p.bars === 1 ? "" : "S"}`;
+      ui.band.textContent = p.limbLabel;
+      ui.sector.textContent = "±" + Math.round(p.sectorHalfAngleRad * DEG) + "°";
+
+      ui.time.textContent = padTime(frame.simTimeS);
+      ui.timeSub.textContent = frame.playing ? "SIM RUN / T+" : "PAUSED / T+";
+      ui.track.textContent = String(s.activeTracks).padStart(2, "0");
+      const counts = [];
+      if (s.firmTracks) counts.push(`${s.firmTracks} FIRM`);
+      if (s.tentativeTracks) counts.push(`${s.tentativeTracks} TENTATIVE`);
+      if (s.coastingTracks) counts.push(`${s.coastingTracks} COASTING`);
+      ui.trackSub.textContent = counts.length ? counts.join(" · ") : "NO TRACK FILES";
+
+      const beam = latestBeam(frame);
+      const [title, meta] = describeLatest(beam, frame);
+      ui.pulseTitle.textContent = title;
+      ui.pulseMeta.textContent = meta;
+      ui.accepted.textContent = `${s.acceptedReturns} accepted` + (s.rejectedReturns ? ` · ${s.rejectedReturns} rejected` : "");
+      ui.beam.textContent = `${s.beams} in history`;
+      ui.lifecycle.textContent = `${s.activeTracks} active / ${s.firmTracks} firm`;
+
+      document.title = `${p.name} — Radar Viewer`;
+      for (const card of modeCards) card.setAttribute("aria-pressed", String(card.dataset.mode === frame.mode));
+      scopeShell.classList.toggle("is-paused", !frame.playing);
+      scopeShell.classList.toggle("is-offline", !state.online);
+      playLabel.textContent = frame.playing ? "Pause" : "Resume";
+      playButton.setAttribute("aria-label", frame.playing ? "Pause simulation" : "Resume simulation");
+      playIcon.innerHTML = frame.playing ? ICON_PAUSE : ICON_PLAY;
+    }
+
+    function markOffline() {
+      state.online = false;
+      scopeShell.classList.add("is-offline");
+      document.body.classList.add("is-offline");
+    }
+
+    function markOnline() {
+      state.online = true;
+      scopeShell.classList.remove("is-offline");
+      document.body.classList.remove("is-offline");
+    }
+
+    // ── HTTP transport ────────────────────────────────────────────────────
+    async function refresh(advance) {
+      const seq = ++state.refreshSeq;
+      try {
+        const response = await fetch(`/api/frame?advance=${advance ? "1" : "0"}`, { cache: "no-store" });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const frame = await response.json();
+        if (seq !== state.refreshSeq) return;
+        state.frame = frame;
+        markOnline();
+        updateChrome(frame);
+      } catch (_) {
+        if (seq === state.refreshSeq) markOffline();
+      }
+    }
+
+    function pollLoop() {
+      window.clearTimeout(state.pollTimer);
+      const delay = !state.online ? 850 : (state.frame && state.frame.playing ? 30 : 180);
+      state.pollTimer = window.setTimeout(async () => {
+        if (document.hidden) {
+          state.pollTimer = window.setTimeout(pollLoop, 380);
+          return;
+        }
+        await refresh(true);
+        pollLoop();
+      }, delay);
+    }
+
+    async function sendControl(params) {
+      try {
+        const response = await fetch(`/api/control?${params.toString()}`, { cache: "no-store" });
+        if (!response.ok) {
+          let message = `HTTP ${response.status}`;
+          try { message = (await response.json()).error || message; } catch (_) { /* no body */ }
+          throw new Error(message);
+        }
+        await refresh(false);
+      } catch (_) {
+        markOffline();
+      }
+    }
+
+    // ── Controls ──────────────────────────────────────────────────────────
+    for (const card of modeCards) {
+      card.addEventListener("click", () => {
+        if (state.frame && state.frame.mode === card.dataset.mode) return;
+        sendControl(new URLSearchParams({ mode: card.dataset.mode }));
+      });
+    }
+    for (const input of layerInputs) {
+      state.layers[input.dataset.layer] = input.checked;
+      input.addEventListener("change", () => {
+        state.layers[input.dataset.layer] = input.checked;
+      });
+    }
+    playButton.addEventListener("click", () => sendControl(new URLSearchParams({ action: "toggle" })));
+    $("stepButton").addEventListener("click", () => sendControl(new URLSearchParams({ action: "step" })));
+    $("resetButton").addEventListener("click", () => sendControl(new URLSearchParams({ action: "reset" })));
+
+    window.addEventListener("keydown", (event) => {
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      const target = event.target;
+      const tag = target instanceof HTMLElement ? target.tagName : "";
+      const isTextEntry = target instanceof HTMLElement && (
+        target.isContentEditable || tag === "TEXTAREA" || tag === "SELECT" ||
+        (tag === "INPUT" && !/^(checkbox|radio|button)$/i.test(target.type))
+      );
+      if (isTextEntry) return;
+      const key = event.key.toLowerCase();
+      if (key === " " || key === "spacebar") {
+        // Space on a focused layer checkbox keeps its native toggle behavior.
+        if (tag === "INPUT" && target instanceof HTMLInputElement && target.type === "checkbox") return;
+        event.preventDefault();
+        sendControl(new URLSearchParams({ action: "toggle" }));
+      } else if (key === "s") {
+        event.preventDefault();
+        sendControl(new URLSearchParams({ action: "step" }));
+      } else if (key === "r") {
+        event.preventDefault();
+        sendControl(new URLSearchParams({ action: "reset" }));
+      } else if (key === "a") {
+        sendControl(new URLSearchParams({ mode: "aesa" }));
+      } else if (key === "m") {
+        sendControl(new URLSearchParams({ mode: "mechanical" }));
+      } else if (key === "b" || key === "d" || key === "t" || key === "v" || key === "g") {
+        const nameByKey = { b: "beams", d: "returns", t: "tracks", v: "vectors", g: "truth" };
+        const input = layerInputs.find((item) => item.dataset.layer === nameByKey[key]);
+        if (input) {
+          input.checked = !input.checked;
+          input.dispatchEvent(new Event("change"));
+        }
+      }
+    });
+
+    window.addEventListener("resize", resizeCanvas);
+    if ("ResizeObserver" in window) new ResizeObserver(resizeCanvas).observe(stage);
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) refresh(true);
+    });
+
+    function animate(now) {
+      drawFrame(now);
+      window.requestAnimationFrame(animate);
+    }
+
+    resizeCanvas();
+    computeView(null);
+    refresh(true).then(pollLoop);
+    window.requestAnimationFrame(animate);
+  })();
+  </script>
+</body>
+</html>
